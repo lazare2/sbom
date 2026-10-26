@@ -30,6 +30,8 @@ const IDENTITY: VerifiedIdentity = {
   subject: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
   email: "alice.walker@example.com",
   name: "Alice Walker",
+  givenName: "Alice",
+  familyName: "Walker",
 };
 
 /**
