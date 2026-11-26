@@ -386,6 +386,7 @@ export class ReportService {
         fixed: num(t.fixed),
         introduced: num(t.introduced),
         needAttention: num(t.needAttention),
+        exploited: num(t.exploited),
       },
     };
   }

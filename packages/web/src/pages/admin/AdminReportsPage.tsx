@@ -220,7 +220,7 @@ function HistoryCard() {
               { header: "Applications", value: (r) => r.totals.applications, width: 12 },
               { header: "Fixed", value: (r) => r.totals.fixed, width: 10 },
               { header: "Introduced", value: (r) => r.totals.introduced, width: 10 },
-              { header: "Needing attention", value: (r) => r.totals.needAttention, width: 12 },
+              { header: "Exploited", value: (r) => r.totals.exploited, width: 12 },
               { header: "Sent", value: (r) => exportDate(r.sentAt), width: 18 },
               { header: "Recipients", value: (r) => exportList(r.recipients), width: 40 },
               { header: "Delivery error", value: (r) => r.deliveryError, width: 40 },
@@ -248,7 +248,7 @@ function HistoryCard() {
                 <Th>Generated</Th>
                 <Th align="right">Applications</Th>
                 <Th align="right">Fixed / introduced</Th>
-                <Th align="right">Need attention</Th>
+                <Th align="right">Exploited</Th>
                 <Th>Delivery</Th>
                 <Th />
               </tr>
@@ -282,7 +282,7 @@ function HistoryCard() {
                     )}
                   </Td>
                   <Td align="right" className="nums">
-                    {run.totals.needAttention ?? <span className="text-text-faint">-</span>}
+                    {run.totals.exploited ?? <span className="text-text-faint">-</span>}
                   </Td>
                   <Td>
                     <DeliveryCell run={run} />
