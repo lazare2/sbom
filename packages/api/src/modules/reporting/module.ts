@@ -32,5 +32,12 @@ export const reportingModule: PlatformModule = {
       start: (ctx) => ctx.reportScheduler.start(),
       stop: (ctx) => ctx.reportScheduler.stop(),
     },
+    {
+      name: "vulnerability history",
+      // Once a day, for the day just ended. Runs with the module off too: a gap in the history
+      // could not be filled later, and the report needs it the day the module is switched on.
+      start: (ctx) => ctx.vulnHistory.start(),
+      stop: (ctx) => ctx.vulnHistory.stop(),
+    },
   ],
 };
