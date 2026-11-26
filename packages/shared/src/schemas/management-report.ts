@@ -173,8 +173,14 @@ export interface ReportExploitedProject {
 }
 
 export interface ReportTopPackage {
+  /**
+   * The source package: system packages built from one source (libssl3, libcrypto3 from
+   * openssl) are one row, named after the source.
+   */
   name: string;
   ecosystem: string;
+  /** The installed package names in this row, e.g. libssl3 and libcrypto3. */
+  packages: string[];
   /** Versions of it in projects with an open finding on it. */
   versions: number;
   /** Distinct critical / high advisories on the versions in use. */

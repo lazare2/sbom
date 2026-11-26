@@ -251,23 +251,35 @@ export class ManagementReportService {
                count(DISTINCT application_id)::int AS projects
         FROM fe WHERE known_exploited
       `),
-      this.deps.db.execute<Row<{ name: string; ecosystem: string; versions: number; c: number; h: number; k: number; projects: number; fixes: string[] | null }>>(sql`
+      this.deps.db.execute<Row<{ name: string; ecosystem: string; members: string[] | null; versions: number; c: number; h: number; k: number; projects: number; fixes: string[] | null }>>(sql`
         WITH ${base}
-        SELECT min(coalesce(comp.name, fe.package_name)) AS name, fe.package_ecosystem AS ecosystem,
-               count(DISTINCT fe.package_version)::int AS versions,
-               count(DISTINCT fe.vulnerability_id) FILTER (WHERE fe.severity = 'critical')::int AS c,
-               count(DISTINCT fe.vulnerability_id) FILTER (WHERE fe.severity = 'high')::int AS h,
-               count(DISTINCT fe.vulnerability_id) FILTER (WHERE fe.known_exploited)::int AS k,
-               count(DISTINCT fe.application_id)::int AS projects,
+        SELECT g.source AS name, g.ecosystem,
+               array_agg(DISTINCT g.member ORDER BY g.member) AS members,
+               count(DISTINCT g.package_version)::int AS versions,
+               count(DISTINCT g.vulnerability_id) FILTER (WHERE g.severity = 'critical')::int AS c,
+               count(DISTINCT g.vulnerability_id) FILTER (WHERE g.severity = 'high')::int AS h,
+               count(DISTINCT g.vulnerability_id) FILTER (WHERE g.known_exploited)::int AS k,
+               count(DISTINCT g.application_id)::int AS projects,
                (array_agg(DISTINCT fv.v ORDER BY fv.v DESC) FILTER (WHERE fv.v IS NOT NULL))[1:3] AS fixes
-        FROM fe
-        LEFT JOIN component comp ON comp.id = fe.component_id
+        FROM (
+          /*
+            Packages built from one source are one row: a distribution splits openssl into
+            libssl3, libcrypto3 and more, all patched by the same update. The source comes from
+            the package URL's "upstream" qualifier, without any version it carries.
+          */
+          SELECT fe.*, coalesce(comp.name, fe.package_name) AS member,
+                 coalesce(nullif(lower(split_part(replace(substring(comp.purl from 'upstream=([^&]+)'), '%40', '@'), '@', 1)), ''),
+                          lower(coalesce(comp.name, fe.package_name))) AS source,
+                 fe.package_ecosystem AS ecosystem
+          FROM fe
+          LEFT JOIN component comp ON comp.id = fe.component_id
+          WHERE fe.severity IN ('critical','high')
+        ) g
         LEFT JOIN component_vulnerability cv
-               ON cv.component_id = fe.component_id AND cv.vulnerability_id = fe.vulnerability_id
+               ON cv.component_id = g.component_id AND cv.vulnerability_id = g.vulnerability_id
         LEFT JOIN LATERAL unnest(coalesce(cv.fix_versions, '{}')) AS fv(v) ON true
-        WHERE fe.severity IN ('critical','high')
-        GROUP BY fe.package_ecosystem, fe.package_name
-        ORDER BY count(DISTINCT fe.vulnerability_id) DESC, count(DISTINCT fe.application_id) DESC, 1
+        GROUP BY g.ecosystem, g.source
+        ORDER BY count(DISTINCT g.vulnerability_id) DESC, count(DISTINCT g.application_id) DESC, 1
         LIMIT ${TOP}
       `),
       this.deps.db.execute<Row<{ id: string; vid: string; severity: string; k: boolean; packages: string[]; projects: number; fix: boolean }>>(sql`
@@ -350,6 +362,7 @@ export class ManagementReportService {
     const topPackages: ReportTopPackage[] = rowsOf(packages).map((r) => ({
       name: r.name,
       ecosystem: r.ecosystem,
+      packages: r.members ?? [r.name],
       versions: Number(r.versions),
       critical: Number(r.c),
       high: Number(r.h),
