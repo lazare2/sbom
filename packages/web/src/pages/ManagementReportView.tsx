@@ -13,7 +13,7 @@ import {
 import { StatTile } from "../components/StatTile.tsx";
 import { TeamFilterBanner, TeamFilterBar, teamFilterQuery } from "../components/TeamFilter.tsx";
 import { formatDate, formatDateTime, formatNumber } from "../lib/format.ts";
-import { useManagementReport } from "../lib/queries.ts";
+import { managementReportPdfUrl, useManagementReport } from "../lib/queries.ts";
 import {
   Badge,
   Card,
@@ -150,6 +150,16 @@ export function ManagementReportView({
                 ))}
               </select>
             </label>
+            {/* A plain anchor: the endpoint returns a PDF and the browser knows how to save one. */}
+            {customReady ? (
+              <a
+                href={managementReportPdfUrl(params)}
+                download
+                className="ml-auto inline-flex items-center justify-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
+              >
+                Download PDF
+              </a>
+            ) : null}
           </div>
           <TeamFilterBar filter={filter} onChange={onFilter} />
         </div>

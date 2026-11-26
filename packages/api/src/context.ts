@@ -298,9 +298,9 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const analytics = new AnalyticsService({ db, config, settings, progress });
 
   const mailer = new Mailer({ logger });
-  const reports = new ReportService({ db, blobStore, analytics, settings, mailer, logger });
-  const vulnHistory = new VulnHistoryService({ db, settings, logger });
   const managementReport = new ManagementReportService({ db, settings });
+  const reports = new ReportService({ db, blobStore, analytics, managementReport, settings, mailer, logger });
+  const vulnHistory = new VulnHistoryService({ db, settings, logger });
   const reportScheduler = new ReportScheduler({
     settings,
     reports,

@@ -627,6 +627,11 @@ export function useManagementReport(params: Record<string, unknown>, enabled = t
  * downloaded from. A Download button that quietly produced a different report than the one
  * on display is the exact drift the single-payload design exists to prevent.
  */
+/** The management report as a PDF, for the same settings as the page. Used as a plain link. */
+export function managementReportPdfUrl(params: Record<string, unknown>): string {
+  return `/api/v1/analytics/management.pdf${toQueryString(params)}`;
+}
+
 export function analyticsReportPdfUrl(
   periodDays: number,
   filter: Record<string, unknown> = {},
