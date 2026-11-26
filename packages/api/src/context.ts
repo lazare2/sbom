@@ -20,6 +20,7 @@ import { ComponentsService } from "./modules/components/components.service.js";
 import { PackageSearchService } from "./modules/components/package-search.service.js";
 import { InventoryService } from "./modules/inventory/inventory.service.js";
 import { ProgressService } from "./modules/analytics/progress.service.js";
+import { VulnHistoryService } from "./modules/analytics/vuln-history.service.js";
 import { DashboardService } from "./modules/dashboard/dashboard.service.js";
 import { DiffService } from "./modules/diff/diff.service.js";
 import { GroupsAdminService } from "./modules/groups/groups.admin.service.js";
@@ -119,6 +120,7 @@ export interface AppContext {
   reports: ReportService;
   mailer: Mailer;
   reportScheduler: ReportScheduler;
+  vulnHistory: VulnHistoryService;
   scanner: VulnerabilityScanner;
   vulnerabilities: VulnerabilityService;
   vulnDb: VulnDbService;
@@ -295,6 +297,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
 
   const mailer = new Mailer({ logger });
   const reports = new ReportService({ db, blobStore, analytics, settings, mailer, logger });
+  const vulnHistory = new VulnHistoryService({ db, settings, logger });
   const reportScheduler = new ReportScheduler({
     settings,
     reports,
@@ -371,6 +374,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     reports,
     mailer,
     reportScheduler,
+    vulnHistory,
     scanner,
     vulnerabilities,
     vulnDb,
