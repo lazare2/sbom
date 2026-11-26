@@ -502,6 +502,16 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "`periodDays` sets the window; `squad`, `tribe` and `group` (names, repeatable) narrow it. Findings are judged by " +
       "today's vulnerability database and exclude accepted risks; vulnerability sections are null with scanning off.",
   },
+  "GET /api/v1/analytics/management": {
+    summary: "The management report: open vulnerabilities at the end of a period, what was added and fixed, new and removed projects, the top projects, packages, CVEs, squads and tribes, and the same movement for earlier periods.",
+    tag: "Analytics",
+    auth: "user",
+    notes:
+      "`period` is `last_month` (default), `last_2_weeks`, `last_90_days` or `custom` with `from` and `to` (YYYY-MM-DD, inclusive). " +
+      "`history` sets how many periods to show, the report's own included (default 4). `squad`, `tribe` and `group` narrow it. " +
+      "Read from the nightly vulnerability history: each figure is the state at the end of a day, in the report time zone. " +
+      "Critical, high, medium and low only; accepted risks excluded.",
+  },
   "GET /api/v1/analytics/report.pdf": {
     summary: "The same report, rendered as a PDF.",
     tag: "Analytics",

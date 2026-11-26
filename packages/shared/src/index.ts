@@ -12,6 +12,7 @@ export * from "./schemas/component.js";
 export * from "./schemas/ingest.js";
 export * from "./schemas/admin.js";
 export * from "./schemas/analytics.js";
+export * from "./schemas/management-report.js";
 export * from "./schemas/bulk-search.js";
 export * from "./schemas/vulnerability.js";
 export * from "./schemas/location.js";
