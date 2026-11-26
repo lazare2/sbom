@@ -513,6 +513,13 @@ existing volumes and your data carries over. Migrations run automatically on
 startup and are transactional - a failed migration rolls back rather than
 leaving a half-applied schema.
 
+**The first upgrade to a version with the management report** (Analytics → Report) also
+starts its vulnerability history. About two minutes after the platform starts, it rebuilds
+the past from every project's builds; on a large installation that takes a few minutes and
+runs in the background. Until it has finished, the Report tab shows no history. From then on
+a record is added every night just after midnight in the report time zone. Nothing needs to
+be done by hand.
+
 ---
 
 ## Troubleshooting
