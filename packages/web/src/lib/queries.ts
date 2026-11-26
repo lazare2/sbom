@@ -20,6 +20,7 @@ import type {
   AdvisoryImpact,
   AdvisorySummary,
   AnalyticsReport,
+  ManagementReport,
   ApplicationDetail,
   ApplicationGroupDetail,
   ApplicationGroupSummary,
@@ -123,6 +124,7 @@ export const queryKeys = {
     ["dashboard", "top-components", params] as const,
   analyticsReport: (periodDays: number, filter: Record<string, unknown>) =>
     ["analytics", "report", periodDays, filter] as const,
+  managementReport: (params: Record<string, unknown>) => ["analytics", "management", params] as const,
   bulkSearch: (id: string, params: Record<string, unknown>) =>
     ["components", "bulk-search", id, params] as const,
   bulkSearchLists: ["components", "bulk-search", "recent"] as const,
@@ -603,6 +605,18 @@ export function useAnalyticsReport(periodDays: number, filter: Record<string, un
     // different key and refetches immediately.
     staleTime: 5 * 60 * 1000,
     placeholderData: (previous) => previous,
+  });
+}
+
+/** The management report: one period and the ones before it, from the nightly history. */
+export function useManagementReport(params: Record<string, unknown>, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.managementReport(params),
+    queryFn: () => api.get<ManagementReport>(`/analytics/management${toQueryString(params)}`),
+    // Built from end-of-day records, so it changes at most once a night.
+    staleTime: 5 * 60 * 1000,
+    placeholderData: (previous) => previous,
+    enabled,
   });
 }
 
