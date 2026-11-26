@@ -4,6 +4,7 @@ import { analyticsReportQuerySchema, coverageQuerySchema, managementReportQueryS
 import { getUser } from "../../plugins/auth.plugin.js";
 import { parseOrThrow } from "../../lib/validate.js";
 import { renderReportPdf } from "../reports/pdf.js";
+import { renderManagementPdf } from "../reports/management-pdf.js";
 
 /**
  * Estate analytics and its printable form.
@@ -37,6 +38,23 @@ export async function analyticsRoutes(fastify: FastifyInstance): Promise<void> {
       generatedBy: getUser(request).email,
     });
     return reply.header("Cache-Control", "no-store").send(report);
+  });
+
+  fastify.get("/management.pdf", async (request, reply) => {
+    const query = parseOrThrow(managementReportQuerySchema, request.query, "Query");
+    const report = await managementReport.report({
+      query,
+      scope: await requireScope(request),
+      generatedBy: getUser(request).email,
+    });
+    const pdf = await renderManagementPdf(report);
+    const filename = `sbom-vulnerability-report-${report.period.period.from}-to-${report.period.period.to}.pdf`;
+    return reply
+      .header("Content-Type", "application/pdf")
+      .header("Content-Disposition", `inline; filename="${filename}"`)
+      .header("Content-Length", String(pdf.length))
+      .header("Cache-Control", "no-store")
+      .send(pdf);
   });
 
   fastify.get("/coverage", async (request, reply) => {

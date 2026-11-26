@@ -512,6 +512,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "Read from the nightly vulnerability history: each figure is the state at the end of a day, in the report time zone. " +
       "Critical, high, medium and low only; accepted risks excluded.",
   },
+  "GET /api/v1/analytics/management.pdf": {
+    summary: "The management report as a four-page PDF: overview, projects, packages and CVEs, teams.",
+    tag: "Analytics",
+    auth: "user",
+    notes: "Takes the same query as `GET /api/v1/analytics/management`.",
+  },
   "GET /api/v1/analytics/report.pdf": {
     summary: "The same report, rendered as a PDF.",
     tag: "Analytics",
