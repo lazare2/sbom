@@ -31,8 +31,18 @@ function daysSince(iso: string | null): number | null {
 export class DeveloperService {
   constructor(private readonly ctx: AppContext) {}
 
-  async myProjects(userId: string, scope: ReadScope): Promise<MyProjectsResponse> {
+  async myProjects(user: { id: string; role: string }, scope: ReadScope): Promise<MyProjectsResponse> {
     const { db } = this.ctx;
+    const userId = user.id;
+    const membership = await db.execute<Row<{ any: boolean }>>(sql`
+      SELECT (EXISTS (SELECT 1 FROM squad_member WHERE user_id = ${userId}::uuid)
+           OR EXISTS (SELECT 1 FROM user_application WHERE user_id = ${userId}::uuid)
+           OR EXISTS (SELECT 1 FROM user_group WHERE user_id = ${userId}::uuid)) AS any
+    `);
+    const hasMembership = rowsOf(membership)[0]?.any === true;
+    // An administrator on no squad and with no grant sees every project, as on My teams;
+    // otherwise the page would be empty for exactly the person who can see everything.
+    const viewAs: MyProjectsResponse["viewAs"] = !hasMembership && user.role === "admin" ? "admin" : "member";
     const stale = await this.ctx.settings.staleInterval();
     const rows = await db.execute<
       Row<{
@@ -66,15 +76,9 @@ export class DeveloperService {
          WHERE a.status <> 'inactive'
            AND ${applicationInScope("a", scope)}
       ) mine
-      WHERE mine.squads IS NOT NULL OR mine.direct
+      WHERE ${viewAs === "admin" ? sql`TRUE` : sql`mine.squads IS NOT NULL OR mine.direct`}
     `);
     const list = rowsOf(rows);
-
-    const membership = await db.execute<Row<{ any: boolean }>>(sql`
-      SELECT (EXISTS (SELECT 1 FROM squad_member WHERE user_id = ${userId}::uuid)
-           OR EXISTS (SELECT 1 FROM user_application WHERE user_id = ${userId}::uuid)
-           OR EXISTS (SELECT 1 FROM user_group WHERE user_id = ${userId}::uuid)) AS any
-    `);
 
     const visits = await this.visitsOf(userId, list.map((r) => r.id));
     const counts = await this.ctx.modules.urgencyCounts(this.ctx, list.map((r) => r.id), visits);
@@ -88,7 +92,10 @@ export class DeveloperService {
         daysSinceBuild: daysSince(lastBuildAt),
         scanningOff: counts === null,
       });
-      const via = [...(r.squads ?? []).map((s) => `squad ${s}`), ...(r.direct ? ["granted to you"] : [])];
+      const via =
+        viewAs === "admin"
+          ? ["administrator"]
+          : [...(r.squads ?? []).map((s) => `squad ${s}`), ...(r.direct ? ["granted to you"] : [])];
       return { applicationId: r.id, name: r.name, status, reason, lastBuildAt, counts: c, via };
     });
     projects.sort(
@@ -98,7 +105,7 @@ export class DeveloperService {
         b.counts.soon - a.counts.soon ||
         a.name.localeCompare(b.name),
     );
-    return { projects, hasMembership: rowsOf(membership)[0]?.any === true };
+    return { projects, hasMembership, viewAs };
   }
 
   /**

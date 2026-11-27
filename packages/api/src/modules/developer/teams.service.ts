@@ -46,8 +46,7 @@ export class TeamsService {
       viewAs = "admin";
     }
 
-    const teams: MyTeam[] = [];
-    for (const squad of squads) teams.push(await this.team(squad, scope, access));
+    const teams = await Promise.all(squads.map((squad) => this.team(squad, scope, access)));
     return { teams, viewAs, generatedAt: new Date().toISOString() };
   }
 
@@ -93,7 +92,9 @@ export class TeamsService {
     // Late actions straight from each project's action plan, so they match the project page.
     const lateActions: TeamLateAction[] = [];
     for (const p of projects.filter((x) => x.counts.late > 0)) {
-      const items = await this.ctx.modules.actionPlan(this.ctx, p.applicationId, access);
+      // Cached answers only: walking recommended versions starts the scanner, which for every
+      // late project of every squad made this page take minutes after each database update.
+      const items = await this.ctx.modules.actionPlan(this.ctx, p.applicationId, access, null, { cachedOnly: true });
       for (const item of items) {
         if (!item.late || !item.dueAt) continue;
         lateActions.push({

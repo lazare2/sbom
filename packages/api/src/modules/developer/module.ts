@@ -21,7 +21,7 @@ async function developerRoutes(fastify: FastifyInstance): Promise<void> {
   const developer = fastify.ctx.modules.services<DeveloperService>("developer");
 
   fastify.get("/my-projects", async (request, reply) => {
-    return reply.send(await developer.myProjects(getUser(request).id, await requireScope(request)));
+    return reply.send(await developer.myProjects(getUser(request), await requireScope(request)));
   });
 
   const teams = new TeamsService(fastify.ctx);
@@ -204,7 +204,8 @@ export const developerModule: PlatformModule = {
       auth: "user",
       notes:
         "Each project has a status (fix-now, fix-soon, no-recent-build, nothing-to-do) and the " +
-        "reason in words. Only projects in the selected environment that the caller may read.",
+        "reason in words. Only projects in the selected environment that the caller may read. " +
+        "An administrator on no squad and with no grant gets every project (viewAs: admin).",
     },
     "GET /api/v1/applications/:id/action-plan": {
       summary: "One project's status and its action plan: one line per thing to do.",
