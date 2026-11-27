@@ -179,7 +179,12 @@ export function DashboardPage() {
         One row: four tiles for everyone, a fifth - the confirmation queue - for administrators,
         the only people who can act on it.
       */}
-      <div className={`grid grid-cols-2 gap-3 sm:grid-cols-3 ${isAdmin ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
+      {/* Sized to their content rather than stretched across the page: none of them needs more. */}
+      <div
+        className={`grid grid-cols-2 gap-3 ${
+          isAdmin ? "md:grid-cols-[repeat(5,minmax(0,220px))]" : "md:grid-cols-[repeat(4,minmax(0,220px))]"
+        }`}
+      >
         <Link
           to="/applications"
           className="block rounded-lg border border-border-base bg-bg-raised px-4 py-3 transition-colors hover:border-border-strong hover:bg-bg-subtle"
@@ -200,7 +205,7 @@ export function DashboardPage() {
           to="/search"
         />
         <StatTile
-          label="No recent build"
+          label="Stale applications"
           value={s.applications.stale}
           hint={`Active, but no scan in ${s.staleThresholdDays} days`}
           tone={s.applications.stale > 0 ? "warn" : "ok"}

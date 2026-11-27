@@ -1016,8 +1016,8 @@ const PRESET_VIEWS: FilterView[] = [
 ];
 
 const SCOPE_LABELS: Record<(typeof SCOPES)[number], string> = {
-  app: "Your libraries",
-  os: "Base image and runtimes",
+  app: "Application libraries",
+  os: "Runtime image libraries",
   all: "Everything",
 };
 
