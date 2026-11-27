@@ -51,7 +51,8 @@ export async function dashboardRoutes(fastify: FastifyInstance): Promise<void> {
     }
     const filter = await resolveFilter(request.query, await readAccess(request));
     return reply.send({
-      vulnerabilities: await vulnReport.report(filter, 10, await requireScope(request)),
+      // Every vulnerable application: the overview pages through them.
+      vulnerabilities: await vulnReport.report(filter, 10, await requireScope(request), 5000),
     });
   });
 

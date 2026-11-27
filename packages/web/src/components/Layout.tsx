@@ -1,9 +1,11 @@
+import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import { EnvironmentSwitcher } from "../environments/EnvironmentSwitcher.tsx";
 import { WEB_MODULES } from "../modules/index.tsx";
 import { useEnabledModuleIds } from "../modules/ModuleGate.tsx";
 import { Badge, Button } from "./ui.tsx";
+import { CollapseIcon, Logo, NavIcon } from "./icons.tsx";
 import type { NavSection } from "../modules/types.ts";
 
 type NavItem = { to: string; label: string; end: boolean; section: NavSection };
@@ -37,7 +39,82 @@ function moduleNav(enabled: Set<string>, user: { role: string; isTeamLead?: bool
   );
 }
 
+/** Where the menu's collapsed state is remembered: per person, per browser. */
+const COLLAPSED_KEY = "sbom.menu.collapsed";
+
+function readCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(COLLAPSED_KEY) === "1";
+  } catch {
+    // Private windows and blocked storage: open expanded, as the default.
+    return false;
+  }
+}
+
+/** The menu's open/closed state, remembered, and toggled by Ctrl+\ as well as the button. */
+function useCollapsedMenu() {
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const toggle = useCallback(() => {
+    setCollapsed((was) => {
+      const next = !was;
+      try {
+        window.localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0");
+      } catch {
+        // Not remembered, still toggled.
+      }
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "\\") {
+        e.preventDefault();
+        toggle();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
+  return [collapsed, toggle] as const;
+}
+
+/**
+ * One menu entry: icon and label, or the icon alone when the menu is collapsed - then the name
+ * appears beside it on hover and keyboard focus, and is always its accessible name.
+ */
+function MenuLink({ to, end, label, collapsed }: { to: string; end: boolean; label: string; collapsed: boolean }) {
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      aria-label={collapsed ? label : undefined}
+      className={({ isActive }) =>
+        `group relative flex items-center rounded-md text-sm transition-colors ${
+          collapsed ? "h-9 w-10 justify-center" : "gap-2.5 px-2.5 py-1.5"
+        } ${
+          isActive
+            ? "bg-accent-subtle font-medium text-accent"
+            : "text-text-muted hover:bg-bg-subtle hover:text-text-base"
+        }`
+      }
+    >
+      <NavIcon to={to} />
+      {collapsed ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-full z-30 ml-2 hidden rounded-md bg-text-base px-2 py-1 text-xs font-medium whitespace-nowrap text-bg-raised shadow-md group-hover:block group-focus-visible:block"
+        >
+          {label}
+        </span>
+      ) : (
+        label
+      )}
+    </NavLink>
+  );
+}
+
 export function Layout() {
+  const [collapsed, toggleCollapsed] = useCollapsedMenu();
   const { user, logout, isAdmin } = useAuth();
   const navigate = useNavigate();
   // Cached for a minute by the query, so this does not add a request per navigation.
@@ -65,9 +142,7 @@ export function Layout() {
       <header className="sticky top-0 z-20 border-b border-border-base bg-bg-raised/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-6 gap-y-2 px-5 py-2.5">
           <NavLink to="/" className="flex items-center gap-2 text-sm font-semibold text-text-base">
-            <span aria-hidden="true" className="grid size-6 place-items-center rounded bg-accent text-[13px] text-white">
-              S
-            </span>
+            <Logo />
             SBOM Platform
           </NavLink>
 
@@ -157,34 +232,52 @@ export function Layout() {
           The side menu, by role: your own work first (My teams for team leads, My projects), then
           the estate, then reports, then Administration for administrators.
         */}
-        <nav aria-label="Main" className="sticky top-[57px] hidden w-48 shrink-0 self-start py-6 md:block">
-          {sections.map((g) => (
-            <div key={g.section} className="mb-5">
-              <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-text-faint uppercase">
-                {SECTION_TITLES[g.section]}
-              </div>
-              <div className="flex flex-col gap-0.5">
+        <nav
+          aria-label="Main"
+          className={`sticky top-[57px] hidden shrink-0 self-start py-6 md:flex md:flex-col ${collapsed ? "w-12 items-center" : "w-48"}`}
+        >
+          {sections.map((g, i) => (
+            <div key={g.section} className={collapsed ? "flex flex-col items-center" : "mb-5"}>
+              {collapsed ? (
+                i > 0 ? <div aria-hidden="true" className="my-2.5 h-px w-6 bg-border-base" /> : null
+              ) : (
+                <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-text-faint uppercase">
+                  {SECTION_TITLES[g.section]}
+                </div>
+              )}
+              <div className={`flex flex-col gap-0.5 ${collapsed ? "items-center" : ""}`}>
                 {g.items.map((item) => (
                   // `end` on the overview link only: without it, "/" matches every route.
-                  <NavLink key={item.to} to={item.to} end={item.end} className={linkClass}>
-                    {item.label}
-                  </NavLink>
+                  <MenuLink key={item.to} to={item.to} end={item.end} label={item.label} collapsed={collapsed} />
                 ))}
               </div>
             </div>
           ))}
           {isAdmin ? (
-            <div className="mb-5">
-              <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-text-faint uppercase">
-                Administration
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <NavLink to="/admin" className={linkClass}>
-                  Admin
-                </NavLink>
-              </div>
+            <div className={collapsed ? "flex flex-col items-center" : "mb-5"}>
+              {collapsed ? (
+                <div aria-hidden="true" className="my-2.5 h-px w-6 bg-border-base" />
+              ) : (
+                <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-text-faint uppercase">
+                  Administration
+                </div>
+              )}
+              <MenuLink to="/admin" end={false} label="Admin" collapsed={collapsed} />
             </div>
           ) : null}
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand menu" : "Collapse menu"}
+            title={`${collapsed ? "Expand" : "Collapse"} menu (Ctrl+\\)`}
+            className={`mt-2 flex items-center gap-2.5 rounded-md border-t border-border-base text-xs text-text-muted transition-colors hover:bg-bg-subtle hover:text-text-base ${
+              collapsed ? "h-9 w-10 justify-center" : "px-2.5 py-2"
+            }`}
+          >
+            <CollapseIcon collapsed={collapsed} />
+            {collapsed ? null : "Collapse"}
+          </button>
         </nav>
 
         <main className="min-w-0 flex-1 py-6">

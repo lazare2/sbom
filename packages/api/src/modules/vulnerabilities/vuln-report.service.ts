@@ -110,7 +110,28 @@ interface TopApplicationRow {
   ranked_fixable: number | string;
   ranked_kev: number | string;
   ranked_packages: number | string;
+  app_packages: number | string;
+  app_vulnerable_packages: number | string;
+  app_critical_high: number | string;
+  app_kev: number | string;
+  os_packages: number | string;
+  os_vulnerable_packages: number | string;
+  os_critical_high: number | string;
+  os_kev: number | string;
 }
+
+/**
+ * Every package in each application's current build, split into its own dependencies and its
+ * runtime image - the "of N" beside the vulnerable-package counts. Over `a` (application).
+ */
+const PACKAGE_TOTALS = sql`
+  LEFT JOIN LATERAL (
+    SELECT count(DISTINCT c.id) FILTER (WHERE ${SCOPE_GROUP_EXPR} = 'app')::int AS app_packages,
+           count(DISTINCT c.id) FILTER (WHERE ${SCOPE_GROUP_EXPR} = 'os')::int AS os_packages
+      FROM scan_component sc
+      JOIN component c ON c.id = sc.component_id
+     WHERE sc.scan_id = a.latest_scan_id
+  ) pk ON TRUE`;
 
 /**
  * The ecosystems a base image is built from.
@@ -141,6 +162,8 @@ export class VulnReportService {
     filter: VulnFilterState,
     limit: number,
     scope: ReadScope,
+    /** How many applications to rank; the overview lists every one, page by page. */
+    applicationLimit: number = limit,
   ): Promise<VulnerabilityReport> {
     /*
      * With base image selected alone there is no application half to rank, so the
@@ -154,7 +177,7 @@ export class VulnReportService {
         this.snapshotMeta(filter, scope),
         this.severityCounts(filter, scope),
         this.findingTotals(filter, scope),
-        this.topApplications(filter, rankedScope, limit, scope),
+        this.topApplications(filter, rankedScope, applicationLimit, scope),
         this.topPackages(filter, rankedScope, limit, scope),
         scopeIncludes(filter.scope, "os")
           ? this.baseImageExposure(filter, scope)
@@ -423,6 +446,24 @@ export class VulnReportService {
       knownExploited: Number(row.ranked_kev),
       affectedPackages: Number(row.ranked_packages),
       dbBuiltAt: toIso(row.db_built_at),
+      app: scopeIncludes(filter.scope, "app")
+        ? {
+            packages: Number(row.app_packages),
+            vulnerablePackages: Number(row.app_vulnerable_packages),
+            findings: Number(row.app_findings),
+            criticalHigh: Number(row.app_critical_high),
+            exploited: Number(row.app_kev),
+          }
+        : null,
+      runtimeImage: scopeIncludes(filter.scope, "os")
+        ? {
+            packages: Number(row.os_packages),
+            vulnerablePackages: Number(row.os_vulnerable_packages),
+            findings: Number(row.os_findings),
+            criticalHigh: Number(row.os_critical_high),
+            exploited: Number(row.os_kev),
+          }
+        : null,
     }));
   }
 
@@ -459,6 +500,12 @@ export class VulnReportService {
             kev: sql`vs.os_known_exploited`,
             packages: sql`vs.os_affected_packages`,
           };
+    // The other half breaks ties, so an application with no critical or high of its own still
+    // lists above one with nothing at all when its runtime image has them.
+    const other =
+      rankedScope === "app"
+        ? { findings: sql`vs.os_findings`, critical: sql`vs.os_critical`, high: sql`vs.os_high` }
+        : { findings: sql`vs.app_findings`, critical: sql`vs.app_critical`, high: sql`vs.app_high` };
 
     const rows = await this.deps.db.execute<Row<TopApplicationRow>>(sql`
       SELECT
@@ -468,11 +515,17 @@ export class VulnReportService {
         ${ranked.high} AS ranked_high,
         ${ranked.fixable} AS ranked_fixable,
         ${ranked.kev} AS ranked_kev,
-        ${ranked.packages} AS ranked_packages
+        ${ranked.packages} AS ranked_packages,
+        coalesce(pk.app_packages, 0) AS app_packages, vs.app_affected_packages AS app_vulnerable_packages,
+        vs.app_critical + vs.app_high AS app_critical_high, vs.app_known_exploited AS app_kev,
+        coalesce(pk.os_packages, 0) AS os_packages, vs.os_affected_packages AS os_vulnerable_packages,
+        vs.os_critical + vs.os_high AS os_critical_high, vs.os_known_exploited AS os_kev
       FROM scan_vuln_summary vs
       JOIN application a ON a.latest_scan_id = vs.scan_id
-      WHERE a.status <> 'inactive' AND ${groupIn} AND ${ranked.findings} > 0
-      ORDER BY ${ranked.findings} DESC, ${ranked.critical} DESC, a.name ASC
+      ${PACKAGE_TOTALS}
+      WHERE a.status <> 'inactive' AND ${groupIn} AND ${ranked.findings} + ${other.findings} > 0
+      ORDER BY ${ranked.critical} + ${ranked.high} DESC, ${other.critical} + ${other.high} DESC,
+               ${ranked.findings} DESC, a.name ASC
       LIMIT ${limit}
     `);
     return rowsOf(rows);
@@ -490,9 +543,11 @@ export class VulnReportService {
         SELECT
           a.id AS application_id, a.name, a.status, vs.db_built_at,
           ${SCOPE_GROUP_EXPR} AS scope_group,
-          c.id AS component_id, v.known_exploited, v.severity, cv.fix_state
+          c.id AS component_id, v.known_exploited, v.severity, cv.fix_state,
+          coalesce(pk.app_packages, 0) AS app_packages, coalesce(pk.os_packages, 0) AS os_packages
         FROM application a
         JOIN scan_vuln_summary vs ON vs.scan_id = a.latest_scan_id
+        ${PACKAGE_TOTALS}
         JOIN scan_component sc ON sc.scan_id = vs.scan_id
         JOIN component c ON c.id = sc.component_id
         JOIN component_vulnerability cv ON cv.component_id = c.id
@@ -510,11 +565,20 @@ export class VulnReportService {
         count(*) FILTER (WHERE scope_group = ${rankedScope} AND severity = 'high')::int AS ranked_high,
         count(*) FILTER (WHERE scope_group = ${rankedScope} AND fix_state = 'fixed')::int AS ranked_fixable,
         count(*) FILTER (WHERE scope_group = ${rankedScope} AND known_exploited)::int AS ranked_kev,
-        count(DISTINCT component_id) FILTER (WHERE scope_group = ${rankedScope})::int AS ranked_packages
+        count(DISTINCT component_id) FILTER (WHERE scope_group = ${rankedScope})::int AS ranked_packages,
+        max(app_packages) AS app_packages, max(os_packages) AS os_packages,
+        count(DISTINCT component_id) FILTER (WHERE scope_group = 'app')::int AS app_vulnerable_packages,
+        count(DISTINCT component_id) FILTER (WHERE scope_group = 'os')::int AS os_vulnerable_packages,
+        count(*) FILTER (WHERE scope_group = 'app' AND severity IN ('critical', 'high'))::int AS app_critical_high,
+        count(*) FILTER (WHERE scope_group = 'os' AND severity IN ('critical', 'high'))::int AS os_critical_high,
+        count(*) FILTER (WHERE scope_group = 'app' AND known_exploited)::int AS app_kev,
+        count(*) FILTER (WHERE scope_group = 'os' AND known_exploited)::int AS os_kev,
+        count(*) FILTER (WHERE scope_group <> ${rankedScope} AND severity IN ('critical', 'high'))::int AS other_critical_high
       FROM matched
       GROUP BY application_id, name, status, db_built_at
-      HAVING count(*) FILTER (WHERE scope_group = ${rankedScope}) > 0
-      ORDER BY ranked_findings DESC, ranked_critical DESC, name ASC
+      HAVING count(*) > 0
+      ORDER BY count(*) FILTER (WHERE scope_group = ${rankedScope} AND severity IN ('critical', 'high')) DESC,
+               other_critical_high DESC, ranked_findings DESC, name ASC
       LIMIT ${limit}
     `);
     return rowsOf(rows);
