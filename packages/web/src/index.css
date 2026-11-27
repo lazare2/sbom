@@ -37,6 +37,7 @@
   --sev-high: oklch(64% 0.17 45);
   --sev-medium: oklch(78% 0.14 82);
   --sev-low: oklch(70% 0.05 250);
+  --sev-other: oklch(84% 0.008 250);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -67,6 +68,7 @@
     --sev-high: oklch(73% 0.15 50);
     --sev-medium: oklch(84% 0.13 88);
     --sev-low: oklch(64% 0.05 250);
+    --sev-other: oklch(46% 0.01 250);
   }
 }
 
@@ -95,6 +97,7 @@
   --color-sev-high: var(--sev-high);
   --color-sev-medium: var(--sev-medium);
   --color-sev-low: var(--sev-low);
+  --color-sev-other: var(--sev-other);
 
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, monospace;

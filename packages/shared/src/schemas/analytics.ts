@@ -41,7 +41,7 @@ export type AnalyticsQuery = z.infer<typeof analyticsQuerySchema>;
  * the same query the full report uses, so the two can never disagree about what is stale.
  */
 export const coverageQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(50).default(8),
+  limit: z.coerce.number().int().min(1).max(500).default(8),
 });
 export type CoverageQuery = z.infer<typeof coverageQuerySchema>;
 
@@ -241,6 +241,22 @@ export interface TopVulnerableApplication {
   affectedPackages: number;
   /** Which database build these counts came from, so a stale row is explainable. */
   dbBuiltAt: string | null;
+  /** The application's own dependencies; null when the filter excludes them. */
+  app: VulnerableApplicationSide | null;
+  /** Its runtime (base) image; null when the filter excludes it. */
+  runtimeImage: VulnerableApplicationSide | null;
+}
+
+/** One half of a vulnerable application's row on the overview. */
+export interface VulnerableApplicationSide {
+  /** Every package on this side of the current build. */
+  packages: number;
+  /** Packages with at least one finding. */
+  vulnerablePackages: number;
+  findings: number;
+  criticalHigh: number;
+  /** Findings known to be exploited in real attacks. */
+  exploited: number;
 }
 
 /**

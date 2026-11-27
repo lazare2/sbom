@@ -8,12 +8,14 @@ import {
   type DashboardSeverityBucket,
   type SeverityCounts,
   type VulnerabilityReport,
+  type VulnerableApplicationSide,
   type VulnScopeTotals,
 } from "@sbom/shared";
 import { SEVERITY_ORDER } from "@sbom/shared";
 import { formatNumber, formatRelative } from "../lib/format.ts";
 import { useAdvisorySearch } from "../lib/queries.ts";
 import { useClientSort } from "../lib/useSort.ts";
+import { usePaged } from "../lib/usePaged.ts";
 import {
   AdvisoryApplicationsCell,
   AdvisoryPackagesCell,
@@ -27,6 +29,7 @@ import {
   EmptyState,
   LoadingBlock,
   Mono,
+  PageNumbers,
   Table,
   TableWrap,
   Td,
@@ -52,12 +55,13 @@ const BUCKET_SEVERITY_PARAM: Record<DashboardSeverityBucket, string | null> = {
   other: null,
 };
 
-const BUCKET_EMPHASIS: Record<DashboardSeverityBucket, string> = {
-  critical: "text-danger",
-  high: "text-warn",
-  medium: "text-text-base",
-  low: "text-text-muted",
-  other: "text-text-faint",
+/** The colour of each severity, the same in the bar and in the square beside its label. */
+const BUCKET_SWATCH: Record<DashboardSeverityBucket, string> = {
+  critical: "bg-sev-critical",
+  high: "bg-sev-high",
+  medium: "bg-sev-medium",
+  low: "bg-sev-low",
+  other: "bg-sev-other",
 };
 
 /**
@@ -126,10 +130,11 @@ function ScopePanel({
           const severity = BUCKET_SEVERITY_PARAM[bucket];
           const body = (
             <>
-              <span className="block text-[10px] font-medium tracking-wide text-text-faint uppercase">
+              <span className="flex items-center gap-1.5 text-[10px] font-medium tracking-wide text-text-faint uppercase">
+                <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-[2px] ${BUCKET_SWATCH[bucket]}`} />
                 {SEVERITY_BUCKET_LABELS[bucket]}
               </span>
-              <span className={`nums block text-sm font-semibold ${BUCKET_EMPHASIS[bucket]}`}>
+              <span className="nums block text-sm font-semibold text-text-base">
                 {formatNumber(buckets[bucket])}
               </span>
             </>
@@ -424,58 +429,64 @@ export function TopAdvisoriesCard() {
 /** The worst applications by findings, sortable within that ranked set. */
 export function TopVulnerableApplicationsCard({ report }: { report: VulnerabilityReport }) {
   const rows = report.topVulnerableApplications;
-  const rankedByBaseImage = rows[0]?.rankedBy === "os";
-  const max = rows.reduce(
-    (acc, row) => Math.max(acc, (rankedByBaseImage ? row.baseImageFindings : row.findings) ?? 0),
-    0,
-  );
-  /*
-    The server sends its worst N by findings, not a window onto the estate, and sorting
-    reorders exactly those N rows. That distinction has to survive into the UI: sorted
-    ascending this table shows the *least vulnerable of the worst N*, which reads as "our
-    safest applications" and is the precise opposite of the truth. Hence the count in the
-    title and the note in the subtitle - the sort is honest only while its scope is visible.
-  */
-  const capNote =
-    rows.length > 0
-      ? ` Sorting reorders these ${rows.length} rows; it does not rank the whole estate.`
-      : "";
+  const rankedByRuntime = rows[0]?.rankedBy === "os";
+  // The server's order, kept as the tiebreak so equal values stay in its ranking.
+  const rank = new Map(rows.map((row, i) => [row.applicationId, i]));
   const sort = useClientSort(
     rows,
-    {
-      application: "text",
-      findings: "number",
-      critical: "number",
-      high: "number",
-      fixable: "number",
-    } as const,
-    // Findings descending is the order the server ranked by, so the table opens exactly
-    // as it did before it became sortable.
-    { sortBy: "findings" },
-    (row, field) =>
-      field === "application"
-        ? row.name
-        : field === "findings"
-          ? // The ranked half, matching the server's ORDER BY. Null stays null rather than
-            // collapsing to 0 so an unscanned application sorts last in both directions
-            // instead of impersonating a clean one.
-            (rankedByBaseImage ? row.baseImageFindings : row.findings)
-          : field === "critical"
-            ? row.critical
-            : field === "high"
-              ? row.high
-              : row.fixable,
-    (row) => row.applicationId,
+    VULNERABLE_APP_COLUMNS,
+    { sortBy: rankedByRuntime ? "imageCriticalHigh" : "appCriticalHigh" },
+    (row, field) => {
+      switch (field) {
+        case "application":
+          return row.name;
+        case "appPackages":
+          return row.app?.vulnerablePackages ?? null;
+        case "appCriticalHigh":
+          return row.app?.criticalHigh ?? null;
+        case "appExploited":
+          return row.app?.exploited ?? null;
+        case "imagePackages":
+          return row.runtimeImage?.vulnerablePackages ?? null;
+        case "imageCriticalHigh":
+          return row.runtimeImage?.criticalHigh ?? null;
+        default:
+          return row.runtimeImage?.exploited ?? null;
+      }
+    },
+    (row) => rank.get(row.applicationId) ?? 0,
   );
+  const paged = usePaged(sort.rows, 10);
+
+  const groupHead =
+    "border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase";
+  const side = (prefix: "app" | "image") => {
+    const packages = `${prefix}Packages` as const;
+    const criticalHigh = `${prefix}CriticalHigh` as const;
+    const exploited = `${prefix}Exploited` as const;
+    return (
+      <>
+        <Th align="right" className="border-l" onSort={() => sort.toggle(packages)} sorted={sort.stateOf(packages)}>
+          Packages
+        </Th>
+        <Th align="right" onSort={() => sort.toggle(criticalHigh)} sorted={sort.stateOf(criticalHigh)}>
+          Crit + high
+        </Th>
+        <Th align="right" onSort={() => sort.toggle(exploited)} sorted={sort.stateOf(exploited)}>
+          Exploited
+        </Th>
+      </>
+    );
+  };
 
   return (
     <Card>
       <CardHeader
-        title={`Vulnerable Applications${rows.length > 0 ? ` · top ${rows.length}` : ""}`}
+        title={`Vulnerable applications${rows.length > 0 ? ` · ${rows.length}` : ""}`}
         subtitle={
-          rankedByBaseImage
-            ? `Ranked by base-image findings, because the filter excluded application dependencies. Every count on a row is base-image only.${capNote}`
-            : `Ranked by findings in their own dependencies. Base-image findings are shown alongside but do not affect the order - including them would rank base-image age instead.${capNote}`
+          rankedByRuntime
+            ? "Every application with a finding, ranked by critical + high in its runtime image, because the filter excluded application dependencies."
+            : "Every application with a finding, ranked by critical + high in its own packages, then in its runtime image."
         }
         actions={
           <ExportTableButton
@@ -484,11 +495,16 @@ export function TopVulnerableApplicationsCard({ report }: { report: Vulnerabilit
             rows={sort.rows}
             columns={[
               { header: "Application", value: (r) => r.name, width: 36 },
-              { header: "App findings", value: (r) => r.findings, width: 12 },
-              { header: "Base image findings", value: (r) => r.baseImageFindings, width: 18 },
-              { header: "Critical", value: (r) => r.critical, width: 10 },
-              { header: "High", value: (r) => r.high, width: 10 },
-              { header: "Fixable", value: (r) => r.fixable, width: 10 },
+              { header: "App: vulnerable packages", value: (r) => r.app?.vulnerablePackages ?? null, width: 14 },
+              { header: "App: packages", value: (r) => r.app?.packages ?? null, width: 12 },
+              { header: "App: critical + high", value: (r) => r.app?.criticalHigh ?? null, width: 14 },
+              { header: "App: findings", value: (r) => r.app?.findings ?? null, width: 12 },
+              { header: "App: exploited", value: (r) => r.app?.exploited ?? null, width: 12 },
+              { header: "Runtime image: vulnerable packages", value: (r) => r.runtimeImage?.vulnerablePackages ?? null, width: 16 },
+              { header: "Runtime image: packages", value: (r) => r.runtimeImage?.packages ?? null, width: 14 },
+              { header: "Runtime image: critical + high", value: (r) => r.runtimeImage?.criticalHigh ?? null, width: 16 },
+              { header: "Runtime image: findings", value: (r) => r.runtimeImage?.findings ?? null, width: 14 },
+              { header: "Runtime image: exploited", value: (r) => r.runtimeImage?.exploited ?? null, width: 14 },
             ]}
           />
         }
@@ -500,62 +516,36 @@ export function TopVulnerableApplicationsCard({ report }: { report: Vulnerabilit
               ? "Nothing matched yet"
               : report.filter.active
                 ? "No application has a finding matching this filter"
-                : "No application dependency has a known vulnerability"
+                : "No application has a known vulnerability"
           }
         />
       ) : (
-        <TableWrap>
-          <Table>
-            <thead>
-              <tr>
-                <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={() => sort.toggle("application")} sorted={sort.stateOf("application")}>
-                  Application
-                </Th>
-                {/*
-                  One column, not two. The two numbers are read as a pair - "38 of its own,
-                  28 from the image" - and two separate columns invited them to be added
-                  together, which is the one thing the split exists to prevent. Sorting it
-                  sorts the ranked half alone, for the same reason: a sort that silently
-                  used the sum would rank base-image age, which is what the split prevents.
-                */}
-                <Th
-                  onSort={() => sort.toggle("findings")}
-                  sorted={sort.stateOf("findings")}
-                  width="170px"
-                >
-                  Findings (app / base image)
-                </Th>
-                <Th
-                  onSort={() => sort.toggle("critical")}
-                  sorted={sort.stateOf("critical")}
-                  align="right"
-                  width="70px"
-                >
-                  Crit
-                </Th>
-                <Th
-                  onSort={() => sort.toggle("high")}
-                  sorted={sort.stateOf("high")}
-                  align="right"
-                  width="70px"
-                >
-                  High
-                </Th>
-                <Th
-                  onSort={() => sort.toggle("fixable")}
-                  sorted={sort.stateOf("fixable")}
-                  align="right"
-                  width="90px"
-                >
-                  Fixable
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
-              {sort.rows.map((row) => {
-                const ranked = (rankedByBaseImage ? row.baseImageFindings : row.findings) ?? 0;
-                return (
+        <>
+          <TableWrap>
+            <Table>
+              <thead>
+                <tr>
+                  <th colSpan={2} className="border-b border-border-base bg-bg-subtle" />
+                  <th colSpan={3} className={groupHead} title="The application's own dependencies">
+                    App
+                  </th>
+                  <th colSpan={3} className={groupHead} title="The runtime (base) image the application is built on">
+                    Runtime image
+                  </th>
+                </tr>
+                <tr>
+                  <Th width="48px">#</Th>
+                  <Th minWidth="200px" onSort={() => sort.toggle("application")} sorted={sort.stateOf("application")}>
+                    Application
+                  </Th>
+                  {side("app")}
+                  {side("image")}
+                </tr>
+              </thead>
+              <tbody>
+                {paged.pageRows.map((row, i) => (
                   <Tr key={row.applicationId}>
+                    <Td className="nums text-xs text-text-faint">{paged.offset + i + 1}</Td>
                     <Td>
                       <Link
                         to={`/applications/${row.applicationId}?tab=vulnerabilities`}
@@ -564,64 +554,74 @@ export function TopVulnerableApplicationsCard({ report }: { report: Vulnerabilit
                         {row.name}
                       </Link>
                     </Td>
-                    <Td>
-                      <span className="flex items-center gap-2">
-                        <span
-                          className="nums w-20 text-right whitespace-nowrap"
-                          title={
-                            rankedByBaseImage
-                              ? "Base-image findings; application dependencies were excluded by the filter."
-                              : "Findings in the application's own dependencies, then findings from its base image and runtimes."
-                          }
-                        >
-                          {/* The ranked half is the emphasised one, so the pair cannot be
-                              misread as a single combined figure. */}
-                          <span
-                            className={
-                              rankedByBaseImage ? "text-text-faint" : "font-medium text-text-base"
-                            }
-                          >
-                            {row.findings === null ? " - " : formatNumber(row.findings)}
-                          </span>
-                          <span className="text-text-faint"> / </span>
-                          <span
-                            className={
-                              rankedByBaseImage ? "font-medium text-text-base" : "text-text-faint"
-                            }
-                          >
-                            {row.baseImageFindings === null
-                              ? " - "
-                              : formatNumber(row.baseImageFindings)}
-                          </span>
-                        </span>
-                        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-subtle">
-                          <span
-                            className="block h-full bg-warn"
-                            style={{ width: max > 0 ? `${(ranked / max) * 100}%` : "0%" }}
-                          />
-                        </span>
-                      </span>
-                    </Td>
-                    <Td
-                      align="right"
-                      className={`nums ${row.critical > 0 ? "text-danger" : "text-text-muted"}`}
-                    >
-                      {formatNumber(row.critical)}
-                    </Td>
-                    <Td align="right" className="nums text-text-muted">
-                      {formatNumber(row.high)}
-                    </Td>
-                    <Td align="right" className="nums text-text-muted">
-                      {formatNumber(row.fixable)}
-                    </Td>
+                    <SideCells side={row.app} />
+                    <SideCells side={row.runtimeImage} />
                   </Tr>
-                );
-              })}
-            </tbody>
-          </Table>
-        </TableWrap>
+                ))}
+              </tbody>
+            </Table>
+          </TableWrap>
+          <PageNumbers
+            page={paged.page}
+            pageSize={paged.pageSize}
+            total={paged.total}
+            onPageChange={paged.setPage}
+            label="Vulnerable applications pages"
+          />
+        </>
       )}
     </Card>
+  );
+}
+
+const VULNERABLE_APP_COLUMNS = {
+  application: "text",
+  appPackages: "number",
+  appCriticalHigh: "number",
+  appExploited: "number",
+  imagePackages: "number",
+  imageCriticalHigh: "number",
+  imageExploited: "number",
+} as const;
+
+function OfTotal({ value, total, title }: { value: number; total: number; title: string }) {
+  return (
+    <span className="nums whitespace-nowrap" title={title}>
+      <span className="font-medium text-text-base">{formatNumber(value)}</span>
+      <span className="text-text-faint"> of {formatNumber(total)}</span>
+    </span>
+  );
+}
+
+/** Packages, critical + high and exploited for one half; the first cell rules the group off. */
+function SideCells({ side }: { side: VulnerableApplicationSide | null }) {
+  if (side === null) {
+    return (
+      <>
+        <Td align="right" className="border-l text-text-faint" title="Excluded by the current filter">
+          –
+        </Td>
+        <Td align="right" className="text-text-faint">
+          –
+        </Td>
+        <Td align="right" className="text-text-faint">
+          –
+        </Td>
+      </>
+    );
+  }
+  return (
+    <>
+      <Td align="right" className="border-l">
+        <OfTotal value={side.vulnerablePackages} total={side.packages} title="Packages with a finding, of all packages" />
+      </Td>
+      <Td align="right">
+        <OfTotal value={side.criticalHigh} total={side.findings} title="Critical + high, of all findings" />
+      </Td>
+      <Td align="right" className={`nums ${side.exploited > 0 ? "font-semibold text-danger" : "text-text-faint"}`}>
+        {formatNumber(side.exploited)}
+      </Td>
+    </>
   );
 }
 

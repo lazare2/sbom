@@ -365,7 +365,10 @@ export function Th({
   minWidth,
   onSort,
   sorted,
+  className = "",
 }: {
+  /** Extra classes, e.g. a left rule that starts a column group. */
+  className?: string;
   /** Optional: a spacer column for row actions has no visible header text. */
   children?: ReactNode;
   align?: "left" | "right" | "center";
@@ -413,7 +416,7 @@ export function Th({
       aria-sort={
         onSort ? (sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none") : undefined
       }
-      className={`group/th sticky top-0 z-10 border-b border-border-base bg-bg-subtle px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted ${alignClass}`}
+      className={`group/th sticky top-0 z-10 border-b border-border-base bg-bg-subtle px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted ${alignClass} ${className}`}
     >
       {minWidth ? <div style={{ minWidth }}>{label}</div> : label}
       {resize ? (
@@ -698,6 +701,80 @@ export function Pagination({
           Next →
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** The page numbers to offer: all of them when few, else the ends and the current page's neighbours. */
+function pageList(page: number, totalPages: number): Array<number | "gap"> {
+  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+  const keep = new Set([1, totalPages, page - 1, page, page + 1].filter((p) => p >= 1 && p <= totalPages));
+  const out: Array<number | "gap"> = [];
+  let previous = 0;
+  for (const p of [...keep].sort((a, b) => a - b)) {
+    if (p - previous > 1) out.push("gap");
+    out.push(p);
+    previous = p;
+  }
+  return out;
+}
+
+/**
+ * Numbered pages under a short table: "11-20 of 27  ‹ 1 2 3 ›". Hidden when everything fits
+ * on one page, so a short list carries no control that does nothing.
+ */
+export function PageNumbers({
+  page,
+  pageSize,
+  total,
+  onPageChange,
+  label = "Pages",
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPageChange: (page: number) => void;
+  /** Names the control for screen readers when a page has several. */
+  label?: string;
+}) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (totalPages <= 1) return null;
+  const first = (page - 1) * pageSize + 1;
+  const last = Math.min(page * pageSize, total);
+  const box =
+    "nums inline-flex h-7 min-w-7 items-center justify-center rounded-md border px-2 text-xs transition-colors disabled:cursor-default disabled:opacity-40";
+  const idle = `${box} border-border-strong bg-bg-raised text-text-base hover:bg-bg-subtle`;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-base px-4 py-2.5">
+      <p className="nums text-xs text-text-muted">
+        {first.toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()}
+      </p>
+      <nav aria-label={label} className="flex items-center gap-1">
+        <button type="button" className={idle} onClick={() => onPageChange(page - 1)} disabled={page <= 1} aria-label="Previous page">
+          ‹
+        </button>
+        {pageList(page, totalPages).map((p, i) =>
+          p === "gap" ? (
+            <span key={`gap-${i}`} aria-hidden="true" className="px-1 text-xs text-text-faint">
+              …
+            </span>
+          ) : (
+            <button
+              key={p}
+              type="button"
+              onClick={() => onPageChange(p)}
+              aria-current={p === page ? "page" : undefined}
+              aria-label={`Page ${p}`}
+              className={p === page ? `${box} border-accent bg-accent font-semibold text-white` : idle}
+            >
+              {p}
+            </button>
+          ),
+        )}
+        <button type="button" className={idle} onClick={() => onPageChange(page + 1)} disabled={page >= totalPages} aria-label="Next page">
+          ›
+        </button>
+      </nav>
     </div>
   );
 }
