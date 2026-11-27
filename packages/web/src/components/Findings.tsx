@@ -106,7 +106,7 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
     <div className="grid gap-4 border-b border-border-base p-4 sm:grid-cols-2">
       <div>
         <div className="flex items-baseline justify-between gap-2">
-          <p className="text-xs font-medium text-text-muted">Your libraries</p>
+          <p className="text-xs font-medium text-text-muted">Application libraries</p>
           <p className="nums text-lg font-semibold text-text-base">{formatNumber(appTotal)}</p>
         </div>
         <SeverityBar counts={breakdown.app} total={scale} className="mt-2" />
@@ -130,7 +130,7 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
 
       <div>
         <div className="flex items-baseline justify-between gap-2">
-          <p className="text-xs font-medium text-text-muted">Base image and runtimes</p>
+          <p className="text-xs font-medium text-text-muted">Runtime image libraries</p>
           <p className="nums text-lg font-semibold text-text-muted">{formatNumber(osTotal)}</p>
         </div>
         <SeverityBar counts={breakdown.os} total={scale} className="mt-2" />
@@ -149,8 +149,8 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
 /** The scope choices, shared with the recommendations view so the two read alike. */
 export const FINDINGS_SCOPE_OPTIONS: Array<{ value: FindingsFilters["scope"]; label: string }> = [
   { value: "all", label: "Show all" },
-  { value: "app", label: "Your libraries" },
-  { value: "os", label: "Base image and runtimes" },
+  { value: "app", label: "Application libraries" },
+  { value: "os", label: "Runtime image libraries" },
 ];
 
 export function FindingsFilterBar({

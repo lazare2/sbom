@@ -78,15 +78,12 @@ function ScopePanel({
   hint,
   totals,
   scopeParam,
-  scale,
   excluded,
 }: {
   label: string;
   hint: string;
   totals: VulnScopeTotals | null;
   scopeParam: "app" | "os";
-  /** Shared scale so the two bars are comparable rather than each filling its own width. */
-  scale: number;
   excluded: boolean;
 }) {
   /*
@@ -123,7 +120,9 @@ function ScopePanel({
         <p className="nums text-2xl font-semibold text-text-base">{formatNumber(sum)}</p>
       </div>
 
-      <SeverityBar counts={totals.counts} total={scale} className="mt-2" />
+      {/* Each bar fills its own card: it shows that side's severity mix. The size difference
+          between the two sides is the large total above it. */}
+      <SeverityBar counts={totals.counts} className="mt-2" />
 
       <div className="mt-2.5 grid grid-cols-5 gap-1">
         {dashboardSeverityBuckets.map((bucket) => {
@@ -190,7 +189,6 @@ export function VulnBreakdownBlock({ report }: { report: VulnerabilityReport }) 
   const appTotal = report.app === null ? null : totalOf(report.app.counts);
   const osTotal = report.baseImage === null ? null : totalOf(report.baseImage.counts);
   const grandTotal = (appTotal ?? 0) + (osTotal ?? 0);
-  const scale = Math.max(appTotal ?? 0, osTotal ?? 0, 1);
 
   return (
     <>
@@ -217,21 +215,19 @@ export function VulnBreakdownBlock({ report }: { report: VulnerabilityReport }) 
         ) : null}
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-3 md:grid-cols-2">
         <ScopePanel
-          label="Your libraries"
+          label="Application libraries"
           hint="fixed by changing a version"
           totals={report.app}
           scopeParam="app"
-          scale={scale}
           excluded={report.filter.scope === "os"}
         />
         <ScopePanel
-          label="Base image and runtimes"
+          label="Runtime image libraries"
           hint="fixed by rebuilding on a newer image"
           totals={report.baseImage}
           scopeParam="os"
-          scale={scale}
           excluded={report.filter.scope === "app"}
         />
       </div>
@@ -254,8 +250,8 @@ function UnfilteredReference({
   unfiltered: { app: SeverityCounts; baseImage: SeverityCounts };
 }) {
   const rows: Array<[string, SeverityCounts]> = [
-    ["Your libraries", unfiltered.app],
-    ["Base image and runtimes", unfiltered.baseImage],
+    ["Application libraries", unfiltered.app],
+    ["Runtime image libraries", unfiltered.baseImage],
   ];
   return (
     <div className="mt-3 rounded-lg border border-border-base bg-bg-subtle px-3 py-2">
