@@ -15,7 +15,11 @@ export function MyProjectsPage() {
     <>
       <PageHeader
         title="My projects"
-        subtitle="The projects of your squads and the ones granted to you, most urgent first. Open one for its action plan."
+        subtitle={
+          data?.viewAs === "admin"
+            ? "Every project: you are on no squad, and as an administrator you see them all. Most urgent first."
+            : "The projects of your squads and the ones granted to you, most urgent first. Open one for its action plan."
+        }
       />
       {isLoading ? <LoadingBlock /> : null}
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}

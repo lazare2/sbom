@@ -118,6 +118,7 @@ export class ModuleRegistry {
     applicationId: string,
     access: ReadAccess,
     since: Date | null = null,
+    options: { cachedOnly?: boolean } = {},
   ): Promise<ModuleActionPlanItem[]> {
     await ctx.applications.getById(applicationId, access);
 
@@ -125,7 +126,7 @@ export class ModuleRegistry {
     for (const module of this.list) {
       if (!module.actionPlan) continue;
       if (module.toggle && !(await module.toggle.enabled(ctx))) continue;
-      const actions = await module.actionPlan.actions(ctx, { applicationId, access, since });
+      const actions = await module.actionPlan.actions(ctx, { applicationId, access, since, cachedOnly: options.cachedOnly === true });
       for (const action of actions) items.push({ ...action, moduleId: module.id });
     }
     // Most urgent first; within the same urgency, the order modules are listed in.
