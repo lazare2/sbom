@@ -39,6 +39,7 @@ const AdminTribesPage = lazy(() => import("./pages/admin/AdminTribesPage.tsx").t
 const AdminAccessLayout = lazy(() => import("./pages/admin/AdminSections.tsx").then((m) => ({ default: m.AdminAccessLayout })));
 const AdminScannersLayout = lazy(() => import("./pages/admin/AdminSections.tsx").then((m) => ({ default: m.AdminScannersLayout })));
 const MovedTo = lazy(() => import("./pages/admin/AdminSections.tsx").then((m) => ({ default: m.MovedTo })));
+const AdminHomePage = lazy(() => import("./pages/admin/AdminHomePage.tsx").then((m) => ({ default: m.AdminHomePage })));
 const AdminModulesPage = lazy(() => import("./pages/admin/AdminModulesPage.tsx").then((m) => ({ default: m.AdminModulesPage })));
 
 const queryClient = new QueryClient({
@@ -161,7 +162,7 @@ createRoot(document.getElementById("root")!).render(
                   </RequireAdmin>
                 }
               >
-                <Route index element={<Navigate to="/admin/applications" replace />} />
+                <Route index element={<AdminHomePage />} />
                 <Route path="applications" element={<AdminApplicationsPage />} />
                 <Route path="pending" element={<AdminPendingPage />} />
                 <Route path="access" element={<AdminAccessLayout />}>
