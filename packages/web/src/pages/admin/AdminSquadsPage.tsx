@@ -16,6 +16,7 @@ import {
   useSquadSettings,
   useSquads,
   useUsers,
+  useRoleName,
 } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
 import { SquadFormModal } from "../../components/TeamForms.tsx";
@@ -323,6 +324,7 @@ function ManageSquadModal({ squadId, onClose }: { squadId: string; onClose: () =
 function MembersEditor({ squad, onDone }: { squad: SquadDetail; onDone: () => void }) {
   const save = useSetSquadMembers();
   const setLead = useSetSquadLead();
+  const roleName = useRoleName();
   const [selected, setSelected] = useState<string[]>(squad.members.map((m) => m.id));
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search, 250);
@@ -352,13 +354,14 @@ function MembersEditor({ squad, onDone }: { squad: SquadDetail; onDone: () => vo
       <FormError error={save.error ?? setLead.error} />
       {link ? (
         <p className="rounded-md border border-info/40 bg-info-subtle p-2 text-xs text-text-base">
-          Members come from the directory group <strong>{link.groupName}</strong>: add or remove people there. The
-          Team lead tick still works here. To set members by hand, unlink the squad under Administration → Directory.
+          Members come from the directory group <strong>{link.groupName}</strong>: add or remove people there. Who
+          is {roleName("squad_lead").toLowerCase()} can still be set here. To set members by hand, unlink the squad
+          under Administration → Directory.
         </p>
       ) : null}
       <p className="text-[11px] text-text-muted">
-        A team lead may accept a risk on this squad's projects, with a reason and an end date. Tick "Team lead"
-        beside a saved member; it is saved at once.
+        A {roleName("squad_lead").toLowerCase()} may accept a risk on this squad's projects, with a reason and an end
+        date. Switch a saved member between {roleName("member")} and {roleName("squad_lead")}; it is saved at once.
       </p>
       {link ? null : (
         <TextInput value={search} onChange={setSearch} placeholder="Search people by name or email…" ariaLabel="Search people" />
@@ -386,11 +389,32 @@ function MembersEditor({ squad, onDone }: { squad: SquadDetail; onDone: () => vo
                     above but not yet saved has nothing to mark. Saved at once, and audited.
                   */}
                   {squad.members.some((m) => m.id === u.id) && selected.includes(u.id) ? (
-                    <Checkbox
-                      checked={squad.members.find((m) => m.id === u.id)?.isLead === true}
-                      onChange={(isLead) => setLead.mutate({ id: squad.id, userId: u.id, isLead })}
-                      label="Team lead"
-                    />
+                    <span
+                      role="radiogroup"
+                      aria-label={`Role of ${displayName(u) || u.email} in ${squad.name}`}
+                      className="inline-flex rounded-md bg-bg-subtle p-0.5"
+                    >
+                      {[false, true].map((lead) => {
+                        const on = (squad.members.find((m) => m.id === u.id)?.isLead === true) === lead;
+                        return (
+                          <button
+                            key={String(lead)}
+                            type="button"
+                            role="radio"
+                            aria-checked={on}
+                            disabled={setLead.isPending}
+                            onClick={() => {
+                              if (!on) setLead.mutate({ id: squad.id, userId: u.id, isLead: lead });
+                            }}
+                            className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                              on ? "bg-bg-raised text-text-base shadow-sm" : "text-text-muted hover:text-text-base"
+                            }`}
+                          >
+                            {lead ? roleName("squad_lead") : roleName("member")}
+                          </button>
+                        );
+                      })}
+                    </span>
                   ) : null}
                   {u.role === "admin" ? (
                     <Badge tone="accent" title="Administrators already reach everything; membership is recorded for when that changes.">

@@ -28,6 +28,7 @@ import { GroupsAdminService } from "./modules/groups/groups.admin.service.js";
 import { SquadsService } from "./modules/squads/squads.service.js";
 import { TeamAttributes } from "./modules/squads/team-attributes.js";
 import { TribesService } from "./modules/squads/tribes.service.js";
+import { RolesService } from "./modules/squads/roles.service.js";
 import { ScansAdminService } from "./modules/scans/scans.admin.service.js";
 import { ExportService } from "./modules/exports/export.service.js";
 import { MaliciousService } from "./modules/malicious/malicious.service.js";
@@ -155,6 +156,8 @@ export interface AppContext {
   adminGroups: GroupsAdminService;
   squads: SquadsService;
   tribes: TribesService;
+  /** The four roles: names, descriptions, and one person's roles as a whole. */
+  roles: RolesService;
   adminScans: ScansAdminService;
   adminMalicious: MaliciousAdminService;
   /** The organisation's directory (Active Directory): connection, test, and a connector. */
@@ -344,6 +347,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const adminGroups = new GroupsAdminService({ db, audit, groups });
   const squads = new SquadsService({ db, audit, teams, settings });
   const tribes = new TribesService({ db, audit, teams });
+  const roles = new RolesService({ db, audit, adminUsers, squads });
   const adminScans = new ScansAdminService({ db, blobStore, audit });
   const attributeDefinitions = new AttributeDefinitionsService({ db, audit });
 
@@ -398,6 +402,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     adminGroups,
     squads,
     tribes,
+    roles,
     adminScans,
     adminMalicious,
     directory,

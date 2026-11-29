@@ -14,7 +14,7 @@ import {
 import type { Database } from "../../db/client.js";
 import type { UserRow } from "../../db/schema.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
-import { SQUAD_APPLICATIONS } from "../squads/reach.js";
+import { MANAGED_TRIBE_APPLICATIONS, SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
 
 /**
  * The second access axis: which applications a read-only account may see.
@@ -172,12 +172,16 @@ export class ApplicationAccessService {
         FROM user_environment WHERE user_id = ${user.id}::uuid
       UNION ALL
       SELECT 'squad_group' AS kind, sg.group_id AS id
-        FROM squad_member sm JOIN squad_group sg ON sg.squad_id = sm.squad_id
+        FROM ${SQUAD_PEOPLE} sm JOIN squad_group sg ON sg.squad_id = sm.squad_id
        WHERE sm.user_id = ${user.id}::uuid
       UNION ALL
       SELECT 'squad_application' AS kind, sa.application_id AS id
-        FROM squad_member sm JOIN ${SQUAD_APPLICATIONS} sa ON sa.squad_id = sm.squad_id
+        FROM ${SQUAD_PEOPLE} sm JOIN ${SQUAD_APPLICATIONS} sa ON sa.squad_id = sm.squad_id
        WHERE sm.user_id = ${user.id}::uuid
+      UNION ALL
+      SELECT 'squad_application' AS kind, mt.application_id AS id
+        FROM ${MANAGED_TRIBE_APPLICATIONS} mt
+       WHERE mt.user_id = ${user.id}::uuid
     `);
 
     const rows = rowsOf(result);
@@ -194,7 +198,7 @@ export class ApplicationAccessService {
   /** The squads an account is on, by id. */
   async squadIdsForUser(userId: string): Promise<string[]> {
     const result = await this.deps.db.execute<Row<{ squad_id: string }>>(
-      sql`SELECT squad_id FROM squad_member WHERE user_id = ${userId}::uuid`,
+      sql`SELECT DISTINCT squad_id FROM ${SQUAD_PEOPLE} sm WHERE sm.user_id = ${userId}::uuid`,
     );
     return rowsOf(result).map((r) => r.squad_id);
   }

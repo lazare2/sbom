@@ -41,6 +41,7 @@ const SECTIONS: AdminSection[] = [
     title: "People & access",
     links: [
       { to: "/admin/access/users", label: "Users", badge: "accessRequests" },
+      { to: "/admin/access/roles", label: "Roles" },
       { to: "/admin/access/tribes", label: "Tribes" },
       { to: "/admin/access/squads", label: "Squads" },
       { to: "/admin/access/groups", label: "Groups" },

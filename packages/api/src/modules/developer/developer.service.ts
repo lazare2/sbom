@@ -10,7 +10,7 @@ import {
 import type { AppContext } from "../../context.js";
 import { rowsOf, type Row } from "../applications/applications.service.js";
 import { applicationInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
-import { SQUAD_APPLICATIONS } from "../squads/reach.js";
+import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
 import { EMPTY_URGENCY_COUNTS } from "../platform/registry.js";
 import { isLeadOf } from "../squads/leads.js";
 
@@ -35,7 +35,7 @@ export class DeveloperService {
     const { db } = this.ctx;
     const userId = user.id;
     const membership = await db.execute<Row<{ any: boolean }>>(sql`
-      SELECT (EXISTS (SELECT 1 FROM squad_member WHERE user_id = ${userId}::uuid)
+      SELECT (EXISTS (SELECT 1 FROM ${SQUAD_PEOPLE} sm WHERE sm.user_id = ${userId}::uuid)
            OR EXISTS (SELECT 1 FROM user_application WHERE user_id = ${userId}::uuid)
            OR EXISTS (SELECT 1 FROM user_group WHERE user_id = ${userId}::uuid)) AS any
     `);
@@ -58,7 +58,7 @@ export class DeveloperService {
         SELECT a.id, a.name, a.last_scan_at,
                (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${stale}) AS is_stale,
                (SELECT array_agg(DISTINCT s.name ORDER BY s.name)
-                  FROM squad_member sm JOIN squad s ON s.id = sm.squad_id
+                  FROM ${SQUAD_PEOPLE} sm JOIN squad s ON s.id = sm.squad_id
                  WHERE sm.user_id = ${userId}::uuid
                    AND (EXISTS (SELECT 1 FROM ${SQUAD_APPLICATIONS} sa
                                  WHERE sa.squad_id = sm.squad_id AND sa.application_id = a.id)

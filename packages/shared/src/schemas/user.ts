@@ -146,6 +146,8 @@ export const listUsersQuerySchema = paginationQuerySchema.extend({
   access: z.enum(["none"]).optional(),
   /** Members of one squad, by id - or `none` for accounts on no squad at all. */
   squad: z.union([z.literal("none"), uuidSchema]).optional(),
+  /** Accounts holding a scoped role: managing any tribe, or leading any squad. */
+  holds: z.enum(["tribe_manager", "squad_lead"]).optional(),
 }).merge(userSort.querySchema);
 export type ListUsersQuery = z.infer<typeof listUsersQuerySchema>;
 
@@ -177,7 +179,9 @@ export interface UserSummary {
    * On the row because a squad is now one of the ways an account reaches applications, and an
    * Access column that showed only the account's own grants would describe half of it.
    */
-  squads: Array<{ id: string; name: string }>;
+  squads: Array<{ id: string; name: string; isLead: boolean }>;
+  /** Tribes this account manages (Tribe manager), by name. */
+  managedTribes: Array<{ id: string; name: string }>;
   /**
    * False when the account can sign in and reach nothing at all.
    *

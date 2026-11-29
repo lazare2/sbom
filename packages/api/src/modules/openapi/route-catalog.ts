@@ -1,4 +1,7 @@
 import {
+  setTribeManagersSchema,
+  setUserRolesSchema,
+  updateRoleLabelsSchema,
   acknowledgeMaliciousRequestSchema,
   attributeDefinitionSchema,
   bulkSearchBodySchema,
@@ -149,6 +152,11 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
   },
   "GET /api/v1/auth/me": {
     summary: "The calling account: id, email, role and whether a password change is pending.",
+    tag: "Authentication",
+    auth: "session",
+  },
+  "GET /api/v1/auth/role-labels": {
+    summary: "The roles' names and descriptions as configured, for labelling screens.",
     tag: "Authentication",
     auth: "session",
   },
@@ -918,6 +926,36 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     summary: "Delete a tribe. Its squads stay; their members lose only the tribe's applications.",
     tag: "Admin: tribes",
     auth: "admin",
+  },
+  "PUT /api/v1/admin/tribes/:id/managers": {
+    summary: "Replace a tribe's managers.",
+    tag: "Admin: tribes",
+    auth: "admin",
+    body: setTribeManagersSchema,
+    notes: "A tribe manager counts as lead of every squad under the tribe: reads its projects and may accept risks on them.",
+  },
+  "GET /api/v1/admin/roles": {
+    summary: "The four roles: names, descriptions, what each may do and how many people hold it.",
+    tag: "Admin: users",
+    auth: "admin",
+  },
+  "PUT /api/v1/admin/roles": {
+    summary: "Rename roles and change their descriptions. What a role may do does not change.",
+    tag: "Admin: users",
+    auth: "admin",
+    body: updateRoleLabelsSchema,
+  },
+  "GET /api/v1/admin/users/:id/roles": {
+    summary: "One person's roles: account role, squads (and which they lead) and managed tribes.",
+    tag: "Admin: users",
+    auth: "admin",
+  },
+  "PUT /api/v1/admin/users/:id/roles": {
+    summary: "Set one person's roles together: account role, squads, squads led and tribes managed.",
+    tag: "Admin: users",
+    auth: "admin",
+    body: setUserRolesSchema,
+    notes: "409 when a squad takes its members from a directory group.",
   },
   "PUT /api/v1/admin/tribes/:id/squads": {
     summary: "Replace the squads under a tribe.",
