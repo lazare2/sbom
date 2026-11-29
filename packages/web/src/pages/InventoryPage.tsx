@@ -310,7 +310,8 @@ function PackagesCard({
                   : (v(r)?.vulnerableApplications ?? null),
     (r) => `${r.name}|${r.ecosystem}`,
   );
-  const paged = usePage(sort.rows);
+  // Ten rows a page, so the two tables side by side stay short and line up.
+  const paged = usePage(sort.rows, 10);
 
   const columns: ExportColumn<InventoryPackageEntry>[] =
     variant === "usage"
