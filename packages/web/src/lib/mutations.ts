@@ -1,5 +1,9 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
+  RolesOverviewResponse,
+  SetUserRoles,
+  UpdateRoleLabels,
+  UserRoles,
   AcceptRisk,
   TargetDates,
   ModuleState,
@@ -1284,5 +1288,35 @@ export function useSetModuleEnabled() {
     onSuccess: () => {
       void qc.invalidateQueries();
     },
+  });
+}
+
+// --- roles ------------------------------------------------------------------
+
+export function useUpdateRoleLabels() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateRoleLabels) => api.put<RolesOverviewResponse>("/admin/roles", body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "roles"] });
+      void qc.invalidateQueries({ queryKey: ["roleLabels"] });
+    },
+  });
+}
+
+export function useSetUserRoles() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { id: string; body: SetUserRoles }) => api.put<{ roles: UserRoles }>(`/admin/users/${vars.id}/roles`, vars.body),
+    onSuccess: () => invalidateTeams(qc),
+  });
+}
+
+export function useSetTribeManagers() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { id: string; userIds: string[] }) =>
+      api.put<{ tribe: TribeDetail }>(`/admin/tribes/${vars.id}/managers`, { userIds: vars.userIds }),
+    onSuccess: () => invalidateTeams(qc),
   });
 }

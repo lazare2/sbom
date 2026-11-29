@@ -75,6 +75,11 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
     return reply.send({ user: { ...toSessionUser(user), isTeamLead: await leadsAnySquad(fastify.ctx.db, user.id) } });
   });
 
+  /** The roles' names and descriptions, as an administrator set them, for every signed-in screen. */
+  fastify.get("/role-labels", { preHandler: fastify.requireSession }, async (_request, reply) => {
+    return reply.send({ roles: await fastify.ctx.roles.labels() });
+  });
+
   // -------------------------------------------------------------------------
   // Change own password
   // -------------------------------------------------------------------------

@@ -1,5 +1,10 @@
 import { useQueries, useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { DEFAULT_ROLE_LABELS } from "@sbom/shared";
 import type {
+  RoleKey,
+  RoleLabelsResponse,
+  RolesOverviewResponse,
+  UserRoles,
   ActionPlanResponse,
   FindResults,
   PackageRecommendation,
@@ -1355,5 +1360,37 @@ export function useDashboardMalicious() {
     queryKey: queryKeys.dashboardMalicious,
     queryFn: () => api.get<{ malicious: MaliciousSummary | null }>("/dashboard/malicious"),
     select: (data) => data.malicious,
+  });
+}
+
+// --- roles ------------------------------------------------------------------
+
+/** The roles' names and descriptions, as an administrator set them. For labels everywhere. */
+export function useRoleLabels() {
+  return useQuery({
+    queryKey: ["roleLabels"] as const,
+    queryFn: () => api.get<RoleLabelsResponse>("/auth/role-labels"),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** The name of one role, falling back to the default while the labels load. */
+export function useRoleName(): (key: RoleKey) => string {
+  const labels = useRoleLabels();
+  return (key) => labels.data?.roles.find((r) => r.key === key)?.name ?? DEFAULT_ROLE_LABELS[key].name;
+}
+
+export function useRolesOverview() {
+  return useQuery({
+    queryKey: ["admin", "roles"] as const,
+    queryFn: () => api.get<RolesOverviewResponse>("/admin/roles"),
+  });
+}
+
+export function useUserRoles(id: string | null) {
+  return useQuery({
+    queryKey: ["admin", "userRoles", id ?? ""] as const,
+    queryFn: () => api.get<{ roles: UserRoles }>(`/admin/users/${id}/roles`),
+    enabled: id !== null,
   });
 }

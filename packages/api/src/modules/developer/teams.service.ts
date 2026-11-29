@@ -16,7 +16,7 @@ import type { AppContext } from "../../context.js";
 import { rowsOf, type Row } from "../applications/applications.service.js";
 import { applicationInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
 import { EMPTY_URGENCY_COUNTS } from "../platform/registry.js";
-import { SQUAD_APPLICATIONS } from "../squads/reach.js";
+import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TREND_WEEKS = 4;
@@ -36,7 +36,7 @@ export class TeamsService {
     const { db } = this.ctx;
     const led = await db.execute<Row<{ id: string; name: string }>>(sql`
       SELECT s.id, s.name FROM squad s
-       WHERE EXISTS (SELECT 1 FROM squad_member sm WHERE sm.squad_id = s.id AND sm.user_id = ${user.id}::uuid AND sm.is_lead)
+       WHERE EXISTS (SELECT 1 FROM ${SQUAD_PEOPLE} sm WHERE sm.squad_id = s.id AND sm.user_id = ${user.id}::uuid AND sm.is_lead)
        ORDER BY lower(s.name)
     `);
     let squads = rowsOf(led);

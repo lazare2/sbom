@@ -18,10 +18,12 @@ import {
   useAccessRequests,
   useEnvironments,
   useOidcEnabled,
+  useRoleName,
   useSquads,
   useUsers,
 } from "../../lib/queries.ts";
 import { UserAccessDialog } from "./UserAccessDialog.tsx";
+import { RoleChips, UserRolesPanel } from "./UserRolesPanel.tsx";
 import { readEnum, readNumber, readString, useUrlState } from "../../lib/useUrlState.ts";
 import {
   Badge,
@@ -47,7 +49,7 @@ import {
   Tr,
 } from "../../components/ui.tsx";
 
-const ROLES = ["", "admin", "user"] as const;
+const ROLES = ["", "admin", "tribe_manager", "squad_lead", "user"] as const;
 const ACCESS = ["", "none"] as const;
 
 const spec = {
@@ -90,6 +92,8 @@ export function AdminUsersPage() {
   const [methodTarget, setMethodTarget] = useState<UserSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<UserSummary | null>(null);
   const [nameTarget, setNameTarget] = useState<UserSummary | null>(null);
+  const [rolesTarget, setRolesTarget] = useState<UserSummary | null>(null);
+  const roleName = useRoleName();
   /** Shown once, after a create or reset. Cleared when the modal closes. */
   const [issued, setIssued] = useState<{ email: string; password: string } | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -106,7 +110,9 @@ export function AdminUsersPage() {
 
   const query = {
     search: state.search || undefined,
-    role: state.role || undefined,
+    // Administrator and Member are the account's role; the other two are held on tribes and squads.
+    role: state.role === "admin" || state.role === "user" ? state.role : undefined,
+    holds: state.role === "tribe_manager" || state.role === "squad_lead" ? state.role : undefined,
     access: state.access || undefined,
     squad: state.squad || undefined,
     sortBy: state.sortBy,
@@ -121,15 +127,6 @@ export function AdminUsersPage() {
   const updateUser = useUpdateUser();
   const deleteUser = useDeleteUser();
   const settle = useSettleAccessRequest();
-
-  async function changeRole(u: UserSummary, role: "admin" | "user") {
-    setActionError(null);
-    try {
-      await updateUser.mutateAsync({ id: u.id, body: { role } });
-    } catch (err) {
-      setActionError(err);
-    }
-  }
 
   async function toggleActive(u: UserSummary) {
     setActionError(null);
@@ -241,8 +238,10 @@ export function AdminUsersPage() {
             onChange={(v) => setState({ role: v })}
             options={[
               { value: "", label: "All roles" },
-              { value: "admin", label: "Admins" },
-              { value: "user", label: "Users" },
+              { value: "admin", label: roleName("admin") },
+              { value: "tribe_manager", label: roleName("tribe_manager") },
+              { value: "squad_lead", label: roleName("squad_lead") },
+              { value: "user", label: `Not ${roleName("admin").toLowerCase()}` },
             ]}
           />
           {/*
@@ -388,7 +387,17 @@ export function AdminUsersPage() {
                         <Td>{u.firstName ?? <span className="text-text-faint">-</span>}</Td>
                         <Td>{u.lastName ?? <span className="text-text-faint">-</span>}</Td>
                         <Td>
-                          <Badge tone={u.role === "admin" ? "accent" : "neutral"}>{u.role}</Badge>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActionError(null);
+                              setRolesTarget(u);
+                            }}
+                            title="Change roles"
+                            className="rounded-md p-1 -m-1 text-left hover:bg-bg-subtle"
+                          >
+                            <RoleChips user={u} name={roleName} />
+                          </button>
                         </Td>
                         <Td>
                           {u.isActive ? (
@@ -454,10 +463,13 @@ export function AdminUsersPage() {
                               <>
                                 <Button
                                   size="sm"
-                                  onClick={() => void changeRole(u, u.role === "admin" ? "user" : "admin")}
-                                  disabled={updateUser.isPending}
+                                  variant="primary"
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setRolesTarget(u);
+                                  }}
                                 >
-                                  {u.role === "admin" ? "Make user" : "Make admin"}
+                                  Roles
                                 </Button>
                                 <Button
                                   size="sm"
@@ -500,6 +512,15 @@ export function AdminUsersPage() {
       </Card>
 
       <UserAccessDialog target={accessTarget} onClose={() => setAccessTarget(null)} />
+
+      {rolesTarget ? (
+        <UserRolesPanel
+          key={rolesTarget.id}
+          user={rolesTarget}
+          isSelf={rolesTarget.id === me?.id}
+          onClose={() => setRolesTarget(null)}
+        />
+      ) : null}
 
       <EditNameModal
         key={nameTarget?.id ?? "none"}

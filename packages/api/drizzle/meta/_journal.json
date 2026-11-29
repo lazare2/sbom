@@ -218,6 +218,13 @@
       "when": 1795685438655,
       "tag": "0030_vuln_history",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795991556476,
+      "tag": "0031_tribe_managers",
+      "breakpoints": true
     }
   ]
 }

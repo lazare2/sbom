@@ -506,6 +506,29 @@ export const squadTribe = pgTable(
  * An application assigned to a tribe directly. Visible to every member of every squad in the
  * tribe, and the source of the application's "tribe" attribute.
  */
+/**
+ * Tribe managers: people who oversee a whole tribe. A manager counts as lead of every squad in
+ * the tribe (see SQUAD_PEOPLE in modules/squads/reach.ts), so reading, My teams and accepting
+ * risks follow from the same rules as a squad lead's. A role on the tribe, not a kind of
+ * account, so one person can manage one tribe and be a plain member elsewhere.
+ */
+export const tribeManager = pgTable(
+  "tribe_manager",
+  {
+    tribeId: uuid("tribe_id")
+      .notNull()
+      .references(() => tribe.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "tribe_manager_pkey", columns: [t.tribeId, t.userId] }),
+    index("tribe_manager_user_idx").on(t.userId),
+  ],
+);
+
 export const tribeApplication = pgTable(
   "tribe_application",
   {
