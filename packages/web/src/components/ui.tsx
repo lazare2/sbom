@@ -137,14 +137,16 @@ export function CardHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-base px-4 py-3">
-      <div className="min-w-0">
+    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-base px-4 py-3 sm:flex-nowrap">
+      {/* The text takes the room left of the buttons and wraps there, so a long subtitle adds a
+          line under the title instead of pushing the export onto a row of its own. */}
+      <div className="min-w-0 flex-1">
         <h2 className="text-sm font-semibold text-text-base">{title}</h2>
         {subtitle ? <p className="mt-0.5 text-xs text-text-muted">{subtitle}</p> : null}
       </div>
-      {/* Right-aligned even when they wrap, so the last control - an export, usually -
-          stays at the right edge where people look for it. */}
-      {actions ? <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{actions}</div> : null}
+      {/* Right-aligned, so the last control - an export, usually - stays at the right edge
+          where people look for it. */}
+      {actions ? <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div> : null}
     </div>
   );
 }

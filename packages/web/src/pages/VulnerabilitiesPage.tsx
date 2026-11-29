@@ -181,7 +181,6 @@ export function VulnerabilitiesPage() {
               filename="advisories"
               label="Export: one row per vulnerability"
               fetchRows={(progress, options) => fetchAllPages<AdvisorySummary>("/vulnerabilities", params, progress, options)}
-              listsMayBeCut
               columns={ADVISORY_EXPORT_COLUMNS}
             />
             {/* Every project that has what the filters select - "which projects have CVE-x". */}

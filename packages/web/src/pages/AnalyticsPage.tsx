@@ -360,7 +360,6 @@ function AttentionCard({ report }: { report: AnalyticsReport }) {
             title="Needs attention"
             filename="needs-attention"
             rows={rows.flatMap((p) => p.flags.map((f) => ({ p, f })))}
-            pageRows={paged.rows.flatMap((p) => p.flags.map((f) => ({ p, f })))}
             columns={[
               { header: "Project", value: (r) => r.p.name, width: 30 },
               { header: "Squads", value: (r) => exportList(r.p.squads), width: 20 },
@@ -544,7 +543,6 @@ function ProjectProgressTable({ rows, vulns }: { rows: ProjectProgress[]; vulns:
           title="Progress by project"
           filename="progress-by-project"
           rows={sort.rows}
-            pageRows={paged.rows}
           columns={[
             { header: "Project", value: (p) => p.name, width: 32 },
             { header: "Squads", value: (p) => exportList(p.squads), width: 20 },
@@ -695,7 +693,6 @@ function RollupTable({ rows, noun, vulns }: { rows: ProgressRollup[]; noun: stri
           title={`Progress by ${noun}`}
           filename={`progress-by-${noun}`}
           rows={rows}
-            pageRows={paged.rows}
           columns={[
             { header: noun[0]!.toUpperCase() + noun.slice(1), value: label, width: 26 },
             { header: "Applications", value: (r) => r.applications, width: 12 },
@@ -898,7 +895,6 @@ function BuildDeltaCard({ report }: { report: AnalyticsReport }) {
               title="Build to build"
               filename="build-to-build"
               rows={sort.rows}
-            pageRows={paged.rows}
               columns={[
                 { header: "Project", value: (p) => p.name, width: 30 },
                 { header: "Build pairs averaged", value: (p) => p.comparedBuilds, width: 12 },
@@ -1027,7 +1023,6 @@ function AttentionPackagesCard({ rows }: { rows: AttentionPackage[] }) {
             title="Packages to upgrade first"
             filename="packages-to-upgrade"
             rows={rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Package", value: (r) => r.name, width: 30 },
               { header: "Ecosystem", value: (r) => r.ecosystem, width: 12 },
@@ -1103,7 +1098,6 @@ function FragmentationRisingCard({ rows, periodDays }: { rows: FragmentationTren
             title="Fragmentation getting worse"
             filename="fragmentation-rising"
             rows={rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Package", value: (r) => r.name, width: 30 },
               { header: "Ecosystem", value: (r) => r.ecosystem, width: 12 },
@@ -1403,7 +1397,6 @@ function NewPackagesCard({ report }: { report: AnalyticsReport }) {
             title="New packages"
             filename="new-packages"
             rows={sort.rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Package", value: (p) => p.name, width: 32 },
               { header: "Ecosystem", value: (p) => p.ecosystem, width: 12 },

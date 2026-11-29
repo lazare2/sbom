@@ -11,7 +11,7 @@ import type {
   TopProjectEntry,
 } from "@sbom/shared";
 import { ApplicationsCell } from "../components/ExpandableCounts.tsx";
-import { ExportTableButton, exportDate, exportList, FullListsProvider } from "../components/ExportTable.tsx";
+import { ExportTableButton, exportDate, exportList, FullListsProvider, type ExportColumn } from "../components/ExportTable.tsx";
 import { osLabel, runtimeLabel } from "../components/Platform.tsx";
 import { CriticalHighBadges, ScanningDisabledNotice } from "../components/Severity.tsx";
 import { ShareBar, StatTile } from "../components/StatTile.tsx";
@@ -131,31 +131,31 @@ function InventoryBody({ report, isAdmin }: { report: InventoryReport; isAdmin: 
         </div>
       ) : null}
 
-      <div className="mt-4">
+      {/* Side by side on wide screens: what is used most, and what is most at risk. */}
+      <div
+        className={`mt-4 grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${report.vulnScanningEnabled ? "xl:grid-cols-2" : ""}`}
+      >
         <PackagesCard
+          variant="usage"
           title="Most used packages"
           subtitle="Application dependencies in the most applications' current builds - the blast radius if one turns out to be a problem. Base-image packages are counted under base images below."
           filename="most-used-packages"
           rows={report.mostUsedPackages}
           initialSort="applications"
-          showVulns={report.vulnScanningEnabled}
           empty="No application dependencies in current builds."
         />
-      </div>
-
-      {report.vulnScanningEnabled ? (
-        <div className="mt-4">
+        {report.vulnScanningEnabled ? (
           <PackagesCard
+            variant="risk"
             title="Most vulnerable packages"
             subtitle="Application dependencies with the most critical, then high, advisories against the versions in current builds. Distinct advisories, accepted risks left out - one upgrade here usually clears several applications."
             filename="most-vulnerable-packages"
             rows={report.mostVulnerablePackages}
             initialSort="critical"
-            showVulns
             empty="No advisories against any application dependency in current builds."
           />
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       <div className="mt-4">
         <OperatingSystemsCard rows={report.operatingSystems} showVulns={report.vulnScanningEnabled} />
@@ -196,7 +196,6 @@ function LargestApplicationsCard({ rows }: { rows: TopProjectEntry[] }) {
             title="Largest applications"
             filename="largest-applications"
             rows={sort.rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Application", value: (p) => p.name, width: 36 },
               { header: "Runs on", value: (p) => p.platform, width: 32 },
@@ -259,23 +258,27 @@ function LargestApplicationsCard({ rows }: { rows: TopProjectEntry[] }) {
 // packages
 // ---------------------------------------------------------------------------
 
-type PackageSortField = "name" | "applications" | "versions" | "advisories" | "critical" | "vulnerableApplications" | "fixable";
+type PackageSortField = "name" | "ecosystem" | "applications" | "versions" | "advisories" | "critical" | "vulnerableApplications";
 
+/**
+ * One of the two package tables. "usage": how widely each package is used (provider, apps,
+ * versions in use). "risk": what is wrong with it (advisories, critical / high, vulnerable apps).
+ */
 function PackagesCard({
+  variant,
   title,
   subtitle,
   filename,
   rows,
   initialSort,
-  showVulns,
   empty,
 }: {
+  variant: "usage" | "risk";
   title: string;
   subtitle: string;
   filename: string;
   rows: InventoryPackageEntry[];
   initialSort: PackageSortField;
-  showVulns: boolean;
   empty: string;
 }) {
   const v = (r: InventoryPackageEntry) => (r.vulnerabilities?.assessed ? r.vulnerabilities : null);
@@ -283,129 +286,144 @@ function PackagesCard({
     rows,
     {
       name: "text",
+      ecosystem: "text",
       applications: "number",
       versions: "number",
       advisories: "number",
       critical: "number",
       vulnerableApplications: "number",
-      fixable: "number",
     } as const,
     { sortBy: initialSort },
     (r, f) =>
       f === "name"
         ? r.name
-        : f === "applications"
-          ? r.applications
-          : f === "versions"
-            ? r.versions
-            : f === "advisories"
-              ? (v(r)?.advisories ?? null)
-              : f === "critical"
-                ? (v(r) ? v(r)!.critical * 10_000 + v(r)!.high : null)
-                : f === "vulnerableApplications"
-                  ? (v(r)?.vulnerableApplications ?? null)
-                  : (v(r)?.fixable ?? null),
+        : f === "ecosystem"
+          ? r.ecosystem
+          : f === "applications"
+            ? r.applications
+            : f === "versions"
+              ? r.versions
+              : f === "advisories"
+                ? (v(r)?.advisories ?? null)
+                : f === "critical"
+                  ? (v(r) ? v(r)!.critical * 10_000 + v(r)!.high : null)
+                  : (v(r)?.vulnerableApplications ?? null),
     (r) => `${r.name}|${r.ecosystem}`,
   );
   const paged = usePage(sort.rows);
+
+  const columns: ExportColumn<InventoryPackageEntry>[] =
+    variant === "usage"
+      ? [
+          { header: "Package", value: (r) => r.name, width: 32 },
+          { header: "Provider", value: (r) => r.ecosystem, width: 12 },
+          { header: "Applications", value: (r) => r.applications, width: 12 },
+          { header: "Application names", value: (r) => exportList(r.applicationList), width: 40 },
+          { header: "Versions in use", value: (r) => r.versions, width: 10 },
+          { header: "Sample versions", value: (r) => exportList(r.versionSample), width: 30 },
+        ]
+      : [
+          { header: "Package", value: (r) => r.name, width: 32 },
+          { header: "Provider", value: (r) => r.ecosystem, width: 12 },
+          { header: "Advisories", value: (r) => v(r)?.advisories ?? null, width: 10 },
+          { header: "Critical", value: (r) => v(r)?.critical ?? null, width: 10 },
+          { header: "High", value: (r) => v(r)?.high ?? null, width: 10 },
+          { header: "Used in real attacks", value: (r) => v(r)?.knownExploited ?? null, width: 10 },
+          { header: "Vulnerable applications", value: (r) => v(r)?.vulnerableApplications ?? null, width: 12 },
+          { header: "Applications", value: (r) => r.applications, width: 12 },
+        ];
 
   return (
     <Card>
       <CardHeader
         title={title}
         subtitle={subtitle}
-        actions={
-          <ExportTableButton
-            title={title}
-            filename={filename}
-            rows={sort.rows}
-            pageRows={paged.rows}
-            columns={[
-              { header: "Package", value: (r) => r.name, width: 32 },
-              { header: "Ecosystem", value: (r) => r.ecosystem, width: 12 },
-              { header: "Applications", value: (r) => r.applications, width: 12 },
-              { header: "Application names", value: (r) => exportList(r.applicationList), width: 40 },
-              { header: "Versions in use", value: (r) => r.versions, width: 10 },
-              { header: "Sample versions", value: (r) => exportList(r.versionSample), width: 30 },
-              ...(showVulns
-                ? [
-                    { header: "Advisories", value: (r: InventoryPackageEntry) => v(r)?.advisories ?? null, width: 10 },
-                    { header: "Critical", value: (r: InventoryPackageEntry) => v(r)?.critical ?? null, width: 10 },
-                    { header: "High", value: (r: InventoryPackageEntry) => v(r)?.high ?? null, width: 10 },
-                    { header: "Used in real attacks", value: (r: InventoryPackageEntry) => v(r)?.knownExploited ?? null, width: 10 },
-                    { header: "With a fix", value: (r: InventoryPackageEntry) => v(r)?.fixable ?? null, width: 10 },
-                    {
-                      header: "Vulnerable applications",
-                      value: (r: InventoryPackageEntry) => v(r)?.vulnerableApplications ?? null,
-                      width: 12,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        }
+        actions={<ExportTableButton title={title} filename={filename} rows={sort.rows} columns={columns} />}
       />
       {rows.length === 0 ? (
         <EmptyState title="Nothing to list" hint={empty} />
       ) : (
         <>
-<TableWrap>
-          <Table>
-            <thead>
-              <tr>
-                <Th minWidth="220px" onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
-                  Package
-                </Th>
-                <Th align="right" width="90px" onSort={() => sort.toggle("applications")} sorted={sort.stateOf("applications")}>
-                  Apps
-                </Th>
-                <Th width="220px" onSort={() => sort.toggle("versions")} sorted={sort.stateOf("versions")}>
-                  Versions in use
-                </Th>
-                {showVulns ? (
-                  <>
-                    <Th width="110px" align="right" onSort={() => sort.toggle("advisories")} sorted={sort.stateOf("advisories")}>
-                      Advisories
-                    </Th>
-                    <Th width="150px" onSort={() => sort.toggle("critical")} sorted={sort.stateOf("critical")}>
-                      Critical / high
-                    </Th>
-                    <Th width="100px" align="right" onSort={() => sort.toggle("fixable")} sorted={sort.stateOf("fixable")}>
-                      With a fix
-                    </Th>
-                    <Th
-                      width="130px"
-                      align="right"
-                      onSort={() => sort.toggle("vulnerableApplications")}
-                      sorted={sort.stateOf("vulnerableApplications")}
-                    >
-                      Vulnerable apps
-                    </Th>
-                  </>
-                ) : null}
-              </tr>
-            </thead>
-            <tbody>
-              {paged.rows.map((r) => {
-                const vulns = v(r);
-                return (
-                  <Tr key={`${r.name}|${r.ecosystem}`}>
-                    <Td>
-                      <Link to={searchHref(r.name, r.ecosystem)} className="font-medium text-accent hover:underline">
-                        {r.name}
-                      </Link>{" "}
-                      <EcosystemBadge ecosystem={r.ecosystem} />
-                    </Td>
-                    <ApplicationsCell count={r.applications} names={r.applicationList} what="ship this package" />
-                    <Td>
-                      <span className="nums mr-1.5 font-medium">{formatNumber(r.versions)}</span>
-                      <Mono>
-                        {r.versionSample.slice(0, 3).join(", ")}
-                        {r.versions > 3 ? ", …" : ""}
-                      </Mono>
-                    </Td>
-                    {showVulns ? (
-                      vulns ? (
+          <TableWrap>
+            <Table>
+              <thead>
+                <tr>
+                  <Th minWidth="180px" onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
+                    Package
+                  </Th>
+                  {variant === "usage" ? (
+                    <>
+                      <Th width="100px" onSort={() => sort.toggle("ecosystem")} sorted={sort.stateOf("ecosystem")}>
+                        Provider
+                      </Th>
+                      <Th
+                        align="right"
+                        width="70px"
+                        onSort={() => sort.toggle("applications")}
+                        sorted={sort.stateOf("applications")}
+                      >
+                        Apps
+                      </Th>
+                      <Th width="190px" onSort={() => sort.toggle("versions")} sorted={sort.stateOf("versions")}>
+                        Versions in use
+                      </Th>
+                    </>
+                  ) : (
+                    <>
+                      <Th
+                        width="100px"
+                        align="right"
+                        onSort={() => sort.toggle("advisories")}
+                        sorted={sort.stateOf("advisories")}
+                      >
+                        Advisories
+                      </Th>
+                      <Th width="150px" onSort={() => sort.toggle("critical")} sorted={sort.stateOf("critical")}>
+                        Critical / high
+                      </Th>
+                      <Th
+                        width="120px"
+                        align="right"
+                        onSort={() => sort.toggle("vulnerableApplications")}
+                        sorted={sort.stateOf("vulnerableApplications")}
+                      >
+                        Vulnerable apps
+                      </Th>
+                    </>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {paged.rows.map((r) => {
+                  const vulns = v(r);
+                  return (
+                    <Tr key={`${r.name}|${r.ecosystem}`}>
+                      <Td>
+                        <Link to={searchHref(r.name, r.ecosystem)} className="font-medium text-accent hover:underline">
+                          {r.name}
+                        </Link>
+                        {variant === "risk" ? (
+                          <>
+                            {" "}
+                            <EcosystemBadge ecosystem={r.ecosystem} />
+                          </>
+                        ) : null}
+                      </Td>
+                      {variant === "usage" ? (
+                        <>
+                          <Td>
+                            <EcosystemBadge ecosystem={r.ecosystem} />
+                          </Td>
+                          <ApplicationsCell count={r.applications} names={r.applicationList} what="ship this package" />
+                          <Td>
+                            <span className="nums mr-1.5 font-medium">{formatNumber(r.versions)}</span>
+                            <Mono>
+                              {r.versionSample.slice(0, 3).join(", ")}
+                              {r.versions > 3 ? ", …" : ""}
+                            </Mono>
+                          </Td>
+                        </>
+                      ) : vulns ? (
                         <>
                           <Td align="right" className="nums">
                             {vulns.advisories > 0 ? formatNumber(vulns.advisories) : <span className="text-text-faint">0</span>}
@@ -423,9 +441,6 @@ function PackagesCard({
                               ) : null}
                             </span>
                           </Td>
-                          <Td align="right" className="nums text-text-muted">
-                            {formatNumber(vulns.fixable)}
-                          </Td>
                           <Td align="right" className="nums">
                             {formatNumber(vulns.vulnerableApplications)} of {formatNumber(r.applications)}
                           </Td>
@@ -439,18 +454,16 @@ function PackagesCard({
                           </Td>
                           <Td>{""}</Td>
                           <Td>{""}</Td>
-                          <Td>{""}</Td>
                         </>
-                      )
-                    ) : null}
-                  </Tr>
-                );
-              })}
-            </tbody>
-          </Table>
-        </TableWrap>
+                      )}
+                    </Tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </TableWrap>
           <PageNumbers paged={paged} />
-</>
+        </>
       )}
     </Card>
   );
@@ -512,7 +525,6 @@ function OperatingSystemsCard({ rows, showVulns }: { rows: InventoryOsEntry[]; s
             title="Base images"
             filename="base-images"
             rows={sort.rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Distribution", value: (r) => osLabel(r.name), width: 18 },
               { header: "Version", value: (r) => r.version, width: 12 },
@@ -663,7 +675,6 @@ function RuntimesCard({ rows }: { rows: InventoryRuntimeEntry[] }) {
             title="Language runtimes"
             filename="runtimes"
             rows={sort.rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Runtime", value: (r) => runtimeLabel(r.name), width: 18 },
               { header: "Version", value: (r) => r.version, width: 14 },
@@ -736,7 +747,6 @@ function EcosystemCard({ rows: all }: { rows: EcosystemBreakdownEntry[] }) {
             title="Ecosystem mix"
             filename="ecosystem-mix"
             rows={sort.rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Ecosystem", value: (e) => e.ecosystem, width: 14 },
               { header: "Packages", value: (e) => e.components, width: 10 },
@@ -812,7 +822,6 @@ function FragmentationCard({ rows }: { rows: FragmentationEntry[] }) {
             title="Version fragmentation"
             filename="version-fragmentation"
             rows={sort.rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Package", value: (r) => r.name, width: 32 },
               { header: "Ecosystem", value: (r) => r.ecosystem, width: 12 },
