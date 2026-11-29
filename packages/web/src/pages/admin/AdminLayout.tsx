@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { useAccessRequests, useDashboardStats } from "../../lib/queries.ts";
 import { PageHeader } from "../../components/ui.tsx";
 import { WEB_MODULES } from "../../modules/index.tsx";
@@ -27,7 +27,7 @@ const INTEGRATION_MODULES = new Set(["reports"]);
  * set-once settings after. Every page keeps the address it had, so old links still land.
  */
 const SECTIONS: AdminSection[] = [
-  { title: "", links: [{ to: "/admin", label: "Admin home", end: true }] },
+  { title: "Home", links: [{ to: "/admin", label: "Admin home", end: true }] },
   {
     title: "Applications",
     links: [
@@ -81,7 +81,7 @@ export function AdminLayout() {
   const badgeFor = (badge: Badge | undefined) => {
     if (badge === "pending" && pending > 0) {
       return (
-        <span className="nums ml-auto rounded-full bg-warn-subtle px-1.5 py-0.5 text-[10px] font-semibold text-warn">
+        <span className="nums rounded-full bg-warn-subtle px-1.5 py-0.5 text-[10px] font-semibold text-warn">
           {pending}
         </span>
       );
@@ -89,7 +89,7 @@ export function AdminLayout() {
     if (badge === "accessRequests" && waiting > 0) {
       return (
         <span
-          className="nums ml-auto rounded-full bg-accent-subtle px-1.5 py-0.5 text-[10px] font-semibold text-accent"
+          className="nums rounded-full bg-accent-subtle px-1.5 py-0.5 text-[10px] font-semibold text-accent"
           title={`${waiting} ${waiting === 1 ? "person is" : "people are"} waiting for an account`}
         >
           {waiting}
@@ -99,47 +99,59 @@ export function AdminLayout() {
     return null;
   };
 
+  // The section holding the page on screen: the longest link that the address starts with.
+  const { pathname } = useLocation();
+  const matches = (to: string, end?: boolean) => (end ? pathname === to || pathname === `${to}/` : pathname === to || pathname.startsWith(`${to}/`));
+  const current =
+    SECTIONS.find((s) => s.links.some((l) => l.to !== "/admin" && matches(l.to, l.end))) ?? SECTIONS[0]!;
+  const sectionBadge = (section: AdminSection) => section.links.map((l) => badgeFor(l.badge)).find((b) => b !== null) ?? null;
+
   return (
     <>
       <PageHeader title="Administration" />
-      <div className="flex flex-col gap-5 md:flex-row md:items-start">
-        <nav
-          aria-label="Admin sections"
-          className="grid shrink-0 grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 md:sticky md:top-[73px] md:w-52 md:grid-cols-1 md:gap-y-4"
-        >
-          {SECTIONS.map((section) => (
-            <div key={section.title || "home"}>
-              {section.title ? (
-                <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-text-faint uppercase">
-                  {section.title}
-                </div>
-              ) : null}
-              <div className="flex flex-col gap-0.5">
-                {section.links.map((link) => (
-                  <NavLink
-                    key={link.to}
-                    to={link.to}
-                    end={link.end ?? false}
-                    className={({ isActive }) =>
-                      `flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm transition-colors ${
-                        isActive
-                          ? "bg-accent-subtle font-medium text-accent"
-                          : "text-text-muted hover:bg-bg-subtle hover:text-text-base"
-                      }`
-                    }
-                  >
-                    {link.label}
-                    {badgeFor(link.badge)}
-                  </NavLink>
-                ))}
-              </div>
-            </div>
+      {/* Sections along the top; under them, the pages of the section you are in. */}
+      <nav aria-label="Admin sections" className="mb-2 flex flex-wrap gap-1 border-b border-border-base">
+        {SECTIONS.map((section) => {
+          const active = section === current;
+          return (
+            <Link
+              key={section.title}
+              to={section.links[0]!.to}
+              aria-current={active ? "page" : undefined}
+              className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm transition-colors ${
+                active
+                  ? "border-accent font-medium text-accent"
+                  : "border-transparent text-text-muted hover:text-text-base"
+              }`}
+            >
+              {section.title}
+              {sectionBadge(section)}
+            </Link>
+          );
+        })}
+      </nav>
+      {current.links.length > 1 ? (
+        <nav aria-label={`${current.title} pages`} className="mb-5 flex flex-wrap gap-1 rounded-md bg-bg-subtle p-1">
+          {current.links.map((link) => (
+            <NavLink
+              key={link.to}
+              to={link.to}
+              end={link.end ?? false}
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+                  isActive ? "bg-bg-raised text-text-base shadow-sm" : "text-text-muted hover:text-text-base"
+                }`
+              }
+            >
+              {link.label}
+              {badgeFor(link.badge)}
+            </NavLink>
           ))}
         </nav>
-        <div className="min-w-0 flex-1">
-          <Outlet />
-        </div>
-      </div>
+      ) : (
+        <div className="mb-5" />
+      )}
+      <Outlet />
     </>
   );
 }
