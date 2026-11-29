@@ -232,9 +232,7 @@ export function ExportTableButton<T>({
   filename,
   columns,
   rows,
-  pageRows,
   fetchRows,
-  listsMayBeCut,
   size = "sm",
   label = "Export table",
 }: {
@@ -243,49 +241,35 @@ export function ExportTableButton<T>({
   /** File name stem; the date and `.xlsx` are appended. */
   filename: string;
   columns: ExportColumn<T>[];
+  /** Every row, not the page on screen: an export is always the whole table, filtered and sorted as shown. */
   rows?: readonly T[];
-  /**
-   * The rows on the page being shown, for a paged table. When it is fewer than `rows`, the reader
-   * chooses: this page, or every row (the default) - sorted and filtered as on screen either way.
-   */
-  pageRows?: readonly T[];
   fetchRows?: (
     onProgress: (loaded: number, total: number) => void,
     options: { fullLists: boolean },
   ) => Promise<FetchedRows<T>>;
-  /**
-   * For `fetchRows` exports whose rows carry lists the server cuts for the screen: offer "full
-   * lists" (fetched with X-List-Detail: full) or "as on screen".
-   */
-  listsMayBeCut?: boolean;
+  /** Always asked for full lists (X-List-Detail: full): an export never stops a list at the screen's cap. */
   size?: "sm" | "md";
   /** Button text, for a card that offers more than one export. */
   label?: string;
 }) {
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const paged = pageRows !== undefined && rows !== undefined && pageRows.length < rows.length;
-  const [which, setWhich] = useState<"all" | "page">("all");
   const fetchFull = useContext(FullListsContext);
-  // Offered only where a list may actually have been cut; full is the default.
-  const cut = fetchRows ? listsMayBeCut === true : fetchFull !== null && hasCutList(rows ?? []);
-  const [lists, setLists] = useState<"full" | "screen">("full");
+  // Lists cut for the screen are fetched whole before writing the file.
+  const cut = !fetchRows && fetchFull !== null && hasCutList(rows ?? []);
 
   const run = async () => {
     setError(null);
     setProgress("Exporting…");
     try {
-      const full = cut && lists === "full";
       let fetched: FetchedRows<T> = fetchRows
         ? await fetchRows(
             (loaded, total) =>
               setProgress(`Exporting… ${Math.min(100, Math.round((loaded / Math.max(1, Math.min(total, EXPORT_ROW_CAP))) * 100))}%`),
-            { fullLists: full },
+            { fullLists: true },
           )
-        : paged && which === "page"
-          ? { rows: [...pageRows!], total: pageRows!.length }
-          : { rows: [...(rows ?? [])], total: rows?.length ?? 0 };
-      if (full && !fetchRows && fetchFull) {
+        : { rows: [...(rows ?? [])], total: rows?.length ?? 0 };
+      if (cut && fetchFull) {
         setProgress("Exporting… fetching full lists");
         const index = indexObjects(await fetchFull());
         fetched = { ...fetched, rows: fetched.rows.map((row) => complete(row, index)) };
@@ -297,10 +281,6 @@ export function ExportTableButton<T>({
         ["Table", title],
         ["Exported at", now],
         ["Rows", fetched.rows.length],
-        ...(paged ? [["Exported", which === "page" ? "the page on screen" : "every row"] as XlsxCell[]] : []),
-        ...(cut
-          ? [["Lists", lists === "full" ? "complete" : `as on screen: at most ${EXPANDABLE_LIST_CAP} names per cell`] as XlsxCell[]]
-          : []),
         ["Matching rows", fetched.total],
         ["View", window.location.href],
       ];
@@ -340,29 +320,6 @@ export function ExportTableButton<T>({
         <span className="text-[11px] text-danger" role="alert">
           Export failed: {error}
         </span>
-      ) : null}
-      {cut ? (
-        <select
-          aria-label="Lists in the export"
-          value={lists}
-          onChange={(e) => setLists(e.target.value as "full" | "screen")}
-          className="h-[26px] rounded-md border border-border-strong bg-bg-raised px-1 text-xs text-text-base"
-          title={`On screen, lists in a cell stop at ${EXPANDABLE_LIST_CAP} names`}
-        >
-          <option value="full">Full lists</option>
-          <option value="screen">Lists as on screen</option>
-        </select>
-      ) : null}
-      {paged ? (
-        <select
-          aria-label="Rows to export"
-          value={which}
-          onChange={(e) => setWhich(e.target.value as "all" | "page")}
-          className="h-[26px] rounded-md border border-border-strong bg-bg-raised px-1 text-xs text-text-base"
-        >
-          <option value="all">All {rows!.length} rows</option>
-          <option value="page">This page ({pageRows!.length})</option>
-        </select>
       ) : null}
       <Button
         size={size}

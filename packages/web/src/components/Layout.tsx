@@ -90,8 +90,8 @@ function MenuLink({ to, end, label, collapsed }: { to: string; end: boolean; lab
       aria-label={collapsed ? label : undefined}
       className={({ isActive }) =>
         `group relative flex items-center rounded-md text-sm transition-colors ${
-          collapsed ? "h-9 w-10 justify-center" : "gap-2.5 px-2.5 py-1.5"
-        } ${
+          collapsed ? "w-10 justify-center" : "gap-2.5 px-2.5"
+        } h-8 ${
           isActive
             ? "bg-accent-subtle font-medium text-accent"
             : "text-text-muted hover:bg-bg-subtle hover:text-text-base"
@@ -110,6 +110,18 @@ function MenuLink({ to, end, label, collapsed }: { to: string; end: boolean; lab
         label
       )}
     </NavLink>
+  );
+}
+
+/**
+ * A section's title row. Collapsed, the row keeps its height and shows a short rule instead of
+ * the words, so every menu entry sits at the same height in both states.
+ */
+function SectionTitle({ collapsed, first, children }: { collapsed: boolean; first: boolean; children: string }) {
+  return (
+    <div className="mb-1 flex h-4 items-center px-2.5 text-[11px] font-semibold tracking-wide text-text-faint uppercase">
+      {collapsed ? (first ? null : <span aria-hidden="true" className="h-px w-6 bg-border-base" />) : children}
+    </div>
   );
 }
 
@@ -237,14 +249,10 @@ export function Layout() {
           className={`sticky top-[57px] hidden shrink-0 self-start py-6 md:flex md:flex-col ${collapsed ? "w-12 items-center" : "w-48"}`}
         >
           {sections.map((g, i) => (
-            <div key={g.section} className={collapsed ? "flex flex-col items-center" : "mb-5"}>
-              {collapsed ? (
-                i > 0 ? <div aria-hidden="true" className="my-2.5 h-px w-6 bg-border-base" /> : null
-              ) : (
-                <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-text-faint uppercase">
-                  {SECTION_TITLES[g.section]}
-                </div>
-              )}
+            <div key={g.section} className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
+              <SectionTitle collapsed={collapsed} first={i === 0}>
+                {SECTION_TITLES[g.section]}
+              </SectionTitle>
               <div className={`flex flex-col gap-0.5 ${collapsed ? "items-center" : ""}`}>
                 {g.items.map((item) => (
                   // `end` on the overview link only: without it, "/" matches every route.
@@ -254,14 +262,10 @@ export function Layout() {
             </div>
           ))}
           {isAdmin ? (
-            <div className={collapsed ? "flex flex-col items-center" : "mb-5"}>
-              {collapsed ? (
-                <div aria-hidden="true" className="my-2.5 h-px w-6 bg-border-base" />
-              ) : (
-                <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-text-faint uppercase">
-                  Administration
-                </div>
-              )}
+            <div className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
+              <SectionTitle collapsed={collapsed} first={false}>
+                Administration
+              </SectionTitle>
               <MenuLink to="/admin" end={false} label="Admin" collapsed={collapsed} />
             </div>
           ) : null}
@@ -272,7 +276,7 @@ export function Layout() {
             aria-label={collapsed ? "Expand menu" : "Collapse menu"}
             title={`${collapsed ? "Expand" : "Collapse"} menu (Ctrl+\\)`}
             className={`mt-2 flex items-center gap-2.5 rounded-md border-t border-border-base text-xs text-text-muted transition-colors hover:bg-bg-subtle hover:text-text-base ${
-              collapsed ? "h-9 w-10 justify-center" : "px-2.5 py-2"
+              collapsed ? "h-8 w-10 justify-center" : "h-8 px-2.5"
             }`}
           >
             <CollapseIcon collapsed={collapsed} />
