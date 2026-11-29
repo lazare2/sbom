@@ -36,3 +36,27 @@ export async function isLeadOf(db: Database, userId: string, applicationId: stri
   `);
   return rowsOf(rows)[0]?.lead === true;
 }
+
+/**
+ * Which lead role lets this person accept risks on the application: squad lead (they lead one of
+ * its squads themselves) before tribe manager (only through a tribe they manage), or null.
+ */
+export async function leadRoleOf(
+  db: Database,
+  userId: string,
+  applicationId: string,
+): Promise<"squad_lead" | "tribe_manager" | null> {
+  const rows = await db.execute<Row<{ own: boolean }>>(sql`
+    SELECT EXISTS (
+      SELECT 1 FROM squad_member sm
+       WHERE sm.user_id = ${userId}::uuid AND sm.is_lead
+         AND (EXISTS (SELECT 1 FROM ${SQUAD_APPLICATIONS} sa
+                       WHERE sa.squad_id = sm.squad_id AND sa.application_id = ${applicationId}::uuid)
+              OR EXISTS (SELECT 1 FROM squad_group sg
+                           JOIN application_group_member gm ON gm.group_id = sg.group_id
+                          WHERE sg.squad_id = sm.squad_id AND gm.application_id = ${applicationId}::uuid))
+    ) AS own
+  `);
+  if (rowsOf(rows)[0]?.own === true) return "squad_lead";
+  return (await isLeadOf(db, userId, applicationId)) ? "tribe_manager" : null;
+}

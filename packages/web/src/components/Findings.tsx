@@ -16,6 +16,7 @@ import {
 import { useServerSort, type SortControl } from "../lib/useSort.ts";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import { useAcceptRisk, useCreateSuppression } from "../lib/mutations.ts";
+import { useRoleName } from "../lib/queries.ts";
 import { formatNumber } from "../lib/format.ts";
 import { ComponentLocationCell, OriginBadge } from "./ComponentLocationCell.tsx";
 import { advisoryHeadline } from "../lib/advisory.ts";
@@ -600,6 +601,8 @@ function LeadAcceptRiskModal({
   const [vexStatus, setVexStatus] = useState<VexStatus | "">("");
   const [justification, setJustification] = useState<VexJustification | "">("");
 
+  const roleName = useRoleName();
+
   if (!finding) return null;
   const target = finding;
   const today = new Date().toISOString().slice(0, 10);
@@ -649,8 +652,9 @@ function LeadAcceptRiskModal({
     >
       <div className="space-y-4">
         <p className="text-xs text-text-muted">
-          As team lead you decide this alone. It is left out of this project's counts and action plan until the end
-          date, then it comes back by itself. It is recorded with your name and listed under Accepted risks.
+          As {roleName("squad_lead").toLowerCase()} or {roleName("tribe_manager").toLowerCase()} of this project you decide
+          this alone. It is left out of this project's counts and action plan until the end date, then it comes back by
+          itself. It is recorded with your name and listed under Accepted risks.
         </p>
         <FormRow label="Applies to" htmlFor="lead-accept-scope">
           <Select

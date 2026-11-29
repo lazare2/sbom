@@ -61,14 +61,14 @@ export const vulnerabilitiesModule: PlatformModule = {
         "guarantee. not_assessed when the scanner cannot judge that kind of package. Rate limited.",
     },
     "POST /api/v1/applications/:id/accepted-risks": {
-      summary: "Accept a risk on one project: for its squad's team leads and for administrators.",
+      summary: "Accept a risk on one project: for its squad leads, its tribe managers and administrators.",
       tag: "Vulnerabilities",
       auth: "user",
       body: acceptRiskSchema,
       notes:
         "Reason and end date are required; the risk applies again once the end date passes. 403 " +
-        "for anybody who is neither an administrator nor a team lead of a squad the project " +
-        "belongs to; 404 for a project outside the caller's access.",
+        "for anybody who is neither an administrator nor a squad lead or tribe manager over the " +
+        "project; 404 for a project outside the caller's access.",
     },
   },
 

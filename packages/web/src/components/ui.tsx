@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import {
   createContext,
   useContext,
@@ -1114,4 +1115,130 @@ function humaniseFieldPath(path: string): string {
       return index === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word.toLowerCase();
     })
     .join(" ");
+}
+
+export interface MenuItem {
+  label: string;
+  onSelect: () => void;
+  /** Shown in the danger colour, after a divider: Delete, and the like. */
+  danger?: boolean;
+  disabled?: boolean;
+}
+
+/**
+ * A "More" button with a short menu of row actions.
+ *
+ * The list is placed with `position: fixed` from the button's position, so a menu opened on the
+ * last row of a table inside a scrolling wrapper is not cut off. Arrow keys move between items,
+ * Escape and a click elsewhere close it, and focus returns to the button.
+ */
+export function MenuButton({ label = "More", items, ariaLabel }: { label?: string; items: MenuItem[]; ariaLabel?: string }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number }>({ right: 0 });
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  const close = (refocus = true) => {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  };
+
+  // Beside the button, and upwards when there is no room below for the whole list.
+  const place = () => {
+    if (!button.current) return;
+    const r = button.current.getBoundingClientRect();
+    const right = window.innerWidth - r.right;
+    const below = window.innerHeight - r.bottom;
+    setPos(below < items.length * 34 + 16 ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right });
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    place();
+    menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, items.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close(false);
+    };
+    // Follows the button when the page or the table scrolls, rather than closing under the pointer.
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const onKeyDown = (e: { key: string; preventDefault: () => void }) => {
+    const all = [...(menu.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = e.key === "ArrowDown" ? (at + 1) % all.length : (at - 1 + all.length) % all.length;
+      all[next]?.focus();
+    } else if (e.key === "Tab") {
+      close(false);
+    }
+  };
+
+  const plain = items.filter((i) => !i.danger);
+  const danger = items.filter((i) => i.danger);
+  const item = (i: MenuItem) => (
+    <button
+      key={i.label}
+      type="button"
+      role="menuitem"
+      disabled={i.disabled}
+      onClick={() => {
+        close();
+        i.onSelect();
+      }}
+      className={`block w-full px-3 py-1.5 text-left text-sm whitespace-nowrap focus:outline-none disabled:opacity-40 ${
+        i.danger ? "text-danger hover:bg-danger-subtle focus:bg-danger-subtle" : "text-text-base hover:bg-bg-subtle focus:bg-bg-subtle"
+      }`}
+    >
+      {i.label}
+    </button>
+  );
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex items-center justify-center gap-1 rounded-md border border-border-strong bg-bg-raised px-2 py-1 text-xs font-medium text-text-base transition-colors hover:bg-bg-subtle"
+      >
+        {label} <span aria-hidden="true">▾</span>
+      </button>
+      {/* At the page's top level: a pinned table cell is its own layer and would trap the list under later rows. */}
+      {open ? createPortal(
+        <div
+          ref={menu}
+          role="menu"
+          onKeyDown={onKeyDown}
+          style={{ position: "fixed", ...pos }}
+          className="z-50 min-w-44 overflow-hidden rounded-md border border-border-base bg-bg-raised py-1 shadow-lg"
+        >
+          {plain.map(item)}
+          {danger.length > 0 && plain.length > 0 ? <div className="my-1 h-px bg-border-base" /> : null}
+          {danger.map(item)}
+        </div>,
+        document.body,
+      ) : null}
+    </>
+  );
 }

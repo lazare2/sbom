@@ -37,6 +37,7 @@ import {
   FormError,
   FormRow,
   LoadingBlock,
+  MenuButton,
   Modal,
   Pagination,
   SecretReveal,
@@ -312,13 +313,11 @@ export function AdminUsersPage() {
                     <Th onSort={() => sort.toggle("email")} sorted={sort.stateOf("email")}>
                       Identifier
                     </Th>
-                    <Th onSort={() => sort.toggle("firstName")} sorted={sort.stateOf("firstName")}>
-                      First name
-                    </Th>
+                    {/* One column, sorted by last name: first names repeat far more often. */}
                     <Th onSort={() => sort.toggle("lastName")} sorted={sort.stateOf("lastName")}>
-                      Last name
+                      Name
                     </Th>
-                    <Th onSort={() => sort.toggle("role")} sorted={sort.stateOf("role")}>
+                    <Th width="180px" onSort={() => sort.toggle("role")} sorted={sort.stateOf("role")}>
                       Role
                     </Th>
                     <Th onSort={() => sort.toggle("isActive")} sorted={sort.stateOf("isActive")}>
@@ -338,8 +337,8 @@ export function AdminUsersPage() {
                       Created
                     </Th>
                     {/* Not sortable: the grants are per user and not part of the list query. */}
-                    <Th>Access</Th>
-                    <Th />
+                    <Th minWidth="200px">Access</Th>
+                    <Th className="sticky right-0 z-10" />
                   </tr>
                 </thead>
                 <tbody>
@@ -384,8 +383,9 @@ export function AdminUsersPage() {
                             </>
                           ) : null}
                         </Td>
-                        <Td>{u.firstName ?? <span className="text-text-faint">-</span>}</Td>
-                        <Td>{u.lastName ?? <span className="text-text-faint">-</span>}</Td>
+                        <Td className="whitespace-nowrap">
+                          {[u.firstName, u.lastName].filter(Boolean).join(" ") || <span className="text-text-faint">-</span>}
+                        </Td>
                         <Td>
                           <button
                             type="button"
@@ -420,76 +420,70 @@ export function AdminUsersPage() {
                             }}
                           />
                         </Td>
-                        <Td align="right">
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                        <Td align="right" className="sticky right-0 bg-bg-raised shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.15)]">
+                          <div className="flex flex-nowrap justify-end gap-1.5">
+                            {/* The everyday action as a button; the rest in one menu, so a row stays one line high. */}
                             <Button
                               size="sm"
+                              variant="primary"
                               onClick={() => {
                                 setActionError(null);
-                                setNameTarget(u);
+                                setRolesTarget(u);
                               }}
                             >
-                              Edit name
+                              Roles
                             </Button>
-                            {/* Hidden rather than disabled for a directory account: there is
-                                no password to reset and the API refuses it, so offering the
-                                button at all would be an action that can only fail. */}
-                            {u.authProvider === "local" ? (
-                              <Button
-                                size="sm"
-                                onClick={() => {
-                                  setIssued(null);
-                                  setActionError(null);
-                                  setResetTarget(u);
-                                }}
-                              >
-                                Reset password
-                              </Button>
-                            ) : null}
-                            <Button
-                              size="sm"
-                              onClick={() => {
-                                setIssued(null);
-                                setActionError(null);
-                                setMethodTarget(u);
-                              }}
-                            >
-                              Sign-in method
-                            </Button>
-                            {/* Self-service role and status changes are refused by
-                                the API; hiding the buttons avoids offering an
-                                action that can only fail. */}
-                            {!isSelf ? (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  onClick={() => {
+                            <MenuButton
+                              ariaLabel={`More actions for ${u.email}`}
+                              items={[
+                                {
+                                  label: "Edit name",
+                                  onSelect: () => {
                                     setActionError(null);
-                                    setRolesTarget(u);
-                                  }}
-                                >
-                                  Roles
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  onClick={() => void toggleActive(u)}
-                                  disabled={updateUser.isPending}
-                                >
-                                  {u.isActive ? "Deactivate" : "Reactivate"}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => {
+                                    setNameTarget(u);
+                                  },
+                                },
+                                // Only for a password account: a directory account has none to reset.
+                                ...(u.authProvider === "local"
+                                  ? [
+                                      {
+                                        label: "Reset password",
+                                        onSelect: () => {
+                                          setIssued(null);
+                                          setActionError(null);
+                                          setResetTarget(u);
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                                {
+                                  label: "Sign-in method",
+                                  onSelect: () => {
+                                    setIssued(null);
                                     setActionError(null);
-                                    setDeleteTarget(u);
-                                  }}
-                                >
-                                  Delete
-                                </Button>
-                              </>
-                            ) : null}
+                                    setMethodTarget(u);
+                                  },
+                                },
+                                // Your own status and account are not yours to change: the API refuses it.
+                                ...(!isSelf
+                                  ? [
+                                      {
+                                        label: u.isActive ? "Deactivate" : "Reactivate",
+                                        disabled: updateUser.isPending,
+                                        onSelect: () => void toggleActive(u),
+                                      },
+                                      {
+                                        label: "Delete",
+                                        danger: true,
+                                        onSelect: () => {
+                                          setActionError(null);
+                                          setDeleteTarget(u);
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                              ]}
+                            />
                           </div>
                         </Td>
                       </Tr>
