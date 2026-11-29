@@ -5,7 +5,7 @@ import { ExportTableButton, type ExportColumn } from "../components/ExportTable.
 import { Badge, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock, PageHeader, Table, TableWrap, Td, Th, Tr } from "../components/ui.tsx";
 import { withEnvironment } from "../lib/api.ts";
 import { formatRelative } from "../lib/format.ts";
-import { useMyTeams } from "../lib/queries.ts";
+import { useMyTeams, useRoleName } from "../lib/queries.ts";
 
 const date = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
@@ -41,6 +41,7 @@ const RISK_COLUMNS: ExportColumn<TeamAcceptedRisk>[] = [
  * accepted risks (those ending soon first) and the last four weeks. Team leads land here.
  */
 export function MyTeamsPage() {
+  const roleName = useRoleName();
   const { data, isLoading, error, refetch } = useMyTeams();
   return (
     <>
@@ -48,8 +49,8 @@ export function MyTeamsPage() {
         title="My teams"
         subtitle={
           data?.viewAs === "admin"
-            ? "Every squad: you lead none, and as an administrator you see them all."
-            : "The squads you lead. The numbers are the same as on each project's page."
+            ? `Every squad: you are no ${roleName("squad_lead").toLowerCase()} or ${roleName("tribe_manager").toLowerCase()}, and as ${roleName("admin").toLowerCase()} you see them all.`
+            : `The squads you lead as ${roleName("squad_lead").toLowerCase()} or ${roleName("tribe_manager").toLowerCase()}. The numbers are the same as on each project's page.`
         }
         actions={
           data && data.teams.length > 0 ? (
@@ -63,7 +64,10 @@ export function MyTeamsPage() {
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
       {data && data.teams.length === 0 ? (
         <Card>
-          <EmptyState title="You lead no squad" hint="An administrator marks team leads under Administration → Access → Squads." />
+          <EmptyState
+            title="You lead no squad"
+            hint={`An administrator gives the ${roleName("squad_lead")} or ${roleName("tribe_manager")} role under Administration → People & access → Users.`}
+          />
         </Card>
       ) : null}
       <div className="space-y-6">

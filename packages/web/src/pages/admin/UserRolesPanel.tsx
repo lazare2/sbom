@@ -343,24 +343,24 @@ function AddPicker({
   );
 }
 
-/** The role column of the users table: the role's name, then what it covers. */
+/** The role column of the users table: each role's name, with what it covers in small type beneath. */
 export function RoleChips({ user, name }: { user: UserSummary; name: (key: RoleKey) => string }) {
   const role = roleOf(user);
   const led = user.squads.filter((s) => s.isLead).map((s) => s.name);
+  const line = (tone: "accent" | "info" | "ok" | "neutral", label: string, scope?: string) => (
+    <div>
+      <Badge tone={tone}>{label}</Badge>
+      {scope ? <div className="mt-0.5 max-w-44 text-[11px] leading-tight text-text-muted">{scope}</div> : null}
+    </div>
+  );
   return (
-    <div className="flex flex-col items-start gap-1">
-      {role === "admin" ? <Badge tone="accent">{name("admin")}</Badge> : null}
-      {user.managedTribes.length > 0 ? (
-        <Badge tone="info" title={user.managedTribes.map((t) => t.name).join(", ")}>
-          {name("tribe_manager")} · {user.managedTribes.map((t) => t.name).join(", ")}
-        </Badge>
-      ) : null}
-      {led.length > 0 ? (
-        <Badge tone="ok" title={led.join(", ")}>
-          {name("squad_lead")} · {led.join(", ")}
-        </Badge>
-      ) : null}
-      {role === "member" ? <Badge tone="neutral">{name("member")}</Badge> : null}
+    <div className="flex flex-col items-start gap-1.5">
+      {role === "admin" ? line("accent", name("admin")) : null}
+      {user.managedTribes.length > 0
+        ? line("info", name("tribe_manager"), user.managedTribes.map((t) => t.name).join(", "))
+        : null}
+      {led.length > 0 ? line("ok", name("squad_lead"), led.join(", ")) : null}
+      {role === "member" ? line("neutral", name("member")) : null}
     </div>
   );
 }
