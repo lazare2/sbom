@@ -315,7 +315,7 @@ Setting those variables is necessary but was not sufficient before this release,
 reason is worth knowing if you are debugging a similar tool: the update runs a reachability
 check before downloading, and that check used Node's `fetch`, which ignores the proxy
 variables entirely (built-in support arrived in Node 24 behind `NODE_USE_ENV_PROXY`; the
-runtime image is Node 22). Grype is a Go binary and honoured the proxy perfectly well - but
+runtime image is Node 26). Grype is a Go binary and honoured the proxy perfectly well - but
 the check refused first, so the downloader that would have worked never ran, and no amount
 of correct proxy configuration changed the outcome. The check now runs `grype db check`
 whenever a proxy is configured, so the probe and the download use the same client. Uploading the

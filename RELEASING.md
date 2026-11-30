@@ -9,6 +9,24 @@ problem on a real server.
 2. Set the version in `package.json` (and the two root entries of `package-lock.json`), commit
    `Release X.Y.Z`, tag `vX.Y.Z`, push `main` and the tag.
 
+## 1b. Images and packages up to date
+
+Every release is built on the newest images and packages - 0.7.1 shipped on a web image two
+years old because the Dockerfiles named fixed tags and the build reused cached copies.
+
+1. `npx npm-check-updates --workspaces --root` lists newer npm packages; take them, run
+   `npm install`, then typecheck, test and build.
+2. Check the `FROM` lines (`packages/api/Dockerfile`, `packages/web/Dockerfile`) against the
+   newest Node LTS, nginx stable and Alpine, and the scanner versions (Grype, Trivy,
+   osv-scanner - also in `scripts/install-*.mjs`, with their published checksums).
+   PostgreSQL stays on its major version: a new major needs a data migration of its own.
+3. Build with `docker build --pull` so base images are fetched fresh, then scan the result:
+   ```powershell
+   docker run --rm -v //var/run/docker.sock:/var/run/docker.sock aquasec/trivy image `
+       --scanners vuln --severity CRITICAL,HIGH sbom-platform/api:X.Y.Z
+   ```
+   Same for `sbom-platform/web:X.Y.Z`. No critical or high finding with a fix may remain.
+
 ## 2. Bundle
 
 ```powershell
