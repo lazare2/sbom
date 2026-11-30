@@ -807,7 +807,7 @@ function HistoryCard() {
                   <Td>
                     <OutcomeBadge attempt={attempt} />
                   </Td>
-                  <Td className="max-w-[520px] truncate text-text-muted" title={attempt.message ?? undefined}>
+                  <Td className="text-text-muted" title={attempt.message ?? undefined}>
                     {attempt.message ?? " - "}
                   </Td>
                   <Td className="text-text-muted">{attempt.actorEmail ?? "scheduled"}</Td>
@@ -976,7 +976,7 @@ function SuppressionsCard() {
                         ? s.applicationName
                         : "Everywhere"}
                   </Td>
-                  <Td className="max-w-[300px] truncate" title={s.reason}>
+                  <Td className="" title={s.reason}>
                     {s.reason}
                   </Td>
                   <Td>

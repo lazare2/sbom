@@ -152,7 +152,7 @@ export function Layout() {
   return (
     <div className="min-h-screen bg-bg">
       <header className="sticky top-0 z-20 border-b border-border-base bg-bg-raised/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-6 gap-y-2 px-5 py-2.5">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-2.5">
           <NavLink to="/" className="flex items-center gap-2 text-sm font-semibold text-text-base">
             <Logo />
             SBOM Platform
@@ -239,7 +239,7 @@ export function Layout() {
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-[1600px] gap-6 px-5">
+      <div className="flex gap-6 px-5">
         {/*
           The side menu, by role: your own work first (My teams for team leads, My projects), then
           the estate, then reports, then Administration for administrators.

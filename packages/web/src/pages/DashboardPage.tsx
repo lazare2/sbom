@@ -273,7 +273,7 @@ export function DashboardPage() {
         is how an estate quietly stops being covered.
       */}
       {/* Both are narrow, so they share a row; each pages through its own list. */}
-      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
+      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] items-start gap-4 2xl:grid-cols-2">
       <NeedsAttentionCard />
 
       {/* --- recent activity ------------------------------------------------ */}
