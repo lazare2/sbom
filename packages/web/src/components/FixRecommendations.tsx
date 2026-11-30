@@ -296,6 +296,15 @@ function RecommendationRow({
       <Td>
         {rec.recommendedVersion === null ? (
           <span className="text-xs text-text-faint">no fix available</span>
+        ) : rec.origin === "os" ? (
+          /* Not a version to install by hand: it arrives with a newer release of the runtime image. */
+          <span
+            className="flex flex-col gap-0.5"
+            title={`Fixed in ${rec.recommendedVersion}. Take a newer release of the runtime image and rebuild the application on it; do not upgrade this package inside the image.`}
+          >
+            <span className="text-xs font-medium text-text-base">Newer runtime image</span>
+            <span className="text-[11px] text-text-faint">with {rec.recommendedVersion} or later</span>
+          </span>
         ) : (
           <div className="flex flex-col gap-0.5">
             <Mono>{rec.recommendedVersion}</Mono>

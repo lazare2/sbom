@@ -38,7 +38,7 @@ const SIZE_LABEL: Record<NonNullable<ModuleActionPlanItem["size"]>, string> = {
   patch: "Small step: a patch release",
   minor: "Small step: a minor release",
   major: "Bigger step: a major release, may need code changes",
-  rebuild: "Rebuild the image, no code change",
+  rebuild: "New runtime image release, no code change",
   unknown: "Version change of unknown size",
 };
 

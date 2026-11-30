@@ -68,7 +68,7 @@ describe("the recommended version", () => {
     const recommended = new Map([[packageKey("npm", "lodash"), { version: "4.17.21" }]]);
     const plan = buildActionPlan([finding({})], { osPretty: null, imageRef: null, recommended });
     expect(plan[0]!.toVersion).toBe("4.17.21");
-    expect(plan[0]!.title).toBe("Upgrade lodash from 4.17.15 to 4.17.21");
+    expect(plan[0]!.title).toBe("Require lodash 4.17.21 in the application (now 4.17.15)");
     expect(plan[0]!.packageEcosystem).toBe("npm");
   });
 
