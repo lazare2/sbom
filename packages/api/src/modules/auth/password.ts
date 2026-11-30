@@ -7,7 +7,7 @@ import argon2 from "argon2";
  * relying on library defaults so a dependency bump can't silently weaken them,
  * and so the cost is a reviewable number.
  */
-const ARGON2_OPTIONS: argon2.Options = {
+const ARGON2_OPTIONS: argon2.HashOptions = {
   type: argon2.argon2id,
   memoryCost: 65536, // 64 MiB
   timeCost: 3,
