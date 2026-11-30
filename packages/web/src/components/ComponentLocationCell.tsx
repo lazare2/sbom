@@ -113,9 +113,9 @@ export function ComponentLocationCell({
             </p>
           ) : null}
         </>
-      ) : (
+      ) : absentReason(origin, extracted) ? (
         <p className="text-[11px] text-text-faint">{absentReason(origin, extracted)}</p>
-      )}
+      ) : null}
 
       <DependantsLine
         pulledInBy={pulledInBy}
@@ -181,10 +181,10 @@ function DependantsLine({
   );
 }
 
-function absentReason(origin: ComponentOrigin, extracted: boolean): string {
-  if (origin === "os_package") {
-    return "Tracked by the distribution's package manager, not at a single path.";
-  }
+function absentReason(origin: ComponentOrigin, extracted: boolean): string | null {
+  // A distribution package has no single path: its badge says so, and a sentence on every
+  // such row was the same grey line hundreds of times.
+  if (origin === "os_package") return null;
   if (!extracted) {
     return "Not extracted yet - this build predates location recording.";
   }

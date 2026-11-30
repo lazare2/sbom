@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { Paginated, SortDirection, VulnBreakdown, VulnerabilityFinding, VulnSeverity } from "@sbom/shared";
 import {
   VULN_SCANNER_LABELS,
+  isBaseImagePackage,
   findingSort,
   requiresJustification,
   vexJustifications,
@@ -18,7 +19,7 @@ import { useAuth } from "../auth/AuthProvider.tsx";
 import { useAcceptRisk, useCreateSuppression } from "../lib/mutations.ts";
 import { useRoleName } from "../lib/queries.ts";
 import { formatNumber } from "../lib/format.ts";
-import { ComponentLocationCell, OriginBadge } from "./ComponentLocationCell.tsx";
+import { ComponentLocationCell } from "./ComponentLocationCell.tsx";
 import { advisoryHeadline } from "../lib/advisory.ts";
 import { FixCell, FoundBy } from "./ScannerSources.tsx";
 import { ExportTableButton, exportList, fetchAllPages, locationColumns, type ExportColumn } from "./ExportTable.tsx";
@@ -33,6 +34,7 @@ import {
   Checkbox,
   EcosystemBadge,
   EmptyState,
+  FilterButton,
   FormError,
   FormRow,
   LoadingBlock,
@@ -169,45 +171,88 @@ export function FindingsFilterBar({
         ariaLabel="Package scope"
         options={FINDINGS_SCOPE_OPTIONS}
       />
-      <Select
-        value={filters.severity}
-        onChange={(severity) => onChange({ severity: severity as VulnSeverity | "", page: 1 })}
-        ariaLabel="Minimum severity"
-        options={[
-          { value: "", label: "Any severity" },
-          ...SEVERITY_ORDER.map((s) => ({ value: s, label: s[0]!.toUpperCase() + s.slice(1) })),
-        ]}
-      />
-      <Checkbox
-        checked={filters.fixable}
-        onChange={(fixable) => onChange({ fixable, page: 1 })}
-        label="Fix available"
-      />
-      <Checkbox
-        checked={filters.knownExploited}
-        onChange={(knownExploited) => onChange({ knownExploited, page: 1 })}
-        label="Used in real attacks"
-      />
-      <Select
-        value={filters.attackVector}
-        onChange={(attackVector) => onChange({ attackVector: attackVector as AttackVectorFilter | "", page: 1 })}
-        ariaLabel="Attack from"
-        options={[
-          { value: "", label: "Attack from anywhere" },
-          ...ATTACK_VECTOR_OPTIONS.map((v) => ({ value: v, label: `Attack from: ${attackVectorOptionLabel(v)}` })),
-        ]}
-      />
-      <Checkbox
-        checked={filters.noPrerequisites}
-        onChange={(noPrerequisites) => onChange({ noPrerequisites, page: 1 })}
-        label="No sign-in or user action needed"
-      />
-      <Checkbox
-        checked={filters.includeSuppressed}
-        onChange={(includeSuppressed) => onChange({ includeSuppressed, page: 1 })}
-        label="Show accepted risks"
-      />
+      <FindingsFiltersButton filters={filters} onChange={onChange} />
     </>
+  );
+}
+
+/** How many of the filters behind the Filters button differ from their defaults. */
+function activeFilterCount(f: FindingsFilters): number {
+  return [f.severity !== "", f.fixable, f.knownExploited, f.attackVector !== "", f.noPrerequisites, f.includeSuppressed].filter(
+    Boolean,
+  ).length;
+}
+
+/**
+ * Every narrowing filter behind one button, so the header stays one line high. The button
+ * shows how many are on, so a filtered list never looks like the whole list.
+ */
+function FindingsFiltersButton({
+  filters,
+  onChange,
+}: {
+  filters: FindingsFilters;
+  onChange: (patch: Partial<FindingsFilters>) => void;
+}) {
+  return (
+    <FilterButton
+      label="Vulnerability filters"
+      active={activeFilterCount(filters)}
+      onClear={() =>
+        onChange({
+          severity: "",
+          attackVector: "",
+          fixable: false,
+          knownExploited: false,
+          noPrerequisites: false,
+          includeSuppressed: false,
+          page: 1,
+        })
+      }
+    >
+      <label className="block space-y-1 text-xs text-text-muted">
+        <span>Severity</span>
+        <Select
+          value={filters.severity}
+          onChange={(severity) => onChange({ severity: severity as VulnSeverity | "", page: 1 })}
+          ariaLabel="Minimum severity"
+          options={[
+            { value: "", label: "Any severity" },
+            ...SEVERITY_ORDER.map((s) => ({ value: s, label: s[0]!.toUpperCase() + s.slice(1) })),
+          ]}
+        />
+      </label>
+      <label className="block space-y-1 text-xs text-text-muted">
+        <span>Attack from</span>
+        <Select
+          value={filters.attackVector}
+          onChange={(attackVector) => onChange({ attackVector: attackVector as AttackVectorFilter | "", page: 1 })}
+          ariaLabel="Attack from"
+          options={[
+            { value: "", label: "Anywhere" },
+            ...ATTACK_VECTOR_OPTIONS.map((v) => ({ value: v, label: attackVectorOptionLabel(v) })),
+          ]}
+        />
+      </label>
+      <div className="flex flex-col gap-2 border-t border-border-base pt-3">
+        <Checkbox checked={filters.fixable} onChange={(fixable) => onChange({ fixable, page: 1 })} label="Fix available" />
+        <Checkbox
+          checked={filters.knownExploited}
+          onChange={(knownExploited) => onChange({ knownExploited, page: 1 })}
+          label="Used in real attacks"
+        />
+        <Checkbox
+          checked={filters.noPrerequisites}
+          onChange={(noPrerequisites) => onChange({ noPrerequisites, page: 1 })}
+          label="No sign-in or user action needed"
+        />
+        <Checkbox
+          checked={filters.includeSuppressed}
+          onChange={(includeSuppressed) => onChange({ includeSuppressed, page: 1 })}
+          label="Show accepted risks"
+        />
+      </div>
+    </FilterButton>
   );
 }
 
@@ -228,6 +273,33 @@ export function findingsParams(filters: FindingsFilters, pageSize = 50): Record<
   };
 }
 
+/** "Application" or "Runtime image": the same split as the tiles and the scope filter. */
+function sideOf(f: VulnerabilityFinding): string {
+  return isBaseImagePackage(f.kind, f.ecosystem) ? "Runtime image" : "Application";
+}
+
+function advisoryPath(f: VulnerabilityFinding): string {
+  return `/vulnerabilities/${encodeURIComponent(f.vulnerabilityId)}`;
+}
+
+/** The link to the advisory's own page, across every application. */
+function MoreInfoLink({ finding }: { finding: VulnerabilityFinding }) {
+  return (
+    <Link
+      to={advisoryPath(finding)}
+      onClick={(e) => e.stopPropagation()}
+      className="inline-flex h-7 items-center rounded-md px-2 text-xs font-medium whitespace-nowrap text-accent hover:bg-bg-subtle"
+      title={`${finding.vulnerabilityId} across every application`}
+    >
+      More info →
+    </Link>
+  );
+}
+
+/**
+ * One line per finding. The whole row, the advisory id included, opens the details for this
+ * application; "More info" is the one way to the advisory's page across all applications.
+ */
 export function FindingsTable({
   data,
   isLoading,
@@ -253,6 +325,7 @@ export function FindingsTable({
   const leadOnly = !isAdmin && canAcceptRisk === true && applicationId !== undefined;
   const showAccept = isAdmin || leadOnly;
   const [accepting, setAccepting] = useState<VulnerabilityFinding | null>(null);
+  const [viewing, setViewing] = useState<VulnerabilityFinding | null>(null);
   const on = (field: (typeof findingSort)["fields"][number]) => (sort ? () => sort.toggle(field) : undefined);
   const at = (field: (typeof findingSort)["fields"][number]) => (sort ? sort.stateOf(field) : undefined);
 
@@ -285,83 +358,42 @@ export function FindingsTable({
               <Th onSort={on("fixVersion")} sorted={at("fixVersion")} width="150px">
                 Fixed in
               </Th>
-              <Th onSort={on("cvss")} sorted={at("cvss")} width="90px">
-                CVSS
-              </Th>
-              <Th width="120px">Attack from</Th>
-              {showAccept ? <Th width="110px" /> : null}
+              <Th width={showAccept ? "220px" : "110px"} />
             </tr>
           </thead>
           <tbody>
             {data.items.map((finding) => (
-              <Tr key={`${finding.componentId}-${finding.vulnerabilityId}`}>
+              <Tr
+                key={`${finding.componentId}-${finding.vulnerabilityId}`}
+                onClick={() => setViewing(finding)}
+                title="Show the details"
+              >
                 <Td>
                   <span className={finding.suppressed ? "opacity-50" : undefined}>
                     <SeverityBadge severity={finding.severity} />
                   </span>
                 </Td>
                 <Td>
-                  <div className="flex flex-col gap-0.5">
-                    <Link
-                      to={`/vulnerabilities/${encodeURIComponent(finding.vulnerabilityId)}`}
-                      className="font-mono text-xs text-accent hover:underline"
-                    >
-                      {finding.vulnerabilityId}
-                    </Link>
-                    {/* The CVE number is what people search for and quote, even when grype's
-                        primary id is a GHSA - so it has to be visible, not just indexed. */}
-                    {finding.aliases.length > 0 ? (
-                      <span className="font-mono text-[11px] text-text-faint">
-                        {finding.aliases.slice(0, 2).join(", ")}
-                      </span>
-                    ) : null}
-                    {/* What the advisory is, not only its number - the full text is on its page. */}
-                    {advisoryHeadline(finding) ? (
-                      <span className="line-clamp-2 max-w-[340px] text-[11px] text-text-muted" title={finding.description ?? undefined}>
-                        {advisoryHeadline(finding)}
-                      </span>
-                    ) : null}
-                    <FoundBy scanners={finding.foundBy} />
-                    <span className="flex flex-wrap gap-1">
-                      {finding.knownExploited ? (
-                        <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
-                          used in attacks
-                        </Badge>
-                      ) : null}
-                      {finding.suppressed ? (
-                        <Badge tone="neutral" title={finding.suppressionReason ?? undefined}>
-                          accepted
-                        </Badge>
-                      ) : null}
-                    </span>
-                  </div>
-                </Td>
-                <Td>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      to={`/search?name=${encodeURIComponent(finding.componentName)}&match=exact`}
-                      className="font-medium text-accent hover:underline"
-                    >
-                      {finding.componentName}
-                    </Link>
-                    <Mono>{finding.componentVersion ?? "unknown"}</Mono>
-                    <EcosystemBadge ecosystem={finding.ecosystem} />
-                    {finding.kind !== "library" ? (
-                      <Badge tone="neutral" title="Part of the base image rather than a chosen dependency.">
-                        {finding.kind}
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-xs text-accent">{finding.vulnerabilityId}</span>
+                    {finding.knownExploited ? (
+                      <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
+                        used in attacks
                       </Badge>
                     ) : null}
-                    <OriginBadge origin={finding.location.origin} />
-                  </div>
-                  {/*
-                    Inside the package cell rather than in a column of its own. The table is
-                    already six columns wide, and the path belongs to this package rather than
-                    to the row as a whole - putting it directly underneath keeps the two
-                    together when the table wraps on a narrow screen.
-                  */}
-                  <div className="mt-1">
-                    <ComponentLocationCell location={finding.location} compact />
-                  </div>
+                    {finding.suppressed ? (
+                      <Badge tone="neutral" title={finding.suppressionReason ?? undefined}>
+                        accepted
+                      </Badge>
+                    ) : null}
+                  </span>
+                </Td>
+                <Td>
+                  <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="font-medium text-text-base">{finding.componentName}</span>
+                    <Mono>{finding.componentVersion ?? "unknown"}</Mono>
+                    <span className="text-[11px] text-text-faint">{sideOf(finding)}</span>
+                  </span>
                 </Td>
                 <Td>
                   <FixCell
@@ -371,19 +403,18 @@ export function FindingsTable({
                     sources={finding.sources}
                   />
                 </Td>
-                <Td className="nums text-text-muted">{finding.cvssBaseScore?.toFixed(1) ?? " - "}</Td>
-                <Td>
-                  <AttackVectorBadge exploitability={finding.exploitability} />
+                <Td align="right">
+                  <span className="inline-flex items-center justify-end gap-1">
+                    {showAccept && !finding.suppressed ? (
+                      <span onClick={(e) => e.stopPropagation()}>
+                        <Button size="sm" variant="ghost" onClick={() => setAccepting(finding)}>
+                          Accept risk
+                        </Button>
+                      </span>
+                    ) : null}
+                    <MoreInfoLink finding={finding} />
+                  </span>
                 </Td>
-                {showAccept ? (
-                  <Td>
-                    {finding.suppressed ? null : (
-                      <Button size="sm" variant="ghost" onClick={() => setAccepting(finding)}>
-                        Accept risk
-                      </Button>
-                    )}
-                  </Td>
-                ) : null}
               </Tr>
             ))}
           </tbody>
@@ -397,12 +428,135 @@ export function FindingsTable({
         onPageChange={onPageChange}
         isFetching={isFetching}
       />
+      <FindingDetailModal
+        finding={viewing}
+        canAccept={showAccept}
+        onClose={() => setViewing(null)}
+        onAccept={(f) => {
+          setViewing(null);
+          setAccepting(f);
+        }}
+      />
       {leadOnly ? (
         <LeadAcceptRiskModal finding={accepting} applicationId={applicationId!} onClose={() => setAccepting(null)} />
       ) : (
         <AcceptRiskModal finding={accepting} applicationId={applicationId} onClose={() => setAccepting(null)} />
       )}
     </>
+  );
+}
+
+/** One finding in this application: what it is, where the package sits, how to fix it. */
+function FindingDetailModal({
+  finding,
+  canAccept,
+  onClose,
+  onAccept,
+}: {
+  finding: VulnerabilityFinding | null;
+  canAccept: boolean;
+  onClose: () => void;
+  onAccept: (f: VulnerabilityFinding) => void;
+}) {
+  if (!finding) return null;
+  const headline = advisoryHeadline(finding);
+  const row = (label: string, value: React.ReactNode) => (
+    <div className="grid grid-cols-[130px_minmax(0,1fr)] gap-3 py-1.5">
+      <dt className="text-xs text-text-muted">{label}</dt>
+      <dd className="text-sm text-text-base">{value}</dd>
+    </div>
+  );
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      wide
+      title={`${finding.vulnerabilityId} in ${finding.componentName} ${finding.componentVersion ?? ""}`.trim()}
+      footer={
+        <>
+          <Link
+            to={advisoryPath(finding)}
+            className="mr-auto inline-flex items-center text-sm font-medium text-accent hover:underline"
+          >
+            More info: {finding.vulnerabilityId} across every application →
+          </Link>
+          {canAccept && !finding.suppressed ? <Button onClick={() => onAccept(finding)}>Accept risk</Button> : null}
+          <Button variant="primary" onClick={onClose}>
+            Close
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <SeverityBadge severity={finding.severity} />
+          {finding.knownExploited ? (
+            <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
+              used in real attacks
+            </Badge>
+          ) : null}
+          {finding.suppressed ? <Badge tone="neutral">accepted risk</Badge> : null}
+          {finding.aliases.length > 0 ? (
+            <span className="font-mono text-xs text-text-faint">{finding.aliases.join(", ")}</span>
+          ) : null}
+        </div>
+        {headline ? <p className="text-sm text-text-base">{headline}</p> : null}
+        {finding.description && finding.description !== headline ? (
+          <p className="max-h-40 overflow-y-auto text-xs whitespace-pre-line text-text-muted">{finding.description}</p>
+        ) : null}
+        <dl className="divide-y divide-border-base border-y border-border-base">
+          {row(
+            "Package",
+            <span className="flex flex-wrap items-center gap-2">
+              <Link
+                to={`/search?name=${encodeURIComponent(finding.componentName)}&match=exact`}
+                className="font-medium text-accent hover:underline"
+              >
+                {finding.componentName}
+              </Link>
+              <Mono>{finding.componentVersion ?? "unknown"}</Mono>
+              <EcosystemBadge ecosystem={finding.ecosystem} />
+              <span className="text-xs text-text-muted">{sideOf(finding)}</span>
+            </span>,
+          )}
+          {row("Where", <ComponentLocationCell location={finding.location} />)}
+          {row(
+            "Fixed in",
+            <FixCell
+              fixState={finding.fixState}
+              fixVersions={finding.fixVersions}
+              installed={finding.componentVersion}
+              sources={finding.sources}
+            />,
+          )}
+          {row(
+            "Scores",
+            <span className="nums text-sm">
+              CVSS {finding.cvssBaseScore?.toFixed(1) ?? "-"}
+              {finding.epssScore !== null ? ` · EPSS ${(finding.epssScore * 100).toFixed(1)}% chance of attack in 30 days` : ""}
+            </span>,
+          )}
+          {row("Attack from", <AttackVectorBadge exploitability={finding.exploitability} />)}
+          {finding.cwes.length > 0 ? row("Weakness", <Mono>{finding.cwes.join(", ")}</Mono>) : null}
+          {row("Found by", <FoundBy scanners={finding.foundBy} />)}
+          {finding.suppressed ? row("Accepted because", finding.suppressionReason ?? "-") : null}
+        </dl>
+        {finding.urls.length > 0 ? (
+          <div>
+            <p className="mb-1 text-xs text-text-muted">References</p>
+            <ul className="space-y-0.5">
+              {finding.urls.slice(0, 5).map((u) => (
+                <li key={u} className="truncate text-xs">
+                  <a href={u} target="_blank" rel="noreferrer noopener" className="text-accent hover:underline">
+                    {u}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+    </Modal>
   );
 }
 
@@ -760,6 +914,7 @@ export const FINDING_EXPORT_COLUMNS: ExportColumn<VulnerabilityFinding>[] = [
 export function FindingsCard({
   title,
   subtitle,
+  hint,
   filters,
   onChange,
   exportFrom,
@@ -767,6 +922,8 @@ export function FindingsCard({
 }: {
   title: string;
   subtitle?: string;
+  /** Shown on hover over the title. */
+  hint?: string;
   filters: FindingsFilters;
   onChange: (patch: Partial<FindingsFilters>) => void;
   /** The findings endpoint and a file name stem, for "Export table" under the current filters. */
@@ -778,6 +935,7 @@ export function FindingsCard({
       <CardHeader
         title={title}
         subtitle={subtitle}
+        hint={hint}
         actions={
           <>
 

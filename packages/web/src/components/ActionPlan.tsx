@@ -38,7 +38,7 @@ const SIZE_LABEL: Record<NonNullable<ModuleActionPlanItem["size"]>, string> = {
   patch: "Small step: a patch release",
   minor: "Small step: a minor release",
   major: "Bigger step: a major release, may need code changes",
-  rebuild: "Rebuild the image, no code change",
+  rebuild: "New runtime image release, no code change",
   unknown: "Version change of unknown size",
 };
 
@@ -98,15 +98,13 @@ export function ActionPlanPanel({ applicationId, onShowAll }: { applicationId: s
             Action plan <ProjectStatusBadge status={data.status} />
           </span>
         }
-        subtitle={
-          <>
-            {data.reason}
-            {data.lastBuildAt ? ` Last build ${formatRelative(data.lastBuildAt)}.` : ""}
-            {data.counts.newSinceVisit > 0
-              ? ` ${data.counts.newSinceVisit} new since your last visit (${formatRelative(data.previousVisitAt!)}).`
-              : ""}
-            {data.canAcceptRisk ? " You can accept a risk on this project from its vulnerability list." : ""}
-          </>
+        hint={
+          data.reason +
+          (data.lastBuildAt ? ` Last build ${formatRelative(data.lastBuildAt)}.` : "") +
+          (data.counts.newSinceVisit > 0
+            ? ` ${data.counts.newSinceVisit} new since your last visit (${formatRelative(data.previousVisitAt!)}).`
+            : "") +
+          (data.canAcceptRisk ? " You can accept a risk on this project from its vulnerability list." : "")
         }
         actions={
           <>

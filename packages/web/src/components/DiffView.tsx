@@ -1,7 +1,8 @@
 import { Link } from "react-router";
 import type { ScanDiff } from "@sbom/shared";
 import { formatDateTime, formatNumber, formatRelative, shortSha } from "../lib/format.ts";
-import { useClientSort } from "../lib/useSort.ts";
+import { useClientSort } from "../lib/useSort.ts";
+
 import { ExportTableButton, exportDate } from "./ExportTable.tsx";
 import {
   Badge,
@@ -99,7 +100,7 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
         <Card className="mb-4">
           <CardHeader
             title={`Removed (${formatNumber(diff.removed.length)})`}
-            subtitle="Present in the earlier build, gone from the later one - and not replaced by another version."
+            hint="Present in the earlier build, gone from the later one - and not replaced by another version."
             actions={
               <ExportTableButton
                 title="Removed"
