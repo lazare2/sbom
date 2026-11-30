@@ -11,6 +11,7 @@ import {
   Card,
   CardHeader,
   Checkbox,
+  FilterButton,
   EcosystemBadge,
   EmptyState,
   ErrorBanner,
@@ -71,20 +72,34 @@ export function FixRecommendationsCard({
     <Card>
       <CardHeader
         title="Recommended upgrades"
-        subtitle="One target version per package: the lowest that clears every advisory reported against it, then checked against the vulnerability database and moved forward if that version is itself affected."
+        hint="One target version per package: the lowest that clears every advisory reported against it, then checked against the vulnerability database and moved forward if that version is itself affected."
         actions={
           <>
-            <Select
-              value={scope}
-              onChange={(value) => onScopeChange(value)}
-              ariaLabel="Package scope"
-              options={FINDINGS_SCOPE_OPTIONS}
-            />
-            <Checkbox
-              checked={showNoFix}
-              onChange={setShowNoFix}
-              label={`Show packages with no fix (${formatNumber(noFix)})`}
-            />
+            <FilterButton
+              label="Recommendation filters"
+              active={(scope !== "all" ? 1 : 0) + (showNoFix ? 1 : 0)}
+              onClear={() => {
+                onScopeChange("all");
+                setShowNoFix(false);
+              }}
+            >
+              <label className="block space-y-1 text-xs text-text-muted">
+                <span>Packages</span>
+                <Select
+                  value={scope}
+                  onChange={(value) => onScopeChange(value)}
+                  ariaLabel="Package scope"
+                  options={FINDINGS_SCOPE_OPTIONS}
+                />
+              </label>
+              <div className="border-t border-border-base pt-3">
+                <Checkbox
+                  checked={showNoFix}
+                  onChange={setShowNoFix}
+                  label={`Show packages with no fix (${formatNumber(noFix)})`}
+                />
+              </div>
+            </FilterButton>
             <ExportTableButton
               title="Recommended upgrades"
               filename="recommended-upgrades"
