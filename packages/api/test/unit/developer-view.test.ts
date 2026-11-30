@@ -130,12 +130,12 @@ describe("the action plan", () => {
 
   it("upgrades a package once, to the version that clears all its advisories", () => {
     const lodash = plan.find((i) => i.key === "upgrade:npm:lodash")!;
-    expect(lodash.title).toBe("Upgrade lodash from 4.17.15 to 4.17.21");
+    expect(lodash.title).toBe("Require lodash 4.17.21 in the application (now 4.17.15)");
     expect(lodash.clears).toBe(3);
     expect(lodash.urgency).toBe("now"); // critical and remote
     expect(lodash.size).toBe("patch");
     expect(lodash.copyLine).toBe("npm install lodash@4.17.21");
-    expect(lodash.where).toBe("In package-lock.json.");
+    expect(lodash.where).toBe("Found at package-lock.json. Change the version in the application's dependency file, not in the running container.");
   });
 
   it("says which direct dependency brings a transitive one in", () => {
@@ -148,7 +148,7 @@ describe("the action plan", () => {
   it("treats the base image as one rebuild", () => {
     const base = plan.find((i) => i.key === "base-image")!;
     expect(base.clears).toBe(3);
-    expect(base.title).toBe("Rebuild on an up-to-date Debian GNU/Linux 12 (bookworm)");
+    expect(base.title).toBe("Move to a newer release of the runtime image (Debian GNU/Linux 12 (bookworm))");
     expect(base.urgency).toBe("now"); // used in real attacks
     expect(base.where).toContain("registry/payments:1.4");
   });

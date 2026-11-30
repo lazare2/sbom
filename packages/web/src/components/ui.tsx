@@ -131,24 +131,51 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 export function CardHeader({
   title,
   subtitle,
+  hint,
   actions,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
+  /** An explanation shown on hover over the title, instead of a line of text under it. */
+  hint?: string;
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-base px-4 py-3 sm:flex-nowrap">
-      {/* The text takes the room left of the buttons and wraps there, so a long subtitle adds a
-          line under the title instead of pushing the export onto a row of its own. */}
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-base px-4 py-3 sm:flex-nowrap">
       <div className="min-w-0 flex-1">
-        <h2 className="text-sm font-semibold text-text-base">{title}</h2>
+        <h2 className="text-sm font-semibold text-text-base">
+          {hint ? (
+            <span title={hint} className="inline-flex cursor-help items-center gap-1.5">
+              {title}
+              <InfoIcon />
+            </span>
+          ) : (
+            title
+          )}
+        </h2>
         {subtitle ? <p className="mt-0.5 text-xs text-text-muted">{subtitle}</p> : null}
       </div>
-      {/* Right-aligned, so the last control - an export, usually - stays at the right edge
-          where people look for it. */}
-      {actions ? <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div> : null}
+      {/*
+        Right-aligned, so the last control - an export, usually - stays at the right edge.
+        Every control here gets one height and text size, so a search box, a dropdown and a
+        button side by side line up instead of being three different sizes.
+      */}
+      {actions ? (
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 [&_button]:h-8 [&_button]:px-3 [&_button]:text-xs [&_input:not([type=checkbox])]:h-8 [&_input:not([type=checkbox])]:py-0 [&_input:not([type=checkbox])]:text-xs [&_select]:h-8 [&_select]:py-0 [&_select]:text-xs">
+          {actions}
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+/** A small circled "i": marks a title that explains itself on hover. */
+export function InfoIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 text-text-faint" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <circle cx="8" cy="8" r="6.5" />
+      <path d="M8 7.2v3.8M8 4.9v.2" strokeLinecap="round" />
+    </svg>
   );
 }
 
@@ -459,8 +486,33 @@ export function Td({
   );
 }
 
-export function Tr({ children }: { children: ReactNode }) {
-  return <tr className="hover:bg-bg-subtle">{children}</tr>;
+export function Tr({
+  children,
+  onClick,
+  title,
+}: {
+  children: ReactNode;
+  /** Makes the whole row open something: a pointer, and Enter or Space from the keyboard. */
+  onClick?: () => void;
+  title?: string;
+}) {
+  if (!onClick) return <tr className="hover:bg-bg-subtle">{children}</tr>;
+  return (
+    <tr
+      className="cursor-pointer hover:bg-bg-subtle focus:bg-bg-subtle focus:outline-none"
+      tabIndex={0}
+      title={title}
+      onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+    >
+      {children}
+    </tr>
+  );
 }
 
 // --- states ----------------------------------------------------------------
@@ -1239,6 +1291,105 @@ export function MenuButton({ label = "More", items, ariaLabel }: { label?: strin
         </div>,
         document.body,
       ) : null}
+    </>
+  );
+}
+
+/**
+ * "Filters": every narrowing filter of a table behind one button, so its header stays one
+ * line high. The button shows how many are on, so a filtered list never looks complete.
+ */
+export function FilterButton({
+  active,
+  onClear,
+  label = "Filters",
+  children,
+}: {
+  /** How many filters differ from their defaults. */
+  active: number;
+  onClear?: () => void;
+  label?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+
+  const place = () => {
+    const r = button.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+  };
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!panel.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        button.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+          active > 0
+            ? "border-accent bg-accent-subtle text-accent"
+            : "border-border-strong bg-bg-raised text-text-base hover:bg-bg-subtle"
+        }`}
+      >
+        Filters
+        {active > 0 ? <span className="nums rounded-full bg-accent px-1.5 text-[10px] leading-4 text-white">{active}</span> : null}
+        <span aria-hidden="true">▾</span>
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={panel}
+              role="dialog"
+              aria-label={label}
+              style={{ position: "fixed", ...pos }}
+              className="z-50 w-72 space-y-3 rounded-md border border-border-base bg-bg-raised p-3 shadow-lg [&_select]:w-full"
+            >
+              {children}
+              <div className="flex justify-between border-t border-border-base pt-3">
+                {onClear ? (
+                  <Button size="sm" variant="ghost" disabled={active === 0} onClick={onClear}>
+                    Clear filters
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <Button size="sm" variant="primary" onClick={() => setOpen(false)}>
+                  Done
+                </Button>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }
