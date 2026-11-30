@@ -1,5 +1,5 @@
 # Build context is the repo root, so the workspace packages resolve.
-FROM node:22-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json ./packages/shared/
@@ -16,7 +16,9 @@ COPY packages/web ./packages/web
 RUN npm run build --workspace=@sbom/shared \
  && npm run build --workspace=@sbom/web
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.30-alpine AS runtime
+# Alpine's package fixes, taken when this image is built - not patched in a running container.
+RUN apk upgrade --no-cache
 COPY --from=build /app/packages/web/dist /usr/share/nginx/html
 COPY packages/web/nginx.conf /etc/nginx/conf.d/default.conf
 
