@@ -515,7 +515,7 @@ function ComponentsTab({
                           dependantsExtracted={data.dependenciesExtractedAt != null}
                         />
                       </Td>
-                      <Td className="max-w-[380px] truncate" title={c.purl ?? undefined}>
+                      <Td className="" title={c.purl ?? undefined}>
                         {c.purl ? <Mono>{c.purl}</Mono> : <span className="text-text-faint">-</span>}
                       </Td>
                     </Tr>
@@ -719,7 +719,7 @@ function RemovedTab({
                           at={c.lastSeenAt}
                         />
                       </Td>
-                      <Td className="max-w-[420px] truncate" title={c.purl ?? undefined}>
+                      <Td className="" title={c.purl ?? undefined}>
                         {c.purl ? <Mono>{c.purl}</Mono> : <span className="text-text-faint">-</span>}
                       </Td>
                     </Tr>
@@ -1065,7 +1065,7 @@ function HistoryTab({
                       <Td>
                         <Mono title={scan.commitSha ?? undefined}>{shortSha(scan.commitSha)}</Mono>
                       </Td>
-                      <Td className="truncate text-text-muted" title={scan.branch ?? undefined}>
+                      <Td className="text-text-muted" title={scan.branch ?? undefined}>
                         {scan.branch ?? " - "}
                       </Td>
                       <Td align="right" className="nums text-text-muted">
@@ -1077,7 +1077,7 @@ function HistoryTab({
                       <Td>
                         <BuildVulnCell scan={scan} side="os" />
                       </Td>
-                      <Td className="max-w-[360px] truncate" title={scan.imageRef ?? undefined}>
+                      <Td className="" title={scan.imageRef ?? undefined}>
                         <Mono>{shortImageRef(scan.imageRef)}</Mono>
                       </Td>
                       {/*

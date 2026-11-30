@@ -272,7 +272,7 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
                     <Td>
                       <EcosystemBadge ecosystem={c.ecosystem} />
                     </Td>
-                    <Td className="max-w-[520px] truncate" title={c.purl ?? undefined}>
+                    <Td className="" title={c.purl ?? undefined}>
                       {c.purl ? <Mono>{c.purl}</Mono> : <span className="text-text-faint">-</span>}
                     </Td>
                   </Tr>

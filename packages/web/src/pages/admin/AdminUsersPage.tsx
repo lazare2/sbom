@@ -383,7 +383,7 @@ export function AdminUsersPage() {
                             </>
                           ) : null}
                         </Td>
-                        <Td className="whitespace-nowrap">
+                        <Td>
                           {[u.firstName, u.lastName].filter(Boolean).join(" ") || <span className="text-text-faint">-</span>}
                         </Td>
                         <Td>
