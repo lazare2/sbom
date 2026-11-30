@@ -847,13 +847,11 @@ function VulnerabilitiesTab({
 }
 
 /**
- * One build's findings on one side (its own dependencies, or its base image), as Critical /
- * High / Medium / Low.
+ * One build's findings on one side (its own libraries, or its runtime image), as one line.
  *
- * Two lines for a replaced build: today's figure, which moves with every database update, and
- * the figure saved when a newer build took over, which never does. Read together they separate
- * "this build got worse because new CVEs were published" from "this build was already this bad
- * when it shipped". The current build has only today's.
+ * The current build: against today's database. A replaced build: the count saved when the next
+ * build took over - what it carried while it ran. Its count against today's database is on hover,
+ * because an old build no longer runs and that figure only grows as new CVEs are published.
  */
 function BuildVulnCell({ scan, side }: { scan: ScanSummary; side: "app" | "os" }) {
   const vulns = scan.vulnerabilities;
@@ -864,39 +862,27 @@ function BuildVulnCell({ scan, side }: { scan: ScanSummary; side: "app" | "os" }
       </span>
     );
   }
+  const full = (c: SeverityCounts) => `${c.critical} critical, ${c.high} high, ${c.medium} medium, ${c.low} low`;
+  const today = vulns.today[side];
+  if (scan.isLatest) return <SeverityLine counts={today} title={`Current build, against today's database: ${full(today)}`} />;
+  const then = vulns.whenReplaced?.[side];
+  if (!then) {
+    return (
+      <span className="text-xs text-text-faint" title={`Not saved when this build was replaced. Against today's database: ${full(today)}`}>
+        -
+      </span>
+    );
+  }
   return (
-    <div className="space-y-0.5">
-      <SeverityQuad label="Today" counts={vulns.today[side]} />
-      {scan.isLatest ? null : vulns.whenReplaced ? (
-        <SeverityQuad
-          label="Replaced"
-          counts={vulns.whenReplaced[side]}
-          title={vulns.replacedAt ? `Saved ${formatDateTime(vulns.replacedAt)}` : undefined}
-          muted
-        />
-      ) : (
-        <div
-          className="text-[10px] text-text-faint"
-          title="This build was replaced before these figures were recorded."
-        >
-          Replaced: -
-        </div>
-      )}
-    </div>
+    <SeverityLine
+      counts={then}
+      title={`When replaced${vulns.replacedAt ? ` (${formatDateTime(vulns.replacedAt)})` : ""}: ${full(then)}\nAgainst today's database: ${full(today)}`}
+    />
   );
 }
 
-function SeverityQuad({
-  label,
-  counts,
-  title,
-  muted = false,
-}: {
-  label: string;
-  counts: SeverityCounts;
-  title?: string;
-  muted?: boolean;
-}) {
+/** "C 3 · H 12 · M 40 · L 5", zeros faint. */
+function SeverityLine({ counts, title }: { counts: SeverityCounts; title: string }) {
   const cells: Array<[string, number, string]> = [
     ["C", counts.critical, "text-danger"],
     ["H", counts.high, "text-danger"],
@@ -904,17 +890,13 @@ function SeverityQuad({
     ["L", counts.low, "text-info"],
   ];
   return (
-    <div
-      className={`nums flex items-center gap-2 whitespace-nowrap text-[11px] ${muted ? "opacity-70" : ""}`}
-      title={title ?? `${label}: ${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low`}
-    >
-      <span className="w-14 text-[10px] uppercase tracking-wide text-text-faint">{label}</span>
+    <span className="nums inline-flex cursor-help items-center gap-2 whitespace-nowrap text-[11px]" title={title}>
       {cells.map(([letter, n, tone]) => (
         <span key={letter} className={n > 0 ? `font-medium ${tone}` : "text-text-faint"}>
           {letter} {n}
         </span>
       ))}
-    </div>
+    </span>
   );
 }
 
@@ -964,7 +946,7 @@ function HistoryTab({
       <Card>
         <CardHeader
           title="Scan history"
-          hint="Every build that submitted an SBOM. Nothing is trimmed automatically; select a build to see the components it shipped. Vulnerabilities are Critical / High / Medium / Low: Today is against the current database, When replaced is the count saved when a newer build took over."
+          hint="Every build that submitted an SBOM. Nothing is trimmed automatically; select a build to see the components it shipped. Vulnerabilities are Critical / High / Medium / Low: for the current build against today's database, for an older build as saved when the next build replaced it (hover a count for both)."
           actions={
             <>
               <Button size="sm" variant="primary" onClick={() => setUploading(true)}>
@@ -1029,8 +1011,8 @@ function HistoryTab({
                       Components
                     </Th>
                     {/* Two figures per build each; neither is a single orderable value. */}
-                    <Th width="170px">Application vulns</Th>
-                    <Th width="170px">Image vulns</Th>
+                    <Th width="150px">Application vulns</Th>
+                    <Th width="150px">Runtime image vulns</Th>
                     <Th onSort={() => sort.toggle("imageRef")} sorted={sort.stateOf("imageRef")}>
                       Image
                     </Th>

@@ -665,8 +665,8 @@ function InPlainWords({
   const steps = new Set<string>();
   for (const p of packages) {
     if (p.fixState !== "fixed") continue;
-    if (isOs(p)) steps.add("Rebuild the image on an up-to-date base image (docker build --pull --no-cache).");
-    else steps.add(`Upgrade ${p.name}${p.version ? ` from ${p.version}` : ""} to ${p.fixVersions[0] ?? "a fixed version"}.`);
+    if (isOs(p)) steps.add("Move to a newer release of the runtime image and rebuild the application on it (docker build --pull). Do not upgrade its packages one by one.");
+    else steps.add(`Require ${p.name} ${p.fixVersions[0] ?? "(a fixed version)"} in the application${p.version ? ` (now ${p.version})` : ""}, then rebuild.`);
   }
   const names = current.map((a) => a.applicationName);
 

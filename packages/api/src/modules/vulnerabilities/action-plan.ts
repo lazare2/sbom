@@ -238,17 +238,19 @@ export function buildActionPlan(
     const paths = [...new Set(rows.flatMap((r) => r.paths))];
     const where =
       pulledInBy.length > 0
-        ? `Brought in by ${pulledInBy.slice(0, 3).join(", ")}: upgrade that, or pin ${first.name} to ${to ?? "a fixed version"} in your dependency file.`
+        ? `Brought in by ${pulledInBy.slice(0, 3).join(", ")}: upgrade that, or pin ${first.name} to ${to ?? "a fixed version"} in the application's dependency file.`
         : paths.length > 0
-          ? `In ${paths.slice(0, 2).join(", ")}${paths.length > 2 ? ` and ${paths.length - 2} more` : ""}.`
-          : undefined;
+          ? `Found at ${paths.slice(0, 2).join(", ")}${paths.length > 2 ? ` and ${paths.length - 2} more` : ""}. Change the version in the application's dependency file, not in the running container.`
+          : "Change the version in the application's dependency file, not in the running container.";
     const copyLine = to ? upgradeLine(first.ecosystem, first.name, to, first.purl) : null;
 
     items.push({
       key: `upgrade:${key}`,
       kind: "upgrade",
-      title: to ? `Upgrade ${first.name} from ${from ?? "?"} to ${to}` : `Upgrade ${first.name} to a fixed version`,
-      reason: `Clears ${plural(rows.length, "vulnerability", "vulnerabilities")}: ${describeFindings(rows)}.${
+      title: to
+        ? `Require ${first.name} ${to} in the application (now ${from ?? "?"})`
+        : `Require a fixed version of ${first.name} in the application`,
+      reason: `Clears ${plural(rows.length, "vulnerability", "vulnerabilities")}: ${describeFindings(rows)}. The next build of the application picks up the new version; the running container is replaced, not patched.${
         size === "major" ? " A major version: check the release notes for breaking changes." : ""
       }`,
       urgency,
@@ -278,8 +280,8 @@ export function buildActionPlan(
     items.push({
       key: "base-image",
       kind: "base-image",
-      title: `Rebuild on an up-to-date ${base}`,
-      reason: `Clears ${plural(osFixable.length, "vulnerability", "vulnerabilities")} in ${plural(packages, "operating-system package")}: ${describeFindings(osFixable)}. The fixes are in newer packages of the same distribution; rebuilding without the cache picks them up.`,
+      title: `Move to a newer release of the runtime image (${base})`,
+      reason: `Clears ${plural(osFixable.length, "vulnerability", "vulnerabilities")} in ${plural(packages, "package")} that come with the runtime image: ${describeFindings(osFixable)}. Do not upgrade these packages one by one: take the newer release of the image the application is built on, and rebuild the application on it.`,
       urgency,
       priority: URGENCY_RANK[urgency] * 100_000 - osFixable.length,
       clears: osFixable.length,
@@ -287,8 +289,8 @@ export function buildActionPlan(
       usedInAttacks: osFixable.filter((r) => r.knownExploited).length,
       remote: osFixable.filter(isRemote).length,
       size: "rebuild",
-      where: `Your Dockerfile's FROM line${context.imageRef ? ` (image ${context.imageRef})` : ""}: keep the tag, or move to the newest patch release of ${base}.`,
-      copyLine: "docker build --pull --no-cache .",
+      where: `The FROM line of the application's Dockerfile${context.imageRef ? ` (built as ${context.imageRef})` : ""}: point it at the newest release of its runtime image, then rebuild with --pull so the new release is downloaded.`,
+      copyLine: "docker build --pull .",
       vulnerabilityIds: [...new Set(osFixable.map((r) => r.vulnerabilityId))],
       ...timingOf(osFixable, timing),
     });
