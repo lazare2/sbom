@@ -2,8 +2,8 @@ import { ExportTableButton, exportDate } from "../../components/ExportTable.tsx"
 import { useState } from "react";
 import type { TribeDetail, TribeSummary } from "@sbom/shared";
 import { formatNumber } from "../../lib/format.ts";
-import { useDeleteTribe, useSetTribeApplications, useSetTribeSquads } from "../../lib/mutations.ts";
-import { useEnvironments, useGrantableScope, useSquads, useTribe, useTribes } from "../../lib/queries.ts";
+import { useDeleteTribe, useSetTribeApplications, useSetTribeManagers, useSetTribeSquads } from "../../lib/mutations.ts";
+import { useEnvironments, useGrantableScope, useRoleName, useSquads, useTribe, useTribes, useUsers } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
 import { TeamChecklist, TribeFormModal } from "../../components/TeamForms.tsx";
 import { ApplicationPicker } from "./UserAccessPickers.tsx";
@@ -37,7 +37,8 @@ import {
 export function AdminTribesPage() {
   const tribes = useTribes();
   const [editing, setEditing] = useState<TribeSummary | "new" | null>(null);
-  const [managing, setManaging] = useState<string | null>(null);
+  const [managing, setManaging] = useState<{ id: string; tab: TribeTab } | null>(null);
+  const roleName = useRoleName();
   const [deleteTarget, setDeleteTarget] = useState<TribeSummary | null>(null);
   const remove = useDeleteTribe();
   const [search, setSearch] = useState("");
@@ -100,6 +101,7 @@ export function AdminTribesPage() {
               <thead>
                 <tr>
                   <Th>Tribe</Th>
+                  <Th>{roleName("tribe_manager")}s</Th>
                   <Th>Email</Th>
                   <Th align="right">Squads</Th>
                   <Th align="right">People</Th>
@@ -115,6 +117,24 @@ export function AdminTribesPage() {
                       {tribe.description ? (
                         <div className="text-xs text-text-muted">{tribe.description}</div>
                       ) : null}
+                    </Td>
+                    <Td>
+                      <button
+                        type="button"
+                        onClick={() => setManaging({ id: tribe.id, tab: "managers" })}
+                        className="flex flex-wrap gap-1 rounded text-left hover:opacity-80"
+                        title={`Change ${roleName("tribe_manager").toLowerCase()}s`}
+                      >
+                        {tribe.managers.length > 0 ? (
+                          tribe.managers.map((m) => (
+                            <Badge key={m.id} tone="info">
+                              {m.name ?? m.email}
+                            </Badge>
+                          ))
+                        ) : (
+                          <span className="text-xs text-accent">+ Add</span>
+                        )}
+                      </button>
                     </Td>
                     <Td>{tribe.email ?? <span className="text-text-faint">-</span>}</Td>
                     <Td align="right" className="nums">
@@ -134,8 +154,8 @@ export function AdminTribesPage() {
                     </Td>
                     <Td align="right">
                       <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button size="sm" variant="primary" onClick={() => setManaging(tribe.id)}>
-                          Squads & projects
+                        <Button size="sm" variant="primary" onClick={() => setManaging({ id: tribe.id, tab: "squads" })}>
+                          Manage
                         </Button>
                         <Button size="sm" onClick={() => setEditing(tribe)}>
                           Edit
@@ -165,11 +185,11 @@ export function AdminTribesPage() {
         target={editing}
         onClose={() => setEditing(null)}
         onSaved={(tribe, created) => {
-          if (created) setManaging(tribe.id);
+          if (created) setManaging({ id: tribe.id, tab: "squads" });
         }}
       />
 
-      {managing ? <ManageTribeModal tribeId={managing} onClose={() => setManaging(null)} /> : null}
+      {managing ? <ManageTribeModal tribeId={managing.id} initialTab={managing.tab} onClose={() => setManaging(null)} /> : null}
 
       <ConfirmDeleteModal
         open={deleteTarget !== null}
@@ -197,13 +217,16 @@ export function AdminTribesPage() {
 // ---------------------------------------------------------------------------
 
 /** The tribe's squads, and the projects assigned to it. Two tabs, saved separately. */
-function ManageTribeModal({ tribeId, onClose }: { tribeId: string; onClose: () => void }) {
+type TribeTab = "squads" | "projects" | "managers";
+
+function ManageTribeModal({ tribeId, initialTab, onClose }: { tribeId: string; initialTab: TribeTab; onClose: () => void }) {
   const tribe = useTribe(tribeId);
-  const [tab, setTab] = useState<"squads" | "projects">("squads");
+  const roleName = useRoleName();
+  const [tab, setTab] = useState<TribeTab>(initialTab);
   const detail = tribe.data?.tribe ?? null;
 
   return (
-    <Modal open onClose={onClose} wide title={detail ? `${detail.name}: squads and projects` : "Tribe"}>
+    <Modal open onClose={onClose} wide title={detail ? detail.name : "Tribe"}>
       {tribe.isLoading || !detail ? (
         tribe.error ? <ErrorBanner error={tribe.error} /> : <LoadingBlock label="Loading tribe" />
       ) : (
@@ -213,6 +236,7 @@ function ManageTribeModal({ tribeId, onClose }: { tribeId: string; onClose: () =
               [
                 ["squads", `Squads (${detail.squadCount})`],
                 ["projects", `Projects (${detail.applicationCount})`],
+                ["managers", `${roleName("tribe_manager")}s (${detail.managers.length})`],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -231,12 +255,89 @@ function ManageTribeModal({ tribeId, onClose }: { tribeId: string; onClose: () =
           </div>
           {tab === "squads" ? (
             <SquadsEditor key={detail.updatedAt + detail.squadCount} tribe={detail} onDone={onClose} />
+          ) : tab === "managers" ? (
+            <ManagersEditor key={detail.managers.map((m) => m.id).join()} tribe={detail} onDone={onClose} />
           ) : (
             <ProjectsEditor key={detail.updatedAt + detail.applicationCount} tribe={detail} onDone={onClose} />
           )}
         </div>
       )}
     </Modal>
+  );
+}
+
+/** The tribe's managers: search people, add them, remove them, save once. */
+function ManagersEditor({ tribe, onDone }: { tribe: TribeDetail; onDone: () => void }) {
+  const save = useSetTribeManagers();
+  const roleName = useRoleName();
+  const [picked, setPicked] = useState(tribe.managers);
+  const [search, setSearch] = useState("");
+  const query = useDebounced(search, 250);
+  const found = useUsers({ search: query || undefined, pageSize: 8, isActive: "true" });
+  const dirty = !sameSet(picked.map((m) => m.id), tribe.managers.map((m) => m.id));
+  const candidates = (found.data?.items ?? []).filter((u) => !picked.some((p) => p.id === u.id));
+
+  return (
+    <div className="space-y-3">
+      <FormError error={save.error} />
+      <p className="text-[11px] text-text-muted">
+        A {roleName("tribe_manager").toLowerCase()} counts as {roleName("squad_lead").toLowerCase()} of every squad in{" "}
+        {tribe.name}: sees all its projects, has My teams for its squads and can accept risks on them.
+      </p>
+      <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border border-border-base p-2">
+        {picked.length === 0 ? <span className="text-xs text-text-faint">Nobody yet.</span> : null}
+        {picked.map((m) => (
+          <span key={m.id} className="inline-flex items-center gap-1 rounded-full bg-accent-subtle py-1 pr-1 pl-3 text-xs font-medium text-accent">
+            {m.name ?? m.email}
+            <button
+              type="button"
+              aria-label={`Remove ${m.name ?? m.email}`}
+              onClick={() => setPicked((l) => l.filter((x) => x.id !== m.id))}
+              className="rounded-full px-1.5 hover:bg-accent hover:text-white"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Find a person by name or email…"
+        aria-label="Find a person"
+        className="w-full rounded-md border border-border-strong bg-bg-raised px-2.5 py-1.5 text-sm text-text-base focus:border-accent"
+      />
+      <ul className="divide-y divide-border-base rounded-md border border-border-base">
+        {candidates.map((u) => {
+          const name = [u.firstName, u.lastName].filter(Boolean).join(" ");
+          return (
+            <li key={u.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+              <span className="min-w-0">
+                <span className="block text-sm text-text-base">{name || u.email}</span>
+                {name ? <span className="block text-[11px] text-text-faint">{u.email}</span> : null}
+              </span>
+              <Button size="sm" onClick={() => setPicked((l) => [...l, { id: u.id, email: u.email, name: name || null }])}>
+                Add
+              </Button>
+            </li>
+          );
+        })}
+        {candidates.length === 0 ? <li className="px-3 py-2 text-xs text-text-faint">No one else matches.</li> : null}
+      </ul>
+      <div className="flex justify-end gap-2">
+        <Button onClick={onDone} disabled={save.isPending}>
+          Close
+        </Button>
+        <Button
+          variant="primary"
+          disabled={!dirty || save.isPending}
+          onClick={() => save.mutate({ id: tribe.id, userIds: picked.map((m) => m.id) })}
+        >
+          {save.isPending ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </div>
   );
 }
 

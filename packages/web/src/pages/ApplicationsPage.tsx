@@ -10,10 +10,8 @@ import {
   useGroups,
   useAttributeValues,
   usePlatformBreakdown,
-  useVulnStatus,
 } from "../lib/queries.ts";
 import { osLabel, PlatformChips, runtimeLabel } from "../components/Platform.tsx";
-import { CriticalHighBadges } from "../components/Severity.tsx";
 import { formatDateTime, formatNumber, formatRelative, humanizeKey } from "../lib/format.ts";
 import { readBool, readEnum, readEnumList, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
 import { useDebounced } from "../lib/useDebounced.ts";
@@ -162,17 +160,6 @@ export function ApplicationsPage() {
   */
   const groups = useGroups({ pageSize: 200 });
 
-  /*
-    The findings column exists only while scanning is on. Hidden rather than shown empty:
-    a permanently blank column reads as a broken feature, whereas its absence matches a
-    platform that is deliberately inventory-only.
-
-    Strict `=== true` because this is undefined while the status request is in flight. An
-    optimistic `!== false` would render the column, then remove it a moment later and shift
-    every other column sideways as the answer arrives.
-  */
-  const vulnStatus = useVulnStatus();
-  const showFindings = vulnStatus.data?.enabled === true;
 
   function toggleStatus(status: ApplicationStatus) {
     const next = state.status.includes(status)
@@ -241,23 +228,13 @@ export function ApplicationsPage() {
                 value: (a) =>
                   a.status === "pending_confirmation" ? "Unconfirmed" : a.status === "active" ? "Active" : "Inactive",
               },
-              { header: "No recent build", value: (a) => (a.isStale ? "yes" : "no"), width: 8 },
+              { header: "Stale", value: (a) => (a.isStale ? "yes" : "no"), width: 8 },
               { header: labelFor("tribe"), value: (a) => attributeText(a.attributes.tribe) },
               { header: labelFor("squad"), value: (a) => attributeText(a.attributes.squad) },
               { header: labelFor("owner"), value: (a) => attributeText(a.attributes.owner) },
               { header: labelFor("severity"), value: (a) => attributeText(a.attributes.severity) },
               { header: "Runs on", value: (a) => a.platform?.summary ?? null, width: 32 },
               { header: "Components", value: (a) => a.latestComponentCount, width: 12 },
-              ...(showFindings
-                ? [
-                    { header: "Vulnerabilities", value: (a: ApplicationSummary) => a.vulnerabilities?.total ?? null, width: 10 },
-                    { header: "App findings", value: (a: ApplicationSummary) => a.vulnerabilities?.app ?? null, width: 12 },
-                    { header: "Image findings", value: (a: ApplicationSummary) => a.vulnerabilities?.os ?? null, width: 14 },
-                    { header: "Critical", value: (a: ApplicationSummary) => a.vulnerabilities?.critical ?? null, width: 10 },
-                    { header: "High", value: (a: ApplicationSummary) => a.vulnerabilities?.high ?? null, width: 10 },
-                  ]
-                : []),
-              { header: "Scans", value: (a) => a.scanCount, width: 8 },
               { header: "Last scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
             ]}
           />
@@ -430,6 +407,9 @@ export function ApplicationsPage() {
                     <Th onSort={() => sort.toggle("status")} sorted={sort.stateOf("status")} width="130px">
                       Status
                     </Th>
+                    <Th onSort={() => sortByAttribute("tribe")} sorted={attributeSortState("tribe")}>
+                      {labelFor("tribe")}
+                    </Th>
                     <Th onSort={() => sortByAttribute("squad")} sorted={attributeSortState("squad")}>
                       {labelFor("squad")}
                     </Th>
@@ -453,24 +433,6 @@ export function ApplicationsPage() {
                       width="110px"
                     >
                       Components
-                    </Th>
-                    {showFindings ? (
-                      <Th
-                        onSort={() => sort.toggle("vulnFindings")}
-                        sorted={sort.stateOf("vulnFindings")}
-                        align="right"
-                        width="170px"
-                      >
-                        Findings
-                      </Th>
-                    ) : null}
-                    <Th
-                      onSort={() => sort.toggle("scanCount")}
-                      sorted={sort.stateOf("scanCount")}
-                      align="right"
-                      width="80px"
-                    >
-                      Scans
                     </Th>
                     <Th onSort={() => sort.toggle("lastScanAt")} sorted={sort.stateOf("lastScanAt")} width="150px">
                       Last scan
@@ -518,11 +480,12 @@ export function ApplicationsPage() {
                               tone="warn"
                               title="No scan received recently. The dependency list may not reflect what is deployed."
                             >
-                              No recent build
+                              Stale
                             </Badge>
                           ) : null}
                         </div>
                       </Td>
+                      <Td className="text-text-muted">{attributeText(app.attributes.tribe) ?? " - "}</Td>
                       <Td className="text-text-muted">{String(app.attributes.squad ?? " - ")}</Td>
                       <Td className="text-text-muted">{String(app.attributes.owner ?? " - ")}</Td>
                       <Td>
@@ -533,14 +496,6 @@ export function ApplicationsPage() {
                       </Td>
                       <Td align="right" className="nums text-text-muted">
                         {formatNumber(app.latestComponentCount)}
-                      </Td>
-                      {showFindings ? (
-                        <Td align="right">
-                          <FindingsCell app={app} />
-                        </Td>
-                      ) : null}
-                      <Td align="right" className="nums text-text-muted">
-                        {formatNumber(app.scanCount)}
                       </Td>
                       <Td className="text-text-muted" title={formatDateTime(app.lastScanAt)}>
                         {app.lastScanAt ? formatRelative(app.lastScanAt) : <span className="text-text-faint">never</span>}
@@ -622,59 +577,6 @@ function runtimeFilterOptions(
     }
   }
   return options;
-}
-
-/**
- * Findings of the application's current build: the total, then the split beneath it.
- *
- * Three states that are not zero, and keeping them apart is the entire point of this cell:
- *
- *   - never scanned            -> em dash. There is no build to assess.
- *   - scanned, not yet matched -> "not assessed". Every scan ingested before scanning was
- *                                 switched on is in this state, as is anything awaiting the
- *                                 next sweep.
- *   - matched, nothing found   -> "0", with "clean" beneath it. A real result.
- *
- * Rendering either of the first two as `0` would report a clean bill of health that nobody
- * issued, against an estate nobody looked at. That is the worst thing this page could say, and
- * it is one `?? 0` away at all times.
- *
- * The split is shown rather than the total alone because the total is not actionable on its
- * own: base-image packages outnumber application dependencies by around a hundred to one, so
- * two applications with identical totals can be a neglected lockfile and a stale base image,
- * which are different problems with different owners.
- */
-function FindingsCell({ app }: { app: ApplicationSummary }) {
-  const counts = app.vulnerabilities;
-
-  if (counts === null) {
-    return app.latestScanId === null ? (
-      <span className="text-text-faint">-</span>
-    ) : (
-      <span
-        className="text-xs text-text-faint"
-        title="This build has not been matched against the vulnerability database yet. This is not the same as having no findings."
-      >
-        not assessed
-      </span>
-    );
-  }
-
-  return (
-    <div className="flex flex-col items-end gap-0.5">
-      <div className="flex items-center gap-1.5">
-        <span className="nums font-medium">{formatNumber(counts.total)}</span>
-        <CriticalHighBadges critical={counts.critical} high={counts.high} />
-      </div>
-      {counts.total === 0 ? (
-        <span className="text-[11px] text-text-faint">clean</span>
-      ) : (
-        <span className="nums text-[11px] text-text-faint">
-          {formatNumber(counts.app)} app · {formatNumber(counts.os)} image
-        </span>
-      )}
-    </div>
-  );
 }
 
 /** Severity is a known select attribute, so it gets meaningful colour. */

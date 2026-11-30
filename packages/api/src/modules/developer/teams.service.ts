@@ -16,7 +16,7 @@ import type { AppContext } from "../../context.js";
 import { rowsOf, type Row } from "../applications/applications.service.js";
 import { applicationInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
 import { EMPTY_URGENCY_COUNTS } from "../platform/registry.js";
-import { SQUAD_APPLICATIONS } from "../squads/reach.js";
+import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TREND_WEEKS = 4;
@@ -36,7 +36,7 @@ export class TeamsService {
     const { db } = this.ctx;
     const led = await db.execute<Row<{ id: string; name: string }>>(sql`
       SELECT s.id, s.name FROM squad s
-       WHERE EXISTS (SELECT 1 FROM squad_member sm WHERE sm.squad_id = s.id AND sm.user_id = ${user.id}::uuid AND sm.is_lead)
+       WHERE EXISTS (SELECT 1 FROM ${SQUAD_PEOPLE} sm WHERE sm.squad_id = s.id AND sm.user_id = ${user.id}::uuid AND sm.is_lead)
        ORDER BY lower(s.name)
     `);
     let squads = rowsOf(led);
@@ -46,8 +46,7 @@ export class TeamsService {
       viewAs = "admin";
     }
 
-    const teams: MyTeam[] = [];
-    for (const squad of squads) teams.push(await this.team(squad, scope, access));
+    const teams = await Promise.all(squads.map((squad) => this.team(squad, scope, access)));
     return { teams, viewAs, generatedAt: new Date().toISOString() };
   }
 
@@ -93,7 +92,9 @@ export class TeamsService {
     // Late actions straight from each project's action plan, so they match the project page.
     const lateActions: TeamLateAction[] = [];
     for (const p of projects.filter((x) => x.counts.late > 0)) {
-      const items = await this.ctx.modules.actionPlan(this.ctx, p.applicationId, access);
+      // Cached answers only: walking recommended versions starts the scanner, which for every
+      // late project of every squad made this page take minutes after each database update.
+      const items = await this.ctx.modules.actionPlan(this.ctx, p.applicationId, access, null, { cachedOnly: true });
       for (const item of items) {
         if (!item.late || !item.dueAt) continue;
         lateActions.push({

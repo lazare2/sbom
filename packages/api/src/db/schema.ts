@@ -4,6 +4,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  date,
   doublePrecision,
   index,
   integer,
@@ -505,6 +506,29 @@ export const squadTribe = pgTable(
  * An application assigned to a tribe directly. Visible to every member of every squad in the
  * tribe, and the source of the application's "tribe" attribute.
  */
+/**
+ * Tribe managers: people who oversee a whole tribe. A manager counts as lead of every squad in
+ * the tribe (see SQUAD_PEOPLE in modules/squads/reach.ts), so reading, My teams and accepting
+ * risks follow from the same rules as a squad lead's. A role on the tribe, not a kind of
+ * account, so one person can manage one tribe and be a plain member elsewhere.
+ */
+export const tribeManager = pgTable(
+  "tribe_manager",
+  {
+    tribeId: uuid("tribe_id")
+      .notNull()
+      .references(() => tribe.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "tribe_manager_pkey", columns: [t.tribeId, t.userId] }),
+    index("tribe_manager_user_idx").on(t.userId),
+  ],
+);
+
 export const tribeApplication = pgTable(
   "tribe_application",
   {
@@ -1523,6 +1547,110 @@ export const scanVulnSummary = pgTable(
     index("scan_vuln_summary_application_idx").on(t.applicationId, t.computedAt.desc()),
     /** The ranking index: "worst applications first" without a sort over the whole table. */
     index("scan_vuln_summary_rank_idx").on(t.appFindings.desc()),
+  ],
+);
+
+/**
+ * One row per project per day: the project's open findings at the end of that day.
+ *
+ * The history behind the management report's "open" figures and its project cohorts: a
+ * project present on both ends of a period counts towards added and fixed, one that first
+ * appears inside it is a new project, one that disappears is a removed project.
+ *
+ * Deliberately no foreign key to `application`. Deleting a project must not rewrite the
+ * past: its rows stay, so last month's totals read the same after it is gone. The name is
+ * copied for the same reason.
+ *
+ * Counts follow `vuln_finding_span`: one finding is one advisory on one package in one
+ * project, whatever number of versions of that package the build carries. Accepted risks
+ * are left out, as they are everywhere else.
+ */
+export const vulnSnapshotDay = pgTable(
+  "vuln_snapshot_day",
+  {
+    /** The local calendar day (report time zone) whose end this row describes. */
+    snapshotOn: date("snapshot_on", { mode: "string" }).notNull(),
+    environmentId: uuid("environment_id")
+      .notNull()
+      .references(() => environment.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id").notNull(),
+    applicationName: text("application_name").notNull(),
+    status: text("status").$type<ApplicationStatus>().notNull(),
+    /** The build the counts came from. No foreign key, for the same reason as above. */
+    scanId: uuid("scan_id"),
+    lastScanAt: timestamp("last_scan_at", { withTimezone: true }),
+    critical: integer("critical").notNull().default(0),
+    high: integer("high").notNull().default(0),
+    medium: integer("medium").notNull().default(0),
+    low: integer("low").notNull().default(0),
+    negligible: integer("negligible").notNull().default(0),
+    unknown: integer("unknown").notNull().default(0),
+    knownExploited: integer("known_exploited").notNull().default(0),
+    /** Which database build the counts were taken with. */
+    dbBuiltAt: timestamp("db_built_at", { withTimezone: true }),
+    /**
+     * Rebuilt afterwards from the build history, judged by a later database than the one
+     * that was current on the day. Shown as such, never mixed up with a nightly record.
+     */
+    backfilled: boolean("backfilled").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "vuln_snapshot_day_pkey", columns: [t.snapshotOn, t.applicationId] }),
+    index("vuln_snapshot_day_env_idx").on(t.environmentId, t.snapshotOn),
+  ],
+);
+
+/**
+ * When each finding appeared in a project and when it left, one row per stretch.
+ *
+ * Kept as spans rather than daily copies: a project carries thousands of findings and most
+ * of them do not change from one day to the next, so a span is written when something
+ * changes and nothing is written otherwise. "Added between two dates" and "fixed between two
+ * dates" are then range queries on `opened_on` and `closed_on`.
+ *
+ * Keyed on the package name rather than the exact version, so upgrading to a version that
+ * still has the advisory does not count as one fixed and one added. A finding that leaves
+ * and later returns gets a second span.
+ *
+ * Why it closed matters, because only one reason is a fix:
+ *   - `fixed`: the package left the build or moved to an unaffected version;
+ *   - `accepted`: someone accepted the risk;
+ *   - `withdrawn`: the package is still there but the advisory no longer matches it;
+ *   - `project_removed`: the project was deleted or deactivated.
+ */
+export const vulnFindingSpan = pgTable(
+  "vuln_finding_span",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    environmentId: uuid("environment_id")
+      .notNull()
+      .references(() => environment.id, { onDelete: "cascade" }),
+    /** No foreign keys below: the history outlives deleted projects, packages and advisories. */
+    applicationId: uuid("application_id").notNull(),
+    vulnerabilityId: text("vulnerability_id").notNull(),
+    packageEcosystem: text("package_ecosystem").notNull(),
+    packageName: text("package_name").notNull(),
+    /** The package version last seen with this finding, for display. */
+    componentId: bigint("component_id", { mode: "number" }),
+    packageVersion: text("package_version"),
+    /** As last seen while open; a later severity change on an open finding updates it. */
+    severity: text("severity").$type<VulnSeverity>().notNull(),
+    knownExploited: boolean("known_exploited").notNull().default(false),
+    openedOn: date("opened_on", { mode: "string" }).notNull(),
+    /** The day it was first missing. Null while open. */
+    closedOn: date("closed_on", { mode: "string" }),
+    closedReason: text("closed_reason").$type<"fixed" | "accepted" | "withdrawn" | "project_removed">(),
+    backfilled: boolean("backfilled").notNull().default(false),
+  },
+  (t) => [
+    /** One open span per finding: the nightly job's merge key. */
+    uniqueIndex("vuln_finding_span_open_uq")
+      .on(t.applicationId, t.vulnerabilityId, t.packageEcosystem, t.packageName)
+      .where(sql`${t.closedOn} is null`),
+    index("vuln_finding_span_opened_idx").on(t.environmentId, t.openedOn),
+    index("vuln_finding_span_closed_idx").on(t.environmentId, t.closedOn),
+    index("vuln_finding_span_app_idx").on(t.applicationId),
   ],
 );
 

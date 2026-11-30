@@ -181,7 +181,6 @@ export function VulnerabilitiesPage() {
               filename="advisories"
               label="Export: one row per vulnerability"
               fetchRows={(progress, options) => fetchAllPages<AdvisorySummary>("/vulnerabilities", params, progress, options)}
-              listsMayBeCut
               columns={ADVISORY_EXPORT_COLUMNS}
             />
             {/* Every project that has what the filters select - "which projects have CVE-x". */}
@@ -261,14 +260,6 @@ export function VulnerabilitiesPage() {
                     >
                       Apps now
                     </Th>
-                    <Th
-                      onSort={() => sort.toggle("historicalApplications")}
-                      sorted={sort.stateOf("historicalApplications")}
-                      align="right"
-                      width="110px"
-                    >
-                      Apps dropped
-                    </Th>
                     <Th onSort={() => sort.toggle("fixAvailable")} sorted={sort.stateOf("fixAvailable")} width="90px">
                       Fix
                     </Th>
@@ -322,7 +313,6 @@ export function VulnerabilitiesPage() {
                       </Td>
                       <AdvisoryPackagesCell advisory={advisory} />
                       <AdvisoryApplicationsCell advisory={advisory} />
-                      <AdvisoryApplicationsCell advisory={advisory} historical />
                       <Td>
                         {advisory.fixAvailable ? (
                           <Badge tone="ok">available</Badge>
@@ -618,7 +608,6 @@ const ADVISORY_EXPORT_COLUMNS: ExportColumn<AdvisorySummary>[] = [
   { header: "Applications now", value: (a) => exportList(a.currentApplicationList), width: 40 },
   { header: "Squads", value: (a) => exportList(a.squads), width: 30 },
   { header: "Tribes", value: (a) => exportList(a.tribes), width: 24 },
-  { header: "Apps dropped", value: (a) => a.historicalApplications, width: 12 },
   { header: "Fix available", value: (a) => (a.fixAvailable ? "yes" : "no"), width: 12 },
   { header: "Found by", value: (a) => exportList(a.foundBy.map((s) => VULN_SCANNER_LABELS[s])), width: 22 },
   { header: "References", value: (a) => exportList(a.urls), width: 50 },
@@ -1016,8 +1005,8 @@ const PRESET_VIEWS: FilterView[] = [
 ];
 
 const SCOPE_LABELS: Record<(typeof SCOPES)[number], string> = {
-  app: "Your libraries",
-  os: "Base image and runtimes",
+  app: "Application libraries",
+  os: "Runtime image libraries",
   all: "Everything",
 };
 

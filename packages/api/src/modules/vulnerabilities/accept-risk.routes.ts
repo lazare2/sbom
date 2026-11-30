@@ -6,7 +6,7 @@ import { rowsOf, type Row } from "../../lib/rows.js";
 import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import { readAccess } from "../environments/scope.js";
-import { isLeadOf } from "../squads/leads.js";
+import { leadRoleOf } from "../squads/leads.js";
 
 /**
  * "Accept risk" for team leads: one project of a squad they lead, a reason, an end date.
@@ -28,8 +28,14 @@ export async function acceptRiskRoutes(fastify: FastifyInstance): Promise<void> 
 
     // Outside the caller's access is a 404, exactly as reading the project would be.
     await applications.getById(id, await readAccess(request));
-    if (user.role !== "admin" && !(await isLeadOf(db, user.id, id))) {
-      throw new ForbiddenError("Only a team lead of this project's squad, or an administrator, can accept a risk here.");
+    // Named with the roles' names as the administrator set them, here and in the audit record.
+    const labels = await fastify.ctx.roles.labels();
+    const roleName = (key: "admin" | "squad_lead" | "tribe_manager") => labels.find((l) => l.key === key)!.name;
+    const leadRole = user.role === "admin" ? null : await leadRoleOf(db, user.id, id);
+    if (user.role !== "admin" && leadRole === null) {
+      throw new ForbiddenError(
+        `Only a ${roleName("squad_lead").toLowerCase()} of this project's squad, a ${roleName("tribe_manager").toLowerCase()} of its tribe, or an ${roleName("admin").toLowerCase()} can accept a risk here.`,
+      );
     }
 
     const env = await db.execute<Row<{ environment_id: string }>>(sql`
@@ -67,7 +73,7 @@ export async function acceptRiskRoutes(fastify: FastifyInstance): Promise<void> 
         expiresAt: body.expiresAt,
         vexStatus: body.vexStatus,
         vexJustification: body.vexJustification ?? null,
-        acceptedAs: user.role === "admin" ? "administrator" : "team lead",
+        acceptedAs: roleName(user.role === "admin" ? "admin" : leadRole!),
       },
     });
 

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import {
   createContext,
   useContext,
@@ -137,14 +138,16 @@ export function CardHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-base px-4 py-3">
-      <div className="min-w-0">
+    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-base px-4 py-3 sm:flex-nowrap">
+      {/* The text takes the room left of the buttons and wraps there, so a long subtitle adds a
+          line under the title instead of pushing the export onto a row of its own. */}
+      <div className="min-w-0 flex-1">
         <h2 className="text-sm font-semibold text-text-base">{title}</h2>
         {subtitle ? <p className="mt-0.5 text-xs text-text-muted">{subtitle}</p> : null}
       </div>
-      {/* Right-aligned even when they wrap, so the last control - an export, usually -
-          stays at the right edge where people look for it. */}
-      {actions ? <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{actions}</div> : null}
+      {/* Right-aligned, so the last control - an export, usually - stays at the right edge
+          where people look for it. */}
+      {actions ? <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div> : null}
     </div>
   );
 }
@@ -365,7 +368,10 @@ export function Th({
   minWidth,
   onSort,
   sorted,
+  className = "",
 }: {
+  /** Extra classes, e.g. a left rule that starts a column group. */
+  className?: string;
   /** Optional: a spacer column for row actions has no visible header text. */
   children?: ReactNode;
   align?: "left" | "right" | "center";
@@ -413,7 +419,7 @@ export function Th({
       aria-sort={
         onSort ? (sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none") : undefined
       }
-      className={`group/th sticky top-0 z-10 border-b border-border-base bg-bg-subtle px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted ${alignClass}`}
+      className={`group/th sticky top-0 z-10 border-b border-border-base bg-bg-subtle px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted ${alignClass} ${className}`}
     >
       {minWidth ? <div style={{ minWidth }}>{label}</div> : label}
       {resize ? (
@@ -702,6 +708,80 @@ export function Pagination({
   );
 }
 
+/** The page numbers to offer: all of them when few, else the ends and the current page's neighbours. */
+function pageList(page: number, totalPages: number): Array<number | "gap"> {
+  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+  const keep = new Set([1, totalPages, page - 1, page, page + 1].filter((p) => p >= 1 && p <= totalPages));
+  const out: Array<number | "gap"> = [];
+  let previous = 0;
+  for (const p of [...keep].sort((a, b) => a - b)) {
+    if (p - previous > 1) out.push("gap");
+    out.push(p);
+    previous = p;
+  }
+  return out;
+}
+
+/**
+ * Numbered pages under a short table: "11-20 of 27  ‹ 1 2 3 ›". Hidden when everything fits
+ * on one page, so a short list carries no control that does nothing.
+ */
+export function PageNumbers({
+  page,
+  pageSize,
+  total,
+  onPageChange,
+  label = "Pages",
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPageChange: (page: number) => void;
+  /** Names the control for screen readers when a page has several. */
+  label?: string;
+}) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (totalPages <= 1) return null;
+  const first = (page - 1) * pageSize + 1;
+  const last = Math.min(page * pageSize, total);
+  const box =
+    "nums inline-flex h-7 min-w-7 items-center justify-center rounded-md border px-2 text-xs transition-colors disabled:cursor-default disabled:opacity-40";
+  const idle = `${box} border-border-strong bg-bg-raised text-text-base hover:bg-bg-subtle`;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-base px-4 py-2.5">
+      <p className="nums text-xs text-text-muted">
+        {first.toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()}
+      </p>
+      <nav aria-label={label} className="flex items-center gap-1">
+        <button type="button" className={idle} onClick={() => onPageChange(page - 1)} disabled={page <= 1} aria-label="Previous page">
+          ‹
+        </button>
+        {pageList(page, totalPages).map((p, i) =>
+          p === "gap" ? (
+            <span key={`gap-${i}`} aria-hidden="true" className="px-1 text-xs text-text-faint">
+              …
+            </span>
+          ) : (
+            <button
+              key={p}
+              type="button"
+              onClick={() => onPageChange(p)}
+              aria-current={p === page ? "page" : undefined}
+              aria-label={`Page ${p}`}
+              className={p === page ? `${box} border-accent bg-accent font-semibold text-white` : idle}
+            >
+              {p}
+            </button>
+          ),
+        )}
+        <button type="button" className={idle} onClick={() => onPageChange(page + 1)} disabled={page >= totalPages} aria-label="Next page">
+          ›
+        </button>
+      </nav>
+    </div>
+  );
+}
+
 /** Monospace inline code, for purls, SHAs, and image refs. */
 export function Mono({ children, title }: { children: ReactNode; title?: string }) {
   return (
@@ -783,6 +863,7 @@ export function Modal({
   children,
   footer,
   wide,
+  side,
 }: {
   open: boolean;
   onClose: () => void;
@@ -790,6 +871,8 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** A full-height panel at the right edge instead of a centred box: for editing one thing at length. */
+  side?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -841,9 +924,13 @@ export function Modal({
         e.preventDefault();
         onClose();
       }}
-      className={`m-auto w-[calc(100vw-2rem)] rounded-lg border border-border-base bg-bg-raised p-0 text-text-base backdrop:bg-black/50 ${
-        wide ? "max-w-3xl" : "max-w-md"
-      }`}
+      className={
+        side
+          ? "fixed inset-y-0 right-0 left-auto m-0 flex h-dvh max-h-dvh w-full max-w-xl flex-col border-l border-border-base bg-bg-raised p-0 text-text-base backdrop:bg-black/40 open:flex"
+          : `m-auto w-[calc(100vw-2rem)] rounded-lg border border-border-base bg-bg-raised p-0 text-text-base backdrop:bg-black/50 ${
+              wide ? "max-w-3xl" : "max-w-md"
+            }`
+      }
     >
       <div className="flex items-start justify-between gap-3 border-b border-border-base px-4 py-3">
         <h2 className="text-sm font-semibold text-text-base">{title}</h2>
@@ -857,7 +944,7 @@ export function Modal({
         </button>
       </div>
 
-      <div className="max-h-[70vh] overflow-y-auto px-4 py-4">{children}</div>
+      <div className={side ? "min-h-0 flex-1 overflow-y-auto px-5 py-4" : "max-h-[70vh] overflow-y-auto px-4 py-4"}>{children}</div>
 
       {footer ? (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-base px-4 py-3">
@@ -1028,4 +1115,130 @@ function humaniseFieldPath(path: string): string {
       return index === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word.toLowerCase();
     })
     .join(" ");
+}
+
+export interface MenuItem {
+  label: string;
+  onSelect: () => void;
+  /** Shown in the danger colour, after a divider: Delete, and the like. */
+  danger?: boolean;
+  disabled?: boolean;
+}
+
+/**
+ * A "More" button with a short menu of row actions.
+ *
+ * The list is placed with `position: fixed` from the button's position, so a menu opened on the
+ * last row of a table inside a scrolling wrapper is not cut off. Arrow keys move between items,
+ * Escape and a click elsewhere close it, and focus returns to the button.
+ */
+export function MenuButton({ label = "More", items, ariaLabel }: { label?: string; items: MenuItem[]; ariaLabel?: string }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number }>({ right: 0 });
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  const close = (refocus = true) => {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  };
+
+  // Beside the button, and upwards when there is no room below for the whole list.
+  const place = () => {
+    if (!button.current) return;
+    const r = button.current.getBoundingClientRect();
+    const right = window.innerWidth - r.right;
+    const below = window.innerHeight - r.bottom;
+    setPos(below < items.length * 34 + 16 ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right });
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    place();
+    menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, items.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close(false);
+    };
+    // Follows the button when the page or the table scrolls, rather than closing under the pointer.
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const onKeyDown = (e: { key: string; preventDefault: () => void }) => {
+    const all = [...(menu.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = e.key === "ArrowDown" ? (at + 1) % all.length : (at - 1 + all.length) % all.length;
+      all[next]?.focus();
+    } else if (e.key === "Tab") {
+      close(false);
+    }
+  };
+
+  const plain = items.filter((i) => !i.danger);
+  const danger = items.filter((i) => i.danger);
+  const item = (i: MenuItem) => (
+    <button
+      key={i.label}
+      type="button"
+      role="menuitem"
+      disabled={i.disabled}
+      onClick={() => {
+        close();
+        i.onSelect();
+      }}
+      className={`block w-full px-3 py-1.5 text-left text-sm whitespace-nowrap focus:outline-none disabled:opacity-40 ${
+        i.danger ? "text-danger hover:bg-danger-subtle focus:bg-danger-subtle" : "text-text-base hover:bg-bg-subtle focus:bg-bg-subtle"
+      }`}
+    >
+      {i.label}
+    </button>
+  );
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex items-center justify-center gap-1 rounded-md border border-border-strong bg-bg-raised px-2 py-1 text-xs font-medium text-text-base transition-colors hover:bg-bg-subtle"
+      >
+        {label} <span aria-hidden="true">▾</span>
+      </button>
+      {/* At the page's top level: a pinned table cell is its own layer and would trap the list under later rows. */}
+      {open ? createPortal(
+        <div
+          ref={menu}
+          role="menu"
+          onKeyDown={onKeyDown}
+          style={{ position: "fixed", ...pos }}
+          className="z-50 min-w-44 overflow-hidden rounded-md border border-border-base bg-bg-raised py-1 shadow-lg"
+        >
+          {plain.map(item)}
+          {danger.length > 0 && plain.length > 0 ? <div className="my-1 h-px bg-border-base" /> : null}
+          {danger.map(item)}
+        </div>,
+        document.body,
+      ) : null}
+    </>
+  );
 }

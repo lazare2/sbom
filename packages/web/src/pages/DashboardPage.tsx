@@ -2,6 +2,7 @@ import { api, toQueryString } from "../lib/api.ts";
 import { Link } from "react-router";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import { useClientSort } from "../lib/useSort.ts";
+import { usePaged } from "../lib/usePaged.ts";
 import { TopVulnerableApplicationsCard, VulnBreakdownBlock } from "../components/VulnSummary.tsx";
 import { MaliciousAlert } from "../components/MaliciousAlert.tsx";
 import {
@@ -32,12 +33,12 @@ import {
   LoadingBlock,
   Mono,
   PageHeader,
+  PageNumbers,
   Table,
   TableWrap,
   Td,
   Th,
   Tr,
-  NAME_COLUMN_MIN_WIDTH,
 } from "../components/ui.tsx";
 
 /**
@@ -117,7 +118,7 @@ export function DashboardPage() {
   const { isAdmin } = useAuth();
   const { state, setState } = useUrlState(urlSpec);
   const stats = useDashboardStats();
-  const recent = useRecentScans(8);
+  const recent = useRecentScans(100);
 
   /*
     Client-side: the endpoint returns the last few scans in one response, so there is no
@@ -139,6 +140,7 @@ export function DashboardPage() {
               : scan.createdAt,
     (scan) => scan.id,
   );
+  const recentPaged = usePaged(recentSort.rows, 10);
   const vulnStatus = useVulnStatus();
   const vulnEnabled = vulnStatus.data?.enabled === true;
   const vulnFilter = toVulnFilter(state);
@@ -173,13 +175,29 @@ export function DashboardPage() {
       */}
       <MaliciousAlert />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile
-          label="Applications"
-          value={s.applications.total}
-          hint={`${formatNumber(s.applications.active)} active, ${formatNumber(s.applications.inactive)} inactive`}
+      {/*
+        One row: four tiles for everyone, a fifth - the confirmation queue - for administrators,
+        the only people who can act on it.
+      */}
+      {/* Sized to their content rather than stretched across the page: none of them needs more. */}
+      <div
+        className={`grid grid-cols-2 gap-3 ${
+          isAdmin ? "md:grid-cols-[repeat(5,minmax(0,220px))]" : "md:grid-cols-[repeat(4,minmax(0,220px))]"
+        }`}
+      >
+        <Link
           to="/applications"
-        />
+          className="block rounded-lg border border-border-base bg-bg-raised px-4 py-3 transition-colors hover:border-border-strong hover:bg-bg-subtle"
+        >
+          <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">Applications</p>
+          <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
+            <span className="nums text-2xl font-semibold text-text-base">{formatNumber(s.applications.active)}</span>
+            <span className="text-xs text-text-muted">active</span>
+            <span className="nums ml-2 text-[15px] font-semibold text-text-muted">{formatNumber(s.applications.inactive)}</span>
+            <span className="text-xs text-text-faint">inactive</span>
+          </p>
+          <p className="mt-0.5 text-xs text-text-muted">{formatNumber(s.applications.total)} registered</p>
+        </Link>
         <StatTile
           label="Packages in use"
           value={s.components.inCurrentUse}
@@ -187,27 +205,7 @@ export function DashboardPage() {
           to="/search"
         />
         <StatTile
-          label="Scans"
-          value={s.scans.total}
-          hint={`${formatNumber(s.scans.last24h)} in the last 24h, ${formatNumber(s.scans.last7d)} in 7 days`}
-        />
-        <StatTile
-          label="Awaiting confirmation"
-          value={s.applications.pendingConfirmation}
-          hint={
-            s.applications.pendingConfirmation > 0
-              ? "Scans arrived under an unrecognised name"
-              : "Nothing to triage"
-          }
-          tone={s.applications.pendingConfirmation > 0 ? "warn" : undefined}
-          to={isAdmin ? "/admin/pending" : "/applications?status=pending_confirmation"}
-        />
-      </div>
-
-      {/* Second row: the two counters that mean something is wrong. */}
-      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile
-          label="No recent build"
+          label="Stale applications"
           value={s.applications.stale}
           hint={`Active, but no scan in ${s.staleThresholdDays} days`}
           tone={s.applications.stale > 0 ? "warn" : "ok"}
@@ -219,6 +217,15 @@ export function DashboardPage() {
           hint="Registered, no SBOM received"
           tone={s.applications.neverScanned > 0 ? "warn" : "ok"}
         />
+        {isAdmin ? (
+          <StatTile
+            label="Awaiting confirmation"
+            value={s.applications.pendingConfirmation}
+            hint={s.applications.pendingConfirmation > 0 ? "Scans under an unrecognised name" : "Nothing to triage"}
+            tone={s.applications.pendingConfirmation > 0 ? "warn" : undefined}
+            to="/admin/pending"
+          />
+        ) : null}
       </div>
 
       {/*
@@ -265,12 +272,12 @@ export function DashboardPage() {
         every other number on this page, and burying that on a page people open occasionally
         is how an estate quietly stops being covered.
       */}
+      {/* Both are narrow, so they share a row; each pages through its own list. */}
+      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-2">
       <NeedsAttentionCard />
 
-
-
       {/* --- recent activity ------------------------------------------------ */}
-      <Card className="mt-4">
+      <Card>
         <CardHeader
           title="Recent scans"
           subtitle="The last builds to report an SBOM."
@@ -302,7 +309,7 @@ export function DashboardPage() {
             <Table>
               <thead>
                 <tr>
-                  <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={() => recentSort.toggle("application")} sorted={recentSort.stateOf("application")}>
+                  <Th minWidth="180px" onSort={() => recentSort.toggle("application")} sorted={recentSort.stateOf("application")}>
                     Application
                   </Th>
                   <Th onSort={() => recentSort.toggle("build")} sorted={recentSort.stateOf("build")}>
@@ -324,7 +331,7 @@ export function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {recentSort.rows.map((scan) => (
+                {recentPaged.pageRows.map((scan) => (
                   <Tr key={scan.id}>
                     <Td>
                       <Link
@@ -358,7 +365,15 @@ export function DashboardPage() {
             </Table>
           </TableWrap>
         )}
+        <PageNumbers
+          page={recentPaged.page}
+          pageSize={recentPaged.pageSize}
+          total={recentPaged.total}
+          onPageChange={recentPaged.setPage}
+          label="Recent scans pages"
+        />
       </Card>
+      </div>
     </>
     </FullListsProvider>
   );
@@ -373,13 +388,14 @@ export function DashboardPage() {
  */
 function NeedsAttentionCard() {
   const { user } = useAuth();
-  const coverage = useCoverageGaps(8);
+  const coverage = useCoverageGaps(500);
   const data = coverage.data;
   const gaps = data?.worstOffenders ?? [];
+  const paged = usePaged(gaps, 10);
   const pending = data?.pendingConfirmation ?? 0;
 
   return (
-    <Card className="mt-5">
+    <Card>
       <CardHeader
         title="Needs attention"
         subtitle="Active applications that have gone quiet, longest-silent first. Never-scanned applications sort above stale ones."
@@ -417,13 +433,13 @@ function NeedsAttentionCard() {
           <Table>
             <thead>
               <tr>
-                <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Application</Th>
+                <Th minWidth="180px">Application</Th>
                 <Th>Last build</Th>
                 <Th align="right">Silent for</Th>
               </tr>
             </thead>
             <tbody>
-              {gaps.map((a) => (
+              {paged.pageRows.map((a) => (
                 <Tr key={a.applicationId}>
                   <Td>
                     <Link
@@ -445,6 +461,13 @@ function NeedsAttentionCard() {
           </Table>
         </TableWrap>
       )}
+      <PageNumbers
+        page={paged.page}
+        pageSize={paged.pageSize}
+        total={paged.total}
+        onPageChange={paged.setPage}
+        label="Needs attention pages"
+      />
 
       {/*
         Shown to everyone, because an estate with unconfirmed applications is incomplete for

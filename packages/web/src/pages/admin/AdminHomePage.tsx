@@ -1,0 +1,151 @@
+import { Link } from "react-router";
+import {
+  useAccessRequests,
+  useApiErrorSummary,
+  useDashboardStats,
+  useMaliciousStatus,
+  useVulnStatus,
+} from "../../lib/queries.ts";
+import { Card, CardHeader } from "../../components/ui.tsx";
+import { formatNumber, formatRelative } from "../../lib/format.ts";
+
+type Tone = "act" | "warn" | "ok";
+
+interface Item {
+  key: string;
+  label: string;
+  /** The number or state, shown large. */
+  value: string;
+  detail: string;
+  tone: Tone;
+  to: string;
+}
+
+const DOT: Record<Tone, string> = { act: "bg-danger", warn: "bg-warn", ok: "bg-ok" };
+
+/**
+ * Admin home: the queues an administrator works through, each with a link to where it is
+ * handled. Things that need someone come first; the rest are listed as fine, so an empty
+ * queue is visibly checked rather than missing.
+ */
+export function AdminHomePage() {
+  const stats = useDashboardStats();
+  const access = useAccessRequests("pending");
+  const errors = useApiErrorSummary();
+  const vuln = useVulnStatus();
+  const malicious = useMaliciousStatus();
+
+  const items: Item[] = [];
+  const apps = stats.data?.applications;
+  if (apps) {
+    items.push({
+      key: "pending",
+      label: "Applications awaiting confirmation",
+      value: formatNumber(apps.pendingConfirmation),
+      detail: "New names CI sent in: confirm them, or merge them into an existing application.",
+      tone: apps.pendingConfirmation > 0 ? "act" : "ok",
+      to: "/admin/pending",
+    });
+    items.push({
+      key: "stale",
+      label: "Stale applications",
+      value: formatNumber(apps.stale),
+      detail: `Active, but no build received in ${stats.data!.staleThresholdDays} days: still deployed, or retired?`,
+      tone: apps.stale > 0 ? "warn" : "ok",
+      to: "/applications?staleOnly=true",
+    });
+    items.push({
+      key: "never",
+      label: "Never scanned",
+      value: formatNumber(apps.neverScanned),
+      detail: "Registered, but CI has not sent a first SBOM yet.",
+      tone: apps.neverScanned > 0 ? "warn" : "ok",
+      to: "/admin/applications",
+    });
+  }
+  if (access.data) {
+    const n = access.data.pendingCount;
+    items.push({
+      key: "access",
+      label: "People waiting for access",
+      value: formatNumber(n),
+      detail: "Signed in through the directory but have no account yet.",
+      tone: n > 0 ? "act" : "ok",
+      to: "/admin/access/users",
+    });
+  }
+  if (errors.data) {
+    const n = errors.data.serverErrors;
+    items.push({
+      key: "errors",
+      label: "Server errors",
+      value: formatNumber(n),
+      detail: `Requests that failed on the server, last ${errors.data.retentionDays} days.`,
+      tone: n > 0 ? "warn" : "ok",
+      to: "/admin/errors",
+    });
+  }
+  if (vuln.data) {
+    const db = vuln.data.database;
+    const age = db?.ageHours ?? null;
+    items.push({
+      key: "vulndb",
+      label: "Vulnerability database",
+      value: !vuln.data.enabled ? "off" : !db?.present || !db.valid ? "missing" : age !== null ? `${Math.round(age)} h old` : "ready",
+      detail: !vuln.data.enabled
+        ? "Vulnerability scanning is switched off."
+        : db?.builtAt
+          ? `Built ${formatRelative(db.builtAt)}. Older than two days means updates are failing.`
+          : "No usable database: findings cannot be matched.",
+      tone: !vuln.data.enabled ? "ok" : !db?.present || !db.valid ? "act" : age !== null && age > 48 ? "warn" : "ok",
+      to: "/admin/scanners/vulnerabilities",
+    });
+  }
+  if (malicious.data) {
+    const built = malicious.data.feedBuiltAt;
+    const ageH = built ? (Date.now() - new Date(built).getTime()) / 3_600_000 : null;
+    items.push({
+      key: "malicious",
+      label: "Malicious package feed",
+      value: !malicious.data.enabled ? "off" : built ? formatRelative(built) : "missing",
+      detail: !malicious.data.enabled
+        ? "Malicious package checks are switched off."
+        : `Refreshed every ${malicious.data.intervalHours} h.`,
+      tone: !malicious.data.enabled ? "ok" : ageH === null ? "act" : ageH > malicious.data.intervalHours * 3 ? "warn" : "ok",
+      to: "/admin/scanners/malicious",
+    });
+  }
+
+  const rank: Record<Tone, number> = { act: 0, warn: 1, ok: 2 };
+  items.sort((a, b) => rank[a.tone] - rank[b.tone]);
+  const open = items.filter((i) => i.tone !== "ok").length;
+
+  return (
+    <Card>
+      <CardHeader
+        title={open > 0 ? `Needs you · ${open}` : "Nothing needs you"}
+        subtitle="What is waiting on an administrator, most urgent first. Each line opens the page that handles it."
+      />
+      <ul className="divide-y divide-border-base">
+        {items.map((item) => (
+          <li key={item.key}>
+            <Link to={item.to} className="flex items-center gap-3 px-4 py-3 hover:bg-bg-subtle">
+              <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT[item.tone]}`} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium text-text-base">{item.label}</span>
+                <span className="block text-xs text-text-muted">{item.detail}</span>
+              </span>
+              <span className={`nums shrink-0 text-sm font-semibold ${item.tone === "ok" ? "text-text-muted" : "text-text-base"}`}>
+                {item.value}
+              </span>
+              <span aria-hidden="true" className="text-text-faint">
+                ›
+              </span>
+            </Link>
+          </li>
+        ))}
+        {items.length === 0 ? <li className="px-4 py-6 text-sm text-text-muted">Loading…</li> : null}
+      </ul>
+    </Card>
+  );
+}

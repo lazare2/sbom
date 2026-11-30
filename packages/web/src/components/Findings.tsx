@@ -16,6 +16,7 @@ import {
 import { useServerSort, type SortControl } from "../lib/useSort.ts";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import { useAcceptRisk, useCreateSuppression } from "../lib/mutations.ts";
+import { useRoleName } from "../lib/queries.ts";
 import { formatNumber } from "../lib/format.ts";
 import { ComponentLocationCell, OriginBadge } from "./ComponentLocationCell.tsx";
 import { advisoryHeadline } from "../lib/advisory.ts";
@@ -106,7 +107,7 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
     <div className="grid gap-4 border-b border-border-base p-4 sm:grid-cols-2">
       <div>
         <div className="flex items-baseline justify-between gap-2">
-          <p className="text-xs font-medium text-text-muted">Your libraries</p>
+          <p className="text-xs font-medium text-text-muted">Application libraries</p>
           <p className="nums text-lg font-semibold text-text-base">{formatNumber(appTotal)}</p>
         </div>
         <SeverityBar counts={breakdown.app} total={scale} className="mt-2" />
@@ -130,7 +131,7 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
 
       <div>
         <div className="flex items-baseline justify-between gap-2">
-          <p className="text-xs font-medium text-text-muted">Base image and runtimes</p>
+          <p className="text-xs font-medium text-text-muted">Runtime image libraries</p>
           <p className="nums text-lg font-semibold text-text-muted">{formatNumber(osTotal)}</p>
         </div>
         <SeverityBar counts={breakdown.os} total={scale} className="mt-2" />
@@ -149,8 +150,8 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
 /** The scope choices, shared with the recommendations view so the two read alike. */
 export const FINDINGS_SCOPE_OPTIONS: Array<{ value: FindingsFilters["scope"]; label: string }> = [
   { value: "all", label: "Show all" },
-  { value: "app", label: "Your libraries" },
-  { value: "os", label: "Base image and runtimes" },
+  { value: "app", label: "Application libraries" },
+  { value: "os", label: "Runtime image libraries" },
 ];
 
 export function FindingsFilterBar({
@@ -600,6 +601,8 @@ function LeadAcceptRiskModal({
   const [vexStatus, setVexStatus] = useState<VexStatus | "">("");
   const [justification, setJustification] = useState<VexJustification | "">("");
 
+  const roleName = useRoleName();
+
   if (!finding) return null;
   const target = finding;
   const today = new Date().toISOString().slice(0, 10);
@@ -649,8 +652,9 @@ function LeadAcceptRiskModal({
     >
       <div className="space-y-4">
         <p className="text-xs text-text-muted">
-          As team lead you decide this alone. It is left out of this project's counts and action plan until the end
-          date, then it comes back by itself. It is recorded with your name and listed under Accepted risks.
+          As {roleName("squad_lead").toLowerCase()} or {roleName("tribe_manager").toLowerCase()} of this project you decide
+          this alone. It is left out of this project's counts and action plan until the end date, then it comes back by
+          itself. It is recorded with your name and listed under Accepted risks.
         </p>
         <FormRow label="Applies to" htmlFor="lead-accept-scope">
           <Select

@@ -16,6 +16,7 @@ import {
   useUserApplicationAccess,
   useUserEnvironments,
   useUserSquads,
+  useRoleName,
 } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
 import { ApplicationPicker, GroupPicker, SquadPicker } from "./UserAccessPickers.tsx";
@@ -48,6 +49,7 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
   const saveAccess = useSetUserApplicationAccess();
   const saveSquads = useSetUserSquads();
   const saveLead = useSetSquadLead();
+  const roleName = useRoleName();
 
   const [tab, setTab] = useState<Tab>("squads");
   const [envIds, setEnvIds] = useState<string[] | null>(null);
@@ -272,13 +274,13 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
               {tab === "squads" ? (
                 <div className="space-y-2">
                   <p className="text-[11px] text-text-muted">
-                    The usual way to give access: a squad brings its projects, and the environments they live in. A team
-                    lead may also accept a risk on the squad's projects.
+                    The usual way to give access: a squad brings its projects, and the environments they live in. A{" "}
+                    {roleName("squad_lead").toLowerCase()} may also accept a risk on the squad's projects.
                   </p>
                   <SquadPicker squads={squads.data?.squads ?? []} selected={currentSquads} onChange={setSquadIds} loading={squads.isLoading} />
                   {currentSquads.length > 0 ? (
                     <div className="rounded-md border border-border-base p-2.5">
-                      <h4 className="mb-1.5 text-xs font-medium text-text-muted">Team lead of</h4>
+                      <h4 className="mb-1.5 text-xs font-medium text-text-muted">{roleName("squad_lead")} of</h4>
                       <div className="flex flex-wrap gap-x-4 gap-y-1.5">
                         {(squads.data?.squads ?? [])
                           .filter((s) => currentSquads.includes(s.id))

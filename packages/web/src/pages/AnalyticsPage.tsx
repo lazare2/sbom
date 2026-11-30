@@ -28,7 +28,9 @@ import {
 import { formatDate, formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
 import { analyticsReportPdfUrl, useAnalyticsReport } from "../lib/queries.ts";
 import { useClientSort } from "../lib/useSort.ts";
-import { readNumber, useUrlState } from "../lib/useUrlState.ts";
+import { readEnum, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
+import { ManagementReportView, type ReportSettings } from "./ManagementReportView.tsx";
+import { reportPeriodPresets } from "@sbom/shared";
 import {
   Badge,
   Card,
@@ -66,6 +68,72 @@ const PERIODS = [
   { days: 365, label: "12 months" },
 ] as const;
 
+const VIEWS = [
+  { value: "report", label: "Report" },
+  { value: "detail", label: "Team detail" },
+] as const;
+type View = (typeof VIEWS)[number]["value"];
+
+const reportUrlSpec = {
+  defaults: { view: "report" as View, period: "last_month" as ReportSettings["period"], from: "", to: "", history: 4, ...TEAM_FILTER_URL_DEFAULTS },
+  parse: (params: URLSearchParams) => ({
+    view: readEnum(params, "view", ["report", "detail"] as const, "report") as View,
+    period: readEnum(params, "period", reportPeriodPresets, "last_month") as ReportSettings["period"],
+    from: readString(params, "from"),
+    to: readString(params, "to"),
+    history: Math.min(12, Math.max(2, readNumber(params, "history", 4))),
+    ...readTeamFilterParams(params),
+  }),
+};
+
+/**
+ * Analytics: the management report by default, and the team-level detail beside it.
+ *
+ * The report is what goes to management; the detail (progress per project, build-to-build
+ * movement, packages to upgrade first) is what squads work from. Both share the squad / tribe /
+ * group filter in the URL.
+ */
+export function AnalyticsPage() {
+  const { state, setState } = useUrlState(reportUrlSpec);
+  const { view, period, from, to, history, ...filter } = state;
+  return (
+    <>
+      <div role="tablist" aria-label="Analytics view" className="mb-4 flex gap-1 border-b border-border-base">
+        {VIEWS.map((v) => (
+          <button
+            key={v.value}
+            type="button"
+            role="tab"
+            aria-selected={view === v.value}
+            onClick={() => setState({ view: v.value })}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+              view === v.value ? "border-accent text-text-base" : "border-transparent text-text-muted hover:text-text-base"
+            }`}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+      {view === "detail" ? (
+        <AnalyticsDetailView />
+      ) : (
+        <>
+          <PageHeader
+            title="Analytics"
+            subtitle="Where vulnerabilities stand at the end of a period, what changed during it, and how it compares with the periods before."
+          />
+          <ManagementReportView
+            settings={{ period, from, to, history }}
+            onSettings={(patch) => setState(patch)}
+            filter={filter}
+            onFilter={(next) => setState(next)}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
 const urlSpec = {
   defaults: { periodDays: 30, ...TEAM_FILTER_URL_DEFAULTS },
   parse: (params: URLSearchParams) => ({
@@ -74,7 +142,7 @@ const urlSpec = {
   }),
 };
 
-export function AnalyticsPage() {
+function AnalyticsDetailView() {
   const { state, setState } = useUrlState(urlSpec);
   const { periodDays, ...filter } = state;
   const filterParams = teamFilterQuery(filter);
@@ -292,7 +360,6 @@ function AttentionCard({ report }: { report: AnalyticsReport }) {
             title="Needs attention"
             filename="needs-attention"
             rows={rows.flatMap((p) => p.flags.map((f) => ({ p, f })))}
-            pageRows={paged.rows.flatMap((p) => p.flags.map((f) => ({ p, f })))}
             columns={[
               { header: "Project", value: (r) => r.p.name, width: 30 },
               { header: "Squads", value: (r) => exportList(r.p.squads), width: 20 },
@@ -476,7 +543,6 @@ function ProjectProgressTable({ rows, vulns }: { rows: ProjectProgress[]; vulns:
           title="Progress by project"
           filename="progress-by-project"
           rows={sort.rows}
-            pageRows={paged.rows}
           columns={[
             { header: "Project", value: (p) => p.name, width: 32 },
             { header: "Squads", value: (p) => exportList(p.squads), width: 20 },
@@ -627,7 +693,6 @@ function RollupTable({ rows, noun, vulns }: { rows: ProgressRollup[]; noun: stri
           title={`Progress by ${noun}`}
           filename={`progress-by-${noun}`}
           rows={rows}
-            pageRows={paged.rows}
           columns={[
             { header: noun[0]!.toUpperCase() + noun.slice(1), value: label, width: 26 },
             { header: "Applications", value: (r) => r.applications, width: 12 },
@@ -830,7 +895,6 @@ function BuildDeltaCard({ report }: { report: AnalyticsReport }) {
               title="Build to build"
               filename="build-to-build"
               rows={sort.rows}
-            pageRows={paged.rows}
               columns={[
                 { header: "Project", value: (p) => p.name, width: 30 },
                 { header: "Build pairs averaged", value: (p) => p.comparedBuilds, width: 12 },
@@ -959,7 +1023,6 @@ function AttentionPackagesCard({ rows }: { rows: AttentionPackage[] }) {
             title="Packages to upgrade first"
             filename="packages-to-upgrade"
             rows={rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Package", value: (r) => r.name, width: 30 },
               { header: "Ecosystem", value: (r) => r.ecosystem, width: 12 },
@@ -1035,7 +1098,6 @@ function FragmentationRisingCard({ rows, periodDays }: { rows: FragmentationTren
             title="Fragmentation getting worse"
             filename="fragmentation-rising"
             rows={rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Package", value: (r) => r.name, width: 30 },
               { header: "Ecosystem", value: (r) => r.ecosystem, width: 12 },
@@ -1335,7 +1397,6 @@ function NewPackagesCard({ report }: { report: AnalyticsReport }) {
             title="New packages"
             filename="new-packages"
             rows={sort.rows}
-            pageRows={paged.rows}
             columns={[
               { header: "Package", value: (p) => p.name, width: 32 },
               { header: "Ecosystem", value: (p) => p.ecosystem, width: 12 },

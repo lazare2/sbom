@@ -22,7 +22,7 @@ import { hashPassword } from "../auth/password.js";
 import type { SessionService } from "../auth/session.service.js";
 import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
 import type { Actor, AuditService } from "./audit.service.js";
-import { SQUAD_APPLICATIONS } from "../squads/reach.js";
+import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
 
 /**
  * Sort clause for the admin users table.
@@ -101,6 +101,12 @@ export class AdminUsersService {
       )`);
     }
     if (query.role) conditions.push(sql`u.role = ${query.role}`);
+    if (query.holds === "tribe_manager") {
+      conditions.push(sql`EXISTS (SELECT 1 FROM tribe_manager tm WHERE tm.user_id = u.id)`);
+    }
+    if (query.holds === "squad_lead") {
+      conditions.push(sql`EXISTS (SELECT 1 FROM squad_member sm WHERE sm.user_id = u.id AND sm.is_lead)`);
+    }
     if (query.isActive !== undefined) conditions.push(sql`u.is_active = ${query.isActive}`);
     if (query.access === "none") conditions.push(sql`NOT ${HAS_ACCESS}`);
     if (query.squad === "none") {
@@ -521,8 +527,9 @@ export class AdminUsersService {
  */
 const HAS_ACCESS: SQL = sql`(
   u.role = 'admin'
+  OR EXISTS (SELECT 1 FROM tribe_manager tm JOIN tribe_application ta ON ta.tribe_id = tm.tribe_id WHERE tm.user_id = u.id)
   OR EXISTS (
-    SELECT 1 FROM squad_member sm
+    SELECT 1 FROM ${SQUAD_PEOPLE} sm
      WHERE sm.user_id = u.id
        AND (EXISTS (SELECT 1 FROM squad_group sg WHERE sg.squad_id = sm.squad_id)
             OR EXISTS (SELECT 1 FROM ${SQUAD_APPLICATIONS} sa WHERE sa.squad_id = sm.squad_id))
@@ -545,10 +552,15 @@ const USER_COLUMNS: SQL = sql`
   (SELECT count(*) FROM session s WHERE s.user_id = u.id AND s.expires_at > now())::int
     AS active_sessions,
   COALESCE((
-    SELECT json_agg(json_build_object('id', sq.id, 'name', sq.name) ORDER BY lower(sq.name))
+    SELECT json_agg(json_build_object('id', sq.id, 'name', sq.name, 'isLead', sm.is_lead) ORDER BY lower(sq.name))
       FROM squad_member sm JOIN squad sq ON sq.id = sm.squad_id
      WHERE sm.user_id = u.id
   ), '[]'::json) AS squads,
+  COALESCE((
+    SELECT json_agg(json_build_object('id', t.id, 'name', t.name) ORDER BY lower(t.name))
+      FROM tribe_manager tm JOIN tribe t ON t.id = tm.tribe_id
+     WHERE tm.user_id = u.id
+  ), '[]'::json) AS managed_tribes,
   ${HAS_ACCESS} AS has_access`;
 
 interface UserQueryRow {
@@ -569,7 +581,8 @@ interface UserQueryRow {
   last_login_at: Date | string | null;
   created_at: Date | string;
   active_sessions: number | string;
-  squads: Array<{ id: string; name: string }> | null;
+  squads: Array<{ id: string; name: string; isLead: boolean }> | null;
+  managed_tribes: Array<{ id: string; name: string }> | null;
   has_access: boolean;
   total?: number | string;
 }
@@ -586,6 +599,7 @@ function toUserSummary(row: UserQueryRow): UserSummary {
     mustChangePassword: row.must_change_password,
     applicationAccessRestricted: row.application_access_restricted,
     squads: row.squads ?? [],
+    managedTribes: row.managed_tribes ?? [],
     hasAccess: row.has_access === true,
     lastLoginAt: toIso(row.last_login_at),
     activeSessions: Number(row.active_sessions),

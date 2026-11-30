@@ -211,6 +211,20 @@
       "when": 1795528358680,
       "tag": "0029_directory_links",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795685438655,
+      "tag": "0030_vuln_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795991556476,
+      "tag": "0031_tribe_managers",
+      "breakpoints": true
     }
   ]
 }

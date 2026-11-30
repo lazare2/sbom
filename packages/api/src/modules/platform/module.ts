@@ -125,6 +125,11 @@ export interface ActionPlanRequest {
   readonly access: ReadAccess;
   /** The caller's previous visit to the project, for "new since your last visit". */
   readonly since: Date | null;
+  /**
+   * Answer from what is already known, never starting slow work such as a scanner run. Set by
+   * summaries over many projects (My teams), which need the lines but cannot wait for them.
+   */
+  readonly cachedOnly?: boolean;
 }
 
 export type { ActionPlanItem, ModuleActionPlanItem } from "@sbom/shared";

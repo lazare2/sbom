@@ -230,6 +230,41 @@ export class TribesService {
     return row;
   }
 
+  /** Replaces the tribe's managers with exactly these people. */
+  async setManagers(id: string, userIds: string[], actor: Actor): Promise<TribeDetail> {
+    const before = (await this.get(id)).managers.map((m) => m.id);
+    if (userIds.length > 0) {
+      const rows = await this.deps.db.execute<Row<{ n: number | string }>>(sql`
+        SELECT count(*)::int AS n FROM "user" WHERE id = ANY(${sql.param(userIds)}::uuid[])
+      `);
+      if (Number(rowsOf(rows)[0]?.n ?? 0) !== userIds.length) throw new NotFoundError("User");
+    }
+    await this.deps.db.transaction(async (tx) => {
+      await tx.execute(sql`
+        DELETE FROM tribe_manager
+         WHERE tribe_id = ${id}::uuid AND NOT (user_id = ANY(${sql.param(userIds)}::uuid[]))
+      `);
+      for (const userId of userIds) {
+        await tx.execute(sql`
+          INSERT INTO tribe_manager (tribe_id, user_id) VALUES (${id}::uuid, ${userId}::uuid)
+          ON CONFLICT DO NOTHING
+        `);
+      }
+    });
+    const added = userIds.filter((u) => !before.includes(u));
+    const removed = before.filter((u) => !userIds.includes(u));
+    if (added.length > 0 || removed.length > 0) {
+      await this.deps.audit.record({
+        actor,
+        action: "tribe.managers_set",
+        targetType: "tribe",
+        targetId: id,
+        metadata: { added, removed },
+      });
+    }
+    return this.get(id);
+  }
+
   /** Refuses a list naming anything that does not exist, for the reason squads do. */
   private async assertKnown(table: "squad" | "application", ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
@@ -253,7 +288,15 @@ const SUMMARY_COLUMNS = sql`
     SELECT count(DISTINCT sm.user_id)
       FROM squad_tribe st JOIN squad_member sm ON sm.squad_id = st.squad_id
      WHERE st.tribe_id = t.id
-  )::int AS member_count`;
+  )::int AS member_count,
+  COALESCE((
+    SELECT json_agg(json_build_object(
+             'id', u.id, 'email', u.email,
+             'name', NULLIF(trim(concat_ws(' ', u.first_name, u.last_name)), '')
+           ) ORDER BY lower(u.email))
+      FROM tribe_manager tm JOIN "user" u ON u.id = tm.user_id
+     WHERE tm.tribe_id = t.id
+  ), '[]'::json) AS managers`;
 
 interface TribeQueryRow {
   id: string;
@@ -265,6 +308,7 @@ interface TribeQueryRow {
   squad_count: number | string;
   application_count: number | string;
   member_count: number | string;
+  managers: Array<{ id: string; email: string; name: string | null }> | null;
 }
 
 function toSummary(row: TribeQueryRow): TribeSummary {
@@ -276,6 +320,7 @@ function toSummary(row: TribeQueryRow): TribeSummary {
     squadCount: Number(row.squad_count),
     applicationCount: Number(row.application_count),
     memberCount: Number(row.member_count),
+    managers: row.managers ?? [],
     createdAt: toIso(row.created_at)!,
     updatedAt: toIso(row.updated_at)!,
   };

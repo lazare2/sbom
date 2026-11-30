@@ -57,7 +57,10 @@ export interface ReportRunSummary {
     applications: number;
     fixed: number | null;
     introduced: number | null;
+    /** Earlier report format only; null for runs of the management report. */
     needAttention: number | null;
+    /** Open findings known to be exploited; null for runs from before the management report. */
+    exploited: number | null;
   };
 }
 

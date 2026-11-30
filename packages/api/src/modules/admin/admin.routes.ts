@@ -11,6 +11,9 @@ import {
   createTribeSchema,
   setTribeApplicationsSchema,
   setTribeSquadsSchema,
+  setTribeManagersSchema,
+  setUserRolesSchema,
+  updateRoleLabelsSchema,
   squadSettingsSchema,
   updateTribeSchema,
   createUserRequestSchema,
@@ -104,6 +107,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     adminGroups,
     squads,
     tribes,
+    roles,
     adminScans,
     attributeDefinitions,
     audit,
@@ -447,6 +451,38 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const body = parseOrThrow(setTribeSquadsSchema, request.body);
     return reply.send({ tribe: await tribes.setSquads(id, body.squadIds, actorOf(request)) });
+  });
+
+  /** The complete list of the tribe's managers (Tribe manager). */
+  fastify.put("/tribes/:id/managers", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const body = parseOrThrow(setTribeManagersSchema, request.body);
+    return reply.send({ tribe: await tribes.setManagers(id, body.userIds, actorOf(request)) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Roles: names and descriptions, and one person's roles as a whole
+  // -------------------------------------------------------------------------
+
+  fastify.get("/roles", async (_request, reply) => {
+    return reply.send({ roles: await roles.overview() });
+  });
+
+  fastify.put("/roles", async (request, reply) => {
+    const body = parseOrThrow(updateRoleLabelsSchema, request.body);
+    return reply.send({ roles: await roles.setLabels(body, actorOf(request)) });
+  });
+
+  fastify.get("/users/:id/roles", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    return reply.send({ roles: await roles.forUser(id) });
+  });
+
+  /** Account role, squads (and which of them the person leads) and managed tribes, saved together. */
+  fastify.put("/users/:id/roles", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const body = parseOrThrow(setUserRolesSchema, request.body);
+    return reply.send({ roles: await roles.setForUser(id, body, actorOf(request)) });
   });
 
   /** The complete list of applications assigned to the tribe directly, across any environment. */

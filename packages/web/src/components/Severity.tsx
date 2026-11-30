@@ -81,18 +81,20 @@ export function SeverityBar({
     return <span className={`text-xs text-text-faint ${className}`}>none</span>;
   }
 
+  // One colour per severity, shared with the analytics report. Negligible and unrated get a
+  // grey of their own: drawn in the track's colour they were invisible.
   const fill: Record<VulnSeverity, string> = {
-    critical: "bg-danger",
-    high: "bg-warn",
-    medium: "bg-info",
-    low: "bg-accent",
-    negligible: "bg-neutral-subtle",
-    unknown: "bg-neutral-subtle",
+    critical: "bg-sev-critical",
+    high: "bg-sev-high",
+    medium: "bg-sev-medium",
+    low: "bg-sev-low",
+    negligible: "bg-sev-other",
+    unknown: "bg-sev-other",
   };
 
   return (
     <span
-      className={`inline-flex h-2 w-full overflow-hidden rounded-full bg-neutral-subtle ${className}`}
+      className={`inline-flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-neutral-subtle ${className}`}
       role="img"
       aria-label={SEVERITY_ORDER.filter((k) => counts[k] > 0)
         .map((k) => `${counts[k]} ${SEVERITY_LABEL[k].toLowerCase()}`)

@@ -149,7 +149,11 @@ export const REPORT_TEMPLATE_PLACEHOLDERS = [
   "{{introduced}}",
   /** introduced minus fixed, signed. */
   "{{net}}",
-  /** Projects with at least one needs-attention flag. */
+  /** Open findings known to be exploited in real attacks. */
+  "{{exploited}}",
+  /** Projects first scanned during the period. */
+  "{{newProjects}}",
+  /** Earlier report format only: projects with a needs-attention flag. "n/a" in the current report. */
   "{{attention}}",
   "{{generatedAt}}",
 ] as const;
@@ -158,17 +162,17 @@ export const DEFAULT_REPORT_SUBJECT = "Dependency and vulnerability report - {{p
 
 export const DEFAULT_REPORT_BODY = `Dear all,
 
-Attached is the dependency and vulnerability report for {{period}}.
+Attached is the vulnerability report for {{period}}.
 
 Summary
-  Applications tracked: {{applications}}
-  Open findings: {{findings}} ({{critical}} critical, {{high}} high)
-  Fixed by builds this period: {{fixed}}
-  Introduced by builds this period: {{introduced}} (net {{net}})
-  Projects needing attention: {{attention}}
+  Projects scanned: {{applications}} ({{newProjects}} new this period)
+  Open vulnerabilities: {{findings}} ({{critical}} critical, {{high}} high)
+  Known to be exploited: {{exploited}}
+  Fixed in existing projects: {{fixed}}
+  Added in existing projects: {{introduced}} (net {{net}})
 
-The attached PDF lists each project that needs attention and why, progress per
-project, squad and tribe, and what each build changed compared with the one before.
+The attached PDF shows what changed and how it compares with earlier periods, the
+most vulnerable projects, packages and CVEs, and the figures per squad and tribe.
 
 Generated automatically on {{generatedAt}}.`;
 

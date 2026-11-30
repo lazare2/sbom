@@ -67,6 +67,18 @@ function partsIn(instant: Date, timeZone: string): LocalParts {
   };
 }
 
+/** The local calendar date of an instant in a zone, as `YYYY-MM-DD`. */
+export function localDate(instant: Date, timeZone: string): string {
+  const p = partsIn(instant, timeZone);
+  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+
+/** A `YYYY-MM-DD` date moved by whole days. Plain calendar arithmetic: no zone, no DST. */
+export function addDays(day: string, days: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! + days)).toISOString().slice(0, 10);
+}
+
 /**
  * The UTC instant at which a given local wall-clock time occurs in a zone.
  *
