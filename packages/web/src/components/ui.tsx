@@ -480,7 +480,7 @@ export function Td({
 }) {
   const alignClass = align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
   return (
-    <td title={title} className={`border-b border-border-base px-3 py-2 ${alignClass} ${className}`}>
+    <td title={title} className={`border-b border-border-base px-3 py-2 [overflow-wrap:anywhere] ${alignClass} ${className}`}>
       {children}
     </td>
   );
