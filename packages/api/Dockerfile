@@ -4,34 +4,34 @@
 #
 # Pinned by tag so the binary, and therefore the findings, are reproducible: results
 # shift between Grype releases, and the database schema is tied to the binary version
-# (0.115.0 supports schema 6). Upgrading is an edit here, not a drift.
+# (0.122.1 supports schema 6). Upgrading is an edit here, not a drift.
 #
 # Copied from the official image rather than fetched by a script: the image digest is
 # the integrity check, so there is no checksum list to keep current and no network call
 # inside the build. The vulnerability DATABASE is deliberately not included - it is
 # 1.9 GB expanded and Anchore rebuilds it daily, so a baked copy would be stale before
 # anyone pulled the image. It lives on a volume and is fetched at runtime.
-FROM anchore/grype:v0.115.0 AS grype
+FROM anchore/grype:v0.122.1 AS grype
 
 # Trivy, the second scanner, the same way: from its official image, pinned by tag.
-FROM aquasec/trivy:0.76.1 AS trivy
+FROM aquasec/trivy:0.76.2 AS trivy
 
 # osv-scanner, the third. Its image keeps the binary at no stable path, so the release
 # binary is fetched instead and checked against the SHA-256 the project publishes in
 # osv-scanner_SHA256SUMS - a build that downloads something else stops here.
-FROM alpine:3.20 AS osv
+FROM alpine:3.24 AS osv
 ARG TARGETARCH
 RUN set -eu; \
     case "${TARGETARCH:-amd64}" in \
-      amd64) sum=160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b ;; \
-      arm64) sum=4061ef4c021ed3c47f203b818f337e351336cc5cd67c0274fc36bd1dfc728dd7 ;; \
+      amd64) sum=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8 ;; \
+      arm64) sum=983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81 ;; \
       *) echo "no pinned osv-scanner for ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    wget -qO /osv-scanner "https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_linux_${TARGETARCH:-amd64}"; \
+    wget -qO /osv-scanner "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_${TARGETARCH:-amd64}"; \
     echo "${sum}  /osv-scanner" | sha256sum -c -; \
     chmod 0755 /osv-scanner
 
-FROM node:22-alpine AS base
+FROM node:26-alpine AS base
 WORKDIR /app
 # argon2 is a native module and needs a toolchain to compile.
 RUN apk add --no-cache python3 make g++
@@ -42,6 +42,14 @@ COPY packages/shared/package.json ./packages/shared/
 COPY packages/api/package.json ./packages/api/
 COPY packages/web/package.json ./packages/web/
 RUN npm ci --workspace=@sbom/shared --workspace=@sbom/api --include-workspace-root
+
+# Only what the running API needs: no build or test tools in the shipped image.
+FROM base AS proddeps
+COPY package.json package-lock.json ./
+COPY packages/shared/package.json ./packages/shared/
+COPY packages/api/package.json ./packages/api/
+COPY packages/web/package.json ./packages/web/
+RUN npm ci --omit=dev --workspace=@sbom/shared --workspace=@sbom/api --include-workspace-root
 
 FROM deps AS build
 COPY tsconfig.base.json ./
@@ -57,10 +65,13 @@ ENV NODE_ENV=production
 # the scanners themselves (Go binaries, which read the variables) would have worked. No effect
 # when no proxy is configured.
 ENV NODE_USE_ENV_PROXY=1
-# Drop the build toolchain from the final image.
-RUN apk del python3 make g++ || true
+# Drop the build toolchain from the final image, and npm with it: the running API never
+# installs anything, and npm's own bundled packages were most of the image's findings.
+# Alpine's package fixes are taken at build time: this image is the release, nothing is
+# patched in a running container.
+RUN apk del python3 make g++ || true;     apk upgrade --no-cache;     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
-COPY --from=build /app/node_modules ./node_modules
+COPY --from=proddeps /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/packages/shared/package.json ./packages/shared/package.json
 COPY --from=build /app/packages/shared/dist ./packages/shared/dist

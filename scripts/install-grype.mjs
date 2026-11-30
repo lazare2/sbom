@@ -31,20 +31,20 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-const GRYPE_VERSION = "0.115.0";
+const GRYPE_VERSION = "0.122.1";
 
 /**
- * SHA-256 of each release archive, from `grype_0.115.0_checksums.txt`.
+ * SHA-256 of each release archive, from `grype_0.122.1_checksums.txt`.
  *
  * Windows on ARM is absent because Anchore publishes no such build; the resolver's PATH
  * rule still covers a hand-installed one there.
  */
 const CHECKSUMS = {
-  "linux_amd64.tar.gz": "3fad92940650e514c0aa2dad83526942a055e210cec09a8a59d9c024adc2b90e",
-  "linux_arm64.tar.gz": "b8541b9ecc3e936e7db4ff14b71a9474b25f3898ccaad63ee0bfe3449fcd734d",
-  "darwin_amd64.tar.gz": "f2c50aa2c00b633b24535dd44804f09d22b55a3f76d42b5290655af85e55aa64",
-  "darwin_arm64.tar.gz": "a5faa957bca6f39e252a046b9431cd79745030c692dd400ab4c0c74266edc406",
-  "windows_amd64.zip": "1a29532505bf582b8da80528ed997c786dfafd9ef5bfead3935665a70900ba71",
+  "linux_amd64.tar.gz": "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538",
+  "linux_arm64.tar.gz": "819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da",
+  "darwin_amd64.tar.gz": "8063aef11b52e6da342068aa6980e92f40b28849eff990c8375a0a8e6b6dfbc5",
+  "darwin_arm64.tar.gz": "8bbb3c01695d1e954875cf9f7403c5d3cdb652caf763867955fad520e3cd6c00",
+  "windows_amd64.zip": "24e19d6378782d2da343b80c632e342bcdd3bd1bf44e415a0ff81cf85ce1043a",
 };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

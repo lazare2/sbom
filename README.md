@@ -107,7 +107,7 @@ scripts/
 
 ## Running it locally
 
-Needs Node 22+ and a PostgreSQL 14+ server. Either a native install or the bundled
+Needs Node 24+ and a PostgreSQL 14+ server. Either a native install or the bundled
 `docker compose` will do - pick one.
 
 ### Option A - native PostgreSQL (Windows)
