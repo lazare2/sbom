@@ -35,10 +35,12 @@ const AdminEnvironmentsPage = lazy(() => import("./pages/admin/AdminEnvironments
 const AdminAuthenticationPage = lazy(() => import("./pages/admin/AdminAuthenticationPage.tsx").then((m) => ({ default: m.AdminAuthenticationPage })));
 const AdminUsersPage = lazy(() => import("./pages/admin/AdminUsersPage.tsx").then((m) => ({ default: m.AdminUsersPage })));
 const AdminSquadsPage = lazy(() => import("./pages/admin/AdminSquadsPage.tsx").then((m) => ({ default: m.AdminSquadsPage })));
+const AdminRolesPage = lazy(() => import("./pages/admin/AdminRolesPage.tsx").then((m) => ({ default: m.AdminRolesPage })));
 const AdminTribesPage = lazy(() => import("./pages/admin/AdminTribesPage.tsx").then((m) => ({ default: m.AdminTribesPage })));
 const AdminAccessLayout = lazy(() => import("./pages/admin/AdminSections.tsx").then((m) => ({ default: m.AdminAccessLayout })));
 const AdminScannersLayout = lazy(() => import("./pages/admin/AdminSections.tsx").then((m) => ({ default: m.AdminScannersLayout })));
 const MovedTo = lazy(() => import("./pages/admin/AdminSections.tsx").then((m) => ({ default: m.MovedTo })));
+const AdminHomePage = lazy(() => import("./pages/admin/AdminHomePage.tsx").then((m) => ({ default: m.AdminHomePage })));
 const AdminModulesPage = lazy(() => import("./pages/admin/AdminModulesPage.tsx").then((m) => ({ default: m.AdminModulesPage })));
 
 const queryClient = new QueryClient({
@@ -161,12 +163,13 @@ createRoot(document.getElementById("root")!).render(
                   </RequireAdmin>
                 }
               >
-                <Route index element={<Navigate to="/admin/applications" replace />} />
+                <Route index element={<AdminHomePage />} />
                 <Route path="applications" element={<AdminApplicationsPage />} />
                 <Route path="pending" element={<AdminPendingPage />} />
                 <Route path="access" element={<AdminAccessLayout />}>
                   <Route index element={<Navigate to="/admin/access/users" replace />} />
                   <Route path="users" element={<AdminUsersPage />} />
+                  <Route path="roles" element={<AdminRolesPage />} />
                   <Route path="tribes" element={<AdminTribesPage />} />
                   <Route path="squads" element={<AdminSquadsPage />} />
                   <Route path="groups" element={<AdminGroupsPage />} />

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { groupSort, sortDirections, type ApplicationGroupSummary } from "@sbom/shared";
-import { useGroups, useVulnStatus } from "../lib/queries.ts";
+import { useGroups, useVulnStatus } from "../lib/queries.ts";
 import { ExportTableButton, exportDate, exportList, fetchAllPages, severityColumns } from "../components/ExportTable.tsx";
 import { useServerSort } from "../lib/useSort.ts";
 import { useDebounced } from "../lib/useDebounced.ts";
@@ -110,7 +110,6 @@ export function GroupsPage() {
             title="Groups"
             filename="groups"
             fetchRows={(progress, options) => fetchAllPages<ApplicationGroupSummary>("/groups", params, progress, options)}
-            listsMayBeCut
             columns={[
               { header: "Group", value: (g) => g.name, width: 28 },
               { header: "Description", value: (g) => g.description, width: 40 },

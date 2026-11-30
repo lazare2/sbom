@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import {
-  EMPTY_TEAM_FILTER,
   REPORT_DEFAULT_TIMEZONE,
   type AnalyticsReport,
+  type ManagementReport,
+  type ManagementReportQuery,
   type ReportDetail,
   type ReportKind,
   type ReportRunSummary,
@@ -14,17 +15,19 @@ import type { BlobStore } from "../../services/blob-store/index.js";
 import { ConflictError, isPgError, NotFoundError, PG_UNIQUE_VIOLATION } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../applications/applications.service.js";
 import type { AnalyticsService } from "../analytics/analytics.service.js";
+import type { ManagementReportService } from "../analytics/management-report.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { applicationInScope } from "../environments/environment.service.js";
 import { Mailer, renderTemplate } from "./mailer.js";
+import { renderManagementPdf } from "./management-pdf.js";
 import { renderReportPdf } from "./pdf.js";
-import { currentMonthPeriod, previousMonthPeriod, type ReportPeriod } from "./period.js";
+import { addDays, currentMonthPeriod, localDate, previousMonthPeriod, type ReportPeriod } from "./period.js";
 
 /**
  * Generating, filing and sending the monthly report.
  *
- * The report is the analytics report for the month - the same payload the Analytics page shows,
- * rendered by the same PDF code - generated for one estate and stored with the run. Storing the
+ * The report is the management report for the month - the same payload the Analytics page's
+ * Report tab shows, rendered by the same PDF code - generated for one estate and stored with the
+ * run. Runs from before it carry the earlier analytics payload and still render with that code. Storing the
  * payload is what makes a run a record rather than a view: live data and the vulnerability
  * database move on, and a report re-read in a year must say what it said when it was sent.
  *
@@ -53,6 +56,8 @@ interface StoredTotals {
   fixed?: number;
   introduced?: number;
   needAttention?: number;
+  exploited?: number;
+  newProjects?: number;
   openFindings?: number;
   openCritical?: number;
   openHigh?: number;
@@ -110,6 +115,42 @@ export function totalsOf(report: AnalyticsReport, open: { findings: number; crit
   };
 }
 
+/** The headline figures filed with a run of the management report. */
+export function managementTotalsOf(report: ManagementReport): StoredTotals {
+  const sum = (s: { critical: number; high: number; medium: number; low: number }) => s.critical + s.high + s.medium + s.low;
+  const p = report.period;
+  return {
+    applications: p.projectsAtEnd,
+    ...(report.meta.vulnScanningEnabled || report.meta.historyFrom
+      ? {
+          fixed: sum(p.fixed),
+          introduced: sum(p.added),
+          openFindings: sum(p.end),
+          openCritical: p.end.critical,
+          openHigh: p.end.high,
+          exploited: report.exploited.findings,
+          newProjects: report.newProjects.length,
+        }
+      : {}),
+  };
+}
+
+/** Which report a stored payload is: the management report has periods, the earlier one did not. */
+export function isManagementReport(report: AnalyticsReport | ManagementReport): report is ManagementReport {
+  return Array.isArray((report as ManagementReport).periods);
+}
+
+/**
+ * The query a run's management report is built from: the finished month for a monthly run; for
+ * an ad-hoc run, the month so far up to yesterday, or the last month on its first day.
+ */
+export function managementQueryFor(kind: ReportKind, now: Date, timeZone: string): ManagementReportQuery {
+  const base = { history: 4, squad: [], tribe: [], group: [] };
+  const today = localDate(now, timeZone);
+  if (kind === "monthly" || today.endsWith("-01")) return { ...base, period: "last_month" };
+  return { ...base, period: "custom", from: `${today.slice(0, 8)}01`, to: addDays(today, -1) };
+}
+
 /**
  * The values an administrator's template may refer to.
  *
@@ -138,6 +179,8 @@ export function placeholdersFor(run: ReportRunSummary, totals: StoredTotals): Re
     introduced: n(totals.introduced),
     net,
     attention: n(totals.needAttention),
+    exploited: n(totals.exploited),
+    newProjects: n(totals.newProjects),
     generatedAt: new Date(run.generatedAt).toISOString().slice(0, 16).replace("T", " ") + " UTC",
   };
 }
@@ -148,6 +191,7 @@ export class ReportService {
       db: Database;
       blobStore: BlobStore;
       analytics: AnalyticsService;
+      managementReport: ManagementReportService;
       settings: SettingsService;
       mailer: Mailer;
       logger: FastifyBaseLogger;
@@ -168,15 +212,14 @@ export class ReportService {
       if (existing) return { run: this.summaryOf(existing), alreadyExisted: true };
     }
 
-    const report = await this.deps.analytics.report({
-      periodDays: reportWindowDays(period, now),
-      generatedBy: options.actor?.email ?? null,
+    const report = await this.deps.managementReport.report({
+      query: managementQueryFor(options.kind, now, timeZone),
       // The whole estate: a report to management is not narrowed to one team.
-      filter: EMPTY_TEAM_FILTER,
       scope: options.scope,
+      generatedBy: options.actor?.email ?? null,
       now,
     });
-    const [open, dbBuiltAt] = await Promise.all([this.openFindings(options.scope), this.vulnDbBuiltAt()]);
+    const dbBuiltAt = await this.vulnDbBuiltAt();
 
     const inserted = await this.insertRun({
       scope: options.scope,
@@ -184,8 +227,8 @@ export class ReportService {
       period,
       timeZone,
       report,
-      totals: totalsOf(report, open),
-      vulnDbBuiltAt: report.meta.vulnScanningEnabled ? dbBuiltAt : null,
+      totals: managementTotalsOf(report),
+      vulnDbBuiltAt: report.meta.vulnScanningEnabled ? (report.meta.dbBuiltAt ?? dbBuiltAt) : null,
       actor: options.actor,
     });
 
@@ -242,7 +285,10 @@ export class ReportService {
         "This report was produced in an earlier format and its PDF was not stored, so it cannot be rendered again.",
       );
     }
-    const buffer = await renderReportPdf(report, { title: `SBOM monthly report ${run.periodLabel}` });
+    const title = `SBOM monthly report ${run.periodLabel}`;
+    const buffer = isManagementReport(report)
+      ? await renderManagementPdf(report, { title })
+      : await renderReportPdf(report, { title });
     const key = `report/${run.periodLabel}/${run.id}.pdf`;
     await this.deps.blobStore.put(key, buffer);
     await this.attachPdf(run.id, key);
@@ -340,29 +386,16 @@ export class ReportService {
         fixed: num(t.fixed),
         introduced: num(t.introduced),
         needAttention: num(t.needAttention),
+        exploited: num(t.exploited),
       },
     };
   }
 
-  private async payloadOf(id: string): Promise<AnalyticsReport | null> {
-    const rows = await this.deps.db.execute<Row<{ report: AnalyticsReport | null }>>(sql`
+  private async payloadOf(id: string): Promise<AnalyticsReport | ManagementReport | null> {
+    const rows = await this.deps.db.execute<Row<{ report: AnalyticsReport | ManagementReport | null }>>(sql`
       SELECT report FROM report_run WHERE id = ${id}::uuid
     `);
     return rowsOf(rows)[0]?.report ?? null;
-  }
-
-  /** Open findings in current builds of the estate, from the same per-build summaries every page reads. */
-  private async openFindings(scope: ReadScope): Promise<{ findings: number; critical: number; high: number }> {
-    const rows = await this.deps.db.execute<Row<{ findings: number | string; critical: number | string; high: number | string }>>(sql`
-      SELECT coalesce(sum(vs.app_findings + vs.os_findings), 0)::int AS findings,
-             coalesce(sum(vs.app_critical + vs.os_critical), 0)::int AS critical,
-             coalesce(sum(vs.app_high + vs.os_high), 0)::int AS high
-      FROM application a
-      JOIN scan_vuln_summary vs ON vs.scan_id = a.latest_scan_id
-      WHERE a.status <> 'inactive' AND ${applicationInScope("a", scope)}
-    `);
-    const r = rowsOf(rows)[0];
-    return { findings: Number(r?.findings ?? 0), critical: Number(r?.critical ?? 0), high: Number(r?.high ?? 0) };
   }
 
   /** Build date of the vulnerability database behind the figures, so a stale report is explainable. */
@@ -401,7 +434,7 @@ export class ReportService {
     kind: ReportKind;
     period: ReportPeriod;
     timeZone: string;
-    report: AnalyticsReport;
+    report: ManagementReport;
     totals: StoredTotals;
     vulnDbBuiltAt: string | null;
     actor: { id: string; email: string } | undefined;

@@ -20,12 +20,15 @@ import { ComponentsService } from "./modules/components/components.service.js";
 import { PackageSearchService } from "./modules/components/package-search.service.js";
 import { InventoryService } from "./modules/inventory/inventory.service.js";
 import { ProgressService } from "./modules/analytics/progress.service.js";
+import { VulnHistoryService } from "./modules/analytics/vuln-history.service.js";
+import { ManagementReportService } from "./modules/analytics/management-report.service.js";
 import { DashboardService } from "./modules/dashboard/dashboard.service.js";
 import { DiffService } from "./modules/diff/diff.service.js";
 import { GroupsAdminService } from "./modules/groups/groups.admin.service.js";
 import { SquadsService } from "./modules/squads/squads.service.js";
 import { TeamAttributes } from "./modules/squads/team-attributes.js";
 import { TribesService } from "./modules/squads/tribes.service.js";
+import { RolesService } from "./modules/squads/roles.service.js";
 import { ScansAdminService } from "./modules/scans/scans.admin.service.js";
 import { ExportService } from "./modules/exports/export.service.js";
 import { MaliciousService } from "./modules/malicious/malicious.service.js";
@@ -119,6 +122,8 @@ export interface AppContext {
   reports: ReportService;
   mailer: Mailer;
   reportScheduler: ReportScheduler;
+  vulnHistory: VulnHistoryService;
+  managementReport: ManagementReportService;
   scanner: VulnerabilityScanner;
   vulnerabilities: VulnerabilityService;
   vulnDb: VulnDbService;
@@ -151,6 +156,8 @@ export interface AppContext {
   adminGroups: GroupsAdminService;
   squads: SquadsService;
   tribes: TribesService;
+  /** The four roles: names, descriptions, and one person's roles as a whole. */
+  roles: RolesService;
   adminScans: ScansAdminService;
   adminMalicious: MaliciousAdminService;
   /** The organisation's directory (Active Directory): connection, test, and a connector. */
@@ -294,7 +301,9 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const analytics = new AnalyticsService({ db, config, settings, progress });
 
   const mailer = new Mailer({ logger });
-  const reports = new ReportService({ db, blobStore, analytics, settings, mailer, logger });
+  const managementReport = new ManagementReportService({ db, settings });
+  const reports = new ReportService({ db, blobStore, analytics, managementReport, settings, mailer, logger });
+  const vulnHistory = new VulnHistoryService({ db, settings, logger });
   const reportScheduler = new ReportScheduler({
     settings,
     reports,
@@ -338,6 +347,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const adminGroups = new GroupsAdminService({ db, audit, groups });
   const squads = new SquadsService({ db, audit, teams, settings });
   const tribes = new TribesService({ db, audit, teams });
+  const roles = new RolesService({ db, audit, adminUsers, squads });
   const adminScans = new ScansAdminService({ db, blobStore, audit });
   const attributeDefinitions = new AttributeDefinitionsService({ db, audit });
 
@@ -371,6 +381,8 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     reports,
     mailer,
     reportScheduler,
+    vulnHistory,
+    managementReport,
     scanner,
     vulnerabilities,
     vulnDb,
@@ -390,6 +402,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     adminGroups,
     squads,
     tribes,
+    roles,
     adminScans,
     adminMalicious,
     directory,

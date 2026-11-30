@@ -1,9 +1,10 @@
 import { requireScope } from "../environments/scope.js";
 import type { FastifyInstance } from "fastify";
-import { analyticsReportQuerySchema, coverageQuerySchema } from "@sbom/shared";
+import { analyticsReportQuerySchema, coverageQuerySchema, managementReportQuerySchema } from "@sbom/shared";
 import { getUser } from "../../plugins/auth.plugin.js";
 import { parseOrThrow } from "../../lib/validate.js";
 import { renderReportPdf } from "../reports/pdf.js";
+import { renderManagementPdf } from "../reports/management-pdf.js";
 
 /**
  * Estate analytics and its printable form.
@@ -13,7 +14,7 @@ import { renderReportPdf } from "../reports/pdf.js";
  * narrowing, so the narrowing can only ever take applications away.
  */
 export async function analyticsRoutes(fastify: FastifyInstance): Promise<void> {
-  const { analytics } = fastify.ctx;
+  const { analytics, managementReport } = fastify.ctx;
 
   fastify.addHook("preHandler", fastify.requireAuth);
 
@@ -26,6 +27,34 @@ export async function analyticsRoutes(fastify: FastifyInstance): Promise<void> {
       scope: await requireScope(request),
     });
     return reply.send(report);
+  });
+
+  // The management report: one period, a few earlier ones, from the vulnerability history.
+  fastify.get("/management", async (request, reply) => {
+    const query = parseOrThrow(managementReportQuerySchema, request.query, "Query");
+    const report = await managementReport.report({
+      query,
+      scope: await requireScope(request),
+      generatedBy: getUser(request).email,
+    });
+    return reply.header("Cache-Control", "no-store").send(report);
+  });
+
+  fastify.get("/management.pdf", async (request, reply) => {
+    const query = parseOrThrow(managementReportQuerySchema, request.query, "Query");
+    const report = await managementReport.report({
+      query,
+      scope: await requireScope(request),
+      generatedBy: getUser(request).email,
+    });
+    const pdf = await renderManagementPdf(report);
+    const filename = `sbom-vulnerability-report-${report.period.period.from}-to-${report.period.period.to}.pdf`;
+    return reply
+      .header("Content-Type", "application/pdf")
+      .header("Content-Disposition", `inline; filename="${filename}"`)
+      .header("Content-Length", String(pdf.length))
+      .header("Cache-Control", "no-store")
+      .send(pdf);
   });
 
   fastify.get("/coverage", async (request, reply) => {

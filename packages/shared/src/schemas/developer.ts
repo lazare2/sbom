@@ -187,6 +187,11 @@ export interface MyProjectsResponse {
   projects: MyProject[];
   /** False when the person is on no squad and has no grant: the page says how to get some. */
   hasMembership: boolean;
+  /**
+   * `member`: the person's own projects. `admin`: every project in the environment, for an
+   * administrator who is on no squad and has no grant - the same rule as My teams.
+   */
+  viewAs: "member" | "admin";
 }
 
 // --- Action plan -------------------------------------------------------------------------

@@ -676,6 +676,53 @@ export class FixAdvisorService {
   }
 
   /**
+   * The same walk as `walkMany`, from stored answers only: no scanner run and no database
+   * watermark check (which is itself a subprocess). For summaries over many projects that must
+   * answer at once; the answers may predate the latest database, and a package with nothing
+   * stored stays at its minimum, unchecked, exactly as a failed scanner run would leave it.
+   */
+  async walkCached(
+    packages: ReadonlyArray<{ key: string; name: string; ecosystem: string; purl: string; start: string }>,
+  ): Promise<Map<string, { version: string; checked: boolean }>> {
+    const out = new Map<string, { version: string; checked: boolean }>();
+    for (const p of packages) out.set(p.key, { version: p.start, checked: false });
+    if (packages.length === 0) return out;
+    const provider = await this.deps.provider();
+    const answers = new Map<string, CandidateFinding[]>();
+    let targets = new Map(packages.map((p) => [p.key, p.start]));
+    for (let round = 0; round < MAX_ROUNDS && targets.size > 0; round++) {
+      const purls = [...new Set([...targets].flatMap(([key, version]) => {
+        const p = packages.find((x) => x.key === key)!;
+        const purl = withVersion(p.purl, version);
+        return purl && !answers.has(purl) ? [purl] : [];
+      }))];
+      if (purls.length === 0) break;
+      const rows = await this.deps.db.execute<Row<{ purl: string; findings: CandidateFinding[] }>>(sql`
+        SELECT purl, findings FROM fix_candidate_check
+         WHERE purl = ANY(${sql.param(purls)}::text[]) AND provider = ${provider}
+      `);
+      const known = answers.size;
+      for (const row of rowsOf(rows)) answers.set(row.purl, row.findings ?? []);
+      if (answers.size === known) break;
+      const next = new Map<string, string>();
+      for (const p of packages) {
+        const walk = walkCandidate(
+          p.start,
+          (version) => {
+            const purl = withVersion(p.purl, version);
+            return purl === null ? undefined : answers.get(purl);
+          },
+          MAX_ROUNDS,
+        );
+        out.set(p.key, { version: walk.recommendedVersion, checked: walk.status === "clean" || walk.status === "residual" });
+        if (walk.status === "unverified" && walk.checks.length < MAX_ROUNDS) next.set(p.key, walk.recommendedVersion);
+      }
+      targets = next;
+    }
+    return out;
+  }
+
+  /**
    * "Is this version safe to add?" - one package version put to the scanner, exactly as a
    * recommended version is checked, and cached the same way.
    *

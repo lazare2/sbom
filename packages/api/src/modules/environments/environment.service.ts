@@ -13,7 +13,7 @@ import type { UserRow } from "../../db/schema.js";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import { visibleApplications, visibleGroups } from "../access/application-access.service.js";
-import { SQUAD_APPLICATIONS } from "../squads/reach.js";
+import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
 
 /**
  * One estate, resolved and checked, together with how much of it the viewer may see.
@@ -255,13 +255,13 @@ export class EnvironmentService {
       SELECT environment_id FROM user_environment WHERE user_id = ${user.id}::uuid
       UNION
       SELECT a.environment_id
-        FROM squad_member sm
+        FROM ${SQUAD_PEOPLE} sm
         JOIN ${SQUAD_APPLICATIONS} sa ON sa.squad_id = sm.squad_id
         JOIN application a ON a.id = sa.application_id
        WHERE sm.user_id = ${user.id}::uuid
       UNION
       SELECT g.environment_id
-        FROM squad_member sm
+        FROM ${SQUAD_PEOPLE} sm
         JOIN squad_group sg ON sg.squad_id = sm.squad_id
         JOIN application_group g ON g.id = sg.group_id
        WHERE sm.user_id = ${user.id}::uuid

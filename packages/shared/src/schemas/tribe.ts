@@ -55,6 +55,8 @@ export interface TribeSummary {
   applicationCount: number;
   /** Distinct people across all of the tribe's squads. */
   memberCount: number;
+  /** The people managing this tribe (Tribe manager). */
+  managers: Array<{ id: string; email: string; name: string | null }>;
   createdAt: string;
   updatedAt: string;
 }

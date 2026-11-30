@@ -431,18 +431,76 @@ without a migration.
 
 ### Analytics and the PDF report
 
-**Analytics** in the main nav, and the same content as a PDF from **Download PDF**
-or `GET /api/v1/analytics/report.pdf?periodDays=30`.
+**Analytics** in the main nav has two tabs: **Report** (the default), the management report,
+and **Team detail**, the project-level view squads work from. Each has a **Download PDF**.
 
-Both are rendered from one `analytics.report()` call. That is deliberate: a
-printed report and a screen that disagree about the same figure is the failure
-that destroys trust in a reporting tool, and the only reliable prevention is for
-them to be two renderings of one payload rather than two query paths that happen
-to be written similarly.
+#### Report
 
-Analytics is about movement - what the inventory looks like is the Inventory page. Every section describes the applications the reader can see in
+Where vulnerabilities stand at the end of a period, what changed during it, and how it
+compares with the periods before - written to be sent to management, and short enough to be
+read: four PDF pages.
+
+| Page | Contents |
+|---|---|
+| **Overview** | Projects scanned, new projects, open critical / high / medium / low with the change over the period, findings known to be exploited; the **what changed** table; open, added and fixed per severity for each period |
+| **Projects** | Top 10 projects by critical + high (with squad, tribe and exploited count); projects with exploited vulnerabilities and their CVEs |
+| **Packages and CVEs** | Top 10 packages by critical and high CVEs, with versions in use, projects and the fixed version; top 10 CVEs by how many projects have them |
+| **Teams** | Top 10 squads by critical + high, with how many of their projects have any; every tribe with its squads, projects and critical / high; the 5 squads with the most fixes and the 5 with the fewest |
+
+Settings, all URL state and carried by the PDF link: the **period** (last full month - the
+default -, last 2 weeks, last 90 days, or custom dates), the **history** (how many periods of
+the same length to show, 4 by default, the report's own included), and the squad / tribe /
+group filter.
+
+How the figures are made:
+
+- **End of day.** Every figure is the state at the end of a day in the report time zone,
+  from each project's latest build, read from the nightly vulnerability history (below). A
+  finished period reads the same whenever the report is opened.
+- **What changed** runs from the end of the day before the period to the end of its last day.
+  Added and fixed count only projects present at both ends; projects that first appear during
+  the period, and projects deleted or deactivated during it, get their own lines. So the
+  table always adds up - start + added - fixed + new projects - removed projects = end - and a
+  wave of newly onboarded projects is never read as findings added.
+- **Fixed** in that table is anything that left an existing project; the line under it says
+  how many were real fixes, accepted risks or advisories the database withdrew. The squad fix
+  rankings count real fixes only.
+- **One finding** is one advisory on one package in one project, whatever number of versions
+  of the package the project carries. The Vulnerabilities page counts per version, so its
+  totals can be higher.
+- **Packages built from one source** (libssl3, libcrypto3 and openssl from openssl) are one
+  row in the package table, named after the source, with the installed names under it.
+- Critical, high, medium and low only; accepted risks are left out everywhere.
+
+`GET /api/v1/analytics/management` returns the report as JSON and
+`GET /api/v1/analytics/management.pdf` as a PDF; both take `period`, `from`, `to`, `history`,
+`squad`, `tribe` and `group`.
+
+#### The vulnerability history
+
+A background job records, once a night just after midnight in the report time zone, each
+project's open findings at the end of the day (`vuln_snapshot_day`) and when each finding
+appeared and left (`vuln_finding_span`, written only when something changes). A missed night
+is caught up at the next start; a day with no record reads as the one before it.
+
+The first time it runs - a couple of minutes after the first start of a version that has it -
+it rebuilds the past from each project's build history, judged by today's vulnerability
+database and today's accepted risks. Those days are marked as rebuilt, and the report says so
+for any period that reaches into them. Deleting a project does not change the history: past
+reports keep it.
+
+#### Team detail
+
+Each tab and its PDF are rendered from one call. That is deliberate: a printed report and a
+screen that disagree about the same figure is the failure that destroys trust in a reporting
+tool, and the only reliable prevention is for them to be two renderings of one payload rather
+than two query paths that happen to be written similarly.
+
+Team detail is about movement per project - what the inventory looks like is the Inventory
+page. Every section describes the applications the reader can see in
 the selected environment, never inactive ones, and can be narrowed to squads, tribes or
-groups (`?squad=…&tribe=…&group=…`); the narrowing reaches every section.
+groups (`?squad=...&tribe=...&group=...`); the narrowing reaches every section. Its PDF is
+`GET /api/v1/analytics/report.pdf?periodDays=30`.
 
 | Section | What it measures |
 |---|---|
@@ -481,25 +539,26 @@ both, so what you print is what you were looking at.
 ### The monthly management report
 
 **Administration → Monthly report**, with its delivery settings under
-**Administration → Configuration**. The monthly report *is* the analytics report: the
-same payload and the same PDF as **Analytics → Download PDF**, generated for one
-environment over the month that just finished and emailed with the headline figures in
-the body - projects needing attention and why, progress per project, squad and tribe,
-build-to-build movement and the packages to upgrade first. One document, so what
-management is sent never disagrees with what the screen shows.
+**Administration → Configuration**. The monthly report *is* the management report: the
+same payload and the same four-page PDF as **Analytics → Report → Download PDF**, generated
+for one environment over the month that just finished, with four months of history, and
+emailed with the headline figures in the body. One document, so what management is sent
+never disagrees with what the screen shows.
 
 Each run stores the report it was generated from alongside its PDF, so a report re-read a
 year later says exactly what it said when it was sent - live data and the vulnerability
 database will have moved on. The PDF is cached in the blob store, so the emailed
 attachment and a later download are the same bytes.
 
-Reports filed before this format (which compared monthly snapshots and attributed each
-change to a cause) keep their stored PDFs and remain downloadable from the history. Their
+Reports filed with the earlier analytics report keep rendering in that layout. Reports filed
+before that format (which compared monthly snapshots and attributed each change to a cause)
+keep their stored PDFs and remain downloadable from the history. Their
 snapshots were dropped by migration `0027`; the application count they were filed with is
 kept, and the figures they did not measure show as blank rather than zero.
 
-**Generate now** produces the report for the month so far. It is not emailed and never
-stands in for the scheduled monthly report.
+**Generate now** produces the report for the month so far, up to yesterday (on the first of
+the month, for the month before). It is not emailed and never stands in for the scheduled
+monthly report.
 
 #### Scheduling and delivery
 
@@ -522,8 +581,9 @@ validated as a bare hostname - `smtp://user:pass@host:25/` pasted into that box 
 rather than interpreted. If your relay needs authenticating, that belongs in the
 environment with everything else secret.
 
-Template placeholders (`{{period}}`, `{{findings}}`, `{{critical}}`, and the rest listed in
-the panel) are substituted literally. No expressions, no property access: the body is
+Template placeholders (`{{period}}`, `{{findings}}`, `{{critical}}`, `{{exploited}}`,
+`{{newProjects}}`, and the rest listed in the panel) are substituted literally.
+`{{attention}}` belongs to the earlier report and reads `n/a` in the current one. No expressions, no property access: the body is
 authored through a web form and rendered by the server. An unknown placeholder is left
 visible, so a typo arrives as `{{aplications}}` rather than as a blank.
 
@@ -759,11 +819,13 @@ dependencies they would take every row. Everything describes current builds of t
 applications the reader can see in the selected environment, and can be narrowed to
 some squads, tribes or groups (`?squad=…&tribe=…&group=…`, by name).
 
-**Analytics** answers *how is it moving?* Which projects are fixing more than they
-introduce, how often each one builds, which need attention and why, what each build did
-to the findings of the build before it, and which packages to upgrade first - per
-project, squad or tribe, over a selectable window. Downloadable as a PDF, which is also
-what the monthly email carries. See
+**Analytics** answers *how is it moving?* Its **Report** tab is the management report:
+where vulnerabilities stand at the end of a period, what was added and fixed, new and
+removed projects, the top projects, packages, CVEs, squads and tribes, against a few earlier
+periods - downloadable as a PDF, which is also what the monthly email carries. Its **Team
+detail** tab shows which projects are fixing more than they introduce, how often each one
+builds, which need attention and why, what each build did to the findings of the build
+before it, and which packages to upgrade first. See
 [Analytics and the PDF report](#analytics-and-the-pdf-report).
 
 The split between the two pages runs along *who acts on it*. The overview ranks
@@ -1809,7 +1871,9 @@ signed-in user; everything under `/admin` needs `role = admin`.
 | `GET /dashboard/top-components` | Packages by application count |
 | `GET /dashboard/platforms` | OS and runtime counts; also the filter options |
 | `GET /inventory/report` | Most-used and most-vulnerable packages, base images, runtimes, ecosystems, fragmentation (`?squad=&tribe=&group=&limit=`) |
-| `GET /analytics/report` | The whole estate report as JSON (`?periodDays=7\|30\|90\|365`, plus the vulnerability filter) |
+| `GET /analytics/management` | The management report as JSON (`?period=last_month\|last_2_weeks\|last_90_days\|custom&from=&to=&history=`, plus `squad`, `tribe`, `group`) |
+| `GET /analytics/management.pdf` | The same report as a four-page PDF |
+| `GET /analytics/report` | The team detail report as JSON (`?periodDays=7\|30\|90\|365`, plus the vulnerability filter) |
 | `GET /analytics/report.pdf` | The same report as a PDF, curl-able and date-stamped. Accepts the same filter, and prints it |
 | `GET /vuln-status` | Whether scanning is enabled, database age, sweep coverage. Readable when disabled |
 | `GET /vulnerabilities` | Estate-wide advisory search - "who is affected by CVE-X". 409 when disabled |

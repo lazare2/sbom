@@ -1,4 +1,7 @@
 import {
+  setTribeManagersSchema,
+  setUserRolesSchema,
+  updateRoleLabelsSchema,
   acknowledgeMaliciousRequestSchema,
   attributeDefinitionSchema,
   bulkSearchBodySchema,
@@ -149,6 +152,11 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
   },
   "GET /api/v1/auth/me": {
     summary: "The calling account: id, email, role and whether a password change is pending.",
+    tag: "Authentication",
+    auth: "session",
+  },
+  "GET /api/v1/auth/role-labels": {
+    summary: "The roles' names and descriptions as configured, for labelling screens.",
     tag: "Authentication",
     auth: "session",
   },
@@ -502,6 +510,22 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "`periodDays` sets the window; `squad`, `tribe` and `group` (names, repeatable) narrow it. Findings are judged by " +
       "today's vulnerability database and exclude accepted risks; vulnerability sections are null with scanning off.",
   },
+  "GET /api/v1/analytics/management": {
+    summary: "The management report: open vulnerabilities at the end of a period, what was added and fixed, new and removed projects, the top projects, packages, CVEs, squads and tribes, and the same movement for earlier periods.",
+    tag: "Analytics",
+    auth: "user",
+    notes:
+      "`period` is `last_month` (default), `last_2_weeks`, `last_90_days` or `custom` with `from` and `to` (YYYY-MM-DD, inclusive). " +
+      "`history` sets how many periods to show, the report's own included (default 4). `squad`, `tribe` and `group` narrow it. " +
+      "Read from the nightly vulnerability history: each figure is the state at the end of a day, in the report time zone. " +
+      "Critical, high, medium and low only; accepted risks excluded.",
+  },
+  "GET /api/v1/analytics/management.pdf": {
+    summary: "The management report as a four-page PDF: overview, projects, packages and CVEs, teams.",
+    tag: "Analytics",
+    auth: "user",
+    notes: "Takes the same query as `GET /api/v1/analytics/management`.",
+  },
   "GET /api/v1/analytics/report.pdf": {
     summary: "The same report, rendered as a PDF.",
     tag: "Analytics",
@@ -845,12 +869,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "their own grants, and the estates those applications live in come with it.",
   },
   "PUT /api/v1/admin/squads/:id/members/:userId/lead": {
-    summary: "Mark a squad member as team lead, or not.",
+    summary: "Mark a squad member as squad lead, or not.",
     tag: "Admin: squads",
     auth: "admin",
     body: setSquadLeadSchema,
     notes:
-      "A team lead may accept a risk on the squad's projects, with a reason and an end date. " +
+      "A squad lead may accept a risk on the squad's projects, with a reason and an end date. " +
       "404 when the account is not a member of the squad.",
   },
   "PUT /api/v1/admin/squads/:id/access": {
@@ -902,6 +926,36 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     summary: "Delete a tribe. Its squads stay; their members lose only the tribe's applications.",
     tag: "Admin: tribes",
     auth: "admin",
+  },
+  "PUT /api/v1/admin/tribes/:id/managers": {
+    summary: "Replace a tribe's managers.",
+    tag: "Admin: tribes",
+    auth: "admin",
+    body: setTribeManagersSchema,
+    notes: "A tribe manager counts as lead of every squad under the tribe: reads its projects and may accept risks on them.",
+  },
+  "GET /api/v1/admin/roles": {
+    summary: "The four roles: names, descriptions, what each may do and how many people hold it.",
+    tag: "Admin: users",
+    auth: "admin",
+  },
+  "PUT /api/v1/admin/roles": {
+    summary: "Rename roles and change their descriptions. What a role may do does not change.",
+    tag: "Admin: users",
+    auth: "admin",
+    body: updateRoleLabelsSchema,
+  },
+  "GET /api/v1/admin/users/:id/roles": {
+    summary: "One person's roles: account role, squads (and which they lead) and managed tribes.",
+    tag: "Admin: users",
+    auth: "admin",
+  },
+  "PUT /api/v1/admin/users/:id/roles": {
+    summary: "Set one person's roles together: account role, squads, squads led and tribes managed.",
+    tag: "Admin: users",
+    auth: "admin",
+    body: setUserRolesSchema,
+    notes: "409 when a squad takes its members from a directory group.",
   },
   "PUT /api/v1/admin/tribes/:id/squads": {
     summary: "Replace the squads under a tribe.",

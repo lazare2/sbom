@@ -1,5 +1,10 @@
 import { useQueries, useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { DEFAULT_ROLE_LABELS } from "@sbom/shared";
 import type {
+  RoleKey,
+  RoleLabelsResponse,
+  RolesOverviewResponse,
+  UserRoles,
   ActionPlanResponse,
   FindResults,
   PackageRecommendation,
@@ -20,6 +25,7 @@ import type {
   AdvisoryImpact,
   AdvisorySummary,
   AnalyticsReport,
+  ManagementReport,
   ApplicationDetail,
   ApplicationGroupDetail,
   ApplicationGroupSummary,
@@ -123,6 +129,7 @@ export const queryKeys = {
     ["dashboard", "top-components", params] as const,
   analyticsReport: (periodDays: number, filter: Record<string, unknown>) =>
     ["analytics", "report", periodDays, filter] as const,
+  managementReport: (params: Record<string, unknown>) => ["analytics", "management", params] as const,
   bulkSearch: (id: string, params: Record<string, unknown>) =>
     ["components", "bulk-search", id, params] as const,
   bulkSearchLists: ["components", "bulk-search", "recent"] as const,
@@ -606,6 +613,18 @@ export function useAnalyticsReport(periodDays: number, filter: Record<string, un
   });
 }
 
+/** The management report: one period and the ones before it, from the nightly history. */
+export function useManagementReport(params: Record<string, unknown>, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.managementReport(params),
+    queryFn: () => api.get<ManagementReport>(`/analytics/management${toQueryString(params)}`),
+    // Built from end-of-day records, so it changes at most once a night.
+    staleTime: 5 * 60 * 1000,
+    placeholderData: (previous) => previous,
+    enabled,
+  });
+}
+
 /**
  * URL for the PDF of a given window. Used as a plain link, so the browser downloads it.
  *
@@ -613,6 +632,11 @@ export function useAnalyticsReport(periodDays: number, filter: Record<string, un
  * downloaded from. A Download button that quietly produced a different report than the one
  * on display is the exact drift the single-payload design exists to prevent.
  */
+/** The management report as a PDF, for the same settings as the page. Used as a plain link. */
+export function managementReportPdfUrl(params: Record<string, unknown>): string {
+  return `/api/v1/analytics/management.pdf${toQueryString(params)}`;
+}
+
 export function analyticsReportPdfUrl(
   periodDays: number,
   filter: Record<string, unknown> = {},
@@ -1336,5 +1360,37 @@ export function useDashboardMalicious() {
     queryKey: queryKeys.dashboardMalicious,
     queryFn: () => api.get<{ malicious: MaliciousSummary | null }>("/dashboard/malicious"),
     select: (data) => data.malicious,
+  });
+}
+
+// --- roles ------------------------------------------------------------------
+
+/** The roles' names and descriptions, as an administrator set them. For labels everywhere. */
+export function useRoleLabels() {
+  return useQuery({
+    queryKey: ["roleLabels"] as const,
+    queryFn: () => api.get<RoleLabelsResponse>("/auth/role-labels"),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** The name of one role, falling back to the default while the labels load. */
+export function useRoleName(): (key: RoleKey) => string {
+  const labels = useRoleLabels();
+  return (key) => labels.data?.roles.find((r) => r.key === key)?.name ?? DEFAULT_ROLE_LABELS[key].name;
+}
+
+export function useRolesOverview() {
+  return useQuery({
+    queryKey: ["admin", "roles"] as const,
+    queryFn: () => api.get<RolesOverviewResponse>("/admin/roles"),
+  });
+}
+
+export function useUserRoles(id: string | null) {
+  return useQuery({
+    queryKey: ["admin", "userRoles", id ?? ""] as const,
+    queryFn: () => api.get<{ roles: UserRoles }>(`/admin/users/${id}/roles`),
+    enabled: id !== null,
   });
 }

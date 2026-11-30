@@ -10,7 +10,7 @@ import {
 import type { AppContext } from "../../context.js";
 import { rowsOf, type Row } from "../applications/applications.service.js";
 import { applicationInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
-import { SQUAD_APPLICATIONS } from "../squads/reach.js";
+import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
 import { EMPTY_URGENCY_COUNTS } from "../platform/registry.js";
 import { isLeadOf } from "../squads/leads.js";
 
@@ -31,8 +31,18 @@ function daysSince(iso: string | null): number | null {
 export class DeveloperService {
   constructor(private readonly ctx: AppContext) {}
 
-  async myProjects(userId: string, scope: ReadScope): Promise<MyProjectsResponse> {
+  async myProjects(user: { id: string; role: string }, scope: ReadScope): Promise<MyProjectsResponse> {
     const { db } = this.ctx;
+    const userId = user.id;
+    const membership = await db.execute<Row<{ any: boolean }>>(sql`
+      SELECT (EXISTS (SELECT 1 FROM ${SQUAD_PEOPLE} sm WHERE sm.user_id = ${userId}::uuid)
+           OR EXISTS (SELECT 1 FROM user_application WHERE user_id = ${userId}::uuid)
+           OR EXISTS (SELECT 1 FROM user_group WHERE user_id = ${userId}::uuid)) AS any
+    `);
+    const hasMembership = rowsOf(membership)[0]?.any === true;
+    // An administrator on no squad and with no grant sees every project, as on My teams;
+    // otherwise the page would be empty for exactly the person who can see everything.
+    const viewAs: MyProjectsResponse["viewAs"] = !hasMembership && user.role === "admin" ? "admin" : "member";
     const stale = await this.ctx.settings.staleInterval();
     const rows = await db.execute<
       Row<{
@@ -48,7 +58,7 @@ export class DeveloperService {
         SELECT a.id, a.name, a.last_scan_at,
                (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${stale}) AS is_stale,
                (SELECT array_agg(DISTINCT s.name ORDER BY s.name)
-                  FROM squad_member sm JOIN squad s ON s.id = sm.squad_id
+                  FROM ${SQUAD_PEOPLE} sm JOIN squad s ON s.id = sm.squad_id
                  WHERE sm.user_id = ${userId}::uuid
                    AND (EXISTS (SELECT 1 FROM ${SQUAD_APPLICATIONS} sa
                                  WHERE sa.squad_id = sm.squad_id AND sa.application_id = a.id)
@@ -66,15 +76,9 @@ export class DeveloperService {
          WHERE a.status <> 'inactive'
            AND ${applicationInScope("a", scope)}
       ) mine
-      WHERE mine.squads IS NOT NULL OR mine.direct
+      WHERE ${viewAs === "admin" ? sql`TRUE` : sql`mine.squads IS NOT NULL OR mine.direct`}
     `);
     const list = rowsOf(rows);
-
-    const membership = await db.execute<Row<{ any: boolean }>>(sql`
-      SELECT (EXISTS (SELECT 1 FROM squad_member WHERE user_id = ${userId}::uuid)
-           OR EXISTS (SELECT 1 FROM user_application WHERE user_id = ${userId}::uuid)
-           OR EXISTS (SELECT 1 FROM user_group WHERE user_id = ${userId}::uuid)) AS any
-    `);
 
     const visits = await this.visitsOf(userId, list.map((r) => r.id));
     const counts = await this.ctx.modules.urgencyCounts(this.ctx, list.map((r) => r.id), visits);
@@ -88,7 +92,10 @@ export class DeveloperService {
         daysSinceBuild: daysSince(lastBuildAt),
         scanningOff: counts === null,
       });
-      const via = [...(r.squads ?? []).map((s) => `squad ${s}`), ...(r.direct ? ["granted to you"] : [])];
+      const via =
+        viewAs === "admin"
+          ? ["administrator"]
+          : [...(r.squads ?? []).map((s) => `squad ${s}`), ...(r.direct ? ["granted to you"] : [])];
       return { applicationId: r.id, name: r.name, status, reason, lastBuildAt, counts: c, via };
     });
     projects.sort(
@@ -98,7 +105,7 @@ export class DeveloperService {
         b.counts.soon - a.counts.soon ||
         a.name.localeCompare(b.name),
     );
-    return { projects, hasMembership: rowsOf(membership)[0]?.any === true };
+    return { projects, hasMembership, viewAs };
   }
 
   /**
