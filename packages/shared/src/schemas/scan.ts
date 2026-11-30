@@ -137,6 +137,8 @@ export const listScanComponentsQuerySchema = paginationQuerySchema
   .extend({
     search: z.string().trim().max(255).optional(),
     ecosystem: z.string().trim().max(64).optional(),
+    /** Application libraries (`app`) or the runtime image's packages (`os`); both when absent. */
+    scope: z.enum(["app", "os"]).optional(),
   })
   .merge(componentListSort.querySchema);
 export type ListScanComponentsQuery = z.infer<typeof listScanComponentsQuerySchema>;

@@ -10,7 +10,6 @@ import {
   useApplication,
   useApplicationComponents,
   useApplicationDiff,
-  useApplicationEcosystems,
   useApplicationScans,
   useAttributeDefinitions,
   useRemovedComponents,
@@ -79,7 +78,8 @@ const DIRECTIONS = ["asc", "desc"] as const;
 const DEFAULTS = {
   tab: "plan" as (typeof TABS)[number],
   q: "",
-  ecosystem: "",
+  /** Components tab: application libraries, runtime-image packages, or both. */
+  scope: "" as "" | "app" | "os",
   sortBy: componentListSort.defaultField,
   sortDir: componentListSort.defaultDirection,
   /** Removed-components table: its own sort, so switching tabs does not carry one onto the other. */
@@ -100,7 +100,7 @@ const urlSpec = {
   parse: (params: URLSearchParams) => ({
     tab: readEnum(params, "tab", TABS, "plan"),
     q: readString(params, "q"),
-    ecosystem: readString(params, "ecosystem"),
+    scope: readEnum(params, "scope", ["", "app", "os"] as const, ""),
     sortBy: readEnum(params, "sortBy", COMPONENT_SORTS, componentListSort.defaultField),
     sortDir: readEnum(params, "sortDir", DIRECTIONS, componentListSort.defaultDirection),
     removedSortBy: readEnum(params, "removedSortBy", removedComponentSort.fields, removedComponentSort.defaultField),
@@ -209,10 +209,10 @@ export function ApplicationDetailPage() {
         </div>
       ) : null}
 
-      <div className="mb-4 grid gap-4 lg:grid-cols-[2fr_1fr]">
+      <div className="mb-4 grid items-start gap-4 md:grid-cols-2 2xl:max-w-[1400px]">
         <Card>
           <CardHeader title="Attributes" />
-          <dl className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-3">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 p-4 lg:grid-cols-3">
             {attributeEntries.length === 0 ? (
               <p className="col-span-full text-xs text-text-muted">No attributes defined.</p>
             ) : (
@@ -231,7 +231,7 @@ export function ApplicationDetailPage() {
 
         <Card>
           <CardHeader title="Record" />
-          <dl className="grid grid-cols-2 gap-4 p-4">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 p-4">
             <div className="col-span-2">
               {/*
                 Chips link into the filtered applications list, so "Alpine 3.20"
@@ -383,7 +383,7 @@ function ComponentsTab({
   const params = useMemo(
     () => ({
       search: state.q || undefined,
-      ecosystem: state.ecosystem || undefined,
+      scope: state.scope || undefined,
       sortBy: state.sortBy,
       sortDir: state.sortDir,
       page: state.page,
@@ -393,7 +393,6 @@ function ComponentsTab({
   );
 
   const { data, isLoading, isFetching, error, refetch } = useApplicationComponents(applicationId, params);
-  const { data: ecosystems } = useApplicationEcosystems(applicationId);
 
   const sort = useServerSort(componentListSort, state, setState);
 
@@ -413,8 +412,18 @@ function ComponentsTab({
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
       <Card>
         <CardHeader
-          title="Components in the current build"
-          subtitle={data ? `${formatNumber(data.total)} matching` : undefined}
+          title={
+            <>
+              Components in the current build
+              {data ? (
+                <span className="font-normal text-text-muted">
+                  {" "}
+                  · {formatNumber(data.total)}
+                  {state.q || state.scope ? " matching" : ""}
+                </span>
+              ) : null}
+            </>
+          }
           actions={
             <>
               <div className="w-52">
@@ -426,15 +435,13 @@ function ComponentsTab({
                 />
               </div>
               <Select
-                value={state.ecosystem}
-                onChange={(v) => setState({ ecosystem: v })}
-                ariaLabel="Filter by ecosystem"
+                value={state.scope}
+                onChange={(scope) => setState({ scope, page: 1 })}
+                ariaLabel="Application or runtime image"
                 options={[
-                  { value: "", label: "All ecosystems" },
-                  ...(ecosystems ?? []).map((e) => ({
-                    value: e.ecosystem,
-                    label: `${e.ecosystem} (${e.count})`,
-                  })),
+                  { value: "", label: "All packages" },
+                  { value: "app", label: "Application" },
+                  { value: "os", label: "Runtime image" },
                 ]}
               />
               <ExportTableButton
@@ -458,7 +465,7 @@ function ComponentsTab({
         {isLoading ? (
           <LoadingBlock label="Loading components" />
         ) : !data || data.items.length === 0 ? (
-          <EmptyState title="No components match" hint="Try clearing the filter or ecosystem selection." />
+          <EmptyState title="No components match" hint="Try clearing the search or choosing All packages." />
         ) : (
           <>
             <TableWrap>
@@ -764,6 +771,11 @@ function VulnerabilitiesTab({
     enabled,
   );
 
+  // Before the early return: every hook runs on every render, or React stops with error 310 when
+  // the scanning switch turns on after the first render (opening this tab from a link).
+  // Whether this person may accept a risk here (an administrator, or a lead of its squad).
+  const plan = useActionPlan(applicationId);
+
   if (!enabled) return <ScanningDisabledNotice what="Vulnerability findings" isAdmin={isAdmin} />;
 
   /*
@@ -771,8 +783,6 @@ function VulnerabilitiesTab({
     scope is shared by both views on purpose: narrowing to the base image and switching to
     recommendations should show the base image's upgrades, not quietly widen back out.
   */
-  // Whether this person may accept a risk here (an administrator, or a lead of its squad).
-  const plan = useActionPlan(applicationId);
   const viewSwitch = (
     <div role="tablist" aria-label="Vulnerability views" className="mb-3 flex gap-1 rounded-md bg-bg-subtle p-1 sm:w-fit">
       {(
@@ -816,7 +826,7 @@ function VulnerabilitiesTab({
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
       <FindingsCard
         title="Vulnerabilities in the current build"
-        subtitle="Matched against the installed vulnerability database. Application dependencies and base-image packages are counted separately - the base image usually contributes far more findings, and it is fixed by a rebuild rather than a dependency change."
+        hint="Matched against the installed vulnerability database. Application dependencies and base-image packages are counted separately - the base image usually contributes far more findings, and it is fixed by a rebuild rather than a dependency change."
         filters={filters}
         onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
         exportFrom={{ path: `/applications/${applicationId}/vulnerabilities`, filename: "findings" }}
@@ -954,7 +964,7 @@ function HistoryTab({
       <Card>
         <CardHeader
           title="Scan history"
-          subtitle="Every build that submitted an SBOM. Nothing is trimmed automatically; select a build to see the components it shipped. Vulnerabilities are Critical / High / Medium / Low: Today is against the current database, When replaced is the count saved when a newer build took over."
+          hint="Every build that submitted an SBOM. Nothing is trimmed automatically; select a build to see the components it shipped. Vulnerabilities are Critical / High / Medium / Low: Today is against the current database, When replaced is the count saved when a newer build took over."
           actions={
             <>
               <Button size="sm" variant="primary" onClick={() => setUploading(true)}>
@@ -979,7 +989,6 @@ function HistoryTab({
                   { header: "Image", value: (s) => s.imageRef, width: 50 },
                   { header: "Source", value: (s) => s.source, width: 10 },
                   { header: "Uploaded by", value: (s) => s.uploadedByEmail, width: 24 },
-                  { header: "Syft", value: (s) => [s.toolName, s.toolVersion].filter(Boolean).join(" "), width: 14 },
                   { header: "SBOM bytes", value: (s) => s.sbomSizeBytes, width: 12 },
                 ]}
               />
@@ -1025,8 +1034,6 @@ function HistoryTab({
                     <Th onSort={() => sort.toggle("imageRef")} sorted={sort.stateOf("imageRef")}>
                       Image
                     </Th>
-                    {/* Tool name and version as one cell; not a single orderable value. */}
-                    <Th width="120px">Syft</Th>
                     <Th align="right" width="90px">
                       SBOM
                     </Th>
@@ -1091,7 +1098,6 @@ function HistoryTab({
                       <Td className="max-w-[360px] truncate" title={scan.imageRef ?? undefined}>
                         <Mono>{shortImageRef(scan.imageRef)}</Mono>
                       </Td>
-                      <Td className="text-text-muted">{scan.toolVersion ?? " - "}</Td>
                       {/*
                         The size doubles as the download rather than earning its own column:
                         the cell already exists to describe the artifact, so making it the

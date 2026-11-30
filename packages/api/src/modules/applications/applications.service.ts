@@ -22,6 +22,7 @@ import { NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import { toComponentLocation } from "../ingestion/location-row.js";
+import { scopePredicate } from "../vulnerabilities/scope.js";
 import { toScanPlatform, type PlatformRow } from "../ingestion/platform-row.js";
 
 /**
@@ -428,6 +429,10 @@ export class ApplicationsService {
     }
     if (query.ecosystem) {
       conditions.push(sql`c.ecosystem = ${query.ecosystem}`);
+    }
+    // The same split as the vulnerability pages, so "Runtime image" means one thing everywhere.
+    if (query.scope) {
+      conditions.push(scopePredicate(query.scope));
     }
 
     const where = sql.join([sql`WHERE `, sql.join(conditions, sql` AND `)]);
