@@ -26,6 +26,15 @@ export function formatDate(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? " - " : dateFormat.format(d);
 }
 
+/** dd-mm-yyyy in local time, the form the user asked for on "Created". */
+export function formatDayMonthYear(iso: string | null): string {
+  if (!iso) return " - ";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return " - ";
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getDate())}-${two(d.getMonth() + 1)}-${d.getFullYear()}`;
+}
+
 /**
  * Coarse relative time ("3 days ago").
  *

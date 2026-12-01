@@ -87,6 +87,17 @@ interface ResolvedApplication {
  * to resolve and nothing to auto-create - the target already exists because the
  * user navigated to it.
  */
+/** Who an auto-created application is recorded as created by. */
+interface Creator {
+  userId: string | null;
+  label: string | null;
+}
+
+function creatorOf(p: { uploadedBy: { id: string; email: string } | null; ingestTokenName?: string | null }): Creator {
+  if (p.uploadedBy) return { userId: p.uploadedBy.id, label: p.uploadedBy.email };
+  return { userId: null, label: p.ingestTokenName ? `CI scan (${p.ingestTokenName})` : "CI scan" };
+}
+
 type IngestTarget =
   /*
     By name, which is how a pipeline uploads. The estate has to travel with the name because
@@ -254,7 +265,7 @@ export class IngestionService {
     const put = await blobStore.put(blobKey, rawSbom);
 
     const result = await db.transaction(async (tx): Promise<StoredScan> => {
-      const resolved = await this.resolveTarget(tx, target);
+      const resolved = await this.resolveTarget(tx, target, creatorOf(provenance));
 
       /*
        * Serialise manual uploads per application so the duplicate check below is
@@ -450,9 +461,13 @@ export class IngestionService {
    * exists, so an id that resolves to nothing means the record was deleted
    * underneath them, and inventing a replacement would be the wrong answer.
    */
-  private async resolveTarget(tx: Database, target: IngestTarget): Promise<ResolvedApplication> {
+  private async resolveTarget(
+    tx: Database,
+    target: IngestTarget,
+    creator: Creator,
+  ): Promise<ResolvedApplication> {
     if (target.kind === "app_name") {
-      return this.resolveApplication(tx, target.appName, target.scope);
+      return this.resolveApplication(tx, target.appName, target.scope, creator);
     }
 
     const [row] = await tx
@@ -479,6 +494,7 @@ export class IngestionService {
     tx: Database,
     appName: string,
     scope: ReadScope,
+    creator: Creator,
   ): Promise<ResolvedApplication> {
     const byName = await this.findByName(tx, appName, scope);
     if (byName) return { app: byName, created: false, redirectedFrom: null };
@@ -526,7 +542,13 @@ export class IngestionService {
      */
     const [created] = await tx
       .insert(application)
-      .values({ environmentId: scope.id, name: appName, status: "pending_confirmation" })
+      .values({
+        environmentId: scope.id,
+        name: appName,
+        status: "pending_confirmation",
+        createdByUserId: creator.userId,
+        createdByLabel: creator.label,
+      })
       .onConflictDoNothing()
       .returning();
     if (created) return { app: created, created: true, redirectedFrom: null };

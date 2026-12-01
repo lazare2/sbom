@@ -2,7 +2,7 @@ import { ExportTableButton, exportDate, exportList, fetchAllPages } from "../../
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { ApplicationGroupSummary, ApplicationSummary } from "@sbom/shared";
-import { useApplications, useGroup, useGroups } from "../../lib/queries.ts";
+import { useAllApplications, useGroup, useGroups } from "../../lib/queries.ts";
 import {
   useCreateGroup,
   useDeleteGroup,
@@ -281,9 +281,10 @@ function MemberModal({
   onClose: () => void;
 }) {
   const detail = useGroup(group.id);
-  const applications = useApplications({
-    pageSize: 200,
+  const applications = useAllApplications({
     status: ["active", "inactive", "pending_confirmation"],
+    sortBy: "name",
+    sortDir: "asc",
   });
   const setMembers = useSetGroupMembers();
 
@@ -303,7 +304,7 @@ function MemberModal({
     land on whatever slid into its place.
   */
   const ordered = useMemo(() => {
-    const items = [...(applications.data?.items ?? [])];
+    const items = [...(applications.data ?? [])];
     return items.sort((a, b) => {
       const am = original.has(a.id) ? 0 : 1;
       const bm = original.has(b.id) ? 0 : 1;
@@ -315,7 +316,12 @@ function MemberModal({
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return ordered.filter(
-      (a) => (!selectedOnly || current.has(a.id)) && (needle === "" || a.name.toLowerCase().includes(needle)),
+      (a) =>
+        (!selectedOnly || current.has(a.id)) &&
+        (needle === "" ||
+          a.name.toLowerCase().includes(needle) ||
+          Object.values(a.attributes).some((v) => v !== null && String(v).toLowerCase().includes(needle)) ||
+          a.groups.some((g) => g.name.toLowerCase().includes(needle))),
     );
   }, [ordered, search, selectedOnly, current]);
 
@@ -387,7 +393,7 @@ function MemberModal({
               <label htmlFor="mm-search" className="mb-1 block text-[11px] font-medium text-text-muted">
                 Search applications
               </label>
-              <TextInput id="mm-search" value={search} onChange={setSearch} placeholder="payments" autoFocus />
+              <TextInput id="mm-search" value={search} onChange={setSearch} placeholder="Name, squad, tribe or group…" autoFocus />
             </div>
             <Button
               size="sm"

@@ -190,7 +190,7 @@ export interface ReachableApplication {
  * the screen can say "showing 500 of 1,687" rather than either lying or rendering a page that
  * takes a second to paint.
  */
-export const REACHABLE_APPLICATION_LIST_CAP = 500;
+export const REACHABLE_APPLICATION_LIST_CAP = 5000;
 
 /** A granted group that contains nothing, and so grants nothing. */
 export interface ApplicationAccessEmptyGroup {

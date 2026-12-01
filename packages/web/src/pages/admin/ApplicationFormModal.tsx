@@ -3,6 +3,7 @@ import type { ApplicationDetail, ApplicationSummary, Attributes } from "@sbom/sh
 import { AttributeFields, missingRequiredAttributes } from "../../components/AttributeFields.tsx";
 import { useCreateApplication, useUpdateApplication } from "../../lib/mutations.ts";
 import { useAttributeDefinitions } from "../../lib/queries.ts";
+import { formatDateTime, formatDayMonthYear } from "../../lib/format.ts";
 import { Button, FormError, FormRow, Modal, Select, TextInput } from "../../components/ui.tsx";
 
 /**
@@ -79,6 +80,7 @@ export function ApplicationFormModal({
   return (
     <Modal
       open={open}
+      xl
       onClose={onClose}
       title={isEdit ? `Edit ${existing?.name}` : "Register an application"}
       footer={
@@ -99,6 +101,13 @@ export function ApplicationFormModal({
     >
       <form id="application-form" onSubmit={submit} className="space-y-3" noValidate>
         <FormError error={error} />
+
+        {existing ? (
+          <p className="text-xs text-text-muted" title={formatDateTime(existing.createdAt)}>
+            Created on {formatDayMonthYear(existing.createdAt)}
+            {existing.createdBy ? ` by ${existing.createdBy}` : ""}
+          </p>
+        ) : null}
 
         <FormRow
           label="Name"

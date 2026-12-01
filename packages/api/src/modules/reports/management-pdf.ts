@@ -127,8 +127,8 @@ function overview(ctx: Layout, report: ManagementReport, label: string): void {
       (p.fixedBreakdown.withdrawn ? `, ${fmt(p.fixedBreakdown.withdrawn)} advisories withdrawn` : "") +
       ".",
   );
-  if (report.newProjects.length > 0) notes.push(`New projects: ${report.newProjects.map(ref).join(", ")}.`);
-  if (report.removedProjects.length > 0) notes.push(`Removed: ${report.removedProjects.map(ref).join(", ")}.`);
+  // The names of new and removed projects are deliberately left out of the generated report
+  // (0.7.4): the lists grow long and belong on the Analytics screen, where they are searchable.
   doc.font("Helvetica").fontSize(7.5).fillColor(COLOR.muted);
   for (const n of notes) {
     doc.text(n, MARGIN, doc.y, { width: CONTENT_WIDTH, lineGap: 1, height: 30, ellipsis: true });
@@ -199,14 +199,18 @@ function tiles(ctx: Layout, report: ManagementReport): void {
     const cx = x + 8 + i * col;
     const v = p.end[s.key];
     const d = v - p.start[s.key];
-    doc.font("Helvetica-Bold").fontSize(13).fillColor(COLOR.text).text(fmt(v), cx, top + 18, { width: col - 4, lineBreak: false });
-    doc.rect(cx, top + 35, 5, 5).fillColor(s.color).fill();
-    doc.font("Helvetica").fontSize(6.5).fillColor(COLOR.muted).text(s.label, cx + 8, top + 34.5, { width: col - 12, lineBreak: false });
+    // Swatch and name on their own line, the number under them, the change under that:
+    // three separate rows, so nothing can land on top of anything else.
+    doc.save();
+    doc.rect(cx, top + 18, 5, 5).fill(s.color);
+    doc.restore();
+    doc.font("Helvetica").fontSize(6.5).fillColor(COLOR.muted).text(fit(doc, s.label, col - 12), cx + 8, top + 17.5, { width: col - 10, lineBreak: false });
+    doc.font("Helvetica-Bold").fontSize(fmt(v).length > 5 ? 10 : 12).fillColor(COLOR.text).text(fit(doc, fmt(v), col - 4), cx, top + 28, { width: col - 4, lineBreak: false });
     doc
       .font("Helvetica-Bold")
       .fontSize(6.5)
       .fillColor(d < 0 ? GOOD : d > 0 ? BAD : COLOR.faint)
-      .text(`${d < 0 ? "down " : d > 0 ? "up " : ""}${fmt(Math.abs(d))}`, cx, top + 45, { width: col - 4, lineBreak: false });
+      .text(fit(doc, `${d < 0 ? "down " : d > 0 ? "up " : ""}${fmt(Math.abs(d))}`, col - 4), cx, top + 45, { width: col - 4, lineBreak: false });
   });
   x += w2 + gutter;
 
@@ -548,10 +552,6 @@ function list(values: string[]): string {
 
 function plural(n: number, word: string): string {
   return `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
-}
-
-function ref(r: { name: string; squads: string[] }): string {
-  return r.squads.length > 0 ? `${r.name} (${r.squads.join(", ")})` : r.name;
 }
 
 function historyNote(report: ManagementReport): string | null {
