@@ -265,6 +265,7 @@ function ConfirmModal({ target, onClose }: { target: ApplicationSummary | null; 
   return (
     <Modal
       open={target !== null}
+      xl
       onClose={onClose}
       title="Confirm application"
       footer={
