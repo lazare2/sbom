@@ -14,7 +14,7 @@ import {
   useAttributeDefinitions,
   useRemovedComponents,
 } from "../lib/queries.ts";
-import { formatBytes, formatDateTime, formatNumber, formatRelative, shortImageRef, shortSha } from "../lib/format.ts";
+import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber, formatRelative, shortImageRef, shortSha } from "../lib/format.ts";
 import { readBool, readEnum, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
 import {
   ExportTableButton,
@@ -244,7 +244,12 @@ export function ApplicationDetailPage() {
                 <SupportMarks platform={app.platform} />
               </Field>
             </div>
-            <Field label="First seen">{formatDateTime(app.createdAt)}</Field>
+            <Field label="Created">
+              <span title={formatDateTime(app.createdAt)}>
+                Created on {formatDayMonthYear(app.createdAt)}
+                {app.createdBy ? ` by ${app.createdBy}` : ""}
+              </span>
+            </Field>
             <Field label="Updated">{formatDateTime(app.updatedAt)}</Field>
             <div className="col-span-2">
               <Field label="CI aliases">

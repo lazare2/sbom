@@ -12,18 +12,21 @@ import {
 } from "@sbom/shared";
 import { StatTile } from "../components/StatTile.tsx";
 import { TeamFilterBanner, TeamFilterBar, teamFilterQuery } from "../components/TeamFilter.tsx";
-import { formatDate, formatDateTime, formatNumber } from "../lib/format.ts";
+import { formatDate, formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
 import { managementReportPdfUrl, useManagementReport } from "../lib/queries.ts";
 import {
   Badge,
+  Button,
   Card,
   CardHeader,
   EmptyState,
   ErrorBanner,
   LoadingBlock,
+  Modal,
   Mono,
   Table,
   TableWrap,
+  TextInput,
   Td,
   Th,
   Tr,
@@ -208,6 +211,7 @@ const total = (s: SeverityFour) => s.critical + s.high + s.medium + s.low;
 function ReportBody({ report, updating }: { report: ManagementReport; updating: boolean }) {
   const p = report.period;
   const label = periodLabel(p.period);
+  const [projectList, setProjectList] = useState<"new" | "removed" | null>(null);
 
   if (!report.meta.vulnScanningEnabled && !report.meta.historyFrom) {
     return (
@@ -220,6 +224,9 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
 
   return (
     <div className="flex flex-col gap-4">
+      {projectList ? (
+        <ProjectListModal kind={projectList} report={report} periodLabel={label} onClose={() => setProjectList(null)} />
+      ) : null}
       <TeamFilterBanner label={report.meta.filterLabel} />
       <p className="text-xs text-text-muted">
         <strong className="font-medium text-text-base">{label}</strong> in {report.meta.environmentName}, compared with the end
@@ -232,7 +239,12 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
       {/* ---------------- overview ---------------- */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1fr_1fr_2fr_1.2fr]">
         <StatTile label="Projects scanned" value={p.projectsAtEnd} hint={`was ${formatNumber(p.projectsAtStart)} at the start`} />
-        <StatTile label="New projects" value={report.newProjects.length} hint={`first scanned in ${label}`} />
+        <StatTile
+          label="New projects"
+          value={report.newProjects.length}
+          hint={report.newProjects.length > 0 ? `first scanned in ${label} · click to list` : `first scanned in ${label}`}
+          onClick={report.newProjects.length > 0 ? () => setProjectList("new") : undefined}
+        />
         <div className="col-span-2 rounded-lg border border-border-base bg-bg-raised px-4 py-3 lg:col-span-1">
           <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">Open vulnerabilities · change in the period</p>
           <div className="mt-1 grid grid-cols-4 gap-2">
@@ -276,27 +288,20 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
           {p.fixedBreakdown.withdrawn > 0 ? `, ${formatNumber(p.fixedBreakdown.withdrawn)} were advisories withdrawn by the database` : ""}.
         </p>
         {report.newProjects.length + report.removedProjects.length > 0 ? (
-          <div className="border-t border-border-base px-4 py-2 text-xs text-text-muted">
+          <div className="flex flex-wrap items-center gap-2 border-t border-border-base px-4 py-2 text-xs text-text-muted">
             {report.newProjects.length > 0 ? (
-              <p>
-                <strong className="font-medium text-text-base">New projects:</strong>{" "}
-                {report.newProjects.map((x, i) => (
-                  <span key={x.applicationId}>
-                    {i > 0 ? ", " : ""}
-                    <Link to={`/applications/${x.applicationId}`} className="text-accent hover:underline">
-                      {x.name}
-                    </Link>
-                    {x.squads.length > 0 ? ` (${x.squads.join(", ")})` : ""}
-                  </span>
-                ))}
-              </p>
+              <Button size="sm" onClick={() => setProjectList("new")}>
+                New projects ({formatNumber(report.newProjects.length)})
+              </Button>
             ) : null}
             {report.removedProjects.length > 0 ? (
-              <p>
-                <strong className="font-medium text-text-base">Removed:</strong>{" "}
-                {report.removedProjects.map((x) => x.name + (x.squads.length > 0 ? ` (${x.squads.join(", ")})` : "")).join(", ")}
-              </p>
+              <Button size="sm" onClick={() => setProjectList("removed")}>
+                Removed projects ({formatNumber(report.removedProjects.length)})
+              </Button>
             ) : null}
+            <Badge tone="neutral" title="These lists are shown here only. The generated PDF report keeps the counts but does not list the projects.">
+              Not included in the generated report
+            </Badge>
           </div>
         ) : null}
       </Card>
@@ -874,4 +879,102 @@ function dayBefore(day: string): string {
 
 function projectsAtBothEnds(report: ManagementReport): number {
   return Math.max(0, report.period.projectsAtEnd - report.newProjects.length);
+}
+
+/**
+ * The new or removed projects of the period, as a searchable table in a popup. Screen only:
+ * the generated PDF report deliberately leaves these names out.
+ */
+function ProjectListModal({
+  kind,
+  report,
+  periodLabel,
+  onClose,
+}: {
+  kind: "new" | "removed";
+  report: ManagementReport;
+  periodLabel: string;
+  onClose: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const rows = kind === "new" ? report.newProjects : report.removedProjects;
+  const needle = search.trim().toLowerCase();
+  const shown = rows.filter(
+    (r) =>
+      needle === "" ||
+      r.name.toLowerCase().includes(needle) ||
+      r.squads.some((x) => x.toLowerCase().includes(needle)) ||
+      (r.tribes ?? []).some((x) => x.toLowerCase().includes(needle)) ||
+      (r.createdBy ?? "").toLowerCase().includes(needle),
+  );
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={`${kind === "new" ? "New" : "Removed"} projects · ${periodLabel}`}
+      footer={<Button onClick={onClose}>Close</Button>}
+    >
+      <div className="flex flex-col gap-3">
+        <p className="text-xs text-text-muted">
+          {kind === "new"
+            ? "Projects first scanned in this period."
+            : "Projects that were present at the start of the period and gone by its end."}{" "}
+          <strong className="font-medium text-text-base">Not included in the generated report.</strong>
+        </p>
+        <div className="flex items-center gap-3">
+          <div className="flex-1">
+            <TextInput value={search} onChange={setSearch} placeholder="Search by name, squad, tribe or creator…" ariaLabel="Search projects" />
+          </div>
+          <span className="nums text-xs text-text-muted">
+            {needle ? `${formatNumber(shown.length)} of ` : ""}
+            {formatNumber(rows.length)}
+          </span>
+        </div>
+        <div className="max-h-[55vh] overflow-y-auto rounded-md border border-border-base">
+          {shown.length === 0 ? (
+            <EmptyState title="No projects match" hint="Try a shorter search." />
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Project</Th>
+                  <Th>Squad</Th>
+                  <Th>Tribe</Th>
+                  <Th>Created</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((r) => (
+                  <Tr key={r.applicationId}>
+                    <Td>
+                      {r.exists === false ? (
+                        <span title="Deleted from the platform">{r.name}</span>
+                      ) : (
+                        <Link to={`/applications/${r.applicationId}`} className="font-medium text-accent hover:underline">
+                          {r.name}
+                        </Link>
+                      )}
+                    </Td>
+                    <Td className="text-text-muted">{r.squads.join(", ") || " - "}</Td>
+                    <Td className="text-text-muted">{(r.tribes ?? []).join(", ") || " - "}</Td>
+                    <Td className="text-text-muted">
+                      {r.exists === false ? (
+                        "Deleted"
+                      ) : (
+                        <>
+                          {formatDayMonthYear(r.createdAt ?? null)}
+                          {r.createdBy ? <span className="block text-[11px] text-text-faint">by {r.createdBy}</span> : null}
+                        </>
+                      )}
+                    </Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
 }

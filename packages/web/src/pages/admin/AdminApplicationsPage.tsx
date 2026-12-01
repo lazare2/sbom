@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import type { ApplicationSummary } from "@sbom/shared";
 import { applicationSort, sortDirections } from "@sbom/shared";
 import { useServerSort } from "../../lib/useSort.ts";
-import { formatNumber, formatRelative, humanizeKey } from "../../lib/format.ts";
+import { formatDayMonthYear, formatNumber, formatRelative, humanizeKey } from "../../lib/format.ts";
 import { useDeleteApplication } from "../../lib/mutations.ts";
 import { useApplications, useAttributeDefinitions } from "../../lib/queries.ts";
 import { readEnum, readNumber, readString, useUrlState } from "../../lib/useUrlState.ts";
@@ -120,7 +120,8 @@ export function AdminApplicationsPage() {
                     .map((d) => ({ header: d.label, value: (a: ApplicationSummary) => attributeText(a.attributes[d.key]), width: 18 })),
                   { header: "Scans", value: (a) => a.scanCount, width: 8 },
                   { header: "Last scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
-                  { header: "Registered", value: (a) => exportDate(a.createdAt), width: 18 },
+                  { header: "Created", value: (a) => exportDate(a.createdAt), width: 18 },
+                  { header: "Created by", value: (a) => a.createdBy ?? "", width: 28 },
                 ]}
               />
             </>
@@ -193,6 +194,9 @@ export function AdminApplicationsPage() {
                     <Th onSort={() => sort.toggle("lastScanAt")} sorted={sort.stateOf("lastScanAt")}>
                       Last scan
                     </Th>
+                    <Th onSort={() => sort.toggle("createdAt")} sorted={sort.stateOf("createdAt")}>
+                      Created
+                    </Th>
                     <Th />
                   </tr>
                 </thead>
@@ -221,6 +225,9 @@ export function AdminApplicationsPage() {
                         {formatNumber(app.scanCount)}
                       </Td>
                       <Td title={app.lastScanAt ?? ""}>{formatRelative(app.lastScanAt)}</Td>
+                      <Td className="nums" title={app.createdBy ? `Created by ${app.createdBy}` : undefined}>
+                        {formatDayMonthYear(app.createdAt)}
+                      </Td>
                       <Td align="right">
                         <div className="flex justify-end gap-1.5">
                           {app.status === "pending_confirmation" ? (

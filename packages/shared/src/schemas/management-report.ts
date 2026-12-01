@@ -149,6 +149,12 @@ export interface ReportProjectRef {
   applicationId: string;
   name: string;
   squads: string[];
+  /** Screen-only details for the New / Removed projects popup; never printed in the PDF. */
+  tribes?: string[];
+  createdAt?: string | null;
+  createdBy?: string | null;
+  /** False once the project has been deleted from the platform. */
+  exists?: boolean;
 }
 
 export interface ReportTopProject {

@@ -181,6 +181,8 @@ export interface ApplicationSummary {
   scanCount: number;
   isStale: boolean;
   createdAt: string;
+  /** Who created it: an email, or "CI scan (<token>)". Null when nobody recorded it (before 0.7.4). */
+  createdBy: string | null;
   /**
    * OS and runtimes of the CURRENT build. Null when the application has never
    * been scanned; a scan whose SBOM revealed no platform yields a `ScanPlatform`

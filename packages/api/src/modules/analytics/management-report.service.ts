@@ -203,11 +203,29 @@ export class ManagementReportService {
     `);
     const list = rowsOf(rows);
     const squads = await this.memberships(list.map((r) => r.application_id));
-    const ref = (r: (typeof list)[number]): ReportProjectRef => ({
-      applicationId: r.application_id,
-      name: r.name,
-      squads: squads.get(r.application_id)?.squads ?? [],
-    });
+    const ids = list.map((r) => r.application_id);
+    const details = new Map<string, { created_at: Date | string; created_by_label: string | null }>();
+    if (ids.length > 0) {
+      const found = await this.deps.db.execute<
+        Row<{ id: string; created_at: Date | string; created_by_label: string | null }>
+      >(sql`SELECT id, created_at, created_by_label FROM application WHERE id IN (${sql.join(
+        ids.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})`);
+      for (const d of rowsOf(found)) details.set(d.id, d);
+    }
+    const ref = (r: (typeof list)[number]): ReportProjectRef => {
+      const d = details.get(r.application_id);
+      return {
+        applicationId: r.application_id,
+        name: r.name,
+        squads: squads.get(r.application_id)?.squads ?? [],
+        tribes: squads.get(r.application_id)?.tribes ?? [],
+        createdAt: d ? new Date(d.created_at).toISOString() : null,
+        createdBy: d?.created_by_label ?? null,
+        exists: d !== undefined,
+      };
+    };
     return {
       newProjects: list.filter((r) => r.side === "new").map(ref),
       removedProjects: list.filter((r) => r.side === "removed").map(ref),

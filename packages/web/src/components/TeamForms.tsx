@@ -33,9 +33,7 @@ export function TeamChecklist({
 
   return (
     <div className="space-y-1.5">
-      {items.length > 8 ? (
-        <TextInput value={search} onChange={setSearch} placeholder={`Search ${noun}s…`} ariaLabel={`Search ${noun}s`} />
-      ) : null}
+      <TextInput value={search} onChange={setSearch} placeholder={`Search ${noun}s…`} ariaLabel={`Search ${noun}s`} />
       <div className="max-h-48 overflow-y-auto rounded-md border border-border-base p-2">
         {loading ? (
           <LoadingBlock label={`Loading ${noun}s`} />

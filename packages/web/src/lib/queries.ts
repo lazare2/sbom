@@ -270,6 +270,31 @@ export function useApplications(params: Record<string, unknown>) {
 }
 
 /**
+ * EVERY application matching `params`, page by page, for pickers that search on the client.
+ *
+ * A picker that loads one page and then filters it silently hides whatever fell past that page,
+ * which is how the group membership popup came to "miss" applications. 200 per request is the
+ * API's maximum; the loop stops at the reported total.
+ */
+export function useAllApplications(params: Record<string, unknown>, enabled = true) {
+  return useQuery({
+    queryKey: [...queryKeys.applications(params), "all"],
+    enabled,
+    queryFn: async () => {
+      const items: ApplicationSummary[] = [];
+      for (let page = 1; page <= 500; page++) {
+        const res = await api.get<Paginated<ApplicationSummary>>(
+          `/applications${toQueryString({ ...params, page, pageSize: 200 })}`,
+        );
+        items.push(...res.items);
+        if (page >= res.totalPages || res.items.length === 0) break;
+      }
+      return items;
+    },
+  });
+}
+
+/**
  * Every group, for the list page and for the filter dropdowns that offer them.
  *
  * A larger page size than the tables use, because the common caller is a `<select>` that has
