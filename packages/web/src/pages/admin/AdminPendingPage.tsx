@@ -306,7 +306,6 @@ function ConfirmModal({ target, onClose }: { target: ApplicationSummary | null; 
         </FormRow>
 
         <div className="border-t border-border-base pt-3">
-          <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-text-faint">Attributes</p>
           <AttributeFields
             definitions={definitions.data ?? []}
             values={attributes}

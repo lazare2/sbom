@@ -33,10 +33,7 @@ export function AttributeFields({
       </p>
     );
   }
-  const teams = definitions.filter((d) => d.linkedTo);
-  const details = definitions.filter((d) => !d.linkedTo);
-  // Opens on the first field as displayed (Ownership first), not the first definition.
-  const active = definitions.find((d) => d.key === activeKey) ?? teams[0] ?? details[0]!;
+  const active = definitions.find((d) => d.key === activeKey) ?? definitions[0]!;
 
   function set(key: string, value: string | number | boolean | null) {
     onChange({ ...values, [key]: value });
@@ -75,21 +72,19 @@ export function AttributeFields({
     );
   };
 
+  /*
+    Fixed height on both sides, so the popup never changes size when another field is picked.
+    The field list scrolls on its own, which is what keeps this usable with dozens of attributes.
+  */
   return (
-    <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <div className="flex flex-col gap-2">
-        {teams.length > 0 ? (
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Ownership</p>
-        ) : null}
-        {teams.map(fieldButton)}
-        {details.length > 0 ? (
-          <p className={`text-[11px] font-semibold uppercase tracking-wide text-text-faint ${teams.length > 0 ? "mt-2" : ""}`}>
-            {teams.length > 0 ? "Classification" : "Attributes"}
-          </p>
-        ) : null}
-        {details.map(fieldButton)}
+    <div className="grid h-[480px] gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="flex min-h-0 flex-col">
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-text-faint">
+          Attributes · {definitions.length}
+        </p>
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">{definitions.map(fieldButton)}</div>
       </div>
-      <div className="min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-col">
         <FieldPanel
           key={active.key}
           def={active}
@@ -181,7 +176,7 @@ function FieldPanel({
     }));
     const commit = (list: string[]) => onSet(list.length === 0 ? null : list.join(", "));
     return (
-      <div>
+      <div className="flex min-h-0 flex-1 flex-col">
         {heading}
         <SearchPicker
           id={id}
@@ -250,7 +245,7 @@ function FieldPanel({
         : (def.options ?? []).map((o) => ({ id: o, name: o }));
     const current = def.type === "boolean" ? (raw === true ? "true" : raw === false ? "false" : "") : asString;
     return (
-      <div>
+      <div className="flex min-h-0 flex-1 flex-col">
         {heading}
         <SearchPicker
           id={id}
@@ -332,14 +327,14 @@ export function SearchPicker({
   ) : null;
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex items-end gap-3">
         <div className="flex-1">
           <TextInput id={id} value={search} onChange={setSearch} placeholder={`Search ${noun}s…`} ariaLabel={`Search ${noun}s`} />
         </div>
         <span className="nums pb-1.5 text-xs text-text-muted">{selected.length} selected</span>
       </div>
-      <div className="h-[46vh] max-h-[420px] overflow-y-auto rounded-md border border-border-base">
+      <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border-base">
         {loading ? (
           <p className="p-3 text-xs text-text-faint">Loading…</p>
         ) : shown.length === 0 ? (
