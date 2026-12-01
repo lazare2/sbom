@@ -312,7 +312,10 @@ function RolesForm({
   );
 }
 
-/** A compact "+ Add" control: a select styled as a button, so it works with keyboard and screen readers. */
+/**
+ * A compact "+ Add" control that opens a searchable list, so a long list of squads or tribes
+ * never has to be scrolled through. Escape or picking an entry closes it.
+ */
 function AddPicker({
   label,
   options,
@@ -322,24 +325,63 @@ function AddPicker({
   options: Array<{ id: string; name: string; hint?: string }>;
   onPick: (id: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
   if (options.length === 0) return null;
+  const needle = search.trim().toLowerCase();
+  const shown = options.filter(
+    (o) => needle === "" || o.name.toLowerCase().includes(needle) || (o.hint ?? "").toLowerCase().includes(needle),
+  );
   return (
-    <select
-      aria-label={label}
-      value=""
-      onChange={(e) => {
-        if (e.target.value) onPick(e.target.value);
-      }}
-      className="h-7 cursor-pointer rounded-full border border-dashed border-border-strong bg-bg-raised px-3 text-xs font-medium text-accent hover:border-accent"
-    >
-      <option value="">{label}</option>
-      {options.map((o) => (
-        <option key={o.id} value={o.id}>
-          {o.name}
-          {o.hint ? ` (${o.hint})` : ""}
-        </option>
-      ))}
-    </select>
+    <div className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="h-7 cursor-pointer rounded-full border border-dashed border-border-strong bg-bg-raised px-3 text-xs font-medium text-accent hover:border-accent"
+      >
+        {label}
+      </button>
+      {open ? (
+        <div
+          className="absolute left-0 z-30 mt-1 w-72 rounded-md border border-border-strong bg-bg-raised p-2 shadow-lg"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+          }}
+        >
+          <input
+            autoFocus
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search…"
+            aria-label={`Search: ${label}`}
+            className="mb-1.5 h-8 w-full rounded-md border border-border-strong bg-bg-raised px-2 text-xs text-text-base"
+          />
+          <ul className="max-h-60 overflow-y-auto">
+            {shown.length === 0 ? (
+              <li className="p-2 text-[11px] text-text-faint">No match.</li>
+            ) : (
+              shown.map((o) => (
+                <li key={o.id}>
+                  <button
+                    type="button"
+                    className="flex w-full items-baseline justify-between gap-2 rounded px-2 py-1.5 text-left text-xs text-text-base hover:bg-bg-subtle"
+                    onClick={() => {
+                      onPick(o.id);
+                      setOpen(false);
+                      setSearch("");
+                    }}
+                  >
+                    <span>{o.name}</span>
+                    {o.hint ? <span className="text-[11px] text-text-faint">{o.hint}</span> : null}
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

@@ -184,6 +184,7 @@ export class ApplicationsService {
         a.last_scan_at,
         a.scan_count,
         a.created_at,
+        a.created_by_label,
         s.component_count AS latest_component_count,
         /*
           Group chips. A correlated aggregate rather than a join, for the same reason as the
@@ -301,6 +302,7 @@ export class ApplicationsService {
         a.last_scan_at,
         a.scan_count,
         a.created_at,
+        a.created_by_label,
         a.updated_at,
         s.component_count AS latest_component_count,
         /*
@@ -550,6 +552,7 @@ interface ApplicationListRow extends PlatformRow {
   last_scan_at: Date | string | null;
   scan_count: number | string;
   created_at: Date | string;
+  created_by_label?: string | null;
   latest_component_count: number | string | null;
   /** Always an array - the aggregate coalesces to `[]` rather than null for an ungrouped app. */
   groups: Array<{ id: string; name: string }> | null;
@@ -644,6 +647,7 @@ function toApplicationSummary(row: ApplicationListRow, vulnEnabled: boolean): Ap
     groups: row.groups ?? [],
     isStale: row.is_stale === true,
     createdAt: toIso(row.created_at)!,
+    createdBy: row.created_by_label ?? null,
     // Null when the application has never been scanned. Distinct from a scan
     // whose SBOM revealed no platform, which yields an object of nulls - a
     // scratch image is not the same as no data.

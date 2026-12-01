@@ -13,11 +13,14 @@ export function StatTile({
   hint,
   to,
   tone,
+  onClick,
 }: {
   label: string;
   value: number | string;
   hint?: string;
   to?: string;
+  /** Makes the tile a button, e.g. to open a list in a popup. */
+  onClick?: () => void;
   tone?: "warn" | "ok" | "danger";
 }) {
   const toneClass =
@@ -33,6 +36,16 @@ export function StatTile({
     </>
   );
 
+  if (onClick)
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="block w-full rounded-lg border border-border-base bg-bg-raised px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-bg-subtle"
+      >
+        {body}
+      </button>
+    );
   if (!to) return <div className="rounded-lg border border-border-base bg-bg-raised px-4 py-3">{body}</div>;
   return (
     <Link

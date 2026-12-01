@@ -68,7 +68,14 @@ export class AdminApplicationsService {
       created = await this.deps.db.transaction(async (tx) => {
         const [row] = await tx
           .insert(application)
-          .values({ environmentId: scope.id, name: input.name, status: input.status, attributes })
+          .values({
+            environmentId: scope.id,
+            name: input.name,
+            status: input.status,
+            attributes,
+            createdByUserId: actor.id,
+            createdByLabel: actor.email,
+          })
           .returning();
         if (!row) throw new Error("insert returned no row");
         await this.deps.teams.assign(row.id, assignments, tx);

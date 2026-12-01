@@ -915,6 +915,7 @@ export function Modal({
   children,
   footer,
   wide,
+  xl,
   side,
 }: {
   open: boolean;
@@ -923,6 +924,8 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** The largest centred size, for editors with a list beside the fields. */
+  xl?: boolean;
   /** A full-height panel at the right edge instead of a centred box: for editing one thing at length. */
   side?: boolean;
 }) {
@@ -980,7 +983,7 @@ export function Modal({
         side
           ? "fixed inset-y-0 right-0 left-auto m-0 flex h-dvh max-h-dvh w-full max-w-xl flex-col border-l border-border-base bg-bg-raised p-0 text-text-base backdrop:bg-black/40 open:flex"
           : `m-auto w-[calc(100vw-2rem)] rounded-lg border border-border-base bg-bg-raised p-0 text-text-base backdrop:bg-black/50 ${
-              wide ? "max-w-3xl" : "max-w-md"
+              xl ? "max-w-5xl" : wide ? "max-w-3xl" : "max-w-md"
             }`
       }
     >
@@ -996,7 +999,7 @@ export function Modal({
         </button>
       </div>
 
-      <div className={side ? "min-h-0 flex-1 overflow-y-auto px-5 py-4" : "max-h-[70vh] overflow-y-auto px-4 py-4"}>{children}</div>
+      <div className={side ? "min-h-0 flex-1 overflow-y-auto px-5 py-4" : xl ? "max-h-[78vh] overflow-y-auto px-5 py-4" : "max-h-[70vh] overflow-y-auto px-4 py-4"}>{children}</div>
 
       {footer ? (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-base px-4 py-3">

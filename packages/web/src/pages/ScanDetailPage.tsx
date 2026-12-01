@@ -145,16 +145,6 @@ export function ScanDetailPage() {
         }
         actions={
           <>
-            {scan.previousScanId ? (
-              <Link to={`/scans/${scan.previousScanId}`}>
-                <Button size="sm">← Previous build</Button>
-              </Link>
-            ) : null}
-            {scan.nextScanId ? (
-              <Link to={`/scans/${scan.nextScanId}`}>
-                <Button size="sm">Next build →</Button>
-              </Link>
-            ) : null}
             {/*
               Only offered when there is an earlier build: the diff endpoint
               needs two scans, and a button that always 400s on the first scan

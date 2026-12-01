@@ -90,7 +90,8 @@ describe("management report PDF", () => {
     expect(pages[0]).toContain("Vulnerability report, October 2026");
     expect(pages[0]).toContain("What changed in October 2026");
     expect(pages[0]).toContain("Came with 1 new project");
-    expect(pages[0]).toContain("risk-api (Fraud)");
+    // New and removed project names are left out of the generated report since 0.7.4.
+    expect(pages[0]).not.toContain("risk-api (Fraud)");
     expect(pages[1]).toContain("signup-api");
     expect(pages[2]).toContain("openssl (libssl3, openssl)");
     expect(pages[2]).toContain("CVE-2026-21841");

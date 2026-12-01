@@ -575,6 +575,14 @@ export const application = pgTable(
     /** Denormalised from the latest scan so the list view needs no join. */
     lastScanAt: timestamp("last_scan_at", { withTimezone: true }),
     scanCount: integer("scan_count").notNull().default(0),
+    /** Who created the record: a person (admin form), or null for a CI-created one. */
+    createdByUserId: uuid("created_by_user_id").references((): AnyPgColumn => user.id, { onDelete: "set null" }),
+    /**
+     * A readable "by" kept alongside the id, so it survives the user being deleted and
+     * covers CI: the creator's email, or "CI scan (<token name>)". Null on records made
+     * before 0.7.4, where nobody recorded it.
+     */
+    createdByLabel: text("created_by_label"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

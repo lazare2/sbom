@@ -461,7 +461,7 @@ function ReachTab({
       </div>
       {rows.length > 0 && total > rows.length ? (
         <p className="text-[11px] text-text-faint">
-          Showing the first {formatNumber(rows.length)} of {formatNumber(total)} by name; the search covers those.
+          Showing the first {formatNumber(rows.length)} of {formatNumber(total)} by name. Narrow the grant to see the rest.
         </p>
       ) : null}
     </div>
