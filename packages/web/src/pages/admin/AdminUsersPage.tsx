@@ -348,7 +348,7 @@ export function AdminUsersPage() {
                       <Tr key={u.id}>
                         <Td>
                           {/* One line, cut with "…": a wrapped address breaks mid-word. Full text on hover. */}
-                          <span className="block max-w-[190px] truncate font-medium text-text-base" title={u.email}>
+                          <span className="inline-block max-w-[190px] truncate align-bottom font-medium text-text-base" title={u.email}>
                             {u.email}
                           </span>
                           {isSelf ? (

@@ -284,21 +284,11 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
           {p.fixedBreakdown.accepted > 0 ? `, ${formatNumber(p.fixedBreakdown.accepted)} were accepted as a risk` : ""}
           {p.fixedBreakdown.withdrawn > 0 ? `, ${formatNumber(p.fixedBreakdown.withdrawn)} were advisories withdrawn by the database` : ""}.
         </p>
-        {report.newProjects.length + report.removedProjects.length > 0 ? (
+        {report.removedProjects.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-border-base px-4 py-2 text-xs text-text-muted">
-            {report.newProjects.length > 0 ? (
-              <Button size="sm" onClick={() => setProjectList("new")}>
-                New projects ({formatNumber(report.newProjects.length)})
-              </Button>
-            ) : null}
-            {report.removedProjects.length > 0 ? (
-              <Button size="sm" onClick={() => setProjectList("removed")}>
-                Removed projects ({formatNumber(report.removedProjects.length)})
-              </Button>
-            ) : null}
-            <Badge tone="neutral" title="These lists are shown here only. The generated PDF report keeps the counts but does not list the projects.">
-              Not included in the generated report
-            </Badge>
+            <Button size="sm" onClick={() => setProjectList("removed")}>
+              Removed projects ({formatNumber(report.removedProjects.length)})
+            </Button>
           </div>
         ) : null}
       </Card>

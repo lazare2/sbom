@@ -124,7 +124,7 @@ export function EcosystemBadge({ ecosystem }: { ecosystem: string }) {
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`rounded-lg border border-border-base bg-bg-raised ${className}`}>{children}</div>
+    <div className={`flex flex-col rounded-lg border border-border-base bg-bg-raised ${className}`}>{children}</div>
   );
 }
 
@@ -140,6 +140,24 @@ export function CardHeader({
   hint?: string;
   actions?: ReactNode;
 }) {
+  const fullText = useContext(FullTextContext);
+  if (!fullText && subtitle) {
+    return (
+      <div className="flex items-center justify-between gap-3 border-b border-border-base px-4 py-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <h2 className="truncate text-sm font-semibold text-text-base" title={typeof title === "string" ? title : undefined}>
+            {title}
+          </h2>
+          <InfoTip>{subtitle}</InfoTip>
+        </div>
+        {actions ? (
+          <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-2 [&_button]:h-8 [&_button]:px-3 [&_button]:text-xs [&_input:not([type=checkbox])]:h-8 [&_input:not([type=checkbox])]:py-0 [&_input:not([type=checkbox])]:text-xs [&_select]:h-8 [&_select]:py-0 [&_select]:text-xs">
+            {actions}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-base px-4 py-3 sm:flex-nowrap">
       <div className="min-w-0 flex-1">
@@ -166,6 +184,35 @@ export function CardHeader({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** A circled "i" beside a title: hover, focus or click shows what the table is about. */
+export function InfoTip({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const shown = open || pinned;
+  return (
+    <span className="relative inline-flex shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button
+        type="button"
+        aria-label="About this table"
+        aria-expanded={shown}
+        onClick={() => setPinned((p) => !p)}
+        onBlur={() => setPinned(false)}
+        className="rounded-full p-0.5 hover:bg-bg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        <InfoIcon />
+      </button>
+      {shown ? (
+        <span
+          role="tooltip"
+          className="absolute top-full left-0 z-30 mt-1.5 w-max max-w-[340px] rounded-md border border-border-base bg-bg-raised px-3 py-2 text-xs leading-relaxed font-normal text-text-muted shadow-lg"
+        >
+          {children}
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -359,12 +406,33 @@ export function Table({ children }: { children: ReactNode }) {
   );
 
   const widths = layout?.widths ?? null;
+  const fullText = useContext(FullTextContext);
+
+  // Rows of badges ([data-chips]) show only the badges that fit whole, then "+N".
+  useLayoutEffect(() => {
+    const table = ref.current;
+    if (!table || fullText) return;
+    const run = () => table.querySelectorAll<HTMLElement>("tbody [data-chips], tbody td > :is(.flex,.inline-flex):not(:has(button,input,select,a[data-row-keep]))").forEach(fitChips);
+    run();
+    const ro = new ResizeObserver(run);
+    ro.observe(table);
+    return () => ro.disconnect();
+  });
+  const [details, setDetails] = useState<RowDetails | null>(null);
   return (
     <ColumnResizeContext.Provider value={resize}>
       <table
         ref={ref}
         data-resized={widths ? "" : undefined}
-        className={`border-collapse text-sm ${widths ? "" : "w-full"}`}
+        onClick={
+          fullText
+            ? undefined
+            : (e) => {
+                const next = readRowDetails(e);
+                if (next) setDetails(next);
+              }
+        }
+        className={`border-collapse text-sm ${widths ? "" : "w-full"} ${fullText ? "" : "[&_tbody_tr]:cursor-pointer"}`}
         style={
           widths
             ? {
@@ -384,7 +452,248 @@ export function Table({ children }: { children: ReactNode }) {
         ) : null}
         {children}
       </table>
+      {details ? <RowDetailsDialog details={details} onClose={() => setDetails(null)} /> : null}
     </ColumnResizeContext.Provider>
+  );
+}
+
+/** Hides the badges of a [data-chips] row that do not fit whole in its cell and adds "+N". */
+function fitChips(box: HTMLElement) {
+  const cell = box.closest("td");
+  if (!cell) return;
+  box.querySelector(":scope > [data-chip-more]")?.remove();
+  const kids = [...box.children] as HTMLElement[];
+  kids.forEach((k) => (k.style.display = ""));
+  const style = getComputedStyle(cell);
+  const right = cell.getBoundingClientRect().right - parseFloat(style.paddingRight);
+  if (kids.every((k) => k.getBoundingClientRect().right <= right + 0.5)) return;
+  const more = document.createElement("span");
+  more.dataset.chipMore = "";
+  more.className = "shrink-0 rounded bg-neutral-subtle px-1.5 py-0.5 text-[11px] font-medium text-text-muted";
+  more.textContent = `+${kids.length}`;
+  box.append(more);
+  const gap = parseFloat(getComputedStyle(box).columnGap) || 4;
+  const room = right - more.getBoundingClientRect().width - gap - 1;
+  let shown = 0;
+  for (const k of kids) {
+    if (k.getBoundingClientRect().right > room) break;
+    shown++;
+  }
+  shown = Math.max(shown, 1); // always one, cut if it must be
+  const hidden = kids.slice(shown);
+  hidden.forEach((k) => (k.style.display = "none"));
+  more.textContent = `+${hidden.length}`;
+  more.title = hidden.map((k) => (k.textContent ?? "").replace(/\s+/g, " ").trim()).join(", ");
+}
+
+/*
+  Tables keep every row one line high and cut what does not fit. Clicking a row opens it in a
+  popup with every column at full length, so nothing is lost; links and buttons in the row keep
+  doing what they did. A table inside <FullTextTables> (the Analytics report, which must show
+  exactly what the printed report holds) wraps instead and opens nothing.
+*/
+const FullTextContext = createContext(false);
+export function FullTextTables({ children }: { children: ReactNode }) {
+  return <FullTextContext.Provider value={true}>{children}</FullTextContext.Provider>;
+}
+
+/*
+  The row popup shows that row and nothing else: the table's own columns, in its order, under its
+  own column names, with nothing cut. One value goes in a tile; several values (badges, a comma
+  list) become a list, one per line; long text shows in full. Whatever is clickable in the row
+  stays clickable: a click in the popup is passed to the same element in the table.
+*/
+type Linked = Map<Element, Element>;
+type DetailPart =
+  | { kind: "tile"; label: string; node: HTMLElement | null }
+  | { kind: "list"; label: string; nodes: HTMLElement[] }
+  | { kind: "text"; label: string; node: HTMLElement };
+
+interface RowDetails {
+  kind: string;
+  title: HTMLElement;
+  badges: HTMLElement[];
+  parts: DetailPart[];
+  open: HTMLElement | null;
+  actions: HTMLElement[];
+  linked: Linked;
+}
+
+const STATUS_HEADER = /^(status|severity|state)$/i;
+
+/** A copy of `src`, each copied element mapped back to its original so clicks can be forwarded. */
+function copyLinked(src: Element, linked: Linked): HTMLElement {
+  const copy = src.cloneNode(true) as HTMLElement;
+  const from = [src, ...src.querySelectorAll("*")];
+  const to = [copy, ...copy.querySelectorAll("*")];
+  from.forEach((el, i) => to[i] && linked.set(to[i]!, el));
+  for (const el of to as HTMLElement[]) {
+    el.removeAttribute("id");
+    el.removeAttribute("hidden");
+    if (el.style?.display === "none") el.style.display = "";
+    el.style?.removeProperty("height");
+  }
+  copy.querySelectorAll("[data-chip-more]").forEach((n) => n.remove());
+  return copy;
+}
+
+/** Wraps copied nodes in a plain span (a cell's children without the cell itself). */
+function contents(nodes: Node[]): HTMLElement {
+  const box = document.createElement("span");
+  box.append(...nodes);
+  return box;
+}
+
+function readRowDetails(e: React.MouseEvent<HTMLTableElement>): RowDetails | null {
+  const target = e.target as HTMLElement;
+  if (target.closest("a,button,input,select,textarea,label,summary,[role=button],[role=checkbox],[data-no-row-open]")) return null;
+  if ((window.getSelection()?.toString() ?? "").trim()) return null; // selecting text, not opening
+  const tr = target.closest("tr");
+  if (!tr || tr.parentElement?.tagName !== "TBODY" || tr.hasAttribute("data-row-action") || tr.onclick) return null;
+  const table = e.currentTarget;
+  const heads = [...(table.tHead?.rows[0]?.cells ?? [])].map((th) => (th.textContent ?? "").replace(/[▲▼↕]/g, "").trim());
+  const linked: Linked = new Map();
+  // The title is the first column that is not a status (Vulnerabilities starts with Severity).
+  const titleAt = Math.max(0, heads.findIndex((h, i) => !STATUS_HEADER.test(h) && !!(tr.cells[i]?.textContent ?? "").trim()));
+  const d: RowDetails = { kind: heads[titleAt] || "Details", title: document.createElement("span"), badges: [], parts: [], open: null, actions: [], linked };
+
+  const later: DetailPart[] = []; // extras the table hides (Applications groups) go after its columns
+  [...tr.cells].forEach((td, i) => {
+    const label = heads[i] ?? "";
+    const text = (td.innerText || td.textContent || "").replace(/\s+/g, " ").trim();
+    const extras = [...td.querySelectorAll<HTMLElement>("[data-detail-only]")];
+
+    if (i === titleAt) {
+      const copy = copyLinked(td, linked);
+      copy.querySelectorAll("[data-detail-only]").forEach((n) => n.remove());
+      d.title = contents([...copy.childNodes]);
+      d.open = d.title.querySelector("a");
+      for (const x of extras) {
+        const items = [...x.children].filter((c) => !c.hasAttribute("data-detail-label")).map((c) => copyLinked(c, linked));
+        later.push({ kind: "list", label: x.dataset.detailLabel ?? "More", nodes: items });
+      }
+      return;
+    }
+    if (!label && td.querySelector("button,a")) {
+      // An unnamed column of row actions (Edit, Roles, …): offered in the footer.
+      td.querySelectorAll("button,a").forEach((b) => d.actions.push(copyLinked(b, linked)));
+      return;
+    }
+    if (STATUS_HEADER.test(label)) {
+      const copy = copyLinked(td, linked);
+      d.badges.push(...([...copy.querySelectorAll<HTMLElement>(":scope > *")].flatMap((n) => (n.children.length > 1 && /flex/.test(n.className) ? [...n.children] : [n])) as HTMLElement[]));
+      return;
+    }
+    const group = td.querySelector<HTMLElement>("[data-chips]") ?? td.querySelector<HTMLElement>(":scope > :is(.flex,.inline-flex)");
+    const groupKids = group ? [...group.children].filter((c) => !c.hasAttribute("data-chip-more")) : [];
+    if (groupKids.length > 1) {
+      d.parts.push({ kind: "list", label, nodes: groupKids.map((c) => copyLinked(c, linked)) });
+      return;
+    }
+    // "1.2.3, 1.2.4, 1.3.0": a comma list of short values becomes one value per line.
+    const comma = [...td.querySelectorAll<HTMLElement>("*")].reverse().find((el) => el.children.length === 0 && /^[^\s,]+(, [^\s,]+)+(, …)?$/.test((el.textContent ?? "").trim()));
+    if (comma) {
+      const values = (comma.textContent ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+      const mono = /mono/.test(comma.className) || !!comma.closest(".font-mono");
+      d.parts.push({
+        kind: "list",
+        label,
+        nodes: values.map((v) => {
+          const s = document.createElement("span");
+          s.textContent = v;
+          if (mono) s.className = "font-mono text-xs";
+          return s;
+        }),
+      });
+      return;
+    }
+    if (!text && !td.querySelector("svg,img")) {
+      d.parts.push({ kind: "tile", label, node: null });
+      return;
+    }
+    const copy = contents([...copyLinked(td, linked).childNodes]);
+    d.parts.push(text.length > 70 ? { kind: "text", label, node: copy } : { kind: "tile", label, node: copy });
+  });
+  d.parts.push(...later);
+  return d;
+}
+
+/** Puts copied nodes into the page and forwards clicks on them to the originals in the table. */
+function Copied({ nodes, linked, onDone, className = "" }: { nodes: Array<HTMLElement | null>; linked: Linked; onDone: () => void; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.replaceChildren(...nodes.filter((n): n is HTMLElement => !!n));
+  }, [nodes]);
+  return (
+    <span
+      ref={ref}
+      className={`${className} [overflow-wrap:anywhere] [&_*]:!whitespace-normal [&_*]:!overflow-visible [&_*]:!max-w-none [&_.truncate]:!overflow-visible [&_.line-clamp-2]:![-webkit-line-clamp:unset]`}
+      onClick={(e) => {
+        const hit = (e.target as HTMLElement).closest("a,button,[role=button]");
+        const original = hit ? linked.get(hit) : undefined;
+        if (!original) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onDone();
+        (original as HTMLElement).click();
+      }}
+    />
+  );
+}
+
+function RowDetailsDialog({ details: d, onClose }: { details: RowDetails; onClose: () => void }) {
+  // Header: the row's first column itself (still a link), with the row's status badges under it.
+  // Body: every other column on one line, name left and value right, two columns side by side;
+  // long text and long lists take the full width.
+  const wide = (p: DetailPart) => p.kind === "text" || (p.kind === "list" && p.nodes.length > 4);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      wide
+      title={
+        <span className="block">
+          <span className="block text-lg font-semibold [overflow-wrap:anywhere] [&_a]:font-semibold">
+            <Copied nodes={[d.title]} linked={d.linked} onDone={onClose} />
+          </span>
+          {d.badges.length > 0 ? (
+            <Copied nodes={d.badges} linked={d.linked} onDone={onClose} className="mt-1.5 flex flex-wrap gap-1.5 text-xs font-normal" />
+          ) : null}
+        </span>
+      }
+      footer={
+        <>
+          {d.actions.length > 0 ? <Copied nodes={d.actions} linked={d.linked} onDone={onClose} className="mr-auto flex flex-wrap gap-2" /> : null}
+          <Button onClick={onClose}>Close</Button>
+        </>
+      }
+    >
+      <dl className="grid grid-cols-1 gap-x-7 sm:grid-cols-2">
+        {d.parts.map((p, i) => (
+          <div
+            key={i}
+            className={`grid min-w-0 grid-cols-[130px_minmax(0,1fr)] items-baseline gap-3 border-b border-border-base py-2.5 ${wide(p) ? "sm:col-span-2" : ""}`}
+          >
+            <dt className="text-xs text-text-muted">{p.label}</dt>
+            <dd className="min-w-0 text-sm font-medium text-text-base">
+              {p.kind === "list" ? (
+                <span className="flex flex-col items-start gap-1.5">
+                  {p.nodes.map((n, j) => (
+                    <Copied key={j} nodes={[n]} linked={d.linked} onDone={onClose} />
+                  ))}
+                </span>
+              ) : p.kind === "text" ? (
+                <Copied nodes={[p.node]} linked={d.linked} onDone={onClose} className="block font-normal" />
+              ) : p.node ? (
+                <Copied nodes={[p.node]} linked={d.linked} onDone={onClose} />
+              ) : (
+                <span className="font-normal text-text-faint">Not set</span>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Modal>
   );
 }
 
@@ -412,18 +721,20 @@ export function Th({
   sorted?: "asc" | "desc" | false;
 }) {
   const resize = useContext(ColumnResizeContext);
+  const fullText = useContext(FullTextContext);
   const alignClass = align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
+  const text = typeof children === "string" ? children : undefined;
   const label = onSort ? (
     <button
       type="button"
       onClick={onSort}
-      className="inline-flex items-center gap-1 hover:text-text-base"
+      className={`inline-flex items-center gap-1 hover:text-text-base ${fullText ? "" : "max-w-full [&>span:first-child]:truncate"}`}
       // Names the action rather than leaving the button labelled by the column text
       // alone, which reads as "Application" with no hint that it does anything.
       title={`Sort by ${typeof children === "string" ? children : "this column"}`}
     >
-      {children}
-      <span aria-hidden="true" className={sorted ? "text-accent" : "text-text-faint"}>
+      <span>{children}</span>
+      <span aria-hidden="true" className={`shrink-0 ${sorted ? "text-accent" : "text-text-faint"}`}>
         {sorted === "asc" ? "▲" : sorted === "desc" ? "▼" : "↕"}
       </span>
     </button>
@@ -446,7 +757,9 @@ export function Th({
       aria-sort={
         onSort ? (sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none") : undefined
       }
-      className={`group/th sticky top-0 z-10 border-b border-border-base bg-bg-subtle px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted ${alignClass} ${className}`}
+      title={fullText ? undefined : text}
+      // One line: a long name ends in "…" (full name on hover), so tables side by side keep one header height.
+      className={`group/th sticky top-0 z-10 border-b border-border-base bg-bg-subtle px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted ${fullText ? "" : "overflow-hidden text-ellipsis whitespace-nowrap"} ${alignClass} ${className}`}
     >
       {minWidth ? <div style={{ minWidth }}>{label}</div> : label}
       {resize ? (
@@ -467,6 +780,80 @@ export function Th({
   );
 }
 
+/*
+  Every table row is the same height: no line in a cell ever wraps. Text that does not fit is
+  cut with an ellipsis (the column can be widened, and hovering shows the full text); a row of
+  chips stays on one line and is clipped (use <ChipLine> to show "+N" for what is hidden).
+  Cells that deliberately carry a second line (name over a sub-line) keep both lines, each cut.
+*/
+const ONE_LINE_CELL =
+  "max-w-0 overflow-hidden text-ellipsis whitespace-nowrap [&_*]:whitespace-nowrap " +
+  // stacked parts (name over a sub-line, a column of badges) sit side by side on the one line
+  "[&_:is(div,p,ul,ol,li):not(.flex,.inline-flex,[hidden])]:inline [&_.flex:not([hidden])]:inline-flex [&_.flex-col]:!flex-row [&_.flex-col]:!items-center [&_.flex-wrap]:flex-nowrap " +
+  "[&_:is(div,p,li)+:is(div,p,ul,li)]:ml-1.5 [&_:is(div,p,ul,li)]:!mt-0 [&_:is(div,p)]:align-middle";
+
+/** Sets a hover title with the cell's full text, only when the cell is actually cut. */
+function showFullTextWhenCut(e: React.MouseEvent<HTMLElement>) {
+  const el = e.currentTarget;
+  const cut = el.scrollWidth > el.clientWidth + 1 || [...el.querySelectorAll("div,span")].some((c) => c.scrollWidth > c.clientWidth + 1);
+  if (cut && !el.title) el.title = (el.innerText || "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Chips (versions, groups, tags) on one line: as many as fit, then "+N" whose hover lists the rest.
+ */
+export function ChipLine({
+  items,
+  render,
+  label = (i) => i,
+  className = "",
+}: {
+  items: string[];
+  render: (item: string) => ReactNode;
+  /** Text for the "+N" hover list; defaults to the item itself. */
+  label?: (item: string) => string;
+  className?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(items.length);
+  const sig = items.join("\u0000");
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const measure = () => {
+      const kids = [...box.querySelectorAll<HTMLElement>("[data-chip]")];
+      kids.forEach((k) => (k.style.display = ""));
+      const limit = box.clientWidth - 36; // room for "+N"
+      let n = 0;
+      for (const k of kids) {
+        if (k.offsetLeft - box.offsetLeft + k.offsetWidth > (n === kids.length - 1 ? box.clientWidth : limit)) break;
+        n++;
+      }
+      kids.forEach((k, i) => (k.style.display = i < n ? "" : "none"));
+      setFit((prev) => (prev === n ? prev : n));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [sig]);
+  const hidden = items.slice(fit);
+  return (
+    <div ref={ref} className={`flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden ${className}`}>
+      {items.map((it) => (
+        <span key={it} data-chip="" className="shrink-0">
+          {render(it)}
+        </span>
+      ))}
+      {hidden.length > 0 ? (
+        <span data-chip-more="" className="shrink-0 text-[11px] text-text-muted" title={hidden.map(label).join(", ")}>
+          +{hidden.length}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function Td({
   children,
   align = "left",
@@ -479,8 +866,13 @@ export function Td({
   title?: string;
 }) {
   const alignClass = align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
+  const fullText = useContext(FullTextContext);
   return (
-    <td title={title} className={`border-b border-border-base px-3 py-2 [overflow-wrap:anywhere] ${alignClass} ${className}`}>
+    <td
+      title={title}
+      onMouseEnter={title || fullText ? undefined : showFullTextWhenCut}
+      className={`border-b border-border-base px-3 py-2 ${fullText ? "[overflow-wrap:anywhere]" : `h-10 ${ONE_LINE_CELL}`} ${alignClass} ${className}`}
+    >
       {children}
     </td>
   );
@@ -499,6 +891,7 @@ export function Tr({
   if (!onClick) return <tr className="hover:bg-bg-subtle">{children}</tr>;
   return (
     <tr
+      data-row-action=""
       className="cursor-pointer hover:bg-bg-subtle focus:bg-bg-subtle focus:outline-none"
       tabIndex={0}
       title={title}
@@ -1059,7 +1452,7 @@ export function Modal({
 }: {
   open: boolean;
   onClose: () => void;
-  title: string;
+  title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;

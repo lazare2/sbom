@@ -199,7 +199,7 @@ export function AdminTokensPage() {
                     </Td>
                     <Td>{token.createdAt ? formatDate(token.createdAt) : " - "}</Td>
                     <Td align="right">
-                      <div className="flex justify-end gap-1.5">
+                      <div className="flex min-h-[25px] items-center justify-end gap-1.5">
                         {token.source === "db" && token.isActive ? (
                           <Button size="sm" variant="ghost" onClick={() => void handleRevoke(token)} disabled={revoke.isPending}>
                             Revoke

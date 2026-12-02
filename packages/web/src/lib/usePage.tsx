@@ -42,15 +42,16 @@ export function pageNumbers(page: number, totalPages: number): Array<number | "â
 
 /** Previous, page numbers, next - under a table. Nothing when everything fits on one page. */
 export function PageNumbers<T>({ paged }: { paged: Paged<T> }) {
-  if (paged.totalPages <= 1) return null;
+  // Shown even for one page (buttons greyed out), so tables side by side end at the same line.
+  if (paged.total === 0) return null;
   const first = (paged.page - 1) * paged.pageSize + 1;
   const last = Math.min(paged.page * paged.pageSize, paged.total);
   const button = (active: boolean) =>
     `nums min-w-7 rounded px-2 py-1 text-xs ${
-      active ? "bg-accent font-semibold text-white" : "text-text-muted hover:bg-bg-subtle hover:text-text-base"
+      active ? "bg-accent font-semibold text-white" : "text-text-muted hover:bg-bg-subtle hover:text-text-base disabled:pointer-events-none disabled:opacity-40"
     }`;
   return (
-    <nav aria-label="Pages" className="flex flex-wrap items-center justify-between gap-2 border-t border-border-base px-4 py-2">
+    <nav aria-label="Pages" className="mt-auto flex flex-nowrap items-center justify-between gap-2 border-t border-border-base px-4 py-2">
       <span className="nums text-xs text-text-muted">
         {first}-{last} of {paged.total}
       </span>
