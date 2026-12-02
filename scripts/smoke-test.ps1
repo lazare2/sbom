@@ -88,9 +88,23 @@ function Invoke-Api {
       to every request, so which assertion trips it is a matter of timing. The API says how
       long to wait, so this waits that long.
     #>
+    <#
+      A dropped connection (no HTTP status at all, curl exit code non-zero) is reported with
+      curl's own code, and a read-only GET is tried again once: on Docker Desktop the port
+      forward occasionally drops a response, which used to fail a random assertion. A write is
+      never repeated, because the server may already have done it.
+    #>
+    $hasBody = @($CurlArgs | Where-Object { $_ -in @("-d", "--data", "--data-binary", "-F", "--form", "-T") }).Count -gt 0
+    $isRead = -not $hasBody -and (-not ($CurlArgs -contains "-X") -or ($CurlArgs[[array]::IndexOf($CurlArgs, "-X") + 1] -eq "GET"))
     for ($rlAttempt = 1; $rlAttempt -le 5; $rlAttempt++) {
         $out = & curl.exe -s -w "`n$STATUS_MARKER%{http_code}" @CurlArgs
+        $curlExit = $LASTEXITCODE
         $text = ($out -join "`n")
+        if ($curlExit -ne 0) {
+            Write-Host "        connection dropped (curl exit $curlExit)$(if ($isRead -and $rlAttempt -eq 1) { '; trying the read again' })" -ForegroundColor DarkYellow
+            if ($isRead -and $rlAttempt -eq 1) { Start-Sleep -Seconds 2; continue }
+            break
+        }
         if ($text -notmatch 'Rate limit exceeded') { break }
         $rlWait = 5
         if ($text -match 'retry in (\d+) second') { $rlWait = [int]$Matches[1] + 1 }
