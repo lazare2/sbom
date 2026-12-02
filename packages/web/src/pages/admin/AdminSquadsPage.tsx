@@ -20,7 +20,7 @@ import {
 } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
 import { SquadFormModal } from "../../components/TeamForms.tsx";
-import { ApplicationPicker, GroupPicker } from "./UserAccessPickers.tsx";
+import { ManageDialog, TwoPane, TypeTag, changeWords, diffCount } from "../../components/ManageDialog.tsx";
 import {
   Badge,
   Button,
@@ -33,6 +33,7 @@ import {
   FormError,
   LoadingBlock,
   Modal,
+  Select,
   Table,
   TableWrap,
   Td,
@@ -268,275 +269,236 @@ function RequireTribeSwitch() {
 // ---------------------------------------------------------------------------
 
 /**
- * Who is on the squad, and what it is granted.
- *
- * Two tabs saved separately, because they are two endpoints and two decisions: moving a person
- * and changing what the team owns are different events in the audit log, and one save button
- * over both would make a partial failure impossible to report.
+ * Who is on the squad, and what it is granted, in the shared People & access frame: members
+ * and access are two tabs of one fixed-size dialog, and one Save applies every change.
+ * Saved in order: members first (a lead mark needs the membership), then lead marks, then
+ * access - each its own audited call, so a failure part-way names the step that failed.
  */
 function ManageSquadModal({ squadId, onClose }: { squadId: string; onClose: () => void }) {
   const squad = useSquad(squadId);
-  const [tab, setTab] = useState<"members" | "access">("members");
   const detail = squad.data?.squad ?? null;
-
-  return (
-    <Modal open onClose={onClose} wide title={detail ? `${detail.name}: members and access` : "Squad"}>
-      {squad.isLoading || !detail ? (
-        squad.error ? <ErrorBanner error={squad.error} /> : <LoadingBlock label="Loading squad" />
-      ) : (
-        <div className="space-y-3 text-sm">
-          <div role="tablist" aria-label="Squad settings" className="flex gap-1 rounded-md bg-bg-subtle p-1">
-            {(
-              [
-                ["members", `Members (${detail.memberCount})`],
-                [
-                  "access",
-                  `Access (${detail.reachableApplicationCount} ${detail.reachableApplicationCount === 1 ? "application" : "applications"})`,
-                ],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                onClick={() => setTab(id)}
-                className={`flex-1 rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  tab === id ? "bg-bg-raised text-text-base shadow-sm" : "text-text-muted hover:text-text-base"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {/* Keyed on the squad's data so a save that comes back resets the editor to it. */}
-          {tab === "members" ? (
-            <MembersEditor key={detail.updatedAt + detail.memberCount} squad={detail} onDone={onClose} />
-          ) : (
-            <AccessEditor key={detail.updatedAt + detail.reachableApplicationCount} squad={detail} onDone={onClose} />
-          )}
-        </div>
-      )}
-    </Modal>
-  );
+  if (!detail) {
+    return (
+      <ManageDialog kind="Squad" title="…" tabs={[]} tab="" onTab={() => {}} changes={[]} saving={false} onClose={onClose} loading={!squad.error} error={squad.error}>
+        {null}
+      </ManageDialog>
+    );
+  }
+  return <SquadEditor key={detail.updatedAt} squad={detail} onClose={onClose} />;
 }
 
-function MembersEditor({ squad, onDone }: { squad: SquadDetail; onDone: () => void }) {
-  const save = useSetSquadMembers();
-  const setLead = useSetSquadLead();
+interface Person {
+  id: string;
+  email: string;
+  name: string;
+  lead: boolean;
+  admin: boolean;
+}
+
+function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => void }) {
+  const saveMembers = useSetSquadMembers();
+  const saveLead = useSetSquadLead();
+  const saveAccess = useSetSquadAccess();
   const roleName = useRoleName();
-  const [selected, setSelected] = useState<string[]>(squad.members.map((m) => m.id));
+  const environments = useEnvironments();
+  const environmentIds = (environments.data?.environments ?? []).map((e) => e.id);
+  const [tab, setTab] = useState<"members" | "access">("members");
+  const [seg, setSeg] = useState<"groups" | "applications">("groups");
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search, 250);
-  // Searched on the server, so a colleague beyond the first page is still findable.
-  const users = useUsers({ search: debounced || undefined, pageSize: 50, sortBy: "lastName", sortDir: "asc" });
 
-  /*
-    The current members are always listed, even when the search would not return them, so
-    unticking somebody never depends on first finding them again.
-  */
-  const rows = useMemo(() => {
-    const byId = new Map<string, Pick<UserSummary, "id" | "email" | "firstName" | "lastName" | "role">>();
-    for (const m of squad.members) byId.set(m.id, m);
-    for (const u of users.data?.items ?? []) byId.set(u.id, u);
-    const chosen = new Set(squad.members.map((m) => m.id));
-    return [...byId.values()]
-      .filter((u) => chosen.has(u.id) || (squad.directoryLink === null && (debounced === "" || (users.data?.items ?? []).some((x) => x.id === u.id))))
-      .sort((a, b) => Number(chosen.has(b.id)) - Number(chosen.has(a.id)));
-  }, [squad.members, squad.directoryLink, users.data, debounced]);
+  const savedPeople: Person[] = squad.members.map((m) => ({
+    id: m.id,
+    email: m.email,
+    name: displayName(m) || m.email,
+    lead: m.isLead,
+    admin: m.role === "admin",
+  }));
+  const [people, setPeople] = useState<Person[]>(savedPeople);
+  const [groups, setGroups] = useState(squad.groups);
+  const [apps, setApps] = useState(squad.applications);
 
-  const dirty =
-    selected.length !== squad.members.length || selected.some((id) => !squad.members.some((m) => m.id === id));
+  const users = useUsers({ search: tab === "members" ? debounced || undefined : undefined, pageSize: 50, sortBy: "lastName", sortDir: "asc" });
+  const grantable = useGrantableScope(environmentIds, tab === "access" && seg === "applications" ? debounced : "");
   const link = squad.directoryLink;
 
-  return (
-    <div className="space-y-2">
-      <FormError error={save.error ?? setLead.error} />
-      {link ? (
-        <p className="rounded-md border border-info/40 bg-info-subtle p-2 text-xs text-text-base">
-          Members come from the directory group <strong>{link.groupName}</strong>: add or remove people there. Who
-          is {roleName("squad_lead").toLowerCase()} can still be set here. To set members by hand, unlink the squad
-          under Administration → Directory.
-        </p>
-      ) : null}
-      <p className="text-[11px] text-text-muted">
-        A {roleName("squad_lead").toLowerCase()} may accept a risk on this squad's projects, with a reason and an end
-        date. Switch a saved member between {roleName("member")} and {roleName("squad_lead")}; it is saved at once.
-      </p>
-      {link ? null : (
-        <TextInput value={search} onChange={setSearch} placeholder="Search people by name or email…" ariaLabel="Search people" />
-      )}
-      <div className="max-h-[45vh] min-h-[10rem] overflow-y-auto rounded-md border border-border-base p-2">
-        {users.isLoading && rows.length === 0 ? (
-          <LoadingBlock label="Loading people" />
-        ) : rows.length === 0 ? (
-          <p className="p-2 text-[11px] text-text-faint">Nobody matches that search.</p>
-        ) : (
-          <div className="flex flex-col gap-1">
-            {rows.map((u) => (
-              <div key={u.id} className="flex items-center justify-between gap-2">
-                <Checkbox
-                  checked={selected.includes(u.id)}
-                  disabled={link !== null}
-                  onChange={(on) =>
-                    setSelected(on ? [...selected, u.id] : selected.filter((id) => id !== u.id))
-                  }
-                  label={displayName(u) ? `${displayName(u)} - ${u.email}` : u.email}
-                />
-                <span className="flex items-center gap-2">
-                  {/*
-                    Only for saved members: a lead is a mark on a membership, so a person ticked
-                    above but not yet saved has nothing to mark. Saved at once, and audited.
-                  */}
-                  {squad.members.some((m) => m.id === u.id) && selected.includes(u.id) ? (
-                    <span
-                      role="radiogroup"
-                      aria-label={`Role of ${displayName(u) || u.email} in ${squad.name}`}
-                      className="inline-flex rounded-md bg-bg-subtle p-0.5"
-                    >
-                      {[false, true].map((lead) => {
-                        const on = (squad.members.find((m) => m.id === u.id)?.isLead === true) === lead;
-                        return (
-                          <button
-                            key={String(lead)}
-                            type="button"
-                            role="radio"
-                            aria-checked={on}
-                            disabled={setLead.isPending}
-                            onClick={() => {
-                              if (!on) setLead.mutate({ id: squad.id, userId: u.id, isLead: lead });
-                            }}
-                            className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                              on ? "bg-bg-raised text-text-base shadow-sm" : "text-text-muted hover:text-text-base"
-                            }`}
-                          >
-                            {lead ? roleName("squad_lead") : roleName("member")}
-                          </button>
-                        );
-                      })}
-                    </span>
-                  ) : null}
-                  {u.role === "admin" ? (
-                    <Badge tone="accent" title="Administrators already reach everything; membership is recorded for when that changes.">
-                      admin
-                    </Badge>
-                  ) : null}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-text-faint">
-          {selected.length} {selected.length === 1 ? "member" : "members"} selected
-        </span>
-        <div className="flex gap-2">
-          <Button onClick={onDone} disabled={save.isPending}>
-            Close
-          </Button>
-          {link ? null : (
-            <Button
-              variant="primary"
-              disabled={!dirty || save.isPending}
-              onClick={() => save.mutate({ id: squad.id, userIds: selected })}
-            >
-              {save.isPending ? "Saving…" : "Save members"}
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
+  const savedIds = savedPeople.map((p) => p.id);
+  const memberDiff = diffCount(savedIds, people.map((p) => p.id));
+  const roleChanges = people.filter((p) => savedPeople.some((x) => x.id === p.id && x.lead !== p.lead)).length +
+    people.filter((p) => !savedIds.includes(p.id) && p.lead).length;
+  const groupDiff = diffCount(squad.groups.map((g) => g.id), groups.map((g) => g.id));
+  const appDiff = diffCount(squad.applications.map((a) => a.id), apps.map((a) => a.id));
+  const changes = changeWords(
+    memberDiff.added + groupDiff.added + appDiff.added,
+    memberDiff.removed + groupDiff.removed + appDiff.removed,
+    roleChanges,
   );
-}
+  const saving = saveMembers.isPending || saveLead.isPending || saveAccess.isPending;
 
-function AccessEditor({ squad, onDone }: { squad: SquadDetail; onDone: () => void }) {
-  const save = useSetSquadAccess();
-  const environments = useEnvironments();
-  // Every estate: a squad is platform-wide, and may own services in test and production.
-  const environmentIds = (environments.data?.environments ?? []).map((e) => e.id);
-  const [appSearch, setAppSearch] = useState("");
-  const [groupSearch, setGroupSearch] = useState("");
-  const debouncedAppSearch = useDebounced(appSearch, 250);
-  const grantable = useGrantableScope(environmentIds, debouncedAppSearch);
-  const [tab, setTab] = useState<"groups" | "applications">("groups");
-  const [groupIds, setGroupIds] = useState<string[]>(squad.groups.map((g) => g.id));
-  const [appIds, setAppIds] = useState<string[]>(squad.applications.map((a) => a.id));
+  async function save() {
+    if (memberDiff.added + memberDiff.removed > 0) await saveMembers.mutateAsync({ id: squad.id, userIds: people.map((p) => p.id) });
+    for (const p of people) {
+      const was = savedPeople.find((x) => x.id === p.id)?.lead ?? false;
+      if (was !== p.lead) await saveLead.mutateAsync({ id: squad.id, userId: p.id, isLead: p.lead });
+    }
+    if (groupDiff.added + groupDiff.removed + appDiff.added + appDiff.removed > 0) {
+      await saveAccess.mutateAsync({ id: squad.id, body: { groupIds: groups.map((g) => g.id), applicationIds: apps.map((a) => a.id) } });
+    }
+    onClose();
+  }
 
-  const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
-  const dirty =
-    !sameSet(groupIds, squad.groups.map((g) => g.id)) ||
-    !sameSet(appIds, squad.applications.map((a) => a.id));
+  const envName = (id: string) => environments.data?.environments.find((e) => e.id === id)?.name ?? "";
+  const reach = groups.reduce((n, g) => n + (grantable.groups.find((x) => x.id === g.id)?.applicationCount ?? 0), 0) + apps.length;
+  const lower = debounced.trim().toLowerCase();
 
   return (
-    <div className="space-y-2">
-      <FormError error={save.error} />
-      <div role="tablist" aria-label="What to grant" className="flex gap-1 rounded-md bg-bg-subtle p-1">
-        {(
-          [
-            ["groups", `Groups (${groupIds.length})`],
-            ["applications", `Individual applications (${appIds.length})`],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => setTab(id)}
-            className={`flex-1 rounded px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-              tab === id ? "bg-bg-raised text-text-base shadow-sm" : "text-text-muted hover:text-text-base"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {grantable.error ? (
-        <ErrorBanner error={grantable.error} />
-      ) : tab === "groups" ? (
-        <GroupPicker
-          groups={grantable.groups}
-          selected={groupIds}
-          onToggle={(id, on) => setGroupIds(on ? [...groupIds, id] : groupIds.filter((x) => x !== id))}
-          search={groupSearch}
-          onSearch={setGroupSearch}
-          loading={grantable.isLoading}
+    <ManageDialog
+      kind="Squad"
+      title={squad.name}
+      subtitle={[squad.tribes.length ? `Tribe: ${squad.tribes.map((t) => t.name).join(", ")}` : "In no tribe", link ? `Members follow the directory group ${link.groupName}` : null].filter(Boolean).join(" · ")}
+      tabs={[
+        { id: "members", label: `Members (${people.length})` },
+        { id: "access", label: `Access (${groups.length + apps.length})` },
+      ]}
+      tab={tab}
+      onTab={(t) => {
+        setTab(t as typeof tab);
+        setSearch("");
+      }}
+      changes={changes}
+      saving={saving}
+      error={saveMembers.error ?? saveLead.error ?? saveAccess.error}
+      onSave={() => void save()}
+      onClose={onClose}
+    >
+      {tab === "members" ? (
+        <TwoPane
+          leftTitle="Members"
+          headers={["Person", "Role", ""]}
+          leftPlaceholder="Search members…"
+          emptyLeft="Nobody is on this squad yet."
+          rows={people.map((p) => ({
+            id: p.id,
+            name: p.name,
+            sub: p.email,
+            isNew: !savedIds.includes(p.id),
+            third: p.admin ? "admin" : undefined,
+            middle: (
+              <Select
+                ariaLabel={`Role of ${p.name}`}
+                value={p.lead ? "lead" : "member"}
+                onChange={(v) => setPeople((l) => l.map((x) => (x.id === p.id ? { ...x, lead: v === "lead" } : x)))}
+                options={[
+                  { value: "member", label: roleName("member") },
+                  { value: "lead", label: roleName("squad_lead") },
+                ]}
+              />
+            ),
+            onRemove: link ? undefined : () => setPeople((l) => l.filter((x) => x.id !== p.id)),
+          }))}
+          rightTitle="Add people"
+          search={search}
+          onSearch={setSearch}
+          rightPlaceholder="Search by name or email…"
+          addLoading={users.isLoading}
+          addRows={(users.data?.items ?? [])
+            .filter((u) => !people.some((p) => p.id === u.id))
+            .map((u: UserSummary) => ({
+              id: u.id,
+              name: displayName(u) || u.email,
+              sub: u.email,
+              onAdd: () =>
+                setPeople((l) => [...l, { id: u.id, email: u.email, name: displayName(u) || u.email, lead: false, admin: u.role === "admin" }]),
+            }))}
+          rightReplacement={
+            link ? (
+              <p className="rounded-md border border-info/40 bg-info-subtle p-3 text-xs text-text-base">
+                Members come from the directory group <strong>{link.groupName}</strong>: add or remove people there. Roles can
+                still be set on the left. To set members by hand, unlink the squad under Directory.
+              </p>
+            ) : undefined
+          }
+          rightHint={`Added people get this squad's access when you save. A ${roleName("squad_lead").toLowerCase()} may also accept a risk on its projects.`}
         />
       ) : (
-        <ApplicationPicker
-          applications={grantable.applications}
-          selected={appIds}
-          onToggle={(id, on) => setAppIds(on ? [...appIds, id] : appIds.filter((x) => x !== id))}
-          search={appSearch}
-          onSearch={setAppSearch}
-          loading={grantable.isLoading}
-          truncated={grantable.truncated}
-          searching={grantable.searching}
+        <TwoPane
+          leftTitle="Has access to"
+          leftCount={`${formatNumber(reach)} applications reachable`}
+          headers={["Name", "Type", "Covers"]}
+          leftPlaceholder="Search granted groups and applications…"
+          emptyLeft="This squad is granted nothing yet, so its members gain nothing from it."
+          rows={[
+            ...groups.map((g) => ({
+              id: "g" + g.id,
+              name: g.name,
+              sub: g.environmentName,
+              middle: <TypeTag kind="group" />,
+              third: (() => {
+                const n = grantable.groups.find((x) => x.id === g.id)?.applicationCount;
+                return n === undefined ? "" : `${n} application${n === 1 ? "" : "s"}`;
+              })(),
+              isNew: !squad.groups.some((x) => x.id === g.id),
+              onRemove: () => setGroups((l) => l.filter((x) => x.id !== g.id)),
+            })),
+            ...apps.map((a) => ({
+              id: "a" + a.id,
+              name: a.name,
+              sub: a.environmentName,
+              middle: <TypeTag kind="application" />,
+              third: "1 application",
+              isNew: !squad.applications.some((x) => x.id === a.id),
+              onRemove: () => setApps((l) => l.filter((x) => x.id !== a.id)),
+            })),
+          ]}
+          rightTitle="Grant access"
+          segments={[
+            { id: "groups", label: "Groups" },
+            { id: "applications", label: "Applications" },
+          ]}
+          segment={seg}
+          onSegment={(v) => {
+            setSeg(v as typeof seg);
+            setSearch("");
+          }}
+          search={search}
+          onSearch={setSearch}
+          rightPlaceholder={seg === "groups" ? "Search groups…" : "Search applications…"}
+          addLoading={grantable.isLoading}
+          rightNote={
+            seg === "applications" && grantable.truncated ? (
+              <p className="text-[11px] text-warn">More applications exist than are listed: search by name.</p>
+            ) : null
+          }
+          addRows={
+            seg === "groups"
+              ? grantable.groups
+                  .filter((g) => !groups.some((x) => x.id === g.id) && (!lower || g.name.toLowerCase().includes(lower)))
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map((g) => ({
+                    id: g.id,
+                    name: g.name,
+                    sub: `${g.applicationCount} application${g.applicationCount === 1 ? "" : "s"}`,
+                    onAdd: () =>
+                      setGroups((l) => [...l, { id: g.id, name: g.name, environmentId: g.environmentId, environmentName: envName(g.environmentId) }]),
+                  }))
+              : grantable.applications
+                  .filter((a) => !apps.some((x) => x.id === a.id))
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map((a) => ({
+                    id: a.id,
+                    name: a.name,
+                    sub: envName(a.environmentId),
+                    onAdd: () =>
+                      setApps((l) => [...l, { id: a.id, name: a.name, environmentId: a.environmentId, environmentName: envName(a.environmentId) }]),
+                  }))
+          }
+          rightHint={
+            seg === "groups"
+              ? "A group grants every application in it, including ones added to the group later."
+              : "For a service that is in no group yet."
+          }
         />
       )}
-
-      {squad.groups.length + squad.applications.length > 0 ? (
-        <p className="text-[11px] text-text-faint">
-          Currently granted:{" "}
-          {[...squad.groups.map((g) => `${g.name} (group, ${g.environmentName})`), ...squad.applications.map((a) => `${a.name} (${a.environmentName})`)].join(", ")}
-          .
-        </p>
-      ) : null}
-
-      <div className="flex items-center justify-end gap-2">
-        <Button onClick={onDone} disabled={save.isPending}>
-          Close
-        </Button>
-        <Button
-          variant="primary"
-          disabled={!dirty || save.isPending}
-          onClick={() => save.mutate({ id: squad.id, body: { groupIds, applicationIds: appIds } })}
-        >
-          {save.isPending ? "Saving…" : "Save access"}
-        </Button>
-      </div>
-    </div>
+    </ManageDialog>
   );
 }

@@ -30,6 +30,7 @@ import {
   Td,
   Th,
   Tr,
+  Select,
 } from "../components/ui.tsx";
 
 /**
@@ -140,18 +141,14 @@ export function ManagementReportView({
             ) : null}
             <label className="flex items-center gap-1.5 text-xs text-text-muted">
               History
-              <select
-                id="report-history"
-                value={settings.history}
-                onChange={(e) => onSettings({ history: Number(e.target.value) })}
-                className="rounded-md border border-border-strong bg-bg-raised px-2 py-1 text-xs text-text-base"
-              >
-                {Array.from({ length: MAX_REPORT_PERIODS - 1 }, (_, i) => i + 2).map((n) => (
-                  <option key={n} value={n}>
-                    {n} periods
-                  </option>
-                ))}
-              </select>
+              <div className="w-[130px] [&_[data-select]]:w-full [&_[data-select]]:min-w-0">
+                <Select
+                  id="report-history"
+                  value={String(settings.history)}
+                  onChange={(v) => onSettings({ history: Number(v) })}
+                  options={Array.from({ length: MAX_REPORT_PERIODS - 1 }, (_, i) => i + 2).map((n) => ({ value: String(n), label: `${n} periods` }))}
+                />
+              </div>
             </label>
             {/* A plain anchor: the endpoint returns a PDF and the browser knows how to save one. */}
             {customReady ? (

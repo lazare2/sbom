@@ -1,3 +1,4 @@
+import { Select } from "../components/ui.tsx";
 import { useEnvironment } from "./EnvironmentProvider.tsx";
 
 /**
@@ -14,26 +15,17 @@ export function EnvironmentSwitcher() {
   const only = environments.length === 1;
 
   return (
-    <label className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1.5">
       <span className="text-xs uppercase tracking-wide text-text-faint">Environment</span>
-      <select
-        value={current.id}
-        aria-label="Environment"
-        onChange={(e) => select(e.target.value)}
-        // Not disabled when there is one option: a greyed control reads as broken, and the
-        // single option still tells the reader which estate they are looking at.
-        className={`rounded-md border px-2 py-1 text-sm font-medium ${
-          only
-            ? "border-border-base bg-bg-subtle text-text-muted"
-            : "border-accent/40 bg-accent-subtle text-accent"
-        }`}
-      >
-        {environments.map((environment) => (
-          <option key={environment.id} value={environment.id}>
-            {environment.name}
-          </option>
-        ))}
-      </select>
-    </label>
+      {/* Not disabled when there is one option: a greyed control reads as broken. */}
+      <div className={`w-[200px] [&_[data-select]]:w-full ${only ? "" : "[&>button]:border-accent/40 [&>button]:bg-accent-subtle [&>button]:font-medium [&>button]:text-accent"}`}>
+        <Select
+          value={current.id}
+          ariaLabel="Environment"
+          onChange={(id) => select(id)}
+          options={environments.map((e) => ({ value: e.id, label: e.name }))}
+        />
+      </div>
+    </div>
   );
 }

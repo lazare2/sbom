@@ -87,6 +87,14 @@ export const applicationSort = defineSortTable(
   "name",
 );
 
+/** A query parameter that may be repeated: one string or several, always read as a list. */
+function stringListSchema(max: number) {
+  return z
+    .union([z.string().trim().max(max), z.array(z.string().trim().max(max)).max(200)])
+    .transform((v) => (Array.isArray(v) ? v : [v]).filter((x) => x !== ""))
+    .optional();
+}
+
 export const listApplicationsQuerySchema = paginationQuerySchema.extend({
   search: z.string().trim().max(255).optional(),
   /**
@@ -98,29 +106,38 @@ export const listApplicationsQuerySchema = paginationQuerySchema.extend({
     .union([applicationStatusSchema, z.array(applicationStatusSchema)])
     .transform((v) => (Array.isArray(v) ? v : [v]))
     .optional(),
-  /** Applications assigned directly to the squad with this name. */
-  squad: z.string().trim().max(255).optional(),
-  /** Applications assigned directly to the tribe with this name. */
-  tribe: z.string().trim().max(255).optional(),
-  owner: z.string().trim().max(255).optional(),
-  severity: z.string().trim().max(255).optional(),
+  /** Applications assigned directly to a squad with one of these names (repeatable). */
+  squad: stringListSchema(255),
+  /** Applications assigned directly to a tribe with one of these names (repeatable). */
+  tribe: stringListSchema(255),
+  owner: stringListSchema(255),
+  severity: stringListSchema(255),
   /**
    * Platform filters, matched against the application's CURRENT build. This is
    * the "which apps are still on Debian 11 / Node 18" query, which is the whole
-   * reason the platform is extracted from the SBOM at all.
+   * reason the platform is extracted from the SBOM at all. Repeatable; each value is a
+   * name (`alpine`) or `name|version` (`alpine|3.20`, prefix match on the version).
    */
-  os: z.string().trim().max(64).optional(),
+  os: stringListSchema(64),
   osVersion: z.string().trim().max(64).optional(),
-  /** Canonical runtime name, e.g. `node`. Combine with `runtimeVersion` to pin one. */
-  runtime: z.string().trim().max(64).optional(),
+  /** Canonical runtime name, e.g. `node`, or `node|20`. Repeatable. */
+  runtime: stringListSchema(64),
   runtimeVersion: z.string().trim().max(64).optional(),
   /**
-   * Only applications in this group.
+   * Only applications in one of these groups.
    *
    * By id rather than name: a group can be renamed, and a bookmarked filter that silently
    * stops matching is worse than one that 404s.
    */
-  group: uuidSchema.optional(),
+  group: z
+    .union([uuidSchema, z.array(uuidSchema).max(200)])
+    .transform((v) => (Array.isArray(v) ? v : [v]))
+    .optional(),
+  /**
+   * Any other attribute, as repeatable `key:value`. Values of one key are alternatives;
+   * different keys must all match. This is what makes admin-defined attributes filterable.
+   */
+  attr: stringListSchema(2100),
   /** Only applications whose latest scan is older than the stale threshold. */
   staleOnly: z.coerce.boolean().optional(),
   /** Which attribute `sortBy=attribute` means. Ignored for every other sort field. */

@@ -282,6 +282,9 @@ export function Layout() {
             <CollapseIcon collapsed={collapsed} />
             {collapsed ? null : "Collapse"}
           </button>
+          <span className="mt-3 px-2.5 text-[10px] text-text-muted" title="Platform version">
+            v{__APP_VERSION__}
+          </span>
         </nav>
 
         <main className="min-w-0 flex-1 py-6">

@@ -658,33 +658,172 @@ export function TextInput({
   );
 }
 
+/** Lists longer than this get a search field at the top of the open list. */
+const SELECT_SEARCH_FROM = 8;
+
+/**
+ * A single choice: a button showing the current option, opening a styled list in a portal
+ * (so a card or modal cannot clip it). Long lists start with a search field, like the
+ * multi-value filters. Keyboard: arrows move, Enter picks, Escape closes.
+ */
 export function Select<T extends string>({
   value,
   onChange,
   options,
   ariaLabel,
   id,
+  disabled = false,
 }: {
   value: T;
   onChange: (value: T) => void;
   options: Array<{ value: T; label: string }>;
   ariaLabel?: string;
   id?: string;
+  disabled?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const [term, setTerm] = useState("");
+  const [active, setActive] = useState(0);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; up: boolean } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const current = options.find((o) => o.value === value);
+  const searchable = options.length > SELECT_SEARCH_FROM;
+  const needle = term.trim().toLowerCase();
+  const listed = needle ? options.filter((o) => o.label.toLowerCase().includes(needle)) : options;
+
+  useEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = buttonRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const width = Math.max(r.width, 220);
+      const up = window.innerHeight - r.bottom < 300 && r.top > window.innerHeight - r.bottom;
+      setPos({ top: up ? r.top - 4 : r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), width, up });
+    };
+    place();
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!panelRef.current?.contains(t) && !buttonRef.current?.contains(t)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      setTerm("");
+      setActive(Math.max(0, options.findIndex((o) => o.value === value)));
+    }
+    // Only on opening: re-running on every options change would reset the cursor while typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    panelRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active, open]);
+
+  const pick = (v: T) => {
+    setOpen(false);
+    buttonRef.current?.focus();
+    if (v !== value) onChange(v);
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && open) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) return setOpen(true);
+      setActive((i) => Math.max(0, Math.min(listed.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
+    } else if (e.key === "Enter" && open) {
+      e.preventDefault();
+      const o = listed[active];
+      if (o) pick(o.value);
+    }
+  };
+
   return (
-    <select
-      id={id}
-      value={value}
-      aria-label={ariaLabel}
-      onChange={(e) => onChange(e.target.value as T)}
-      className="rounded-md border border-border-strong bg-bg-raised px-2 py-1.5 text-sm text-text-base focus:border-accent"
-    >
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
+    <>
+      <button
+        ref={buttonRef}
+        id={id}
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={onKey}
+        title={current?.label}
+        data-select=""
+        className="inline-flex h-[34px] max-w-full min-w-[10rem] items-center justify-between gap-2 rounded-md border border-border-strong bg-bg-raised px-2.5 text-left text-sm text-text-base focus:border-accent disabled:opacity-50"
+      >
+        <span className="truncate">{current?.label.trim() ?? ""}</span>
+        <span aria-hidden="true" className="text-[10px] text-text-faint">
+          ▼
+        </span>
+      </button>
+      {open && pos
+        ? createPortal(
+            <div
+              ref={panelRef}
+              onKeyDown={onKey}
+              style={{ left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }) }}
+              className="fixed z-[60] flex max-h-[320px] flex-col overflow-hidden rounded-lg border border-border-strong bg-bg-raised shadow-lg"
+            >
+              {searchable ? (
+                <div className="border-b border-border-base p-2">
+                  <TextInput
+                    value={term}
+                    onChange={(v) => {
+                      setTerm(v);
+                      setActive(0);
+                    }}
+                    placeholder="Search…"
+                    ariaLabel={`Search ${ariaLabel ?? "options"}`}
+                    autoFocus
+                  />
+                </div>
+              ) : null}
+              <ul role="listbox" aria-label={ariaLabel} className="min-h-0 flex-1 overflow-y-auto py-1">
+                {listed.length === 0 ? (
+                  <li className="px-3 py-2 text-xs text-text-faint">Nothing matches.</li>
+                ) : (
+                  listed.map((o, i) => (
+                    <li
+                      key={o.value}
+                      data-index={i}
+                      role="option"
+                      aria-selected={o.value === value}
+                      onPointerMove={() => setActive(i)}
+                      onClick={() => pick(o.value)}
+                      className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm ${
+                        i === active ? "bg-bg-subtle" : ""
+                      } ${o.value === value ? "font-medium text-accent" : "text-text-base"}`}
+                    >
+                      <span className="w-3 shrink-0 text-xs" aria-hidden="true">
+                        {o.value === value ? "✓" : ""}
+                      </span>
+                      <span className="whitespace-pre-wrap">{o.label}</span>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>,
+            // Inside an open <dialog> when there is one: the dialog sits in the top layer, above body.
+            buttonRef.current?.closest("dialog") ?? document.body,
+          )
+        : null}
+    </>
   );
 }
 

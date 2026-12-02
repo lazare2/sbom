@@ -5,8 +5,8 @@ import { formatNumber } from "../../lib/format.ts";
 import { useDeleteTribe, useSetTribeApplications, useSetTribeManagers, useSetTribeSquads } from "../../lib/mutations.ts";
 import { useEnvironments, useGrantableScope, useRoleName, useSquads, useTribe, useTribes, useUsers } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
-import { TeamChecklist, TribeFormModal } from "../../components/TeamForms.tsx";
-import { ApplicationPicker } from "./UserAccessPickers.tsx";
+import { TribeFormModal } from "../../components/TeamForms.tsx";
+import { ManageDialog, TwoPane, TypeTag, changeWords, diffCount } from "../../components/ManageDialog.tsx";
 import {
   Badge,
   Button,
@@ -221,213 +221,167 @@ type TribeTab = "squads" | "projects" | "managers";
 
 function ManageTribeModal({ tribeId, initialTab, onClose }: { tribeId: string; initialTab: TribeTab; onClose: () => void }) {
   const tribe = useTribe(tribeId);
-  const roleName = useRoleName();
-  const [tab, setTab] = useState<TribeTab>(initialTab);
   const detail = tribe.data?.tribe ?? null;
-
-  return (
-    <Modal open onClose={onClose} wide title={detail ? detail.name : "Tribe"}>
-      {tribe.isLoading || !detail ? (
-        tribe.error ? <ErrorBanner error={tribe.error} /> : <LoadingBlock label="Loading tribe" />
-      ) : (
-        <div className="space-y-3 text-sm">
-          <div role="tablist" aria-label="Tribe settings" className="flex gap-1 rounded-md bg-bg-subtle p-1">
-            {(
-              [
-                ["squads", `Squads (${detail.squadCount})`],
-                ["projects", `Projects (${detail.applicationCount})`],
-                ["managers", `${roleName("tribe_manager")}s (${detail.managers.length})`],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                onClick={() => setTab(id)}
-                className={`flex-1 rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  tab === id ? "bg-bg-raised text-text-base shadow-sm" : "text-text-muted hover:text-text-base"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {tab === "squads" ? (
-            <SquadsEditor key={detail.updatedAt + detail.squadCount} tribe={detail} onDone={onClose} />
-          ) : tab === "managers" ? (
-            <ManagersEditor key={detail.managers.map((m) => m.id).join()} tribe={detail} onDone={onClose} />
-          ) : (
-            <ProjectsEditor key={detail.updatedAt + detail.applicationCount} tribe={detail} onDone={onClose} />
-          )}
-        </div>
-      )}
-    </Modal>
-  );
-}
-
-/** The tribe's managers: search people, add them, remove them, save once. */
-function ManagersEditor({ tribe, onDone }: { tribe: TribeDetail; onDone: () => void }) {
-  const save = useSetTribeManagers();
-  const roleName = useRoleName();
-  const [picked, setPicked] = useState(tribe.managers);
-  const [search, setSearch] = useState("");
-  const query = useDebounced(search, 250);
-  const found = useUsers({ search: query || undefined, pageSize: 8, isActive: "true" });
-  const dirty = !sameSet(picked.map((m) => m.id), tribe.managers.map((m) => m.id));
-  const candidates = (found.data?.items ?? []).filter((u) => !picked.some((p) => p.id === u.id));
-
-  return (
-    <div className="space-y-3">
-      <FormError error={save.error} />
-      <p className="text-[11px] text-text-muted">
-        A {roleName("tribe_manager").toLowerCase()} counts as {roleName("squad_lead").toLowerCase()} of every squad in{" "}
-        {tribe.name}: sees all its projects, has My teams for its squads and can accept risks on them.
-      </p>
-      <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border border-border-base p-2">
-        {picked.length === 0 ? <span className="text-xs text-text-faint">Nobody yet.</span> : null}
-        {picked.map((m) => (
-          <span key={m.id} className="inline-flex items-center gap-1 rounded-full bg-accent-subtle py-1 pr-1 pl-3 text-xs font-medium text-accent">
-            {m.name ?? m.email}
-            <button
-              type="button"
-              aria-label={`Remove ${m.name ?? m.email}`}
-              onClick={() => setPicked((l) => l.filter((x) => x.id !== m.id))}
-              className="rounded-full px-1.5 hover:bg-accent hover:text-white"
-            >
-              ×
-            </button>
-          </span>
-        ))}
-      </div>
-      <input
-        type="search"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Find a person by name or email…"
-        aria-label="Find a person"
-        className="w-full rounded-md border border-border-strong bg-bg-raised px-2.5 py-1.5 text-sm text-text-base focus:border-accent"
-      />
-      <ul className="divide-y divide-border-base rounded-md border border-border-base">
-        {candidates.map((u) => {
-          const name = [u.firstName, u.lastName].filter(Boolean).join(" ");
-          return (
-            <li key={u.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
-              <span className="min-w-0">
-                <span className="block text-sm text-text-base">{name || u.email}</span>
-                {name ? <span className="block text-[11px] text-text-faint">{u.email}</span> : null}
-              </span>
-              <Button size="sm" onClick={() => setPicked((l) => [...l, { id: u.id, email: u.email, name: name || null }])}>
-                Add
-              </Button>
-            </li>
-          );
-        })}
-        {candidates.length === 0 ? <li className="px-3 py-2 text-xs text-text-faint">No one else matches.</li> : null}
-      </ul>
-      <div className="flex justify-end gap-2">
-        <Button onClick={onDone} disabled={save.isPending}>
-          Close
-        </Button>
-        <Button
-          variant="primary"
-          disabled={!dirty || save.isPending}
-          onClick={() => save.mutate({ id: tribe.id, userIds: picked.map((m) => m.id) })}
-        >
-          {save.isPending ? "Saving…" : "Save"}
-        </Button>
-      </div>
-    </div>
-  );
+  if (!detail) {
+    return (
+      <ManageDialog kind="Tribe" title="…" tabs={[]} tab="" onTab={() => {}} changes={[]} saving={false} onClose={onClose} loading={!tribe.error} error={tribe.error}>
+        {null}
+      </ManageDialog>
+    );
+  }
+  return <TribeEditor key={detail.updatedAt} tribe={detail} initialTab={initialTab} onClose={onClose} />;
 }
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
-function SquadsEditor({ tribe, onDone }: { tribe: TribeDetail; onDone: () => void }) {
-  const save = useSetTribeSquads();
-  const squads = useSquads();
-  const [selected, setSelected] = useState<string[]>(tribe.squads.map((s) => s.id));
-  const dirty = !sameSet(selected, tribe.squads.map((s) => s.id));
-
-  return (
-    <div className="space-y-2">
-      <FormError error={save.error} />
-      <p className="text-[11px] text-text-muted">
-        Everyone on a ticked squad sees this tribe's projects. A squad can be under several tribes.
-      </p>
-      <TeamChecklist
-        items={squads.data?.squads ?? []}
-        selected={selected}
-        onChange={setSelected}
-        noun="squad"
-        loading={squads.isLoading}
-      />
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-text-faint">
-          {selected.length} {selected.length === 1 ? "squad" : "squads"} selected
-        </span>
-        <div className="flex gap-2">
-          <Button onClick={onDone} disabled={save.isPending}>
-            Close
-          </Button>
-          <Button
-            variant="primary"
-            disabled={!dirty || save.isPending}
-            onClick={() => save.mutate({ id: tribe.id, squadIds: selected })}
-          >
-            {save.isPending ? "Saving…" : "Save squads"}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ProjectsEditor({ tribe, onDone }: { tribe: TribeDetail; onDone: () => void }) {
-  const save = useSetTribeApplications();
+/**
+ * The tribe in the shared People & access frame: its squads, the projects assigned to it, and
+ * its managers, as three tabs of one fixed-size dialog saved with one button.
+ */
+function TribeEditor({ tribe, initialTab, onClose }: { tribe: TribeDetail; initialTab: TribeTab; onClose: () => void }) {
+  const saveSquads = useSetTribeSquads();
+  const saveApps = useSetTribeApplications();
+  const saveManagers = useSetTribeManagers();
+  const roleName = useRoleName();
+  const allSquads = useSquads();
   const environments = useEnvironments();
-  // Every estate: a tribe is platform-wide, like a squad.
   const environmentIds = (environments.data?.environments ?? []).map((e) => e.id);
+  const envName = (id: string) => environments.data?.environments.find((e) => e.id === id)?.name ?? "";
+  const [tab, setTab] = useState<TribeTab>(initialTab);
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search, 250);
-  const grantable = useGrantableScope(environmentIds, debounced);
-  const [appIds, setAppIds] = useState<string[]>(tribe.applications.map((a) => a.id));
-  const dirty = !sameSet(appIds, tribe.applications.map((a) => a.id));
+  const lower = debounced.trim().toLowerCase();
 
+  const [squads, setSquads] = useState(tribe.squads);
+  const [apps, setApps] = useState(tribe.applications);
+  const [managers, setManagers] = useState(tribe.managers);
+  const users = useUsers({ search: tab === "managers" ? debounced || undefined : undefined, pageSize: 50, isActive: "true" });
+  const grantable = useGrantableScope(environmentIds, tab === "projects" ? debounced : "");
+
+  const d1 = diffCount(tribe.squads.map((x) => x.id), squads.map((x) => x.id));
+  const d2 = diffCount(tribe.applications.map((x) => x.id), apps.map((x) => x.id));
+  const d3 = diffCount(tribe.managers.map((x) => x.id), managers.map((x) => x.id));
+  const changes = changeWords(d1.added + d2.added + d3.added, d1.removed + d2.removed + d3.removed);
+  const saving = saveSquads.isPending || saveApps.isPending || saveManagers.isPending;
+
+  async function save() {
+    if (!sameSet(tribe.squads.map((x) => x.id), squads.map((x) => x.id))) await saveSquads.mutateAsync({ id: tribe.id, squadIds: squads.map((x) => x.id) });
+    if (!sameSet(tribe.applications.map((x) => x.id), apps.map((x) => x.id))) await saveApps.mutateAsync({ id: tribe.id, applicationIds: apps.map((x) => x.id) });
+    if (!sameSet(tribe.managers.map((x) => x.id), managers.map((x) => x.id))) await saveManagers.mutateAsync({ id: tribe.id, userIds: managers.map((x) => x.id) });
+    onClose();
+  }
+
+  const managerLabel = roleName("tribe_manager");
   return (
-    <div className="space-y-2">
-      <FormError error={save.error} />
-      {grantable.error ? (
-        <ErrorBanner error={grantable.error} />
-      ) : (
-        <ApplicationPicker
-          applications={grantable.applications}
-          selected={appIds}
-          onToggle={(id, on) => setAppIds(on ? [...appIds, id] : appIds.filter((x) => x !== id))}
+    <ManageDialog
+      kind="Tribe"
+      title={tribe.name}
+      subtitle="Everyone on a squad in this tribe sees the projects assigned to the tribe."
+      tabs={[
+        { id: "squads", label: `Squads (${squads.length})` },
+        { id: "projects", label: `Projects (${apps.length})` },
+        { id: "managers", label: `${managerLabel}s (${managers.length})` },
+      ]}
+      tab={tab}
+      onTab={(t) => {
+        setTab(t as TribeTab);
+        setSearch("");
+      }}
+      changes={changes}
+      saving={saving}
+      error={saveSquads.error ?? saveApps.error ?? saveManagers.error}
+      onSave={() => void save()}
+      onClose={onClose}
+    >
+      {tab === "squads" ? (
+        <TwoPane
+          leftTitle="Squads in this tribe"
+          headers={["Squad", "Type", "Size"]}
+          leftPlaceholder="Search squads…"
+          emptyLeft="No squads in this tribe yet."
+          rows={squads.map((q) => ({
+            id: q.id,
+            name: q.name,
+            middle: <TypeTag kind="squad" />,
+            third: `${q.memberCount} member${q.memberCount === 1 ? "" : "s"}`,
+            isNew: !tribe.squads.some((x) => x.id === q.id),
+            onRemove: () => setSquads((l) => l.filter((x) => x.id !== q.id)),
+          }))}
+          rightTitle="Add squads"
           search={search}
           onSearch={setSearch}
-          loading={grantable.isLoading}
-          truncated={grantable.truncated}
-          searching={grantable.searching}
+          rightPlaceholder="Search squads…"
+          addLoading={allSquads.isLoading}
+          addRows={(allSquads.data?.squads ?? [])
+            .filter((q) => !squads.some((x) => x.id === q.id) && (!lower || q.name.toLowerCase().includes(lower)))
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((q) => ({
+              id: q.id,
+              name: q.name,
+              sub: q.tribes.length ? `Now in ${q.tribes.map((t) => t.name).join(", ")}` : "In no tribe",
+              onAdd: () => setSquads((l) => [...l, { id: q.id, name: q.name, memberCount: q.memberCount }]),
+            }))}
+          rightHint="A squad can be in several tribes."
+        />
+      ) : tab === "projects" ? (
+        <TwoPane
+          leftTitle="Projects assigned to this tribe"
+          headers={["Project", "Type", "Environment"]}
+          leftPlaceholder="Search projects…"
+          emptyLeft="No projects assigned to this tribe directly."
+          rows={apps.map((a) => ({
+            id: a.id,
+            name: a.name,
+            middle: <TypeTag kind="application" />,
+            third: a.environmentName,
+            isNew: !tribe.applications.some((x) => x.id === a.id),
+            onRemove: () => setApps((l) => l.filter((x) => x.id !== a.id)),
+          }))}
+          rightTitle="Add projects"
+          search={search}
+          onSearch={setSearch}
+          rightPlaceholder="Search applications…"
+          addLoading={grantable.isLoading}
+          rightNote={grantable.truncated ? <p className="text-[11px] text-warn">More applications exist than are listed: search by name.</p> : null}
+          addRows={grantable.applications
+            .filter((a) => !apps.some((x) => x.id === a.id))
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((a) => ({
+              id: a.id,
+              name: a.name,
+              sub: envName(a.environmentId),
+              onAdd: () => setApps((l) => [...l, { id: a.id, name: a.name, environmentId: a.environmentId, environmentName: envName(a.environmentId) }]),
+            }))}
+          rightHint="The project's Tribe attribute shows this tribe."
+        />
+      ) : (
+        <TwoPane
+          leftTitle={`${managerLabel}s`}
+          headers={["Person", "Role", ""]}
+          leftPlaceholder="Search…"
+          emptyLeft="Nobody yet."
+          rows={managers.map((m) => ({
+            id: m.id,
+            name: m.name ?? m.email,
+            sub: m.email,
+            middle: <span className="text-xs text-text-muted">{managerLabel}</span>,
+            isNew: !tribe.managers.some((x) => x.id === m.id),
+            onRemove: () => setManagers((l) => l.filter((x) => x.id !== m.id)),
+          }))}
+          rightTitle="Add people"
+          search={search}
+          onSearch={setSearch}
+          rightPlaceholder="Search by name or email…"
+          addLoading={users.isLoading}
+          addRows={(users.data?.items ?? [])
+            .filter((u) => !managers.some((m) => m.id === u.id))
+            .map((u) => {
+              const name = [u.firstName, u.lastName].filter(Boolean).join(" ");
+              return { id: u.id, name: name || u.email, sub: u.email, onAdd: () => setManagers((l) => [...l, { id: u.id, email: u.email, name: name || null }]) };
+            })}
+          rightHint={`A ${managerLabel.toLowerCase()} counts as ${roleName("squad_lead").toLowerCase()} of every squad in ${tribe.name}.`}
         />
       )}
-      {tribe.applications.length > 0 ? (
-        <p className="text-[11px] text-text-faint">
-          Currently assigned: {tribe.applications.map((a) => `${a.name} (${a.environmentName})`).join(", ")}.
-        </p>
-      ) : null}
-      <div className="flex items-center justify-end gap-2">
-        <Button onClick={onDone} disabled={save.isPending}>
-          Close
-        </Button>
-        <Button
-          variant="primary"
-          disabled={!dirty || save.isPending}
-          onClick={() => save.mutate({ id: tribe.id, applicationIds: appIds })}
-        >
-          {save.isPending ? "Saving…" : "Save projects"}
-        </Button>
-      </div>
-    </div>
+    </ManageDialog>
   );
 }

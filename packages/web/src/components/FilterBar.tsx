@@ -93,7 +93,7 @@ export function FilterBar({
 export function FilterField({ label, children, className = "" }: { label: string; children: ReactNode; className?: string }) {
   return (
     // Native selects size to their content; stretched so every control in a row lines up.
-    <div className={`min-w-0 [&_select]:w-full ${className}`}>
+    <div className={`min-w-0 [&_select]:w-full [&_[data-select]]:w-full ${className}`}>
       <div className="mb-1 text-[11px] font-medium text-text-muted">{label}</div>
       {children}
     </div>
