@@ -105,25 +105,44 @@ export class ApplicationsService {
       attribute text: an application can be on several squads, and its attribute then reads
       "payments, storefront", which a containment match on "payments" would miss.
     */
-    if (query.squad) {
+    const anyOf = (parts: SQL[]) => sql`(${sql.join(parts, sql` OR `)})`;
+    if (query.squad?.length) {
       conditions.push(sql`EXISTS (
         SELECT 1 FROM squad_application fsa JOIN squad fs ON fs.id = fsa.squad_id
-         WHERE fsa.application_id = a.id AND lower(fs.name) = lower(${query.squad}))`);
+         WHERE fsa.application_id = a.id AND lower(fs.name) IN (${sql.join(query.squad.map((v) => sql`lower(${v})`), sql`, `)}))`);
     }
-    if (query.tribe) {
+    if (query.tribe?.length) {
       conditions.push(sql`EXISTS (
         SELECT 1 FROM tribe_application fta JOIN tribe ft ON ft.id = fta.tribe_id
-         WHERE fta.application_id = a.id AND lower(ft.name) = lower(${query.tribe}))`);
+         WHERE fta.application_id = a.id AND lower(ft.name) IN (${sql.join(query.tribe.map((v) => sql`lower(${v})`), sql`, `)}))`);
     }
 
     // The other attribute filters as jsonb containment so the GIN index applies.
-    for (const [key, value] of [
+    for (const [key, values] of [
       ["owner", query.owner],
       ["severity", query.severity],
     ] as const) {
-      if (value) {
-        conditions.push(sql`a.attributes @> ${JSON.stringify({ [key]: value })}::jsonb`);
+      if (values?.length) {
+        conditions.push(anyOf(values.map((v) => sql`a.attributes @> ${JSON.stringify({ [key]: v })}::jsonb`)));
       }
+    }
+
+    /*
+      Admin-defined attributes, `key:value`. Compared as text, case-insensitively, so a
+      number or yes/no attribute matches the label the filter shows. Values of one key are
+      alternatives; keys are combined with AND.
+    */
+    const byKey = new Map<string, string[]>();
+    for (const pair of query.attr ?? []) {
+      const at = pair.indexOf(":");
+      if (at <= 0) continue;
+      const key = pair.slice(0, at);
+      byKey.set(key, [...(byKey.get(key) ?? []), pair.slice(at + 1)]);
+    }
+    for (const [key, values] of byKey) {
+      conditions.push(
+        sql`lower(a.attributes ->> ${key}) IN (${sql.join(values.map((v) => sql`lower(${v})`), sql`, `)})`,
+      );
     }
 
     /**
@@ -131,36 +150,50 @@ export class ApplicationsService {
      * `latest_scan_id` below. This is the "which applications are still on
      * Debian 11 or Node 18" query.
      */
-    if (query.os) {
-      conditions.push(sql`lower(s.os_name) = lower(${query.os})`);
+    // Each value is `name` or `name|version`; several values are alternatives.
+    const split = (v: string, legacyVersion?: string) => {
+      const [name, version] = v.split("|");
+      return { name: name!, version: version || legacyVersion };
+    };
+    if (query.os?.length) {
+      conditions.push(
+        anyOf(
+          query.os.map((v) => {
+            const { name, version } = split(v, query.os!.length === 1 ? query.osVersion : undefined);
+            // Prefix match on the version, so `3.20` finds `3.20.3`.
+            return version
+              ? sql`(lower(s.os_name) = lower(${name}) AND s.os_version LIKE ${version + "%"})`
+              : sql`lower(s.os_name) = lower(${name})`;
+          }),
+        ),
+      );
     }
-    if (query.osVersion) {
-      // Prefix match, so `3.20` finds `3.20.3`. Distro versions carry a patch
-      // component that nobody filtering by "Alpine 3.20" wants to type.
-      conditions.push(sql`s.os_version LIKE ${query.osVersion + "%"}`);
-    }
-    if (query.runtime) {
+    if (query.runtime?.length) {
       /**
        * jsonb containment, not `->>`. The runtimes column is an ARRAY of
        * objects, and `@>` with a single-element array asks "does this array
        * contain an element with these fields" - which is both correct and the
-       * only form the GIN index on the column can serve. Extracting an element
-       * by position would also silently miss an image with two runtimes.
+       * only form the GIN index on the column can serve.
        */
-      const probe = query.runtimeVersion
-        ? [{ name: query.runtime.toLowerCase(), version: query.runtimeVersion }]
-        : [{ name: query.runtime.toLowerCase() }];
-      conditions.push(sql`s.runtimes @> ${JSON.stringify(probe)}::jsonb`);
+      conditions.push(
+        anyOf(
+          query.runtime.map((v) => {
+            const { name, version } = split(v, query.runtime!.length === 1 ? query.runtimeVersion : undefined);
+            const probe = version ? [{ name: name.toLowerCase(), version }] : [{ name: name.toLowerCase() }];
+            return sql`s.runtimes @> ${JSON.stringify(probe)}::jsonb`;
+          }),
+        ),
+      );
     }
 
     /*
       Membership filter. EXISTS rather than a join so an application in two of the selected
       group's overlapping sets still appears once - a join would emit it per matching row.
     */
-    if (query.group) {
+    if (query.group?.length) {
       conditions.push(sql`EXISTS (
         SELECT 1 FROM application_group_member gm
-        WHERE gm.application_id = a.id AND gm.group_id = ${query.group}::uuid
+        WHERE gm.application_id = a.id AND gm.group_id IN (${sql.join(query.group.map((g) => sql`${g}::uuid`), sql`, `)})
       )`);
     }
 

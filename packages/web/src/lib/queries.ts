@@ -840,8 +840,9 @@ export function useGrantableScope(environmentIds: string[], applicationSearch = 
 
   const all = [...groups, ...applications];
   return {
-    groups: groups.flatMap((q) => q.data?.items ?? []),
-    applications: applications.flatMap((q) => q.data?.items ?? []),
+    // Each tagged with the environment it was fetched for: the lists carry no environment of their own.
+    groups: groups.flatMap((q, i) => (q.data?.items ?? []).map((g) => ({ ...g, environmentId: environmentIds[i]! }))),
+    applications: applications.flatMap((q, i) => (q.data?.items ?? []).map((a) => ({ ...a, environmentId: environmentIds[i]! }))),
     isLoading: all.some((q) => q.isLoading),
     /*
       Surfaced rather than swallowed. A failed request leaves both lists empty, and an empty

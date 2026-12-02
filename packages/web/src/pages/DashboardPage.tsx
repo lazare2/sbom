@@ -343,7 +343,8 @@ export function DashboardPage() {
                       {scan.isLatest ? (
                         <>
                           {" "}
-                          <Badge tone="ok">current</Badge>
+                          {/* Negative margin: the tag must not make its row taller than the rows beside it. */}
+                          <span className="-my-1 inline-block align-middle"><Badge tone="ok">current</Badge></span>
                         </>
                       ) : null}
                     </Td>
@@ -387,12 +388,10 @@ export function DashboardPage() {
  * silently improves them - this is the row that says the numbers above are incomplete.
  */
 function NeedsAttentionCard() {
-  const { user } = useAuth();
   const coverage = useCoverageGaps(500);
   const data = coverage.data;
   const gaps = data?.worstOffenders ?? [];
   const paged = usePaged(gaps, 10);
-  const pending = data?.pendingConfirmation ?? 0;
 
   return (
     <Card>
@@ -469,25 +468,6 @@ function NeedsAttentionCard() {
         label="Needs attention pages"
       />
 
-      {/*
-        Shown to everyone, because an estate with unconfirmed applications is incomplete for
-        every reader. Only admins get the link: they are the only ones the queue is
-        actionable for, and a link that answers 403 is worse than no link.
-      */}
-      {pending > 0 ? (
-        <div className="border-t border-border-base px-4 py-3 text-xs text-text-muted">
-          {formatNumber(pending)} application{pending === 1 ? "" : "s"} awaiting confirmation -
-          registered by a build under a name nobody has matched to an application yet.
-          {user?.role === "admin" ? (
-            <>
-              {" "}
-              <Link to="/admin/pending" className="text-accent hover:underline">
-                Review the queue
-              </Link>
-            </>
-          ) : null}
-        </div>
-      ) : null}
     </Card>
   );
 }

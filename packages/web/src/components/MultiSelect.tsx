@@ -147,7 +147,8 @@ export function MultiSelect({
                 </div>
               ) : null}
             </div>,
-            document.body,
+            // Inside an open <dialog> when there is one: the dialog sits in the top layer, above body.
+            buttonRef.current?.closest("dialog") ?? document.body,
           )
         : null}
     </>

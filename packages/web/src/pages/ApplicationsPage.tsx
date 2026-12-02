@@ -1,7 +1,7 @@
 import { api } from "../lib/api.ts";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import type { ApplicationStatus, ApplicationSummary, PlatformBreakdown } from "@sbom/shared";
+import type { ApplicationStatus, AttributeDefinition, ApplicationSummary, PlatformBreakdown } from "@sbom/shared";
 import { applicationSort, sortDirections } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
 import {
@@ -13,8 +13,10 @@ import {
 } from "../lib/queries.ts";
 import { osLabel, PlatformChips, runtimeLabel } from "../components/Platform.tsx";
 import { formatDateTime, formatNumber, formatRelative, humanizeKey } from "../lib/format.ts";
-import { readBool, readEnum, readEnumList, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
+import { readBool, readEnum, readEnumList, readNumber, readString, readStringList, useUrlState } from "../lib/useUrlState.ts";
 import { useDebounced } from "../lib/useDebounced.ts";
+import { FilterBar, FilterField, PanelSection, type FilterChip } from "../components/FilterBar.tsx";
+import { MultiSelect } from "../components/MultiSelect.tsx";
 import { attributeText, ExportTableButton, exportDate, exportList, fetchAllPages, FullListsProvider } from "../components/ExportTable.tsx";
 import {
   Badge,
@@ -26,7 +28,6 @@ import {
   LoadingBlock,
   Pagination,
   PageHeader,
-  Select,
   StatusBadge,
   Table,
   TableWrap,
@@ -53,19 +54,21 @@ const DIRECTIONS = sortDirections;
 const DEFAULTS = {
   search: "",
   status: ["active", "pending_confirmation"] as ApplicationStatus[],
-  tribe: "",
-  squad: "",
-  owner: "",
-  severity: "",
+  tribe: [] as string[],
+  squad: [] as string[],
+  owner: [] as string[],
+  severity: [] as string[],
   /** Group membership filter, by id. See the note on `group` in the shared query schema. */
-  group: "",
+  group: [] as string[],
+  /** Admin-defined attributes, as `key:value`; values of one key are alternatives. */
+  attr: [] as string[],
   /**
    * Platform filters, matched against each application's CURRENT build. Held as
    * one combined string per axis (`alpine|3.20`) so a single select can offer
    * both "any Alpine" and "Alpine 3.20" without needing two controls.
    */
-  os: "",
-  runtime: "",
+  os: [] as string[],
+  runtime: [] as string[],
   staleOnly: false,
   sortBy: applicationSort.defaultField,
   sortDir: applicationSort.defaultDirection,
@@ -79,18 +82,16 @@ const urlSpec = {
   parse: (params: URLSearchParams) => ({
     search: readString(params, "search"),
     status: readEnumList(params, "status", ALL_STATUSES, DEFAULTS.status),
-    tribe: readString(params, "tribe"),
-    squad: readString(params, "squad"),
-    owner: readString(params, "owner"),
-    severity: readString(params, "severity"),
-    group: readString(params, "group"),
-    // Accepts either `?os=alpine` (from a chip link elsewhere in the app) or
-    // `?os=alpine|3.20` (from the select). Both have to work, because the chips
-    // on the detail pages deliberately link to the looser form.
-    os: readString(params, "os") + (params.get("osVersion") ? `|${params.get("osVersion")}` : ""),
-    runtime:
-      readString(params, "runtime") +
-      (params.get("runtimeVersion") ? `|${params.get("runtimeVersion")}` : ""),
+    tribe: readStringList(params, "tribe"),
+    squad: readStringList(params, "squad"),
+    owner: readStringList(params, "owner"),
+    severity: readStringList(params, "severity"),
+    group: readStringList(params, "group"),
+    attr: readStringList(params, "attr"),
+    // Accepts `?os=alpine` (from a chip link elsewhere in the app), `?os=alpine|3.20`, and the
+    // older `?os=alpine&osVersion=3.20`, because bookmarks and the detail-page chips use them.
+    os: withVersion(readStringList(params, "os"), params.get("osVersion")),
+    runtime: withVersion(readStringList(params, "runtime"), params.get("runtimeVersion")),
     staleOnly: readBool(params, "staleOnly"),
     sortBy: readEnum(params, "sortBy", SORT_FIELDS, applicationSort.defaultField),
     sortDir: readEnum(params, "sortDir", DIRECTIONS, applicationSort.defaultDirection),
@@ -99,11 +100,9 @@ const urlSpec = {
   }),
 };
 
-/** Splits `alpine|3.20` into the two query parameters the API takes. */
-function splitPlatformValue(value: string): { name?: string; version?: string } {
-  if (!value) return {};
-  const [name, version] = value.split("|");
-  return version ? { name, version } : { name };
+/** Folds a legacy `osVersion` / `runtimeVersion` parameter into a single-value list. */
+function withVersion(values: string[], version: string | null): string[] {
+  return version && values.length === 1 && !values[0]!.includes("|") ? [`${values[0]}|${version}`] : values;
 }
 
 export function ApplicationsPage() {
@@ -122,28 +121,26 @@ export function ApplicationsPage() {
     setSearchInput(state.search);
   }, [state.search]);
 
-  const queryParams = useMemo(() => {
-    const os = splitPlatformValue(state.os);
-    const runtime = splitPlatformValue(state.runtime);
-    return {
+  const queryParams = useMemo(
+    () => ({
       search: state.search || undefined,
       status: state.status,
-      tribe: state.tribe || undefined,
-      squad: state.squad || undefined,
-      owner: state.owner || undefined,
-      severity: state.severity || undefined,
-      group: state.group || undefined,
-      os: os.name,
-      osVersion: os.version,
-      runtime: runtime.name,
-      runtimeVersion: runtime.version,
+      tribe: state.tribe,
+      squad: state.squad,
+      owner: state.owner,
+      severity: state.severity,
+      group: state.group,
+      attr: state.attr,
+      os: state.os,
+      runtime: state.runtime,
       staleOnly: state.staleOnly || undefined,
       sortBy: state.sortBy,
       sortDir: state.sortDir,
       page: state.page,
       pageSize: 50,
-    };
-  }, [state]);
+    }),
+    [state],
+  );
 
   const { data, isLoading, isFetching, error, refetch } = useApplications(queryParams);
   const { data: definitions } = useAttributeDefinitions();
@@ -192,18 +189,63 @@ export function ApplicationsPage() {
   // never flash as lower_snake_case while the definitions request is in flight.
   const labelFor = (key: string) => definitions?.find((d) => d.key === key)?.label ?? humanizeKey(key);
 
+  const statusChanged =
+    state.status.length !== DEFAULTS.status.length || !state.status.every((s) => DEFAULTS.status.includes(s));
   const hasFilters =
     state.search !== "" ||
-    state.tribe !== "" ||
-    state.squad !== "" ||
-    state.owner !== "" ||
-    state.severity !== "" ||
-    state.group !== "" ||
-    state.os !== "" ||
-    state.runtime !== "" ||
+    [state.tribe, state.squad, state.owner, state.severity, state.group, state.attr, state.os, state.runtime].some(
+      (l) => l.length > 0,
+    ) ||
     state.staleOnly ||
-    state.status.length !== DEFAULTS.status.length ||
-    !state.status.every((s) => DEFAULTS.status.includes(s));
+    statusChanged;
+
+  /*
+    Hosting (where the application runs: Kubernetes, a cloud, a server) sits on the bar. It is
+    an admin-defined attribute, found by its label so renaming its key cannot hide it.
+  */
+  const hosting = definitions?.find((d) => d.isActive && /^(hosting|platform)$/i.test(d.label.trim()));
+  const otherAttributes = (definitions ?? []).filter(
+    (d) => d.isActive && d.id !== hosting?.id && !["tribe", "squad", "owner", "severity"].includes(d.key),
+  );
+  const attrValues = (key: string) =>
+    state.attr.filter((p) => p.startsWith(key + ":")).map((p) => p.slice(key.length + 1));
+  const setAttrValues = (key: string, values: string[]) =>
+    setState({ attr: [...state.attr.filter((p) => !p.startsWith(key + ":")), ...values.map((v) => `${key}:${v}`)], page: 1 });
+
+  const groupName = (id: string) => groups.data?.items.find((g) => g.id === id)?.name ?? id;
+  const osOptions = osFilterOptions(platforms.data);
+  const runtimeOptions = runtimeFilterOptions(platforms.data);
+  const optionLabel = (options: Array<{ value: string; label: string }>) => (v: string) =>
+    options.find((o) => o.value === v)?.label.trim() ?? v;
+  const set = (patch: Partial<typeof state>) => setState({ ...patch, page: 1 });
+
+  const list = (id: string, label: string, values: string[], clear: Partial<typeof state>, show: (v: string) => string = (v) => v): FilterChip[] =>
+    values.length > 0 ? [{ id, label, value: values.map(show).join(", "), onRemove: () => set(clear) }] : [];
+  const chips: FilterChip[] = [
+    ...(state.search ? [{ id: "search", label: "Search", value: state.search, onRemove: () => set({ search: "" }) }] : []),
+    ...list("tribe", labelFor("tribe"), state.tribe, { tribe: [] }),
+    ...list("squad", labelFor("squad"), state.squad, { squad: [] }),
+    ...list("owner", labelFor("owner"), state.owner, { owner: [] }),
+    ...list("severity", labelFor("severity"), state.severity, { severity: [] }),
+    ...list("group", "Group", state.group, { group: [] }, groupName),
+    ...list("os", "Operating system", state.os, { os: [] }, optionLabel(osOptions)),
+    ...list("runtime", "Runtime", state.runtime, { runtime: [] }, optionLabel(runtimeOptions)),
+    ...[...new Set(state.attr.map((p) => p.slice(0, p.indexOf(":"))))].map((key) => ({
+      id: "attr-" + key,
+      label: labelFor(key),
+      value: attrValues(key).join(", "),
+      onRemove: () => setAttrValues(key, []),
+    })),
+    ...(statusChanged
+      ? [{ id: "status", label: "Show", value: state.status.map(statusLabel).join(", "), onRemove: () => set({ status: DEFAULTS.status }) }]
+      : []),
+    ...(state.staleOnly ? [{ id: "stale", label: "Builds", value: "No recent build only", onRemove: () => set({ staleOnly: false }) }] : []),
+  ];
+  // Search, tribe, squad and hosting are on the bar; everything else counts on the button.
+  const panelCount =
+    chips.length - chips.filter((c) => ["search", "tribe", "squad"].includes(c.id) || c.id === "attr-" + hosting?.key).length;
+  const names = (values: string[] | undefined) =>
+    [...new Set((values ?? []).flatMap((v) => v.split(",").map((x) => x.trim())).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
   return (
     <FullListsProvider fetchFull={() => api.getFull("/dashboard/platforms")}>
@@ -241,145 +283,99 @@ export function ApplicationsPage() {
         }
       />
 
-      <Card className="mb-4">
-        <div className="flex flex-wrap items-end gap-3 p-3">
-          <div className="min-w-[220px] flex-1">
-            <label htmlFor="app-search" className="mb-1 block text-[11px] font-medium text-text-muted">
-              Search by name
-            </label>
-            <TextInput
-              id="app-search"
-              value={searchInput}
-              onChange={setSearchInput}
-              placeholder="payments-api"
-            />
-          </div>
+      <FilterBar
+        search={
+          <FilterField label="Search by name">
+            <TextInput id="app-search" value={searchInput} onChange={setSearchInput} placeholder="payments-api" />
+          </FilterField>
+        }
+        quick={
+          <>
+            <FilterField label={labelFor("tribe")} className="w-[160px]">
+              <MultiSelect label={labelFor("tribe") + "s"} options={names(tribes.data)} selected={state.tribe} onChange={(tribe) => set({ tribe })} />
+            </FilterField>
+            <FilterField label={labelFor("squad")} className="w-[160px]">
+              <MultiSelect label={labelFor("squad") + "s"} options={names(squads.data)} selected={state.squad} onChange={(squad) => set({ squad })} />
+            </FilterField>
+            {hosting ? (
+              <FilterField label={hosting.label} className="w-[160px]">
+                <AttributeMultiSelect definition={hosting} selected={attrValues(hosting.key)} onChange={(v) => setAttrValues(hosting.key, v)} />
+              </FilterField>
+            ) : null}
+          </>
+        }
+        chips={chips}
+        onClearAll={() => {
+          setSearchInput("");
+          reset();
+        }}
+        panelCount={panelCount}
+        resultLabel={data ? `${formatNumber(data.total)} application${data.total === 1 ? "" : "s"} match` : undefined}
+        panel={
+          <>
+            <PanelSection title="Ownership">
+              <FilterField label={labelFor("owner")}>
+                <MultiSelect label={labelFor("owner") + "s"} options={names(owners.data)} selected={state.owner} onChange={(owner) => set({ owner })} />
+              </FilterField>
+              <FilterField label={labelFor("severity")}>
+                <MultiSelect label={labelFor("severity")} options={names(severities.data)} selected={state.severity} onChange={(severity) => set({ severity })} />
+              </FilterField>
+              <FilterField label="Group">
+                <MultiSelect
+                  label="Groups"
+                  options={(groups.data?.items ?? []).map((g) => g.id)}
+                  renderOption={(id) => {
+                    const g = groups.data?.items.find((x) => x.id === id);
+                    return g ? `${g.name} (${g.applicationCount})` : id;
+                  }}
+                  selected={state.group}
+                  onChange={(group) => set({ group })}
+                />
+              </FilterField>
+            </PanelSection>
 
-          <div>
-            <label htmlFor="f-tribe" className="mb-1 block text-[11px] font-medium text-text-muted">
-              {labelFor("tribe")}
-            </label>
-            <Select
-              id="f-tribe"
-              value={state.tribe}
-              onChange={(v) => setState({ tribe: v })}
-              options={[{ value: "", label: "Any" }, ...(tribes.data ?? []).map((v) => ({ value: v, label: v }))]}
-            />
-          </div>
+            {otherAttributes.length > 0 ? (
+              <PanelSection title="Attributes">
+                {otherAttributes.map((d) => (
+                  <FilterField key={d.key} label={d.label}>
+                    <AttributeMultiSelect definition={d} selected={attrValues(d.key)} onChange={(v) => setAttrValues(d.key, v)} />
+                  </FilterField>
+                ))}
+              </PanelSection>
+            ) : null}
 
-          <div>
-            <label htmlFor="f-squad" className="mb-1 block text-[11px] font-medium text-text-muted">
-              {labelFor("squad")}
-            </label>
-            <Select
-              id="f-squad"
-              value={state.squad}
-              onChange={(v) => setState({ squad: v })}
-              options={[{ value: "", label: "Any" }, ...(squads.data ?? []).map((v) => ({ value: v, label: v }))]}
-            />
-          </div>
+            <PanelSection title="What the current build runs on">
+              <FilterField label="Operating system">
+                <MultiSelect
+                  label="Operating systems"
+                  options={osOptions.filter((o) => o.value).map((o) => o.value)}
+                  renderOption={optionLabel(osOptions)}
+                  selected={state.os}
+                  onChange={(os) => set({ os })}
+                />
+              </FilterField>
+              <FilterField label="Runtime">
+                <MultiSelect
+                  label="Runtimes"
+                  options={runtimeOptions.filter((o) => o.value).map((o) => o.value)}
+                  renderOption={optionLabel(runtimeOptions)}
+                  selected={state.runtime}
+                  onChange={(runtime) => set({ runtime })}
+                />
+              </FilterField>
+            </PanelSection>
 
-          <div>
-            <label htmlFor="f-owner" className="mb-1 block text-[11px] font-medium text-text-muted">
-              {labelFor("owner")}
-            </label>
-            <Select
-              id="f-owner"
-              value={state.owner}
-              onChange={(v) => setState({ owner: v })}
-              options={[{ value: "", label: "Any" }, ...(owners.data ?? []).map((v) => ({ value: v, label: v }))]}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="f-severity" className="mb-1 block text-[11px] font-medium text-text-muted">
-              {labelFor("severity")}
-            </label>
-            <Select
-              id="f-severity"
-              value={state.severity}
-              onChange={(v) => setState({ severity: v })}
-              options={[
-                { value: "", label: "Any" },
-                ...(severities.data ?? []).map((v) => ({ value: v, label: v })),
-              ]}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="f-group" className="mb-1 block text-[11px] font-medium text-text-muted">
-              Group
-            </label>
-            <Select
-              id="f-group"
-              value={state.group}
-              onChange={(v) => setState({ group: v, page: 1 })}
-              /*
-                Options carry the member count so an empty group is visibly empty before it is
-                selected - otherwise picking one returns no rows and reads as a broken filter
-                rather than as a group nobody has filled in yet.
-              */
-              options={[
-                { value: "", label: "Any" },
-                ...(groups.data?.items ?? []).map((g) => ({
-                  value: g.id,
-                  label: `${g.name} (${g.applicationCount})`,
-                })),
-              ]}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="f-os" className="mb-1 block text-[11px] font-medium text-text-muted">
-              Operating system
-            </label>
-            <Select
-              id="f-os"
-              value={state.os}
-              onChange={(v) => setState({ os: v })}
-              options={osFilterOptions(platforms.data)}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="f-runtime" className="mb-1 block text-[11px] font-medium text-text-muted">
-              Runtime
-            </label>
-            <Select
-              id="f-runtime"
-              value={state.runtime}
-              onChange={(v) => setState({ runtime: v })}
-              options={runtimeFilterOptions(platforms.data)}
-            />
-          </div>
-
-          {hasFilters ? (
-            <Button size="sm" variant="ghost" onClick={reset}>
-              Clear filters
-            </Button>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border-base px-3 py-2">
-          <span className="text-[11px] font-medium text-text-muted">Show</span>
-          {ALL_STATUSES.map((status) => (
-            <Checkbox
-              key={status}
-              checked={state.status.includes(status)}
-              onChange={() => toggleStatus(status)}
-              label={status === "pending_confirmation" ? "Unconfirmed" : status === "active" ? "Active" : "Inactive"}
-            />
-          ))}
-          <span aria-hidden="true" className="text-border-strong">
-            |
-          </span>
-          <Checkbox
-            checked={state.staleOnly}
-            onChange={(v) => setState({ staleOnly: v })}
-            label="No recent build only"
-          />
-        </div>
-      </Card>
+            <PanelSection title="Show">
+              <div className="flex flex-col gap-2">
+                {ALL_STATUSES.map((status) => (
+                  <Checkbox key={status} checked={state.status.includes(status)} onChange={() => toggleStatus(status)} label={statusLabel(status)} />
+                ))}
+                <Checkbox checked={state.staleOnly} onChange={(v) => set({ staleOnly: v })} label="No recent build only" />
+              </div>
+            </PanelSection>
+          </>
+        }
+      />
 
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
 
@@ -462,7 +458,7 @@ export function ApplicationsPage() {
                               <button
                                 key={g.id}
                                 type="button"
-                                onClick={() => setState({ group: g.id, page: 1 })}
+                                onClick={() => setState({ group: [g.id], page: 1 })}
                                 title={`Show only applications in ${g.name}`}
                                 className="rounded bg-neutral-subtle px-1.5 py-0.5 text-[11px] text-text-muted hover:text-accent"
                               >
@@ -485,9 +481,9 @@ export function ApplicationsPage() {
                           ) : null}
                         </div>
                       </Td>
-                      <Td className="text-text-muted">{attributeText(app.attributes.tribe) ?? " - "}</Td>
-                      <Td className="text-text-muted">{String(app.attributes.squad ?? " - ")}</Td>
-                      <Td className="text-text-muted">{String(app.attributes.owner ?? " - ")}</Td>
+                      <ShortCell value={attributeText(app.attributes.tribe)} />
+                      <ShortCell value={attributeText(app.attributes.squad)} />
+                      <ShortCell value={attributeText(app.attributes.owner)} />
                       <Td>
                         <SeverityCell value={app.attributes.severity} />
                       </Td>
@@ -529,6 +525,54 @@ export function ApplicationsPage() {
  * "Alpine 3.19" answers "who is behind". Offering only the versions would make
  * the first question require selecting five options one at a time.
  */
+/**
+ * A name in a narrow column: one line, cut with "…" when it does not fit, the full text on
+ * hover. Breaking a word mid-way ("Paym-ents") reads worse than a shortened one.
+ */
+function ShortCell({ value }: { value: string | null | undefined }) {
+  return (
+    <Td className="text-text-muted" title={value ?? undefined}>
+      <span className="block max-w-[110px] truncate">{value || " - "}</span>
+    </Td>
+  );
+}
+
+function statusLabel(status: ApplicationStatus): string {
+  return status === "pending_confirmation" ? "Unconfirmed" : status === "active" ? "Active" : "Inactive";
+}
+
+/**
+ * A filter on one attribute: its fixed options when it has them (select, yes/no), otherwise
+ * the values applications actually carry.
+ */
+function AttributeMultiSelect({
+  definition,
+  selected,
+  onChange,
+}: {
+  definition: AttributeDefinition;
+  selected: string[];
+  onChange: (values: string[]) => void;
+}) {
+  const used = useAttributeValues(definition.key);
+  const options =
+    definition.type === "boolean"
+      ? ["true", "false"]
+      : definition.options?.length
+        ? definition.options
+        : [...new Set(used.data ?? [])].sort((a, b) => a.localeCompare(b));
+  return (
+    <MultiSelect
+      label={definition.label}
+      options={options}
+      selected={selected}
+      onChange={onChange}
+      loading={used.isLoading}
+      renderOption={definition.type === "boolean" ? (v) => (v === "true" ? "Yes" : "No") : undefined}
+    />
+  );
+}
+
 function osFilterOptions(
   data: PlatformBreakdown | undefined,
 ): Array<{ value: string; label: string }> {

@@ -347,7 +347,10 @@ export function AdminUsersPage() {
                     return (
                       <Tr key={u.id}>
                         <Td>
-                          <span className="font-medium text-text-base">{u.email}</span>
+                          {/* One line, cut with "…": a wrapped address breaks mid-word. Full text on hover. */}
+                          <span className="block max-w-[190px] truncate font-medium text-text-base" title={u.email}>
+                            {u.email}
+                          </span>
                           {isSelf ? (
                             <>
                               {" "}
@@ -383,8 +386,10 @@ export function AdminUsersPage() {
                             </>
                           ) : null}
                         </Td>
-                        <Td>
-                          {[u.firstName, u.lastName].filter(Boolean).join(" ") || <span className="text-text-faint">-</span>}
+                        <Td title={[u.firstName, u.lastName].filter(Boolean).join(" ")}>
+                          <span className="block max-w-[120px] truncate">
+                            {[u.firstName, u.lastName].filter(Boolean).join(" ") || <span className="text-text-faint">-</span>}
+                          </span>
                         </Td>
                         <Td>
                           <button
@@ -406,11 +411,11 @@ export function AdminUsersPage() {
                             <Badge tone="danger">Deactivated</Badge>
                           )}
                         </Td>
-                        <Td title={u.lastLoginAt ?? ""}>{formatRelative(u.lastLoginAt)}</Td>
+                        <Td title={u.lastLoginAt ?? ""} className="whitespace-nowrap">{formatRelative(u.lastLoginAt)}</Td>
                         <Td align="right" className="nums">
                           {u.activeSessions}
                         </Td>
-                        <Td title={u.createdAt}>{formatDate(u.createdAt)}</Td>
+                        <Td title={u.createdAt} className="whitespace-nowrap">{formatDate(u.createdAt)}</Td>
                         <Td>
                           <AccessCell
                             user={u}
@@ -421,7 +426,7 @@ export function AdminUsersPage() {
                           />
                         </Td>
                         <Td align="right" className="sticky right-0 bg-bg-raised shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.15)]">
-                          <div className="flex flex-nowrap justify-end gap-1.5">
+                          <div className="flex flex-nowrap justify-end gap-1.5 whitespace-nowrap [&_button]:whitespace-nowrap">
                             {/* The everyday action as a button; the rest in one menu, so a row stays one line high. */}
                             <Button
                               size="sm"
