@@ -625,19 +625,6 @@ export function useInventoryReport(params: Record<string, unknown>) {
   });
 }
 
-export function useAnalyticsReport(periodDays: number, filter: Record<string, unknown> = {}) {
-  return useQuery({
-    queryKey: queryKeys.analyticsReport(periodDays, filter),
-    queryFn: () =>
-      api.get<AnalyticsReport>(`/analytics/report${toQueryString({ periodDays, ...filter })}`),
-    // Heavier than the dashboard's aggregates - the churn section compares two
-    // builds per application - so it is cached longer. Changing the period is a
-    // different key and refetches immediately.
-    staleTime: 5 * 60 * 1000,
-    placeholderData: (previous) => previous,
-  });
-}
-
 /** The management report: one period and the ones before it, from the nightly history. */
 export function useManagementReport(params: Record<string, unknown>, enabled = true) {
   return useQuery({
@@ -650,23 +637,9 @@ export function useManagementReport(params: Record<string, unknown>, enabled = t
   });
 }
 
-/**
- * URL for the PDF of a given window. Used as a plain link, so the browser downloads it.
- *
- * Carries the vulnerability filter so the printed report matches the screen it was
- * downloaded from. A Download button that quietly produced a different report than the one
- * on display is the exact drift the single-payload design exists to prevent.
- */
 /** The management report as a PDF, for the same settings as the page. Used as a plain link. */
 export function managementReportPdfUrl(params: Record<string, unknown>): string {
   return `/api/v1/analytics/management.pdf${toQueryString(params)}`;
-}
-
-export function analyticsReportPdfUrl(
-  periodDays: number,
-  filter: Record<string, unknown> = {},
-): string {
-  return `/api/v1/analytics/report.pdf${toQueryString({ periodDays, ...filter })}`;
 }
 
 // --- admin -----------------------------------------------------------------

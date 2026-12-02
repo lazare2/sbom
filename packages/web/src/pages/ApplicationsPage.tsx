@@ -35,7 +35,7 @@ import {
   TextInput,
   Th,
   Tr,
-  NAME_COLUMN_MIN_WIDTH,
+
 } from "../components/ui.tsx";
 
 const ALL_STATUSES = ["active", "inactive", "pending_confirmation"] as const;
@@ -397,19 +397,19 @@ export function ApplicationsPage() {
               <Table>
                 <thead>
                   <tr>
-                    <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
+                    <Th minWidth="190px" onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
                       Application
                     </Th>
-                    <Th onSort={() => sort.toggle("status")} sorted={sort.stateOf("status")} width="130px">
+                    <Th onSort={() => sort.toggle("status")} sorted={sort.stateOf("status")} width="130px" minWidth="112px">
                       Status
                     </Th>
-                    <Th onSort={() => sortByAttribute("tribe")} sorted={attributeSortState("tribe")}>
+                    <Th onSort={() => sortByAttribute("tribe")} sorted={attributeSortState("tribe")} width="150px">
                       {labelFor("tribe")}
                     </Th>
-                    <Th onSort={() => sortByAttribute("squad")} sorted={attributeSortState("squad")}>
+                    <Th onSort={() => sortByAttribute("squad")} sorted={attributeSortState("squad")} width="150px">
                       {labelFor("squad")}
                     </Th>
-                    <Th onSort={() => sortByAttribute("owner")} sorted={attributeSortState("owner")}>
+                    <Th onSort={() => sortByAttribute("owner")} sorted={attributeSortState("owner")} width="140px">
                       {labelFor("owner")}
                     </Th>
                     <Th
@@ -419,7 +419,7 @@ export function ApplicationsPage() {
                     >
                       {labelFor("severity")}
                     </Th>
-                    <Th onSort={() => sort.toggle("platform")} sorted={sort.stateOf("platform")} width="240px">
+                    <Th onSort={() => sort.toggle("platform")} sorted={sort.stateOf("platform")} width="240px" minWidth="180px">
                       Runs on
                     </Th>
                     <Th
@@ -445,22 +445,17 @@ export function ApplicationsPage() {
                         >
                           {app.name}
                         </Link>
+                        {/* One line per row: the groups are listed only in the row's details popup. */}
                         {app.groups.length > 0 ? (
-                          <div className="mt-0.5 flex flex-wrap gap-1">
+                          <div data-detail-only="" data-detail-label="Groups" hidden>
                             {app.groups.map((g) => (
-                              /*
-                                Clicking a chip filters this list to that group rather than
-                                opening it. The reader is already looking at applications, and
-                                "show me the rest of these" is the next question far more often
-                                than "take me to the group's own page" - which the Groups nav
-                                item and the group name on the detail page both still offer.
-                              */
+                              /* In the popup, clicking a group filters the list to it, as the chips here used to. */
                               <button
                                 key={g.id}
                                 type="button"
                                 onClick={() => setState({ group: [g.id], page: 1 })}
                                 title={`Show only applications in ${g.name}`}
-                                className="rounded bg-neutral-subtle px-1.5 py-0.5 text-[11px] text-text-muted hover:text-accent"
+                                className="rounded bg-neutral-subtle px-1.5 py-0.5 text-xs text-text-base hover:text-accent"
                               >
                                 {g.name}
                               </button>
@@ -469,7 +464,7 @@ export function ApplicationsPage() {
                         ) : null}
                       </Td>
                       <Td>
-                        <div className="flex flex-wrap items-center gap-1">
+                        <div data-chips="" className="flex flex-wrap items-center gap-1">
                           <StatusBadge status={app.status} />
                           {app.isStale ? (
                             <Badge
@@ -532,7 +527,7 @@ export function ApplicationsPage() {
 function ShortCell({ value }: { value: string | null | undefined }) {
   return (
     <Td className="text-text-muted" title={value ?? undefined}>
-      <span className="block max-w-[110px] truncate">{value || " - "}</span>
+      {value || " - "}
     </Td>
   );
 }

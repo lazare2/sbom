@@ -177,7 +177,6 @@ function InventoryBody({ report, isAdmin }: { report: InventoryReport; isAdmin: 
 /** Size, not risk: a big image costs more to review and patch, but is not automatically worse. */
 function LargestApplicationsCard({ rows }: { rows: TopProjectEntry[] }) {
   // Reduced over every row, not read off the first: the headers are sortable.
-  const max = rows.reduce((m, r) => Math.max(m, r.packages), 0);
   const sort = useClientSort(
     rows,
     { application: "text", platform: "text", packages: "number" } as const,
@@ -222,7 +221,6 @@ function LargestApplicationsCard({ rows }: { rows: TopProjectEntry[] }) {
                 <Th onSort={() => sort.toggle("packages")} sorted={sort.stateOf("packages")} align="right">
                   Packages
                 </Th>
-                <Th width="130px">Share</Th>
               </tr>
             </thead>
             <tbody>
@@ -238,9 +236,6 @@ function LargestApplicationsCard({ rows }: { rows: TopProjectEntry[] }) {
                   </Td>
                   <Td align="right" className="nums">
                     {formatNumber(p.packages)}
-                  </Td>
-                  <Td>
-                    <ShareBar value={p.packages} max={max} />
                   </Td>
                 </Tr>
               ))}
@@ -430,7 +425,7 @@ function PackagesCard({
                             {vulns.advisories > 0 ? formatNumber(vulns.advisories) : <span className="text-text-faint">0</span>}
                           </Td>
                           <Td>
-                            <span className="inline-flex flex-wrap gap-1">
+                            <span data-chips="" className="inline-flex flex-wrap gap-1">
                               <CriticalHighBadges critical={vulns.critical} high={vulns.high} />
                               {vulns.knownExploited > 0 ? (
                                 <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list">

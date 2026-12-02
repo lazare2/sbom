@@ -41,16 +41,16 @@ export function StatTile({
       <button
         type="button"
         onClick={onClick}
-        className="block w-full rounded-lg border border-border-base bg-bg-raised px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-bg-subtle"
+        className="block h-full w-full rounded-lg border border-border-base bg-bg-raised px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-bg-subtle"
       >
         {body}
       </button>
     );
-  if (!to) return <div className="rounded-lg border border-border-base bg-bg-raised px-4 py-3">{body}</div>;
+  if (!to) return <div className="h-full rounded-lg border border-border-base bg-bg-raised px-4 py-3">{body}</div>;
   return (
     <Link
       to={to}
-      className="block rounded-lg border border-border-base bg-bg-raised px-4 py-3 transition-colors hover:border-border-strong hover:bg-bg-subtle"
+      className="block h-full rounded-lg border border-border-base bg-bg-raised px-4 py-3 transition-colors hover:border-border-strong hover:bg-bg-subtle"
     >
       {body}
     </Link>

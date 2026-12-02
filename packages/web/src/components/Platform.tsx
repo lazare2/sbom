@@ -151,7 +151,7 @@ export function PlatformChips({
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span data-chips="" className="inline-flex flex-wrap items-center gap-1">
       {os ? (
         <Chip
           tone={OS_TONE[platform.osName?.toLowerCase() ?? ""] ?? "bg-neutral-subtle text-text-muted"}
