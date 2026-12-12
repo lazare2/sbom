@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type {
   PackageAdvisoryCounts,
-  PackageApplicationEntry,
+  PackageProjectEntry,
   PackageDetail,
   PackageDetailQuery,
   PackageSearchQuery,
@@ -12,14 +12,15 @@ import type {
 import type { Database } from "../../db/client.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
-import { applicationInAnyScope, type ReadScope } from "../environments/environment.service.js";
-import { NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { instanceInAnyScope, type ReadScope } from "../environments/environment.service.js";
+import { NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { EXPANDABLE_LIST_CAP, type PackageAdvisoryRef } from "@sbom/shared";
 
 /**
  * Upper bound on distinct package versions one search considers.
  *
- * The same cap, for the same reason, as the per-application search: a two-letter substring
+ * The same cap, for the same reason, as the per-project search: a two-letter substring
  * can match a large slice of the catalogue, and everything after the first stage joins the
  * largest table in the schema. Exceeding it is reported, never silently trimmed.
  */
@@ -28,9 +29,9 @@ const MATCH_CAP = 2000;
 /**
  * Package-first search: which packages match, and where each one is used.
  *
- * The per-application search answers "list every application and package pair", which is
+ * The per-project search answers "list every project and package pair", which is
  * the right shape for an export and the wrong one for reading - a search for `log4` lists
- * applications first and makes the reader assemble the package picture themselves. This
+ * projects first and makes the reader assemble the package picture themselves. This
  * service collapses that into one row per package (name within an ecosystem, per estate)
  * and a drill-down per package.
  *
@@ -41,18 +42,18 @@ const MATCH_CAP = 2000;
  *
  * ## Current and dropped, at package level
  *
- * An application *currently uses* a package when its latest build ships any version of it.
+ * A project *currently uses* a package when its latest build ships any version of it.
  * It *dropped* the package when an earlier build shipped it and the latest ships no version
  * at all. An upgrade from 1.0 to 1.1 is therefore neither - it is still current use, which
- * is what a reader asking "who ships log4j" means. (The per-application search counts the
+ * is what a reader asking "who ships log4j" means. (The per-project search counts the
  * 1.0 pair as historical; that is correct for a pair and wrong for a package.)
  *
  * ## Vulnerabilities
  *
- * A secondary column, counted over current builds only - a version an application dropped is
+ * A secondary column, counted over current builds only - a version a project dropped is
  * not exposure - and excluding accepted risks with the same predicate every other count uses.
- * Distinct advisories, not findings: a CVE affecting forty applications is one advisory, and
- * how many applications it reaches is its own column.
+ * Distinct advisories, not findings: a CVE affecting forty projects is one advisory, and
+ * how many projects it reaches is its own column.
  */
 export class PackageSearchService {
   constructor(private readonly deps: { db: Database }) {}
@@ -87,26 +88,26 @@ export class PackageSearchService {
         LIMIT ${MATCH_CAP + 1}
       ),
       usage AS (
-        SELECT DISTINCT ON (sc.component_id, sc.application_id)
-               sc.component_id, sc.application_id, sc.scan_id AS last_seen_scan_id
+        SELECT DISTINCT ON (sc.component_id, sc.instance_id)
+               sc.component_id, sc.instance_id, sc.scan_id AS last_seen_scan_id
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT id FROM matched)
-        ORDER BY sc.component_id, sc.application_id, sc.created_at DESC, sc.scan_id DESC
+        ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
       ),
       pairs AS (
         SELECT a.environment_id, lower(m.name) AS name_key, m.ecosystem,
                m.id AS component_id, m.name, m.version, m.kind, m.vuln_scanned_at,
-               a.id AS application_id,
+               a.id AS instance_id,
                (u.last_seen_scan_id = a.latest_scan_id) AS in_latest
         FROM usage u
         JOIN matched m     ON m.id = u.component_id
-        JOIN application a ON a.id = u.application_id
-        WHERE ${applicationInAnyScope("a", scopes)} ${statusCondition}
+        JOIN project_instance a ON a.id = u.instance_id
+        WHERE ${instanceInAnyScope("a", scopes)} ${statusCondition}
       ),
       app_pkg AS (
-        SELECT environment_id, name_key, ecosystem, application_id, bool_or(in_latest) AS current
+        SELECT environment_id, name_key, ecosystem, instance_id, bool_or(in_latest) AS current
         FROM pairs
-        GROUP BY environment_id, name_key, ecosystem, application_id
+        GROUP BY environment_id, name_key, ecosystem, instance_id
       ),
       pkg AS (
         SELECT environment_id, name_key, ecosystem,
@@ -141,8 +142,11 @@ export class PackageSearchService {
         coalesce(vu.advisories, 0)::int AS advisories,
         coalesce(vu.critical, 0)::int   AS critical,
         coalesce(vu.high, 0)::int       AS high,
+        coalesce(vu.medium, 0)::int     AS medium,
+        coalesce(vu.low, 0)::int        AS low,
         coalesce(vu.kev, 0)::int        AS kev,
         coalesce(vu.vulnerable_apps, 0)::int AS vulnerable_apps,
+        vu.vulnerable_app_list, vu.advisory_list,
         count(*) OVER () AS total,
         (SELECT count(*) FROM matched) AS matched_components
       FROM pkg
@@ -168,7 +172,7 @@ export class PackageSearchService {
   }
 
   /**
-   * One package in one estate: its versions, and every application that uses or used it.
+   * One package in one estate: its versions, and every project that uses or used it.
    *
    * Two queries rather than one: the usage rows and the findings rows have different grains,
    * and folding them together in SQL would multiply each usage row by its advisory count. The
@@ -187,23 +191,23 @@ export class PackageSearchService {
         WHERE lower(name) = lower(${query.name}) AND ecosystem = ${query.ecosystem}
       ),
       usage AS (
-        SELECT DISTINCT ON (sc.component_id, sc.application_id)
-               sc.component_id, sc.application_id,
+        SELECT DISTINCT ON (sc.component_id, sc.instance_id)
+               sc.component_id, sc.instance_id,
                sc.scan_id AS last_seen_scan_id, sc.created_at AS last_seen_at
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT id FROM matched)
-        ORDER BY sc.component_id, sc.application_id, sc.created_at DESC, sc.scan_id DESC
+        ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
       ),
       pairs AS (
         SELECT m.id AS component_id, m.name, m.version, (m.vuln_scanned_at IS NOT NULL) AS assessed,
-               a.id AS application_id, a.name AS application_name, a.status AS application_status,
+               a.id AS instance_id, a.name AS project_name, a.status AS project_status,
                (u.last_seen_scan_id = a.latest_scan_id) AS in_latest,
                u.last_seen_scan_id, u.last_seen_at, s.build_number
         FROM usage u
         JOIN matched m     ON m.id = u.component_id
-        JOIN application a ON a.id = u.application_id
+        JOIN project_instance a ON a.id = u.instance_id
         JOIN scan s        ON s.id = u.last_seen_scan_id
-        WHERE ${applicationInAnyScope("a", [scope])} ${statusCondition}
+        WHERE ${instanceInAnyScope("a", [scope])} ${statusCondition}
       )`;
 
     const pairRows = rowsOf(
@@ -214,11 +218,11 @@ export class PackageSearchService {
       ? rowsOf(
           await this.deps.db.execute<Row<DetailFindingRow>>(sql`
             WITH ${base}
-            SELECT p.application_id, p.version, v.id AS vulnerability_id, v.severity,
-                   v.known_exploited
+            SELECT p.instance_id, p.version, v.id AS vulnerability_id, v.severity,
+                   v.known_exploited, ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS display_id
             FROM pairs p
             JOIN component c ON c.id = p.component_id
-            JOIN application a ON a.id = p.application_id
+            JOIN project_instance a ON a.id = p.instance_id
             JOIN component_vulnerability cv ON cv.component_id = p.component_id
             JOIN vulnerability v ON v.id = cv.vulnerability_id
             WHERE p.in_latest AND ${NOT_SUPPRESSED}
@@ -238,18 +242,19 @@ export class PackageSearchService {
           componentId: String(p.component_id),
           version: p.version,
           assessed: p.assessed === true,
-          applicationId: p.application_id,
-          applicationName: p.application_name,
-          applicationStatus: p.application_status,
+          instanceId: p.instance_id,
+          projectName: p.project_name,
+          projectStatus: p.project_status,
           inLatest: p.in_latest === true,
           lastSeenScanId: p.last_seen_scan_id,
           lastSeenAt: toIso(p.last_seen_at) ?? "",
           lastSeenBuildNumber: p.build_number,
         })),
         findingRows.map((f) => ({
-          applicationId: f.application_id,
+          instanceId: f.instance_id,
           version: f.version,
           vulnerabilityId: f.vulnerability_id,
+          displayId: f.display_id,
           severity: f.severity,
           knownExploited: f.known_exploited === true,
         })),
@@ -264,20 +269,22 @@ function vulnCte(enabled: boolean): SQL {
   if (!enabled) {
     return sql`vuln AS (
       SELECT NULL::uuid AS environment_id, NULL::text AS name_key, NULL::text AS ecosystem,
-             0 AS advisories, 0 AS critical, 0 AS high, 0 AS kev, 0 AS vulnerable_apps
+             0 AS advisories, 0 AS critical, 0 AS high, 0 AS medium, 0 AS low, 0 AS kev, 0 AS vulnerable_apps,
+             NULL::text[] AS vulnerable_app_list, NULL::jsonb AS advisory_list
       WHERE FALSE
     )`;
   }
   /*
-    Joined back to component and application under the aliases NOT_SUPPRESSED expects, so the
+    Joined back to component and project under the aliases NOT_SUPPRESSED expects, so the
     accepted-risk rule here is the one every other count applies, not a hand-written copy.
   */
   return sql`findings AS (
-      SELECT p.environment_id, p.name_key, p.ecosystem, p.application_id,
-             v.id AS vulnerability_id, v.severity, v.known_exploited
+      SELECT p.environment_id, p.name_key, p.ecosystem, p.instance_id, a.name AS project_name,
+             v.id AS vulnerability_id, v.severity, v.known_exploited,
+             ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS display_id
       FROM pairs p
       JOIN component c   ON c.id = p.component_id
-      JOIN application a ON a.id = p.application_id
+      JOIN project_instance a ON a.id = p.instance_id
       JOIN component_vulnerability cv ON cv.component_id = p.component_id
       JOIN vulnerability v ON v.id = cv.vulnerability_id
       WHERE p.in_latest AND ${NOT_SUPPRESSED}
@@ -287,8 +294,13 @@ function vulnCte(enabled: boolean): SQL {
              count(DISTINCT vulnerability_id)::int AS advisories,
              count(DISTINCT vulnerability_id) FILTER (WHERE severity = 'critical')::int AS critical,
              count(DISTINCT vulnerability_id) FILTER (WHERE severity = 'high')::int AS high,
+             count(DISTINCT vulnerability_id) FILTER (WHERE severity = 'medium')::int AS medium,
+             count(DISTINCT vulnerability_id) FILTER (WHERE severity = 'low')::int AS low,
              count(DISTINCT vulnerability_id) FILTER (WHERE known_exploited)::int AS kev,
-             count(DISTINCT application_id)::int AS vulnerable_apps
+             count(DISTINCT instance_id)::int AS vulnerable_apps,
+             array_agg(DISTINCT project_name ORDER BY project_name) AS vulnerable_app_list,
+             jsonb_agg(DISTINCT jsonb_build_object('id', vulnerability_id, 'display', display_id,
+                                                   'severity', severity, 'kev', known_exploited)) AS advisory_list
       FROM findings
       GROUP BY environment_id, name_key, ecosystem
     )`;
@@ -317,7 +329,7 @@ function packageOrderBy(sortBy: PackageSearchQuery["sortBy"], dir: PackageSearch
       return orderBy([sql`pkg.ecosystem ${d}`, byName], unique);
     case "environment":
       return orderBy([sql`lower(e.name) ${d}`, byName], unique);
-    case "historicalApplications":
+    case "historicalProjects":
       return orderBy([sql`pkg.historical_apps ${d}`, byName], unique);
     case "versionsInUse":
       return orderBy([sql`pv.versions_in_use ${d}`, byName], unique);
@@ -325,9 +337,9 @@ function packageOrderBy(sortBy: PackageSearchQuery["sortBy"], dir: PackageSearch
       return orderBy([sql`coalesce(vu.advisories, 0) ${d}`, byName], unique);
     case "critical":
       return orderBy([sql`coalesce(vu.critical, 0) ${d}`, sql`coalesce(vu.high, 0) ${d}`, byName], unique);
-    case "vulnerableApplications":
+    case "vulnerableProjects":
       return orderBy([sql`coalesce(vu.vulnerable_apps, 0) ${d}`, byName], unique);
-    case "currentApplications":
+    case "currentProjects":
     default:
       return orderBy([sql`pkg.current_apps ${d}`, sql`pkg.historical_apps ${d}`, byName], unique);
   }
@@ -340,8 +352,8 @@ function toPackageRow(r: SearchRow, vulnScanningEnabled: boolean): PackageSearch
     name: r.name,
     ecosystem: r.ecosystem,
     kind: r.kind,
-    currentApplications: Number(r.current_apps),
-    historicalApplications: Number(r.historical_apps),
+    currentProjects: Number(r.current_apps),
+    historicalProjects: Number(r.historical_apps),
     versionsInUse: Number(r.versions_in_use),
     versionsEver: Number(r.versions_ever),
     versionSample: Array.isArray(r.version_sample)
@@ -354,8 +366,12 @@ function toPackageRow(r: SearchRow, vulnScanningEnabled: boolean): PackageSearch
           advisories: Number(r.advisories),
           critical: Number(r.critical),
           high: Number(r.high),
+          medium: Number(r.medium),
+          low: Number(r.low),
           knownExploited: Number(r.kev),
-          vulnerableApplications: Number(r.vulnerable_apps),
+          vulnerableProjects: Number(r.vulnerable_apps),
+          vulnerableProjectList: (r.vulnerable_app_list ?? []).slice(0, EXPANDABLE_LIST_CAP),
+          advisoryList: advisoryListOf(r.advisory_list),
         }
       : null,
   };
@@ -369,10 +385,10 @@ export interface DetailPair {
   componentId: string;
   version: string | null;
   assessed: boolean;
-  applicationId: string;
-  applicationName: string;
-  applicationStatus: PackageApplicationEntry["applicationStatus"];
-  /** This component is in the application's latest build. */
+  instanceId: string;
+  projectName: string;
+  projectStatus: PackageProjectEntry["projectStatus"];
+  /** This component is in the project's latest build. */
   inLatest: boolean;
   lastSeenScanId: string;
   lastSeenAt: string;
@@ -380,9 +396,11 @@ export interface DetailPair {
 }
 
 export interface DetailFinding {
-  applicationId: string;
+  instanceId: string;
   version: string | null;
   vulnerabilityId: string;
+  /** See `shownAdvisoryId`. */
+  displayId: string;
   severity: string;
   knownExploited: boolean;
 }
@@ -393,14 +411,25 @@ function countAdvisories(findings: DetailFinding[]): PackageAdvisoryCounts {
   const all = new Set<string>();
   const critical = new Set<string>();
   const high = new Set<string>();
+  const medium = new Set<string>();
+  const low = new Set<string>();
   const kev = new Set<string>();
   for (const f of findings) {
     all.add(f.vulnerabilityId);
     if (f.severity === "critical") critical.add(f.vulnerabilityId);
     if (f.severity === "high") high.add(f.vulnerabilityId);
+    if (f.severity === "medium") medium.add(f.vulnerabilityId);
+    if (f.severity === "low") low.add(f.vulnerabilityId);
     if (f.knownExploited) kev.add(f.vulnerabilityId);
   }
-  return { advisories: all.size, critical: critical.size, high: high.size, knownExploited: kev.size };
+  return {
+    advisories: all.size,
+    critical: critical.size,
+    high: high.size,
+    medium: medium.size,
+    low: low.size,
+    knownExploited: kev.size,
+  };
 }
 
 /** Newest version first, comparing digit runs numerically so 1.10 sorts above 1.9. */
@@ -412,13 +441,13 @@ export function compareVersionsDesc(a: string | null, b: string | null): number 
 }
 
 /**
- * Folds usage and findings into the version table and the application table.
+ * Folds usage and findings into the version table and the project table.
  *
  * Rules, each one a decision a reader would otherwise have to guess at:
- *  - An application is `current` when its latest build ships any version of the package; its
+ *  - A project is `current` when its latest build ships any version of the package; its
  *    versions are then every version in that build. Otherwise it dropped the package, and its
  *    versions are the ones in the last build that shipped it.
- *  - A version's `historicalApplications` are applications that shipped that version and no
+ *  - A version's `historicalProjects` are projects that shipped that version and no
  *    longer do - including ones that upgraded to another version. That is what "fully
  *    removed" means at version level, and why it differs from the package-level count.
  *  - Advisory counts are distinct advisories over current use only, and null rather than zero
@@ -428,23 +457,23 @@ export function assemblePackageDetail(
   pairs: DetailPair[],
   findings: DetailFinding[],
   vulnScanningEnabled: boolean,
-): { versions: PackageVersionEntry[]; applications: PackageApplicationEntry[] } {
-  // --- applications -------------------------------------------------------
+): { versions: PackageVersionEntry[]; projects: PackageProjectEntry[] } {
+  // --- projects -------------------------------------------------------
   const byApp = new Map<string, DetailPair[]>();
   for (const p of pairs) {
-    const list = byApp.get(p.applicationId) ?? [];
+    const list = byApp.get(p.instanceId) ?? [];
     list.push(p);
-    byApp.set(p.applicationId, list);
+    byApp.set(p.instanceId, list);
   }
 
   const findingsByApp = new Map<string, DetailFinding[]>();
   for (const f of findings) {
-    const list = findingsByApp.get(f.applicationId) ?? [];
+    const list = findingsByApp.get(f.instanceId) ?? [];
     list.push(f);
-    findingsByApp.set(f.applicationId, list);
+    findingsByApp.set(f.instanceId, list);
   }
 
-  const applications: PackageApplicationEntry[] = [];
+  const projects: PackageProjectEntry[] = [];
   for (const appPairs of byApp.values()) {
     const first = appPairs[0]!;
     const current = appPairs.filter((p) => p.inLatest);
@@ -457,26 +486,27 @@ export function assemblePackageDetail(
       shown = appPairs.filter((p) => p.lastSeenScanId === newest.lastSeenScanId);
     }
     const lead = shown[0]!;
-    const assessed = current.some((p) => p.assessed);
-    applications.push({
-      applicationId: first.applicationId,
-      applicationName: first.applicationName,
-      applicationStatus: first.applicationStatus,
+    const counted = vulnScanningEnabled && current.length > 0 && current.some((p) => p.assessed);
+    const appFindings = counted ? (findingsByApp.get(first.instanceId) ?? []) : [];
+    projects.push({
+      instanceId: first.instanceId,
+      projectName: first.projectName,
+      projectStatus: first.projectStatus,
       usage: current.length > 0 ? "current" : "historical",
       versions: [...new Set(shown.map((p) => p.version))].sort(compareVersionsDesc),
       lastSeenScanId: lead.lastSeenScanId,
       lastSeenAt: lead.lastSeenAt,
       lastSeenBuildNumber: lead.lastSeenBuildNumber,
-      vulnerabilities:
-        vulnScanningEnabled && current.length > 0 && assessed
-          ? countAdvisories(findingsByApp.get(first.applicationId) ?? [])
-          : null,
+      vulnerabilities: counted ? countAdvisories(appFindings) : null,
+      advisoryList: advisoryListOf(
+        appFindings.map((f) => ({ id: f.vulnerabilityId, display: f.displayId, severity: f.severity, kev: f.knownExploited })),
+      ),
     });
   }
-  applications.sort((a, b) =>
+  projects.sort((a, b) =>
     a.usage !== b.usage
       ? a.usage === "current" ? -1 : 1
-      : a.applicationName.localeCompare(b.applicationName, undefined, { sensitivity: "base" }),
+      : a.projectName.localeCompare(b.projectName, undefined, { sensitivity: "base" }),
   );
 
   // --- versions -----------------------------------------------------------
@@ -497,13 +527,13 @@ export function assemblePackageDetail(
 
   const versions: PackageVersionEntry[] = [];
   for (const [key, versionPairs] of byVersion) {
-    const currentApps = new Set(versionPairs.filter((p) => p.inLatest).map((p) => p.applicationId));
-    const everApps = new Set(versionPairs.map((p) => p.applicationId));
+    const currentApps = new Set(versionPairs.filter((p) => p.inLatest).map((p) => p.instanceId));
+    const everApps = new Set(versionPairs.map((p) => p.instanceId));
     const assessed = versionPairs.some((p) => p.inLatest && p.assessed);
     versions.push({
       version: versionPairs[0]!.version,
-      currentApplications: currentApps.size,
-      historicalApplications: [...everApps].filter((id) => !currentApps.has(id)).length,
+      currentProjects: currentApps.size,
+      historicalProjects: [...everApps].filter((id) => !currentApps.has(id)).length,
       assessed,
       vulnerabilities:
         vulnScanningEnabled && currentApps.size > 0 && assessed
@@ -513,7 +543,7 @@ export function assemblePackageDetail(
   }
   versions.sort((a, b) => compareVersionsDesc(a.version, b.version));
 
-  return { versions, applications };
+  return { versions, projects };
 }
 
 interface SearchRow {
@@ -532,8 +562,12 @@ interface SearchRow {
   advisories: number | string;
   critical: number | string;
   high: number | string;
+  medium: number | string;
+  low: number | string;
   kev: number | string;
   vulnerable_apps: number | string;
+  vulnerable_app_list: string[] | null;
+  advisory_list: Array<{ id: string; display: string; severity: string; kev: boolean }> | null;
   total?: number | string;
   matched_components: number | string;
 }
@@ -543,9 +577,9 @@ interface DetailPairRow {
   name: string;
   version: string | null;
   assessed: boolean;
-  application_id: string;
-  application_name: string;
-  application_status: PackageApplicationEntry["applicationStatus"];
+  instance_id: string;
+  project_name: string;
+  project_status: PackageProjectEntry["projectStatus"];
   in_latest: boolean;
   last_seen_scan_id: string;
   last_seen_at: Date | string;
@@ -553,9 +587,32 @@ interface DetailPairRow {
 }
 
 interface DetailFindingRow {
-  application_id: string;
+  instance_id: string;
   version: string | null;
   vulnerability_id: string;
   severity: string;
   known_exploited: boolean;
+  display_id: string;
+}
+
+const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+
+/** One entry per advisory, most severe first, then known-exploited, then by id. All of them: the popup lists each one. */
+function advisoryListOf(raw: SearchRow["advisory_list"]): PackageAdvisoryRef[] {
+  const seen = new Map<string, PackageAdvisoryRef>();
+  // Keyed by the shown id: scanner advisories naming the same CVE are one entry, the most severe.
+  for (const a of raw ?? []) {
+    const prev = seen.get(a.display);
+    const next = { id: a.id, display: a.display, severity: a.severity, knownExploited: a.kev === true };
+    if (!prev || (SEVERITY_RANK[a.severity] ?? 9) < (SEVERITY_RANK[prev.severity] ?? 9)) {
+      seen.set(a.display, { ...next, knownExploited: next.knownExploited || prev?.knownExploited === true });
+    } else if (next.knownExploited) prev.knownExploited = true;
+  }
+  return [...seen.values()]
+    .sort(
+      (x, y) =>
+        (SEVERITY_RANK[x.severity] ?? 9) - (SEVERITY_RANK[y.severity] ?? 9) ||
+        Number(y.knownExploited) - Number(x.knownExploited) ||
+        x.display.localeCompare(y.display),
+    );
 }

@@ -1,5 +1,5 @@
 import type { EnvironmentAccess } from "@sbom/shared";
-import { applicationReadableBy, groupReadableBy, type ReadAccess } from "../environments/environment.service.js";
+import { instanceReadableBy, groupReadableBy, type ReadAccess } from "../environments/environment.service.js";
 import { sql } from "drizzle-orm";
 import {
   classifyComponentOrigin,
@@ -11,7 +11,7 @@ import {
 import type { Database } from "../../db/client.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { NotFoundError } from "../../lib/errors.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
 import type {
   ExportComponent,
@@ -29,19 +29,19 @@ import type {
  *
  * ## Everything routes through one assembler
  *
- * An application resolves to its current build, a group to the current build of each member,
+ * A project resolves to its current build, a group to the current build of each member,
  * a scan to itself -- and then all three call the same assemble(). Subject resolution is the
  * only part that differs. That matters because the three would otherwise drift: a group
- * export that deduplicated differently from an application export would report a different
+ * export that deduplicated differently from a project export would report a different
  * package count for a group of one, and nobody would find that for months.
  *
  * ## Deduplication picks the newest build's view
  *
- * A component can appear in several of a group's applications with different paths. The
+ * A component can appear in several of a group's projects with different paths. The
  * inventory is deduplicated on the component identity -- one lodash@4.17.20 entry, not six
  * -- and its locations come from the most recently created scan that contained it. Merging
  * every path instead was rejected: the cap would then silently truncate a list assembled
- * from applications that have nothing to do with each other, which is a location list that
+ * from projects that have nothing to do with each other, which is a location list that
  * points nowhere in particular.
  */
 export class ExportService {
@@ -56,22 +56,22 @@ export class ExportService {
     return this.assemble(subject, scanIds, flavour);
   }
 
-  async forApplication(
-    applicationId: string,
+  async forInstance(
+    instanceId: string,
     flavour: ExportFlavour,
     access: ReadAccess,
   ): Promise<ExportDocument> {
-    const { subject, scanIds } = await this.applicationSubject(applicationId, access);
+    const { subject, scanIds } = await this.projectSubject(instanceId, access);
     return this.assemble(subject, scanIds, flavour);
   }
 
   // --- VEX -----------------------------------------------------------------
 
-  async vexForApplication(
-    applicationId: string,
+  async vexForInstance(
+    instanceId: string,
     access: ReadAccess,
   ): Promise<VexDocument> {
-    const { subject, scanIds } = await this.applicationSubject(applicationId, access);
+    const { subject, scanIds } = await this.projectSubject(instanceId, access);
     return this.assembleVex(subject, scanIds);
   }
 
@@ -80,8 +80,8 @@ export class ExportService {
     return this.assembleVex(subject, scanIds);
   }
 
-  async vexForGroup(groupId: string, access: ReadAccess): Promise<VexDocument> {
-    const { subject, scanIds } = await this.groupSubject(groupId, access);
+  async vexForGroup(groupId: string, access: ReadAccess, estateId: string): Promise<VexDocument> {
+    const { subject, scanIds } = await this.groupSubject(groupId, access, estateId);
     return this.assembleVex(subject, scanIds);
   }
 
@@ -89,8 +89,9 @@ export class ExportService {
     groupId: string,
     flavour: ExportFlavour,
     access: ReadAccess,
+    estateId: string,
   ): Promise<ExportDocument> {
-    const { subject, scanIds } = await this.groupSubject(groupId, access);
+    const { subject, scanIds } = await this.groupSubject(groupId, access, estateId);
     return this.assemble(subject, scanIds, flavour);
   }
 
@@ -100,28 +101,28 @@ export class ExportService {
   // each resolved its own subject, a VEX document could quietly cover a different set of
   // builds from the SBOM it was published beside, and its component references would dangle.
 
-  private async applicationSubject(
-    applicationId: string,
+  private async projectSubject(
+    instanceId: string,
     access: ReadAccess,
   ): Promise<{ subject: ExportSubject; scanIds: string[] }> {
     const rows = rowsOf(
       await this.deps.db.execute<Row<{ id: string; name: string; latest_scan_id: string | null }>>(
-        sql`SELECT id, name, latest_scan_id FROM application a WHERE a.id = ${applicationId}::uuid
-             AND ${applicationReadableBy("a", access)}`,
+        sql`SELECT id, name, latest_scan_id FROM project_instance a WHERE a.id = ${instanceId}::uuid
+             AND ${instanceReadableBy("a", access)}`,
       ),
     );
     const app = rows[0];
-    if (!app) throw new NotFoundError("Application not found");
+    if (!app) throw new NotFoundError("Project");
 
     /*
-      An application with no build is not an error and must not be one. It is an application
+      A project with no build is not an error and must not be one. It is a project
       somebody registered before its pipeline ever ran, and the honest export is a valid,
       empty document that says so -- not a 404, which would claim it does not exist.
     */
     const scanIds = app.latest_scan_id ? [app.latest_scan_id] : [];
     return {
       subject: {
-        kind: "application",
+        kind: "project",
         id: app.id,
         name: app.name,
         sources: await this.sourcesForScans(scanIds, access),
@@ -142,20 +143,25 @@ export class ExportService {
         kind: "scan",
         id: scanId,
         // A build is named by what it is a build *of*, plus enough to say which one.
-        name: `${source.applicationName}-${source.buildNumber ?? source.createdAt.slice(0, 10)}`,
+        name: `${source.projectName}-${source.buildNumber ?? source.createdAt.slice(0, 10)}`,
         sources,
       },
       scanIds: [scanId],
     };
   }
 
+  /**
+   * A group's members in one estate. Groups span environments, and one document covering a
+   * project's test and production builds at once would describe neither.
+   */
   private async groupSubject(
     groupId: string,
     access: ReadAccess,
+    estateId: string,
   ): Promise<{ subject: ExportSubject; scanIds: string[] }> {
     const groups = rowsOf(
       await this.deps.db.execute<Row<{ id: string; name: string }>>(
-        sql`SELECT id, name FROM application_group g WHERE g.id = ${groupId}::uuid
+        sql`SELECT id, name FROM project_group g WHERE g.id = ${groupId}::uuid
              AND ${groupReadableBy("g", access)}`,
       ),
     );
@@ -170,9 +176,10 @@ export class ExportService {
     const members = rowsOf(
       await this.deps.db.execute<Row<{ latest_scan_id: string }>>(sql`
         SELECT a.latest_scan_id
-        FROM application_group_member gm
-        JOIN application a ON a.id = gm.application_id
+        FROM project_group_member gm
+        JOIN project_instance a ON a.project_id = gm.project_id
         WHERE gm.group_id = ${groupId}::uuid AND a.latest_scan_id IS NOT NULL
+          AND a.environment_id = ${estateId}::uuid
       `),
     );
     const scanIds = members.map((m) => m.latest_scan_id);
@@ -190,7 +197,7 @@ export class ExportService {
   // -------------------------------------------------------------------------
 
   /*
-    Every export -- by scan, by application, by group -- resolves its builds here, which
+    Every export -- by scan, by project, by group -- resolves its builds here, which
     makes this the one place the estate has to be enforced for the whole module.
   */
   private async sourcesForScans(
@@ -202,8 +209,8 @@ export class ExportService {
       await this.deps.db.execute<
         Row<{
           scan_id: string;
-          application_id: string;
-          application_name: string;
+          instance_id: string;
+          project_name: string;
           created_at: Date | string;
           image_ref: string | null;
           commit_sha: string | null;
@@ -213,19 +220,19 @@ export class ExportService {
           tool_version: string | null;
         }>
       >(sql`
-        SELECT s.id AS scan_id, s.application_id, a.name AS application_name, s.created_at,
+        SELECT s.id AS scan_id, s.instance_id, a.name AS project_name, s.created_at,
                s.image_ref, s.commit_sha, s.build_number, s.branch, s.tool_name, s.tool_version
         FROM scan s
-        JOIN application a ON a.id = s.application_id
+        JOIN project_instance a ON a.id = s.instance_id
         WHERE s.id = ANY(${sql.param(scanIds)}::uuid[])
-          AND ${applicationReadableBy("a", access)}
+          AND ${instanceReadableBy("a", access)}
         ORDER BY a.name ASC
       `),
     );
     return rows.map((r) => ({
       scanId: r.scan_id,
-      applicationId: r.application_id,
-      applicationName: r.application_name,
+      instanceId: r.instance_id,
+      projectName: r.project_name,
       createdAt: new Date(r.created_at).toISOString(),
       imageRef: r.image_ref,
       commitSha: r.commit_sha,
@@ -312,18 +319,18 @@ export class ExportService {
                c.identity_hash
         FROM scan_component sc
         JOIN component c ON c.id = sc.component_id
-        JOIN application a ON a.id = sc.application_id
+        JOIN project_instance a ON a.id = sc.instance_id
         JOIN component_vulnerability cv ON cv.component_id = c.id
         JOIN vulnerability_suppression sup ON sup.vulnerability_id = cv.vulnerability_id
         WHERE sc.scan_id = ANY(${sql.param(scanIds)}::uuid[])
           /*
             The same widening-by-nullability rule the suppression predicate uses: both ids
             null means estate-wide, component_id narrows to one package version,
-            application_id to one application. Written out rather than reusing NOT_SUPPRESSED
+            instance_id to one project. Written out rather than reusing NOT_SUPPRESSED
             because that fragment negates the match, and here the matches are the answer.
           */
           AND (sup.component_id IS NULL OR sup.component_id = c.id)
-          AND (sup.application_id IS NULL OR sup.application_id = a.id)
+          AND (sup.project_id IS NULL OR sup.project_id = a.project_id)
           AND (sup.expires_at IS NULL OR sup.expires_at > now())
         ORDER BY sup.id, c.identity_hash
       `),
@@ -468,7 +475,7 @@ export class ExportService {
                cv.fix_state, cv.fix_versions, v.urls
         FROM scan_component sc
         JOIN component c ON c.id = sc.component_id
-        JOIN application a ON a.id = sc.application_id
+        JOIN project_instance a ON a.id = sc.instance_id
         JOIN component_vulnerability cv ON cv.component_id = c.id
         JOIN vulnerability v ON v.id = cv.vulnerability_id
         WHERE sc.scan_id = ANY(${sql.param(scanIds)}::uuid[])

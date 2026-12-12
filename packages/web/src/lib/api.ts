@@ -25,18 +25,24 @@ const BASE = "/api/v1";
  */
 let currentEnvironmentId: string | null = null;
 
+/** The environment selected at the top. Set before any page renders. */
+export function currentEnvironment(): string {
+  if (currentEnvironmentId === null) throw new Error("no environment selected yet");
+  return currentEnvironmentId;
+}
+
 export function setRequestEnvironment(id: string | null): void {
   currentEnvironmentId = id;
 }
 
 /**
- * A path that already names an environment keeps it. Package search is the one caller that
+ * A path that already names an environment, in itself or as a parameter, keeps it. Package search is the one caller that
  * does: it selects estates explicitly, and overwriting that with the header's selection
  * would silently narrow a deliberately cross-estate search back to one.
  */
 export function withEnvironment(path: string): string {
   if (currentEnvironmentId === null) return path;
-  if (/[?&]environments?=/.test(path)) return path;
+  if (/[?&]environments?=|\/environments\/[^/?]+(\/|\?|$)/.test(path)) return path;
   const separator = path.includes("?") ? "&" : "?";
   return `${path}${separator}environment=${encodeURIComponent(currentEnvironmentId)}`;
 }

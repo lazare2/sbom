@@ -27,7 +27,7 @@ let n = 0;
 function build(daysAgo: number, over: Partial<BuildFact> = {}): BuildFact {
   n += 1;
   return {
-    applicationId: "app",
+    instanceId: "app",
     scanId: `s${String(n).padStart(3, "0")}`,
     createdAt: day(daysAgo),
     sha: `sha-${n}`,
@@ -122,7 +122,7 @@ describe("build cadence and the overdue flag", () => {
 
 function project(over: Partial<ProjectProgress> = {}): ProjectProgress {
   return {
-    applicationId: "app",
+    instanceId: "app",
     name: "svc",
     status: "active",
     squads: [],
@@ -213,9 +213,9 @@ describe("build-to-build averages", () => {
     one.app.fixed.total = 10;
     const section = buildDeltaSection(
       [
-        { applicationId: "a", name: "a", comparedBuilds: 9, average: one, last: null },
-        { applicationId: "b", name: "b", comparedBuilds: 1, average: zeroPair(), last: null },
-        { applicationId: "c", name: "c", comparedBuilds: 0, average: null, last: null },
+        { instanceId: "a", name: "a", comparedBuilds: 9, average: one, last: null },
+        { instanceId: "b", name: "b", comparedBuilds: 1, average: zeroPair(), last: null },
+        { instanceId: "c", name: "c", comparedBuilds: 0, average: null, last: null },
       ],
       2,
     );
@@ -229,14 +229,14 @@ describe("squad and tribe rollups", () => {
   it("counts a project on two squads in both, groups case-insensitively, and lists the unassigned last", () => {
     const rows = rollup(
       [
-        project({ applicationId: "1", squads: ["Payments", "Core"] }),
-        project({ applicationId: "2", squads: ["payments"] }),
-        project({ applicationId: "3", squads: [] }),
+        project({ instanceId: "1", squads: ["Payments", "Core"] }),
+        project({ instanceId: "2", squads: ["payments"] }),
+        project({ instanceId: "3", squads: [] }),
       ],
       "squads",
       new Set(["2"]),
     );
-    expect(rows.map((r) => [r.name, r.applications, r.flaggedApplications])).toEqual([
+    expect(rows.map((r) => [r.name, r.projects, r.flaggedProjects])).toEqual([
       ["Core", 1, 0],
       ["Payments", 2, 1],
       [null, 1, 0],
@@ -248,8 +248,8 @@ describe("squad and tribe rollups", () => {
     const base = project().vulnerabilities!;
     const rows = rollup(
       [
-        project({ applicationId: "1", squads: ["s"], vulnerabilities: { ...base, meanDaysToFix: 10, fixesTimed: 9 } }),
-        project({ applicationId: "2", squads: ["s"], vulnerabilities: { ...base, meanDaysToFix: 100, fixesTimed: 1 } }),
+        project({ instanceId: "1", squads: ["s"], vulnerabilities: { ...base, meanDaysToFix: 10, fixesTimed: 9 } }),
+        project({ instanceId: "2", squads: ["s"], vulnerabilities: { ...base, meanDaysToFix: 100, fixesTimed: 1 } }),
       ],
       "squads",
       new Set(),

@@ -30,13 +30,6 @@ export const personNameSchema = z
   .nullable();
 
 export const createUserRequestSchema = z.object({
-  /**
-   * Which environments this account may read. Omitted grants every one that exists.
-   *
-   * Ignored while the account's role is `admin` -- an administrator reads every estate by
-   * definition, including ones created after the account was made.
-   */
-  environmentIds: z.array(uuidSchema).max(100).optional(),
   email: emailSchema,
   firstName: personNameSchema.optional(),
   lastName: personNameSchema.optional(),
@@ -166,17 +159,17 @@ export interface UserSummary {
   isActive: boolean;
   mustChangePassword: boolean;
   /**
-   * Whether this account is narrowed to particular groups and applications.
+   * Whether this account is narrowed to particular groups and projects.
    *
    * The flag alone, not the grants. It is what the user list needs to show that an account
    * is restricted at all; *what* it is restricted to is read when the editor opens, because
    * fetching grants per row would be one request per row to draw one column.
    */
-  applicationAccessRestricted: boolean;
+  projectAccessRestricted: boolean;
   /**
    * The squads this account is a member of, by name.
    *
-   * On the row because a squad is now one of the ways an account reaches applications, and an
+   * On the row because a squad is now one of the ways an account reaches projects, and an
    * Access column that showed only the account's own grants would describe half of it.
    */
   squads: Array<{ id: string; name: string; isLead: boolean }>;

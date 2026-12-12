@@ -9,14 +9,14 @@ import {
 } from "@sbom/shared";
 
 /**
- * The contracts around application groups.
+ * The contracts around project groups.
  *
  * The aggregation itself needs a database and is verified against one; what is pinned here is
  * the shape of the requests, because every one of these is a place where a group could quietly
  * mean something other than the admin intended:
  *
  *   - membership arrives as a complete set, so a request that looked like a delta would
- *     replace the whole group with two applications instead of adding two;
+ *     replace the whole group with two projects instead of adding two;
  *   - an update that omits a field must leave it alone, while one that sends an empty
  *     description must clear it - collapsing those makes a description unremovable;
  *   - a name is trimmed and rejected when blank, or the group list grows an unclickable row
@@ -28,15 +28,15 @@ describe("creating a group", () => {
     // The common case: create it, then fill it from the member editor.
     const parsed = createGroupRequestSchema.parse({ name: "Checkout Platform" });
     expect(parsed.name).toBe("Checkout Platform");
-    expect(parsed.applicationIds).toBeUndefined();
+    expect(parsed.projectIds).toBeUndefined();
   });
 
   it("accepts initial membership, so creating and filling is one action", () => {
     const parsed = createGroupRequestSchema.parse({
       name: "Public Facing",
-      applicationIds: ["3f1c2b4a-5d6e-4f70-8192-a3b4c5d6e7f8"],
+      projectIds: ["3f1c2b4a-5d6e-4f70-8192-a3b4c5d6e7f8"],
     });
-    expect(parsed.applicationIds).toHaveLength(1);
+    expect(parsed.projectIds).toHaveLength(1);
   });
 
   it("trims the name and rejects one that is only whitespace", () => {
@@ -53,9 +53,9 @@ describe("creating a group", () => {
     expect(() => createGroupRequestSchema.parse({ name: "Check\u0000out" })).toThrow();
   });
 
-  it("rejects an application id that is not a uuid", () => {
+  it("rejects a project id that is not a uuid", () => {
     expect(() =>
-      createGroupRequestSchema.parse({ name: "X", applicationIds: ["not-a-uuid"] }),
+      createGroupRequestSchema.parse({ name: "X", projectIds: ["not-a-uuid"] }),
     ).toThrow();
   });
 });
@@ -87,12 +87,12 @@ describe("setting membership", () => {
       retired, a trait no longer tracked - and rejecting it would leave the only way to empty
       a group being to delete and recreate it, losing its name and description.
     */
-    expect(setGroupMembersRequestSchema.parse({ applicationIds: [] }).applicationIds).toEqual([]);
+    expect(setGroupMembersRequestSchema.parse({ projectIds: [] }).projectIds).toEqual([]);
   });
 
   it("rejects a list large enough to be a mistake", () => {
     const tooMany = Array.from({ length: 501 }, () => "3f1c2b4a-5d6e-4f70-8192-a3b4c5d6e7f8");
-    expect(() => setGroupMembersRequestSchema.parse({ applicationIds: tooMany })).toThrow();
+    expect(() => setGroupMembersRequestSchema.parse({ projectIds: tooMany })).toThrow();
   });
 });
 
@@ -125,7 +125,7 @@ describe("list and sort contracts", () => {
   it("offers a first click on each column that lands on the useful end", () => {
     // Names read A→Z; counts are asked about from the top.
     expect(groupSort.firstDirectionFor("name")).toBe("asc");
-    expect(groupSort.firstDirectionFor("applicationCount")).toBe("desc");
+    expect(groupSort.firstDirectionFor("projectCount")).toBe("desc");
     expect(groupSort.firstDirectionFor("createdAt")).toBe("desc");
   });
 });

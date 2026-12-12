@@ -25,7 +25,7 @@ function names() {
  * squad B); different kinds narrow together (squad A and tribe X).
  *
  * This only ever narrows. The reader's own access is applied first and unconditionally, so
- * naming a squad whose applications the reader cannot see yields nothing rather than more.
+ * naming a squad whose projects the reader cannot see yields nothing rather than more.
  */
 export const teamFilterSchema = z.object({
   squad: names(),
@@ -56,6 +56,15 @@ export function teamFilterLabel(filter: TeamFilter): string | null {
 export const inventoryQuerySchema = teamFilterSchema.extend({
   /** Rows per ranked table. */
   limit: z.coerce.number().int().min(1).max(1000).default(25),
+  /**
+   * Which environments to read, by id or name. Omitted: the one selected in the header. With
+   * several, a project counts once however many of them run it, and a project running in none
+   * of them is left out.
+   */
+  environments: z
+    .union([z.string(), z.array(z.string())])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : Array.isArray(v) ? v : [v])),
 });
 export type InventoryQuery = z.infer<typeof inventoryQuerySchema>;
 
@@ -69,20 +78,24 @@ export interface InventoryPackageVulns {
   advisories: number;
   critical: number;
   high: number;
+  medium: number;
+  low: number;
   knownExploited: number;
   /** Advisories with a fixed version available. */
   fixable: number;
-  /** Applications shipping a version with at least one advisory. */
-  vulnerableApplications: number;
+  /** Projects shipping a version with at least one advisory. */
+  vulnerableProjects: number;
+  /** The projects behind that count, capped at EXPANDABLE_LIST_CAP. */
+  vulnerableProjectList: string[];
 }
 
 /** One application dependency (never a base-image package) across current builds. */
 export interface InventoryPackageEntry {
   name: string;
   ecosystem: string;
-  applications: number;
-  /** Capped at EXPANDABLE_LIST_CAP; produced by the same aggregate as `applications`. */
-  applicationList: string[];
+  projects: number;
+  /** Capped at EXPANDABLE_LIST_CAP; produced by the same aggregate as `projects`. */
+  projectList: string[];
   versions: number;
   versionSample: string[];
   /** Null with scanning switched off. */
@@ -90,22 +103,26 @@ export interface InventoryPackageEntry {
 }
 
 /**
- * Base-image findings for the applications on one distribution.
+ * Base-image findings for the projects on one distribution.
  *
- * Read from each application's frozen per-build summary - the same figures the overview and the
- * application pages show - so nothing here can disagree with them. Findings are package and
- * advisory pairs per application, which is why an average per application is the comparable
- * figure across distributions with very different numbers of applications.
+ * Read from each project's frozen per-build summary - the same figures the overview and the
+ * project pages show - so nothing here can disagree with them. Findings are package and
+ * advisory pairs per project, which is why an average per project is the comparable
+ * figure across distributions with very different numbers of projects.
  */
 export interface InventoryOsVulns {
-  /** Applications on this distribution whose current build has been matched. */
-  assessedApplications: number;
+  /** Projects on this distribution whose current build has been matched. */
+  assessedProjects: number;
   findings: number;
   critical: number;
   high: number;
+  medium: number;
+  low: number;
   fixable: number;
+  /** Fixable findings by severity, from the same findings as the counts above. */
+  fixableBySeverity: { critical: number; high: number; medium: number; low: number };
   knownExploited: number;
-  /** findings / assessedApplications, one decimal. Null when none is assessed. */
+  /** findings / assessedProjects, one decimal. Null when none is assessed. */
   averageFindings: number | null;
   averageCritical: number | null;
   averageHigh: number | null;
@@ -117,8 +134,8 @@ export interface InventoryOsEntry {
   version: string | null;
   /** The distro's own pretty name, e.g. `Debian GNU/Linux 12 (bookworm)`, when reported. */
   pretty: string | null;
-  applications: number;
-  applicationList: string[];
+  projects: number;
+  projectList: string[];
   /** Null with scanning switched off, or when the active database cannot assess OS packages. */
   vulnerabilities: InventoryOsVulns | null;
 }
@@ -126,31 +143,35 @@ export interface InventoryOsEntry {
 export interface InventoryRuntimeEntry {
   name: string;
   version: string | null;
-  applications: number;
-  applicationList: string[];
+  projects: number;
+  projectList: string[];
 }
 
 export interface InventoryReport {
   generatedAt: string;
+  /** The first of `environments`, for readers of one environment. */
   environmentId: string;
+  /** Every environment read, joined: "test, Production". */
   environmentName: string;
+  /** The environments the figures cover, in stage order. */
+  environments: Array<{ id: string; name: string }>;
   filter: TeamFilter;
   /** `teamFilterLabel(filter)`, carried so every rendering states the same thing. */
   filterLabel: string | null;
   vulnScanningEnabled: boolean;
   totals: {
-    /** Active or unconfirmed applications with a current build, in the filtered population. */
-    applications: number;
+    /** Active or unconfirmed projects with a current build, in the filtered population. */
+    projects: number;
     /** Distinct application dependencies (name within ecosystem) in current builds. */
     packages: number;
     /** Distinct distribution + version pairs. */
     operatingSystems: number;
     /** Distinct runtime + version pairs. */
     runtimes: number;
-    /** Applications with neither an OS nor a runtime detected. */
+    /** Projects with neither an OS nor a runtime detected. */
     unknownPlatform: number;
   };
-  /** Application dependencies in the most applications. */
+  /** Application dependencies in the most projects. */
   mostUsedPackages: InventoryPackageEntry[];
   /** Application dependencies with the most critical, then high, advisories in current use. */
   mostVulnerablePackages: InventoryPackageEntry[];
@@ -158,6 +179,6 @@ export interface InventoryReport {
   runtimes: InventoryRuntimeEntry[];
   ecosystems: EcosystemBreakdownEntry[];
   fragmentation: FragmentationEntry[];
-  /** Applications with the most packages in their current build. A size ranking, not a risk one. */
-  largestApplications: TopProjectEntry[];
+  /** Projects with the most packages in their current build. A size ranking, not a risk one. */
+  largestProjects: TopProjectEntry[];
 }

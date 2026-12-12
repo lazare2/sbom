@@ -13,10 +13,10 @@ import {
   type TeamTrendPoint,
 } from "@sbom/shared";
 import type { AppContext } from "../../context.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
-import { applicationInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
+import { instanceInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
 import { EMPTY_URGENCY_COUNTS } from "../platform/registry.js";
-import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
+import { SQUAD_PROJECTS, SQUAD_PEOPLE } from "../squads/reach.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TREND_WEEKS = 4;
@@ -59,12 +59,12 @@ export class TeamsService {
     >(sql`
       SELECT a.id, a.name, a.last_scan_at,
              (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${stale}) AS is_stale
-        FROM application a
+        FROM project_instance a
        WHERE a.status <> 'inactive'
-         AND ${applicationInScope("a", scope)}
-         AND (EXISTS (SELECT 1 FROM ${SQUAD_APPLICATIONS} sa WHERE sa.squad_id = ${squad.id}::uuid AND sa.application_id = a.id)
-              OR EXISTS (SELECT 1 FROM squad_group sg JOIN application_group_member gm ON gm.group_id = sg.group_id
-                          WHERE sg.squad_id = ${squad.id}::uuid AND gm.application_id = a.id))
+         AND ${instanceInScope("a", scope)}
+         AND (EXISTS (SELECT 1 FROM ${SQUAD_PROJECTS} sa WHERE sa.squad_id = ${squad.id}::uuid AND sa.project_id = a.project_id)
+              OR EXISTS (SELECT 1 FROM squad_group sg JOIN project_group_member gm ON gm.group_id = sg.group_id
+                          WHERE sg.squad_id = ${squad.id}::uuid AND gm.project_id = a.project_id))
        ORDER BY lower(a.name)
     `);
     const list = rowsOf(rows);
@@ -81,7 +81,7 @@ export class TeamsService {
         daysSinceBuild: lastBuildAt ? Math.max(0, Math.floor((Date.now() - new Date(lastBuildAt).getTime()) / DAY_MS)) : null,
         scanningOff: counts === null,
       });
-      return { applicationId: r.id, name: r.name, status, reason, lastBuildAt, counts: c, via: [`squad ${squad.name}`] };
+      return { instanceId: r.id, name: r.name, status, reason, lastBuildAt, counts: c, via: [`squad ${squad.name}`] };
     });
     projects.sort(
       (a, b) => PROJECT_STATUS_RANK[a.status] - PROJECT_STATUS_RANK[b.status] || b.counts.late - a.counts.late || a.name.localeCompare(b.name),
@@ -94,12 +94,12 @@ export class TeamsService {
     for (const p of projects.filter((x) => x.counts.late > 0)) {
       // Cached answers only: walking recommended versions starts the scanner, which for every
       // late project of every squad made this page take minutes after each database update.
-      const items = await this.ctx.modules.actionPlan(this.ctx, p.applicationId, access, null, { cachedOnly: true });
+      const items = await this.ctx.modules.actionPlan(this.ctx, p.instanceId, access, null, { cachedOnly: true });
       for (const item of items) {
         if (!item.late || !item.dueAt) continue;
         lateActions.push({
-          applicationId: p.applicationId,
-          applicationName: p.name,
+          instanceId: p.instanceId,
+          projectName: p.name,
           title: item.title,
           urgency: item.urgency,
           dueAt: item.dueAt,
@@ -128,8 +128,9 @@ export class TeamsService {
       Row<{
         id: string;
         vulnerability_id: string;
-        application_id: string;
-        application_name: string;
+        aliases: string[] | null;
+        instance_id: string;
+        project_name: string;
         package_label: string | null;
         reason: string;
         expires_at: string | Date | null;
@@ -137,13 +138,15 @@ export class TeamsService {
         created_at: string | Date;
       }>
     >(sql`
-      SELECT sup.id, sup.vulnerability_id, sup.application_id, a.name AS application_name,
+      SELECT sup.id, sup.vulnerability_id, v.aliases, a.id AS instance_id, a.name AS project_name,
              CASE WHEN c.id IS NULL THEN NULL ELSE c.name || ' ' || coalesce(c.version, '') END AS package_label,
              sup.reason, sup.expires_at, sup.created_by_email, sup.created_at
         FROM vulnerability_suppression sup
-        JOIN application a ON a.id = sup.application_id
+        -- Accepted risks are per project; shown against the project's instance in this estate.
+        JOIN project_instance a ON a.project_id = sup.project_id
         LEFT JOIN component c ON c.id = sup.component_id
-       WHERE sup.application_id = ANY(${sql.param([...ids])}::uuid[])
+        LEFT JOIN vulnerability v ON v.id = sup.vulnerability_id
+       WHERE a.id = ANY(${sql.param([...ids])}::uuid[])
          AND (sup.expires_at IS NULL OR sup.expires_at > now())
        ORDER BY sup.expires_at ASC NULLS LAST, sup.created_at DESC
     `);
@@ -153,8 +156,9 @@ export class TeamsService {
       return {
         id: r.id,
         vulnerabilityId: r.vulnerability_id,
-        applicationId: r.application_id,
-        applicationName: r.application_name,
+        aliases: r.aliases ?? [],
+        instanceId: r.instance_id,
+        projectName: r.project_name,
         packageLabel: r.package_label?.trim() || null,
         reason: r.reason,
         expiresAt,
@@ -183,7 +187,7 @@ export class TeamsService {
         CROSS JOIN unnest(${sql.param([...ids])}::uuid[]) AS app(id)
         LEFT JOIN LATERAL (
           SELECT s.id FROM scan s
-           WHERE s.application_id = app.id AND s.created_at <= pt.point
+           WHERE s.instance_id = app.id AND s.created_at <= pt.point
            ORDER BY s.created_at DESC LIMIT 1
         ) cur ON TRUE
         LEFT JOIN scan_vuln_summary vs ON vs.scan_id = cur.id

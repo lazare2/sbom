@@ -146,7 +146,10 @@ export interface ReportPeriodFlow {
 }
 
 export interface ReportProjectRef {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   squads: string[];
   /** Screen-only details for the New / Removed projects popup; never printed in the PDF. */
@@ -158,18 +161,26 @@ export interface ReportProjectRef {
 }
 
 export interface ReportTopProject {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   squads: string[];
   tribes: string[];
   critical: number;
   high: number;
+  medium: number;
+  low: number;
   /** Open findings known to be exploited, any severity. */
   exploited: number;
 }
 
 export interface ReportExploitedProject {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   squads: string[];
   tribes: string[];
@@ -189,9 +200,11 @@ export interface ReportTopPackage {
   packages: string[];
   /** Versions of it in projects with an open finding on it. */
   versions: number;
-  /** Distinct critical / high advisories on the versions in use. */
+  /** Distinct advisories on the versions in use, by severity. Ranked on critical and high. */
   critical: number;
   high: number;
+  medium: number;
+  low: number;
   exploited: number;
   projects: number;
   /** Versions the advisories name as fixed, a sample. */
@@ -217,6 +230,8 @@ export interface ReportSquadRow {
   projectsWithCriticalHigh: number;
   critical: number;
   high: number;
+  medium: number;
+  low: number;
 }
 
 export interface ReportTribeRow {
@@ -225,6 +240,8 @@ export interface ReportTribeRow {
   projects: number;
   critical: number;
   high: number;
+  medium: number;
+  low: number;
 }
 
 export interface ReportSquadFixes {

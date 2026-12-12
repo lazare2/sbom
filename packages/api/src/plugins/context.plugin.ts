@@ -4,7 +4,7 @@ import { buildContext, type AppContext, type BuildContextOverrides } from "../co
 
 declare module "fastify" {
   interface FastifyInstance {
-    /** Application services. See src/context.ts for the dependency graph. */
+    /** Project services. See src/context.ts for the dependency graph. */
     ctx: AppContext;
   }
 }

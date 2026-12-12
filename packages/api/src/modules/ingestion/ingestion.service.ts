@@ -2,7 +2,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import type {
   DuplicateSbomDetails,
   IngestScanFields,
-  IngestScanResponse,
+  StoredScanResult,
   ManualUploadFields,
   ManualUploadResponse,
   ScanSource,
@@ -10,19 +10,20 @@ import type {
 import type { Database } from "../../db/client.js";
 import type { ReadScope } from "../environments/environment.service.js";
 import {
-  application,
-  applicationAlias,
+  projectInstance,
+  projectAlias,
   component,
   scan,
   scanComponent,
-  type ApplicationRow,
+  type ProjectInstanceRow,
 } from "../../db/schema.js";
 import { sha256Hex } from "../../lib/crypto.js";
 import { ConflictError, NotFoundError } from "../../lib/errors.js";
 import { sbomBlobKey, type BlobStore } from "../../services/blob-store/index.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { parseCycloneDx, type ParsedComponent } from "./cyclonedx.js";
 import { platformSummary } from "./platform.js";
+import { ensureProject } from "../projects/project-sql.js";
 
 /**
  * Postgres allows at most 65535 bind parameters per statement. `component` has 6
@@ -41,7 +42,7 @@ const SCAN_COMPONENT_INSERT_CHUNK = 1200;
 const COMPONENT_LOOKUP_CHUNK = 5000;
 
 /**
- * Namespace for the per-application advisory lock taken by manual uploads, so the
+ * Namespace for the per-project advisory lock taken by manual uploads, so the
  * key cannot collide with one taken anywhere else. `0x53424F4D` is "SBOM" in
  * ASCII, and fits int4 - the type both keys of `pg_advisory_xact_lock` take.
  */
@@ -63,31 +64,31 @@ export interface IngestInput {
   scope: ReadScope;
 }
 
-/** A signed-in user uploading an SBOM for an application they picked in the UI. */
+/** A signed-in user uploading an SBOM for a project they picked in the UI. */
 export interface ManualIngestInput {
   /** From the URL, not from the SBOM: the target is chosen by the person, not the document. */
-  applicationId: string;
+  instanceId: string;
   fields: ManualUploadFields;
   rawSbom: Buffer;
   uploader: { id: string; email: string };
 }
 
-interface ResolvedApplication {
-  app: ApplicationRow;
+interface ResolvedInstance {
+  app: ProjectInstanceRow;
   created: boolean;
   /** The submitted `app_name`, when an alias redirected it elsewhere. */
   redirectedFrom: string | null;
 }
 
 /**
- * Which application a scan belongs to, and how that was decided.
+ * Which project a scan belongs to, and how that was decided.
  *
  * CI submits a name and the platform resolves it (matching, aliasing, or
- * auto-creating). A manual upload names the application by id, so there is nothing
+ * auto-creating). A manual upload names the project by id, so there is nothing
  * to resolve and nothing to auto-create - the target already exists because the
  * user navigated to it.
  */
-/** Who an auto-created application is recorded as created by. */
+/** Who an auto-created project is recorded as created by. */
 interface Creator {
   userId: string | null;
   label: string | null;
@@ -102,15 +103,15 @@ type IngestTarget =
   /*
     By name, which is how a pipeline uploads. The estate has to travel with the name because
     the name alone is no longer unique -- `payments-api` exists in every environment that
-    deploys it, and the whole point is that those are different applications.
+    deploys it, and the whole point is that those are different projects.
   */
   | { kind: "app_name"; appName: string; scope: ReadScope }
   /*
-    By id, which is how a person uploads from an application's own page. No scope: the
-    application is already in exactly one environment, and accepting one here would let a
+    By id, which is how a person uploads from a project's own page. No scope: the
+    project is already in exactly one environment, and accepting one here would let a
     caller assert an estate that disagrees with the record.
   */
-  | { kind: "application_id"; applicationId: string };
+  | { kind: "instance_id"; instanceId: string };
 
 /** The CI/CD-shaped metadata columns, normalised away from the two form shapes. */
 interface ScanMetadata {
@@ -127,7 +128,7 @@ interface Provenance {
   uploadedBy: { id: string; email: string } | null;
   note: string | null;
   /**
-   * Refuse the write with a 409 when this application already holds a
+   * Refuse the write with a 409 when this project already holds a
    * byte-identical SBOM. Off for CI: a pipeline re-scanning an unchanged artifact
    * legitimately produces the same bytes, and rejecting that would break the
    * `curl -f` contract for a non-problem.
@@ -137,10 +138,10 @@ interface Provenance {
 
 interface StoredScan {
   scanId: string;
-  resolved: ResolvedApplication;
-  /** True when this scan became the application's current state. */
+  resolved: ResolvedInstance;
+  /** True when this scan became the project's current state. */
   becameLatest: boolean;
-  /** An earlier scan of this application with identical bytes, if one existed. */
+  /** An earlier scan of this project with identical bytes, if one existed. */
   duplicateOfScanId: string | null;
 }
 
@@ -163,7 +164,7 @@ export class IngestionService {
    *
    * Thin wrapper over `store()`; the interesting behaviour is documented there.
    */
-  async ingest(input: IngestInput): Promise<IngestScanResponse> {
+  async ingest(input: IngestInput): Promise<StoredScanResult> {
     const { fields, rawSbom, tokenName, scope } = input;
 
     const stored = await this.store({
@@ -190,21 +191,21 @@ export class IngestionService {
   }
 
   /**
-   * Ingest one SBOM uploaded by hand from an application's scan history.
+   * Ingest one SBOM uploaded by hand from a project's scan history.
    *
    * Goes through exactly the same `store()` as the CI path, which is the whole
    * requirement: the resulting scan is a normal scan. It is searchable, it appears
-   * in diffs and analytics, and it becomes the application's current build. The
-   * only differences are at the edges - the application is identified by id rather
+   * in diffs and analytics, and it becomes the project's current build. The
+   * only differences are at the edges - the project is identified by id rather
    * than resolved from a name, nothing is ever auto-created, and a byte-identical
    * re-upload is refused rather than silently duplicated.
    */
   async ingestManual(input: ManualIngestInput): Promise<ManualUploadResponse> {
-    const { applicationId, fields, rawSbom, uploader } = input;
+    const { instanceId, fields, rawSbom, uploader } = input;
 
     const stored = await this.store({
       rawSbom,
-      target: { kind: "application_id", applicationId },
+      target: { kind: "instance_id", instanceId },
       metadata: {
         commitSha: fields.commit_sha ?? null,
         buildNumber: fields.build_number ?? null,
@@ -254,7 +255,7 @@ export class IngestionService {
     metadata: ScanMetadata;
     provenance: Provenance;
     logContext: Record<string, unknown>;
-  }): Promise<{ response: IngestScanResponse } & StoredScan> {
+  }): Promise<{ response: StoredScanResult } & StoredScan> {
     const { db, blobStore, logger } = this.deps;
     const { rawSbom, target, metadata, provenance } = input;
 
@@ -268,12 +269,12 @@ export class IngestionService {
       const resolved = await this.resolveTarget(tx, target, creatorOf(provenance));
 
       /*
-       * Serialise manual uploads per application so the duplicate check below is
+       * Serialise manual uploads per project so the duplicate check below is
        * a guarantee rather than a hope: without this, a double-clicked upload
        * button fires two requests that both look for an existing scan, both find
        * none, and both insert.
        *
-       * A unique index on (application_id, sbom_sha256) would be the stronger
+       * A unique index on (instance_id, sbom_sha256) would be the stronger
        * fix, but it is not available: CI re-scanning an unchanged artifact
        * produces the same bytes legitimately, and the ingest endpoint must not
        * start failing builds over it. Locking only on the manual path leaves the
@@ -299,7 +300,7 @@ export class IngestionService {
 
       if (duplicate && provenance.rejectDuplicate) {
         throw new ConflictError(
-          "This application has already received this exact SBOM. " +
+          "This project has already received this exact SBOM. " +
             "Re-upload it only if you intend to record a second identical build.",
           duplicate,
         );
@@ -308,7 +309,7 @@ export class IngestionService {
       const [inserted] = await tx
         .insert(scan)
         .values({
-          applicationId: resolved.app.id,
+          instanceId: resolved.app.id,
           commitSha: metadata.commitSha,
           buildNumber: metadata.buildNumber,
           pipelineId: metadata.pipelineId,
@@ -354,13 +355,13 @@ export class IngestionService {
 
       await this.linkComponents(tx, {
         scanId: inserted.id,
-        applicationId: resolved.app.id,
+        instanceId: resolved.app.id,
         createdAt: inserted.createdAt,
         components: parsed.components,
       });
 
-      const becameLatest = await this.updateApplicationPointer(tx, {
-        applicationId: resolved.app.id,
+      const becameLatest = await this.updateInstancePointer(tx, {
+        instanceId: resolved.app.id,
         scanId: inserted.id,
         scanCreatedAt: inserted.createdAt,
       });
@@ -378,9 +379,9 @@ export class IngestionService {
         ...input.logContext,
         scanId: result.scanId,
         source: provenance.source,
-        applicationId: result.resolved.app.id,
-        applicationName: result.resolved.app.name,
-        applicationCreated: result.resolved.created,
+        instanceId: result.resolved.app.id,
+        projectName: result.resolved.app.name,
+        projectCreated: result.resolved.created,
         redirectedFrom: result.resolved.redirectedFrom,
         becameLatest: result.becameLatest,
         duplicateOfScanId: result.duplicateOfScanId,
@@ -398,10 +399,10 @@ export class IngestionService {
       ...result,
       response: {
         scanId: result.scanId,
-        applicationId: result.resolved.app.id,
-        applicationName: result.resolved.app.name,
-        applicationStatus: result.resolved.app.status,
-        applicationCreated: result.resolved.created,
+        instanceId: result.resolved.app.id,
+        projectName: result.resolved.app.name,
+        projectStatus: result.resolved.app.status,
+        projectCreated: result.resolved.created,
         redirectedFrom: result.resolved.redirectedFrom,
         componentCount: parsed.components.length,
         skippedComponents: parsed.skipped.length,
@@ -410,17 +411,17 @@ export class IngestionService {
   }
 
   /**
-   * An earlier scan of this application carrying byte-identical SBOM content.
+   * An earlier scan of this project carrying byte-identical SBOM content.
    *
-   * Scoped to the one application on purpose. The same SBOM appearing under two
-   * applications is normal - a shared base image, or a monorepo publishing the
+   * Scoped to the one project on purpose. The same SBOM appearing under two
+   * projects is normal - a shared base image, or a monorepo publishing the
    * same artifact twice - and is not something to warn about. The blob store
    * already deduplicates the payload itself, so this is about not recording the
    * same build twice, not about storage.
    */
   private async findDuplicate(
     tx: Database,
-    applicationId: string,
+    instanceId: string,
     sbomSha256: string,
   ): Promise<DuplicateSbomDetails | null> {
     const result = await tx.execute<
@@ -433,8 +434,8 @@ export class IngestionService {
     >(sql`
       SELECT s.id, s.created_at, s.build_number, (s.id = a.latest_scan_id) AS is_latest
       FROM scan s
-      JOIN application a ON a.id = s.application_id
-      WHERE s.application_id = ${applicationId}::uuid
+      JOIN project_instance a ON a.id = s.instance_id
+      WHERE s.instance_id = ${instanceId}::uuid
         AND s.sbom_sha256 = ${sbomSha256}
       ORDER BY s.created_at DESC
       LIMIT 1
@@ -452,12 +453,12 @@ export class IngestionService {
   }
 
   /**
-   * Resolve the target application.
+   * Resolve the target project.
    *
    * The two kinds are genuinely different operations, not two spellings of one:
    * a name may match nothing and be auto-created, whereas an id either exists or
-   * the request is a 404. A manual upload must never auto-create an application -
-   * the user reached the upload form by navigating to an application that already
+   * the request is a 404. A manual upload must never auto-create a project -
+   * the user reached the upload form by navigating to a project that already
    * exists, so an id that resolves to nothing means the record was deleted
    * underneath them, and inventing a replacement would be the wrong answer.
    */
@@ -465,65 +466,65 @@ export class IngestionService {
     tx: Database,
     target: IngestTarget,
     creator: Creator,
-  ): Promise<ResolvedApplication> {
+  ): Promise<ResolvedInstance> {
     if (target.kind === "app_name") {
-      return this.resolveApplication(tx, target.appName, target.scope, creator);
+      return this.resolveInstance(tx, target.appName, target.scope, creator);
     }
 
     const [row] = await tx
       .select()
-      .from(application)
-      .where(eq(application.id, target.applicationId))
+      .from(projectInstance)
+      .where(eq(projectInstance.id, target.instanceId))
       .limit(1);
 
-    if (!row) throw new NotFoundError("Application");
+    if (!row) throw new NotFoundError("Project");
     return { app: row, created: false, redirectedFrom: null };
   }
 
   /**
-   * Map the submitted `app_name` onto an application, in this order:
+   * Map the submitted `app_name` onto a project, in this order:
    *   1. Exact (case-insensitive) name match.
    *   2. A "merge always" alias, which redirects the scan to the merge target.
    *   3. Auto-create as `pending_confirmation`.
    *
    * Step 3 is why the ingest endpoint never rejects an unknown app: losing a
    * build's SBOM because nobody pre-registered the repo would be a worse
-   * outcome than an admin having a queue of apps to confirm.
+   * outcome than an admin having a queue of projects to confirm.
    */
-  private async resolveApplication(
+  private async resolveInstance(
     tx: Database,
     appName: string,
     scope: ReadScope,
     creator: Creator,
-  ): Promise<ResolvedApplication> {
+  ): Promise<ResolvedInstance> {
     const byName = await this.findByName(tx, appName, scope);
     if (byName) return { app: byName, created: false, redirectedFrom: null };
 
     const [alias] = await tx
-      .select({ applicationId: applicationAlias.applicationId })
-      .from(applicationAlias)
+      .select({ instanceId: projectAlias.instanceId })
+      .from(projectAlias)
       .where(
-        sql`lower(${applicationAlias.aliasName}) = lower(${appName}) AND ${applicationAlias.environmentId} = ${scope.id}::uuid`,
+        sql`lower(${projectAlias.aliasName}) = lower(${appName}) AND ${projectAlias.environmentId} = ${scope.id}::uuid`,
       )
       .limit(1);
 
     if (alias) {
       const [target] = await tx
         .select()
-        .from(application)
-        .where(eq(application.id, alias.applicationId))
+        .from(projectInstance)
+        .where(eq(projectInstance.id, alias.instanceId))
         .limit(1);
       if (target) {
         return { app: target, created: false, redirectedFrom: appName };
       }
-      // Alias pointing at a deleted application. The FK is ON DELETE CASCADE so
+      // Alias pointing at a deleted project. The FK is ON DELETE CASCADE so
       // this should be unreachable, but falling through to auto-create is the
       // safe behaviour if it ever happens.
-      this.deps.logger.warn({ appName, aliasTarget: alias.applicationId }, "alias target missing");
+      this.deps.logger.warn({ appName, aliasTarget: alias.instanceId }, "alias target missing");
     }
 
     /*
-     * Two builds of a brand-new application can arrive concurrently and race on
+     * Two builds of a brand-new project can arrive concurrently and race on
      * the unique lower(name) index. The loser re-reads the winner's row rather
      * than failing the upload.
      *
@@ -541,9 +542,10 @@ export class IngestionService {
      * without repeating the expression.
      */
     const [created] = await tx
-      .insert(application)
+      .insert(projectInstance)
       .values({
         environmentId: scope.id,
+        projectId: await ensureProject(tx, appName),
         name: appName,
         status: "pending_confirmation",
         createdByUserId: creator.userId,
@@ -556,19 +558,19 @@ export class IngestionService {
     const existing = await this.findByName(tx, appName, scope);
     if (existing) return { app: existing, created: false, redirectedFrom: null };
 
-    throw new Error(`could not resolve or create application "${appName}"`);
+    throw new Error(`could not resolve or create project "${appName}"`);
   }
 
   private async findByName(
     tx: Database,
     name: string,
     scope: ReadScope,
-  ): Promise<ApplicationRow | undefined> {
+  ): Promise<ProjectInstanceRow | undefined> {
     const [row] = await tx
       .select()
-      .from(application)
+      .from(projectInstance)
       .where(
-        sql`lower(${application.name}) = lower(${name}) AND ${application.environmentId} = ${scope.id}::uuid`,
+        sql`lower(${projectInstance.name}) = lower(${name}) AND ${projectInstance.environmentId} = ${scope.id}::uuid`,
       )
       .limit(1);
     return row;
@@ -587,7 +589,7 @@ export class IngestionService {
     tx: Database,
     args: {
       scanId: string;
-      applicationId: string;
+      instanceId: string;
       createdAt: Date;
       components: readonly ParsedComponent[];
     },
@@ -633,7 +635,7 @@ export class IngestionService {
       return {
         scanId: args.scanId,
         componentId,
-        applicationId: args.applicationId,
+        instanceId: args.instanceId,
         createdAt: args.createdAt,
         paths: c.paths,
         pathCount: c.pathCount,
@@ -649,39 +651,39 @@ export class IngestionService {
   }
 
   /**
-   * Advance the application's denormalised current-state pointers.
+   * Advance the project's denormalised current-state pointers.
    *
    * `scan_count` always increments, but `latest_scan_id` only moves forward: two
    * builds ingesting concurrently would otherwise leave the pointer on whichever
    * transaction happened to commit last, which is not necessarily the newer
    * scan. The CASE guard makes commit order irrelevant.
    */
-  private async updateApplicationPointer(
+  private async updateInstancePointer(
     tx: Database,
-    args: { applicationId: string; scanId: string; scanCreatedAt: Date },
+    args: { instanceId: string; scanId: string; scanCreatedAt: Date },
   ): Promise<boolean> {
     // Locked, so two builds ingesting at once agree on which one they replaced.
     const previous = await tx.execute<Row<{ latest_scan_id: string | null }>>(sql`
-      SELECT latest_scan_id FROM application WHERE id = ${args.applicationId}::uuid FOR UPDATE
+      SELECT latest_scan_id FROM project_instance WHERE id = ${args.instanceId}::uuid FOR UPDATE
     `);
     const replaced = rowsOf(previous)[0]?.latest_scan_id ?? null;
 
     const result = await tx.execute<Row<{ became_latest: boolean }>>(sql`
-      UPDATE ${application}
-      SET scan_count = ${application.scanCount} + 1,
+      UPDATE ${projectInstance}
+      SET scan_count = ${projectInstance.scanCount} + 1,
           latest_scan_id = CASE
-            WHEN ${application.lastScanAt} IS NULL OR ${application.lastScanAt} <= ${args.scanCreatedAt}
+            WHEN ${projectInstance.lastScanAt} IS NULL OR ${projectInstance.lastScanAt} <= ${args.scanCreatedAt}
             THEN ${args.scanId}::uuid
-            ELSE ${application.latestScanId}
+            ELSE ${projectInstance.latestScanId}
           END,
           last_scan_at = CASE
-            WHEN ${application.lastScanAt} IS NULL OR ${application.lastScanAt} <= ${args.scanCreatedAt}
+            WHEN ${projectInstance.lastScanAt} IS NULL OR ${projectInstance.lastScanAt} <= ${args.scanCreatedAt}
             THEN ${args.scanCreatedAt}::timestamptz
-            ELSE ${application.lastScanAt}
+            ELSE ${projectInstance.lastScanAt}
           END,
           updated_at = now()
-      WHERE ${application.id} = ${args.applicationId}::uuid
-      RETURNING (${application.latestScanId} = ${args.scanId}::uuid) AS became_latest
+      WHERE ${projectInstance.id} = ${args.instanceId}::uuid
+      RETURNING (${projectInstance.latestScanId} = ${args.scanId}::uuid) AS became_latest
     `);
 
     // RETURNING sees the post-update row, so this reads the outcome of the CASE

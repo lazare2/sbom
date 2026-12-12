@@ -9,16 +9,17 @@ import type {
   ModuleState,
   ApiTokenCreated,
   CreateApiToken,
-  ApplicationDetail,
-  ApplicationGroupDetail,
+  InProjectTerms,
+  ProjectInEnvironmentDetail,
+  ProjectGroupDetail,
   CreateGroupRequest,
   UpdateGroupRequest,
   AttributeDefinition,
   AttributeDefinitionInput,
   BulkSearchBody,
   BulkSearchResult,
-  ConfirmApplicationRequest,
-  CreateApplicationRequest,
+  ConfirmProjectRequest,
+  CreateProjectRequest,
   CreateIngestTokenResponse,
   ClassifySuppression,
   CreateSuppression,
@@ -32,15 +33,17 @@ import type {
   MaliciousSettings,
   UpdateMaliciousSettings,
   ManualUploadResponse,
-  MergeApplicationRequest,
-  MergeApplicationResponse,
-  UpdateApplicationRequest,
+  MergeProjectRequest,
+  MergeProjectResponse,
+  UpdateProjectInstanceRequest,
+  UpdateProjectRequest,
+  ProjectRef,
   UpdateAttributeDefinitionInput,
   UpdateUserRequest,
   UpdateVulnSettings,
   UserCredentialResponse,
-  SetUserApplicationAccess,
-  UserApplicationAccess,
+  SetUserProjectAccess,
+  UserProjectAccess,
   UserSummary,
   VulnScannerSettings,
   VulnProviderSettings,
@@ -69,6 +72,7 @@ import type {
   UpdateTribe,
 } from "@sbom/shared";
 import { api } from "./api.ts";
+import { environmentApi, projectApi } from "./projectPaths.ts";
 import { queryKeys } from "./queries.ts";
 
 /**
@@ -76,15 +80,15 @@ import { queryKeys } from "./queries.ts";
  *
  * Every one of these invalidates broadly rather than surgically patching the
  * cache. An admin write is rare and its effects are wide - a merge rewrites two
- * applications' scan history and the global package search at once - so
+ * projects' scan history and the global package search at once - so
  * refetching is both cheaper to reason about and impossible to get subtly wrong.
  */
 
-function invalidateApplications(qc: QueryClient): Promise<unknown> {
+function invalidateProjects(qc: QueryClient): Promise<unknown> {
   return Promise.all([
-    qc.invalidateQueries({ queryKey: ["applications"] }),
-    // Package search rows carry application name and status, and the dashboard
-    // counts applications by status. Both go stale on any application write.
+    qc.invalidateQueries({ queryKey: ["projects"] }),
+    // Package search rows carry project name and status, and the dashboard
+    // counts projects by status. Both go stale on any project write.
     qc.invalidateQueries({ queryKey: ["components"] }),
     qc.invalidateQueries({ queryKey: ["dashboard"] }),
     qc.invalidateQueries({ queryKey: ["admin", "audit-log"] }),
@@ -98,22 +102,22 @@ function invalidateApplications(qc: QueryClient): Promise<unknown> {
 // --- manual SBOM upload -----------------------------------------------------
 
 export interface UploadSbomVars {
-  applicationId: string;
+  projectId: string;
   file: File;
   buildNumber?: string;
   commitSha?: string;
   branch?: string;
   imageRef?: string;
   note?: string;
-  /** Re-submit an SBOM this application already holds, after a 409. */
+  /** Re-submit an SBOM this project already holds, after a 409. */
   allowDuplicate?: boolean;
 }
 
 /**
- * Uploads an SBOM by hand for one application.
+ * Uploads an SBOM by hand for one project.
  *
  * Invalidates the whole world rather than patching the cache, and that breadth is
- * correct rather than lazy: this scan becomes the application's current build, so
+ * correct rather than lazy: this scan becomes the project's current build, so
  * its component list, its removed-packages view, every global package search that
  * might now hit it, the dashboard counts and the analytics report are all stale in
  * one stroke. It is exactly as wide-reaching as a CI push - the difference is only
@@ -122,7 +126,7 @@ export interface UploadSbomVars {
 export function useUploadSbom() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ applicationId, file, ...fields }: UploadSbomVars) => {
+    mutationFn: ({ projectId, file, ...fields }: UploadSbomVars) => {
       const form = new FormData();
       form.append("sbom", file, file.name);
       // Empty strings are dropped rather than sent: the server treats an empty
@@ -135,22 +139,22 @@ export function useUploadSbom() {
       if (fields.note) form.append("note", fields.note);
       if (fields.allowDuplicate) form.append("allow_duplicate", "true");
 
-      return api.upload<ManualUploadResponse>(`/applications/${applicationId}/scans`, form);
+      return api.upload<InProjectTerms<ManualUploadResponse>>(projectApi(projectId, "/scans"), form);
     },
     onSuccess: (result) => {
-      void invalidateApplications(qc);
+      void invalidateProjects(qc);
       void qc.invalidateQueries({ queryKey: ["scans"] });
       void qc.invalidateQueries({ queryKey: ["analytics"] });
-      void qc.invalidateQueries({ queryKey: queryKeys.application(result.applicationId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.project(result.projectId!) });
     },
   });
 }
 
 /**
- * Deletes one build from an application's scan history.
+ * Deletes one build from a project's scan history.
  *
  * Invalidates as widely as the upload it undoes, and for the same reason: if the
- * deleted scan was the application's current state, the build before it is now
+ * deleted scan was the project's current state, the build before it is now
  * current, so the component list, the removed-packages view, the findings, every
  * global package search that might have hit it, the dashboard counts and the
  * analytics report all describe an estate that no longer exists.
@@ -165,17 +169,17 @@ export function useUploadSbom() {
 export function useDeleteScan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { scanId: string; applicationId: string }) =>
+    mutationFn: (vars: { scanId: string; projectId: string }) =>
       api.delete<DeleteScanResponse>(`/admin/scans/${vars.scanId}`),
     onSuccess: (result, vars) => {
-      void invalidateApplications(qc);
+      void invalidateProjects(qc);
       void qc.invalidateQueries({
         queryKey: ["scans"],
         predicate: (query) => !query.queryKey.includes(vars.scanId),
       });
       void qc.invalidateQueries({ queryKey: ["analytics"] });
       void qc.invalidateQueries({ queryKey: ["vulnerabilities"] });
-      void qc.invalidateQueries({ queryKey: queryKeys.application(result.applicationId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.project(result.projectId!) });
     },
   });
 }
@@ -240,7 +244,7 @@ export function useUpdateUser() {
  * Writing an estate invalidates everything, without exception.
  *
  * Creating one changes the switcher; renaming one changes what every page's header says;
- * deleting one destroys the applications, builds and figures that half the cache is
+ * deleting one destroys the projects, builds and figures that half the cache is
  * holding. There is no narrower invalidation that is safe, and a targeted one here would
  * be a guess about which cached answers mentioned the estate.
  */
@@ -248,7 +252,7 @@ function invalidateEnvironments(qc: QueryClient): Promise<unknown> {
   return Promise.all([
     qc.invalidateQueries({ queryKey: ["environments"] }),
     qc.invalidateQueries({ queryKey: ["admin"] }),
-    qc.invalidateQueries({ queryKey: ["applications"] }),
+    qc.invalidateQueries({ queryKey: ["projects"] }),
     qc.invalidateQueries({ queryKey: ["dashboard"] }),
     qc.invalidateQueries({ queryKey: ["components"] }),
     qc.invalidateQueries({ queryKey: ["groups"] }),
@@ -297,24 +301,11 @@ export function useDeleteEnvironment() {
   });
 }
 
-export function useSetUserEnvironments() {
+export function useSetUserProjectAccess() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { id: string; environmentIds: string[] }) =>
-      api.put<{ environmentIds: string[] }>(`/admin/users/${vars.id}/environments`, {
-        environmentIds: vars.environmentIds,
-      }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["admin"] });
-    },
-  });
-}
-
-export function useSetUserApplicationAccess() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (vars: { id: string; body: SetUserApplicationAccess }) =>
-      api.put<UserApplicationAccess>(`/admin/users/${vars.id}/application-access`, vars.body),
+    mutationFn: (vars: { id: string; body: SetUserProjectAccess }) =>
+      api.put<UserProjectAccess>(`/admin/users/${vars.id}/project-access`, vars.body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["admin"] });
     },
@@ -333,7 +324,7 @@ function invalidateVulnProvider(qc: QueryClient): Promise<unknown> {
     qc.invalidateQueries({ queryKey: ["admin"] }),
     qc.invalidateQueries({ queryKey: ["vulnerabilities"] }),
     qc.invalidateQueries({ queryKey: ["dashboard"] }),
-    qc.invalidateQueries({ queryKey: ["applications"] }),
+    qc.invalidateQueries({ queryKey: ["projects"] }),
   ]);
 }
 
@@ -550,52 +541,65 @@ export function useDeleteUser() {
   });
 }
 
-// --- applications ----------------------------------------------------------
+// --- projects ----------------------------------------------------------
 
-export function useCreateApplication() {
+export function useCreateProject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: CreateApplicationRequest) =>
-      api.post<{ application: ApplicationDetail }>("/admin/applications", body),
-    onSuccess: () => void invalidateApplications(qc),
+    mutationFn: (body: CreateProjectRequest) =>
+      api.post<{ project: ProjectInEnvironmentDetail }>(`/admin${environmentApi("/projects")}`, body),
+    onSuccess: () => void invalidateProjects(qc),
   });
 }
 
-export function useUpdateApplication() {
+export function useUpdateProjectInstance() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { id: string; body: UpdateApplicationRequest }) =>
-      api.patch<{ application: ApplicationDetail }>(`/admin/applications/${vars.id}`, vars.body),
-    onSuccess: () => void invalidateApplications(qc),
+    mutationFn: (vars: { id: string; body: UpdateProjectInstanceRequest }) =>
+      api.patch<{ project: ProjectInEnvironmentDetail }>(`/admin${projectApi(vars.id)}`, vars.body),
+    onSuccess: () => void invalidateProjects(qc),
   });
 }
 
-export function useDeleteApplication() {
+/** What applies in every environment: the name, squads and tribes. */
+export function useUpdateProject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.delete<{ scansDeleted: number }>(`/admin/applications/${id}`),
-    onSuccess: () => void invalidateApplications(qc),
+    mutationFn: (vars: { id: string; body: UpdateProjectRequest }) =>
+      api.patch<{ project: ProjectRef }>(`/admin/projects/${vars.id}`, vars.body),
+    onSuccess: () => {
+      void invalidateProjects(qc);
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+    },
   });
 }
 
-export function useConfirmApplication() {
+export function useDeleteProject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { id: string; body: ConfirmApplicationRequest }) =>
-      api.post<{ application: ApplicationDetail }>(`/admin/applications/${vars.id}/confirm`, vars.body),
-    onSuccess: () => void invalidateApplications(qc),
+    mutationFn: (id: string) => api.delete<{ scansDeleted: number }>(`/admin${projectApi(id)}`),
+    onSuccess: () => void invalidateProjects(qc),
   });
 }
 
-export function useMergeApplication() {
+export function useConfirmProject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { id: string; body: MergeApplicationRequest }) =>
-      api.post<MergeApplicationResponse>(`/admin/applications/${vars.id}/merge`, vars.body),
-    // A merge moves scans between applications, so every cached scan list,
+    mutationFn: (vars: { id: string; body: ConfirmProjectRequest }) =>
+      api.post<{ project: ProjectInEnvironmentDetail }>(`/admin${projectApi(vars.id, "/confirm")}`, vars.body),
+    onSuccess: () => void invalidateProjects(qc),
+  });
+}
+
+export function useMergeProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { id: string; body: MergeProjectRequest }) =>
+      api.post<MergeProjectResponse>(`/admin${projectApi(vars.id, "/merge")}`, vars.body),
+    // A merge moves scans between projects, so every cached scan list,
     // component page and search result may now be attributed to the wrong app.
     onSuccess: () => {
-      void invalidateApplications(qc);
+      void invalidateProjects(qc);
       void qc.invalidateQueries({ queryKey: ["scans"] });
     },
   });
@@ -605,10 +609,10 @@ export function useAddAlias() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (vars: { id: string; aliasName: string }) =>
-      api.post<{ aliasName: string }>(`/admin/applications/${vars.id}/aliases`, {
+      api.post<{ aliasName: string }>(`/admin${projectApi(vars.id, "/aliases")}`, {
         aliasName: vars.aliasName,
       }),
-    onSuccess: () => void invalidateApplications(qc),
+    onSuccess: () => void invalidateProjects(qc),
   });
 }
 
@@ -616,8 +620,8 @@ export function useRemoveAlias() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (vars: { id: string; aliasName: string }) =>
-      api.delete<void>(`/admin/applications/${vars.id}/aliases/${encodeURIComponent(vars.aliasName)}`),
-    onSuccess: () => void invalidateApplications(qc),
+      api.delete<void>(`/admin${projectApi(vars.id, "/aliases")}/${encodeURIComponent(vars.aliasName)}`),
+    onSuccess: () => void invalidateProjects(qc),
   });
 }
 
@@ -625,8 +629,8 @@ export function useRemoveAlias() {
 
 function invalidateAttributes(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: queryKeys.attributeDefinitions });
-  // Definitions drive the filter dropdowns and the application list's columns.
-  void qc.invalidateQueries({ queryKey: ["applications"] });
+  // Definitions drive the filter dropdowns and the project list's columns.
+  void qc.invalidateQueries({ queryKey: ["projects"] });
   void qc.invalidateQueries({ queryKey: ["admin", "audit-log"] });
 }
 
@@ -664,7 +668,12 @@ export function useDeleteAttributeDefinition() {
 export function useCreateIngestToken() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) => api.post<CreateIngestTokenResponse>("/admin/ingest-tokens", { name }),
+    /** `environmentId` null means a token for any environment, whose uploads must each name one. */
+    mutationFn: ({ name, environmentId }: { name: string; environmentId: string | null }) =>
+      api.post<CreateIngestTokenResponse>(
+        "/admin/ingest-tokens",
+        environmentId ? { name, environmentId } : { name, unrestricted: true },
+      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.ingestTokens });
       void qc.invalidateQueries({ queryKey: ["admin", "audit-log"] });
@@ -702,12 +711,12 @@ export function useDeleteIngestToken() {
   and grants are access: they change the Users list's Access column and any open access
   preview, and a narrower invalidation would leave those describing yesterday's reach.
 
-  Grants, renames and deletes also rewrite applications' "squad" and "tribe" attributes, so the
-  application lists are refreshed with them.
+  Grants, renames and deletes also rewrite projects' "squad" and "tribe" attributes, so the
+  project lists are refreshed with them.
 */
 function invalidateTeams(qc: ReturnType<typeof useQueryClient>): void {
   void qc.invalidateQueries({ queryKey: ["admin"] });
-  void qc.invalidateQueries({ queryKey: ["applications"] });
+  void qc.invalidateQueries({ queryKey: ["projects"] });
 }
 
 export function useCreateSquad() {
@@ -810,12 +819,12 @@ export function useSetTribeSquads() {
   });
 }
 
-export function useSetTribeApplications() {
+export function useSetTribeProjects() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { id: string; applicationIds: string[] }) =>
-      api.put<{ tribe: TribeDetail }>(`/admin/tribes/${vars.id}/applications`, {
-        applicationIds: vars.applicationIds,
+    mutationFn: (vars: { id: string; projectIds: string[] }) =>
+      api.put<{ tribe: TribeDetail }>(`/admin/tribes/${vars.id}/projects`, {
+        projectIds: vars.projectIds,
       }),
     onSuccess: () => invalidateTeams(qc),
   });
@@ -839,7 +848,7 @@ export function useSetUserSquads() {
  *
  * Wide on purpose. Enabling scanning, installing a database or accepting a risk changes
  * the nav (a whole section appears or disappears), the overview cards, the analytics
- * report, and every per-application and per-scan view at once. Anything narrower would
+ * report, and every per-project and per-scan view at once. Anything narrower would
  * leave part of the UI asserting the previous state.
  */
 function invalidateVulnerabilities(qc: QueryClient): void {
@@ -847,7 +856,7 @@ function invalidateVulnerabilities(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: ["admin", "vuln"] });
   void qc.invalidateQueries({ queryKey: ["dashboard"] });
   void qc.invalidateQueries({ queryKey: ["analytics"] });
-  void qc.invalidateQueries({ queryKey: ["applications"] });
+  void qc.invalidateQueries({ queryKey: ["projects"] });
   void qc.invalidateQueries({ queryKey: ["scans"] });
   void qc.invalidateQueries({ queryKey: ["admin", "audit-log"] });
 }
@@ -855,7 +864,7 @@ function invalidateVulnerabilities(qc: QueryClient): void {
 /**
  * Saves the platform settings.
  *
- * Invalidates broadly on purpose: the stale threshold changes which applications the list,
+ * Invalidates broadly on purpose: the stale threshold changes which projects the list,
  * the overview and the analytics report each call stale, so a narrow invalidation would
  * leave two of the three showing the old answer.
  */
@@ -971,6 +980,23 @@ export function useUpdateVulnSettings() {
   });
 }
 
+/** Which severities tables show as columns, for everyone. */
+export function useUpdateSeverityDisplay() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (severities: import("@sbom/shared").SeverityDisplay) =>
+      api.put<{ severities: import("@sbom/shared").SeverityDisplay }>("/admin/settings/severities", { severities }),
+    /*
+      Every table reads the choice from the public status. Written into the cached status first,
+      so the radio and the tables switch at once instead of flicking back until the refetch lands.
+    */
+    onSuccess: ({ severities }) => {
+      qc.setQueryData<import("./queries.ts").VulnStatusResponse>(queryKeys.vulnStatus, (old) => (old ? { ...old, severities } : old));
+      void qc.invalidateQueries({ queryKey: queryKeys.vulnStatus });
+    },
+  });
+}
+
 export interface VulnDbActionResult {
   outcome: string;
   message: string;
@@ -1041,11 +1067,11 @@ export function useClearApiErrors() {
 }
 
 /** A team lead (or administrator) accepting a risk on one project: reason and end date required. */
-export function useAcceptRisk(applicationId: string) {
+export function useAcceptRisk(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: AcceptRisk) =>
-      api.post<{ id: string }>(`/applications/${encodeURIComponent(applicationId)}/accepted-risks`, body),
+      api.post<{ id: string }>(`/projects/${encodeURIComponent(projectId)}/accepted-risks`, body),
     onSuccess: () => {
       invalidateVulnerabilities(qc);
       void qc.invalidateQueries({ queryKey: ["developer"] });
@@ -1113,12 +1139,12 @@ export function useChangePassword() {
   });
 }
 
-// --- application groups -----------------------------------------------------
+// --- project groups -----------------------------------------------------
 
 /**
- * Group writes invalidate applications and the dashboard as well as groups.
+ * Group writes invalidate projects and the dashboard as well as groups.
  *
- * Not over-cautious. A group's membership decides which applications carry which chips, what
+ * Not over-cautious. A group's membership decides which projects carry which chips, what
  * the `?group=` filter returns, and - because the dashboard and analytics accept a group
  * scope - what every aggregate on those pages describes. Invalidating only `["groups"]` would
  * leave a stale scoped dashboard on screen showing figures for a membership that no longer
@@ -1128,7 +1154,7 @@ export function useChangePassword() {
 function invalidateGroups(qc: QueryClient): Promise<unknown> {
   return Promise.all([
     qc.invalidateQueries({ queryKey: ["groups"] }),
-    qc.invalidateQueries({ queryKey: ["applications"] }),
+    qc.invalidateQueries({ queryKey: ["projects"] }),
     qc.invalidateQueries({ queryKey: ["dashboard"] }),
     qc.invalidateQueries({ queryKey: ["analytics"] }),
     qc.invalidateQueries({ queryKey: ["admin", "audit-log"] }),
@@ -1139,7 +1165,7 @@ export function useCreateGroup() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateGroupRequest) =>
-      api.post<{ group: ApplicationGroupDetail }>("/admin/groups", body),
+      api.post<{ group: ProjectGroupDetail }>("/admin/groups", body),
     onSuccess: () => invalidateGroups(qc),
   });
 }
@@ -1148,7 +1174,7 @@ export function useUpdateGroup() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, ...body }: UpdateGroupRequest & { id: string }) =>
-      api.patch<{ group: ApplicationGroupDetail }>(`/admin/groups/${id}`, body),
+      api.patch<{ group: ProjectGroupDetail }>(`/admin/groups/${id}`, body),
     onSuccess: () => invalidateGroups(qc),
   });
 }
@@ -1162,8 +1188,8 @@ export function useUpdateGroup() {
 export function useSetGroupMembers() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, applicationIds }: { id: string; applicationIds: string[] }) =>
-      api.put<{ group: ApplicationGroupDetail }>(`/admin/groups/${id}/members`, { applicationIds }),
+    mutationFn: ({ id, projectIds }: { id: string; projectIds: string[] }) =>
+      api.put<{ group: ProjectGroupDetail }>(`/admin/groups/${id}/members`, { projectIds }),
     onSuccess: () => invalidateGroups(qc),
   });
 }
@@ -1237,7 +1263,7 @@ export function useUpdateMaliciousSettings() {
  * recorded them.
  *
  * Invalidates every view that shows a path, because a successful run changes what those
- * screens can say - not merely the admin panel that triggered it. Scan and application
+ * screens can say - not merely the admin panel that triggered it. Scan and project
  * component lists, findings and malicious impacts all read the same columns.
  */
 export function useBackfillSbom() {
@@ -1254,7 +1280,7 @@ export function useBackfillSbom() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["admin", "sbom-backfill"] });
       void qc.invalidateQueries({ queryKey: ["scans"] });
-      void qc.invalidateQueries({ queryKey: ["applications"] });
+      void qc.invalidateQueries({ queryKey: ["projects"] });
       void qc.invalidateQueries({ queryKey: ["vuln"] });
       invalidateMalicious(qc);
     },

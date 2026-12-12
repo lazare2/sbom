@@ -61,14 +61,14 @@ function harness(
 ): ExportDocument {
   return {
     subject: {
-      kind: "application",
+      kind: "project",
       id: "11111111-1111-1111-1111-111111111111",
       name: "payments-api",
       sources: over.sources ?? [
         {
           scanId: "22222222-2222-2222-2222-222222222222",
-          applicationId: "11111111-1111-1111-1111-111111111111",
-          applicationName: "payments-api",
+          instanceId: "11111111-1111-1111-1111-111111111111",
+          projectName: "payments-api",
           createdAt: "2026-08-01T09:30:00.000Z",
           imageRef: "registry.example/payments-api:1.4.0",
           commitSha: "abc123",
@@ -354,10 +354,10 @@ describe("CycloneDX: components", () => {
     expect(meta["sbom:export:builds"]).toBe("1");
   });
 
-  it("stays a valid document for an application that has never been built", () => {
+  it("stays a valid document for a project that has never been built", () => {
     /*
-     * Not a 404. The application exists; it has no scans. An error here would claim the
-     * application does not exist, which is a different and wrong statement.
+     * Not a 404. The project exists; it has no scans. An error here would claim the
+     * project does not exist, which is a different and wrong statement.
      */
     const bom = renderCycloneDx(harness({ components: [], sources: [] }));
     expect(bom.specVersion).toBe(CYCLONEDX_SPEC_VERSION);
@@ -427,7 +427,7 @@ describe("SPDX", () => {
     expect(doc.creationInfo.comment).toContain("22222222-2222-2222-2222-222222222222");
   });
 
-  it("states plainly that a never-built application has no packages", () => {
+  it("states plainly that a never-built project has no packages", () => {
     const doc = renderSpdx(harness({ components: [], sources: [] })) as {
       creationInfo: { comment: string };
       packages: unknown[];
@@ -485,7 +485,7 @@ describe("the export request contract", () => {
 
   it("strips characters that would break a Content-Disposition header", () => {
     /*
-     * Application names are free text. A quote or a newline in the filename is a header
+     * Project names are free text. A quote or a newline in the filename is a header
      * injection, and a slash makes the browser write outside the download directory on some
      * clients.
      */

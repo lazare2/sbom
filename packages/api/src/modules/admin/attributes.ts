@@ -12,7 +12,7 @@ import { ValidationError } from "../../lib/errors.js";
  * Unknown keys are rejected rather than stored. The jsonb column would happily
  * take them, but silently accepting `sqaud: "payments"` means the value never
  * appears in a filter and nobody finds out until someone asks why a squad's
- * application list is short.
+ * project list is short.
  */
 export function validateAttributes(
   definitions: readonly AttributeDefinitionRow[],
@@ -87,9 +87,9 @@ export function validateAttributes(
 /**
  * Refuses a save that leaves a required attribute empty.
  *
- * `values` is what the application will hold after the save. `onlyKeys`, when given, limits the
+ * `values` is what the project will hold after the save. `onlyKeys`, when given, limits the
  * check to the keys the request actually touched: an edit that changes the owner is not refused
- * because some other required attribute was never filled on an application created by CI. Create
+ * because some other required attribute was never filled on a project created by CI. Create
  * and confirm check everything, since those are the moments an administrator vouches for the
  * record as a whole.
  */
@@ -116,7 +116,7 @@ export function assertRequiredPresent(
  * Merge a patch into stored attributes, dropping keys the patch set to null.
  *
  * Null means "remove", not "store a null": leaving nulls in the document would
- * make `attributes ? 'squad'` true for an application that has no squad, and
+ * make `attributes ? 'squad'` true for a project that has no squad, and
  * that predicate is what the attribute-values dropdown is built on.
  */
 export function mergeAttributes(current: Attributes, patch: Attributes): Attributes {

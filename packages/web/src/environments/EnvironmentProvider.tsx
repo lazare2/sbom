@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Environment } from "@sbom/shared";
 import { api, setRequestEnvironment } from "../lib/api.ts";
@@ -14,7 +14,7 @@ import { Card, EmptyState, LoadingBlock, ErrorBanner } from "../components/ui.ts
  * the user to another estate without saying so.
  *
  * The cost of that choice is that a pasted URL does not carry the estate. The switcher
- * is visible in the header on every page, and a link that lands on an application in
+ * is visible in the header on every page, and a link that lands on a project in
  * another estate still opens it -- single entities are fetched by the caller's whole
  * readable set, not the current selection -- so the page a link points at is the page
  * that opens.
@@ -97,7 +97,7 @@ export function EnvironmentProvider({ children }: { children: ReactNode }) {
       /*
         Every cached answer belonged to the estate that was selected when it was fetched,
         and none of it is true of this one. Dropping it is not an optimisation in reverse:
-        without this, switching estates shows the previous one's applications, counts and
+        without this, switching estates shows the previous one's projects, counts and
         charts until each query happens to refetch, and the header would be naming an
         environment the page is not showing.
 
@@ -146,7 +146,7 @@ export function EnvironmentProvider({ children }: { children: ReactNode }) {
           */}
           <EmptyState
             title="You're signed in, but have no access yet"
-            hint="Your account exists, but it has not been given access to any applications. An administrator grants access from Admin → Access → Users, or by adding you to your team's squad. Once they have, reload this page."
+            hint="Your account exists, but it has not been given access to any projects. An administrator grants access from Admin → People & access → Users, or by adding you to your team's squad. Once they have, reload this page."
           />
         </Card>
       </div>
@@ -154,4 +154,24 @@ export function EnvironmentProvider({ children }: { children: ReactNode }) {
   }
 
   return <EnvironmentContext.Provider value={value}>{children}</EnvironmentContext.Provider>;
+}
+
+/**
+ * Runs `reset` when the header's environment changes, not on the first render.
+ *
+ * For pages that keep their own environment choice in the address (Inventory, Analytics): they
+ * start on the header's environment, and switching the header takes them back to it. Without
+ * this, a choice made on the page would quietly outlive a switch at the top, and the page would
+ * describe one environment while the header names another.
+ */
+export function useOnEnvironmentSwitch(reset: () => void): void {
+  const { current } = useEnvironment();
+  const previous = useRef(current.id);
+  const latestReset = useRef(reset);
+  latestReset.current = reset;
+  useEffect(() => {
+    if (previous.current === current.id) return;
+    previous.current = current.id;
+    latestReset.current();
+  }, [current.id]);
 }

@@ -23,18 +23,19 @@ import {
   Tr,
 } from "../../components/ui.tsx";
 
-const TARGET_TYPES = ["", "application", "user", "attribute_definition", "ingest_token"] as const;
+const TARGET_TYPES = ["", "project_instance", "user", "attribute_definition", "ingest_token"] as const;
 
 /** Human wording for each recorded action, and how alarming it should look. */
 const ACTIONS: Record<string, { label: string; tone: "neutral" | "ok" | "warn" | "danger" | "info" }> = {
-  "application.create": { label: "Registered application", tone: "ok" },
-  "application.update": { label: "Edited application", tone: "neutral" },
-  "application.delete": { label: "Deleted application", tone: "danger" },
-  "application.confirm": { label: "Confirmed application", tone: "ok" },
-  "application.merge_once": { label: "Merged (once)", tone: "warn" },
-  "application.merge_always": { label: "Merged (permanent alias)", tone: "warn" },
-  "application.alias_add": { label: "Added alias", tone: "neutral" },
-  "application.alias_remove": { label: "Removed alias", tone: "warn" },
+  "project_instance.create": { label: "Registered project", tone: "ok" },
+  "project_instance.update": { label: "Edited project", tone: "neutral" },
+  "project.update": { label: "Edited project in every environment", tone: "neutral" },
+  "project_instance.delete": { label: "Deleted project", tone: "danger" },
+  "project_instance.confirm": { label: "Confirmed project", tone: "ok" },
+  "project_instance.merge_once": { label: "Merged (once)", tone: "warn" },
+  "project_instance.merge_always": { label: "Merged (permanent alias)", tone: "warn" },
+  "project_instance.alias_add": { label: "Added alias", tone: "neutral" },
+  "project_instance.alias_remove": { label: "Removed alias", tone: "warn" },
   "user.create": { label: "Created account", tone: "ok" },
   "user.update": { label: "Changed account", tone: "neutral" },
   "user.reset_password": { label: "Reset password", tone: "warn" },
@@ -66,7 +67,7 @@ const spec = {
 /**
  * Append-only record of every admin write.
  *
- * The motivating case is a merge: it moves scan history between applications
+ * The motivating case is a merge: it moves scan history between projects
  * and then deletes the source record, so without this "why does payments-api
  * suddenly have forty more scans, and where did payments_api go" is
  * unanswerable six months later.
@@ -88,7 +89,7 @@ export function AdminAuditPage() {
   return (
     <Card>
       <CardHeader
-        title="Audit log"
+        title="Audit Log"
         subtitle="Every administrative change, oldest entries retained indefinitely. Ingest activity is not recorded here - scans are their own history."
         actions={
           <ExportTableButton
@@ -99,8 +100,8 @@ export function AdminAuditPage() {
               { header: "When", value: (e) => exportDate(e.createdAt), width: 18 },
               { header: "Who", value: (e) => e.actorEmail, width: 28 },
               { header: "Action", value: (e) => e.action, width: 24 },
-              { header: "Object type", value: (e) => e.targetType, width: 16 },
-              { header: "Object id", value: (e) => e.targetId, width: 38 },
+              { header: "Object Type", value: (e) => e.targetType, width: 16 },
+              { header: "Object Id", value: (e) => e.targetId, width: 38 },
               { header: "Detail", value: (e) => JSON.stringify(e.metadata), width: 80 },
             ]}
           />
@@ -114,7 +115,7 @@ export function AdminAuditPage() {
           onChange={(v) => setState({ targetType: v })}
           options={[
             { value: "", label: "All objects" },
-            { value: "application", label: "Applications" },
+            { value: "project_instance", label: "Projects" },
             { value: "user", label: "Accounts" },
             { value: "attribute_definition", label: "Attributes" },
             { value: "ingest_token", label: "CI tokens" },
@@ -213,11 +214,19 @@ function str(value: unknown): string | null {
 function AuditTarget({ entry }: { entry: AuditLogEntry }) {
   const name = str(entry.metadata.name) ?? str(entry.metadata.email) ?? str(entry.metadata.key);
 
-  // Deleted applications keep their id in the row but have no page to link to;
+  // Deleted projects keep their id in the row but have no page to link to;
   // rendering a dead link would be worse than plain text.
-  if (entry.targetType === "application" && entry.targetId && entry.action !== "application.delete") {
+  if (entry.targetType === "project_instance" && entry.targetId && entry.action !== "project_instance.delete") {
     return (
-      <Link to={`/applications/${entry.targetId}`} className="text-accent hover:underline">
+      <Link to={`/project-instances/${entry.targetId}`} className="text-accent hover:underline">
+        {name ?? entry.targetId.slice(0, 8)}
+      </Link>
+    );
+  }
+
+  if (entry.targetType === "project" && entry.targetId) {
+    return (
+      <Link to={`/projects/${entry.targetId}`} className="text-accent hover:underline">
         {name ?? entry.targetId.slice(0, 8)}
       </Link>
     );
@@ -230,7 +239,7 @@ function AuditTarget({ entry }: { entry: AuditLogEntry }) {
 function AuditDetail({ entry }: { entry: AuditLogEntry }) {
   const m = entry.metadata;
 
-  if (entry.action.startsWith("application.merge")) {
+  if (entry.action.startsWith("project_instance.merge")) {
     const alias = str(m.aliasCreated);
     return (
       <>
@@ -259,11 +268,11 @@ function AuditDetail({ entry }: { entry: AuditLogEntry }) {
     return <>{String(m.sessionsRevoked ?? 0)} session(s) signed out</>;
   }
 
-  if (entry.action === "application.delete") {
+  if (entry.action === "project_instance.delete") {
     return <>{String(m.scanCount ?? 0)} scans destroyed</>;
   }
 
-  if (entry.action === "application.update" && m.renamed === true) {
+  if ((entry.action === "project_instance.update" || entry.action === "project.update") && m.renamed === true) {
     const before = m.before as { name?: string } | undefined;
     return (
       <>
@@ -276,7 +285,7 @@ function AuditDetail({ entry }: { entry: AuditLogEntry }) {
     return <>{String(m.valuesPurged ?? 0)} value(s) purged</>;
   }
 
-  if (entry.action.startsWith("application.alias")) {
+  if (entry.action.startsWith("project_instance.alias")) {
     return <code className="font-mono text-xs">{str(m.aliasName) ?? " - "}</code>;
   }
 

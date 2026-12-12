@@ -53,11 +53,11 @@ const ATTRIBUTE_COLUMNS = {
 } as const;
 
 /**
- * Manage the attribute definitions that drive per-application metadata.
+ * Manage the attribute definitions that drive per-project metadata.
  *
  * These are rows rather than columns so that adding "tier" or "cost centre" is
  * an admin action instead of a schema migration and a deploy. Values live in a
- * jsonb column on `application`, validated against these definitions on write.
+ * jsonb column on `project_instance`, validated against these definitions on write.
  */
 export function AdminAttributesPage() {
   // Includes deactivated ones: this is the screen where they get reactivated.
@@ -71,7 +71,7 @@ export function AdminAttributesPage() {
 
   /*
     Defaults to `sortOrder`, which is the order the fields are presented in on every
-    application form. Opening this screen and seeing a different order than the forms use
+    project form. Opening this screen and seeing a different order than the forms use
     would make the Order column look like it does nothing.
   */
   const sort = useClientSort(
@@ -121,16 +121,16 @@ export function AdminAttributesPage() {
     <>
       <Card>
         <CardHeader
-          title="Application attributes"
-          subtitle="Anything added here appears on every application's edit form. Tribe and Squad are linked to Access: their values are the tribes and squads a project is assigned to. A required attribute must be filled whenever an administrator creates, edits or confirms a project; CI uploads are never refused over one."
+          title="Project Attributes"
+          subtitle="Anything added here appears on every project's edit form. Tribe and Squad are linked to Access: their values are the tribes and squads a project is assigned to. A required attribute must be filled whenever an administrator creates, edits or confirms a project; CI uploads are never refused over one."
           actions={
             <>
               <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
                 New attribute
               </Button>
               <ExportTableButton
-                title="Application attributes"
-                filename="application-attributes"
+                title="Project attributes"
+                filename="project-attributes"
                 rows={sort.rows}
                 columns={[
                   { header: "Label", value: (d) => d.label, width: 24 },
@@ -140,7 +140,7 @@ export function AdminAttributesPage() {
                   { header: "Order", value: (d) => d.sortOrder, width: 8 },
                   { header: "Required", value: (d) => (d.isRequired ? "yes" : "no"), width: 10 },
                   { header: "Active", value: (d) => (d.isActive ? "yes" : "no"), width: 8 },
-                  { header: "Linked to", value: (d) => d.linkedTo, width: 10 },
+                  { header: "Linked To", value: (d) => d.linkedTo, width: 10 },
                 ]}
               />
             </>
@@ -162,7 +162,7 @@ export function AdminAttributesPage() {
         ) : !definitions.data || definitions.data.length === 0 ? (
           <EmptyState
             title="No attributes defined"
-            hint="Without any, applications can still be tracked but cannot be grouped by squad or owner."
+            hint="Without any, projects can still be tracked but cannot be grouped by squad or owner."
           />
         ) : (
           <TableWrap>
@@ -323,7 +323,7 @@ function AttributeFormModal({
    * Auto-derives the key from the label while creating.
    *
    * The key is immutable once created - it is the property name inside every
-   * application's jsonb document - so getting it right the first time matters,
+   * project's jsonb document - so getting it right the first time matters,
    * and making the admin invent `lower_snake_case` by hand is how typos happen.
    */
   function onLabelChange(next: string) {
@@ -402,8 +402,8 @@ function AttributeFormModal({
           error={!isEdit && key.length > 0 && !keyValid ? "Must be lower_snake_case, starting with a letter" : undefined}
           hint={
             isEdit
-              ? "The key cannot be changed - it is the field name stored on every application that uses it."
-              : "Generated from the label. Stored on each application; cannot be changed later."
+              ? "The key cannot be changed - it is the field name stored on every project that uses it."
+              : "Generated from the label. Stored on each project; cannot be changed later."
           }
         >
           <TextInput id="attr-key" value={key} onChange={setKey} required />
@@ -432,7 +432,7 @@ function AttributeFormModal({
           <FormRow
             label="Options"
             htmlFor="attr-options"
-            hint="One per line. Values outside this list are rejected when an application is saved."
+            hint="One per line. Values outside this list are rejected when a project is saved."
           >
             <Textarea
               id="attr-options"
@@ -466,7 +466,7 @@ function AttributeFormModal({
 /**
  * Deletion needs its own modal rather than the generic confirm.
  *
- * The API refuses to delete a definition that applications still carry values
+ * The API refuses to delete a definition that projects still carry values
  * for, returning a 409 with the count. That refusal is the useful part - it
  * turns "delete this" into an informed choice between hiding the attribute and
  * destroying data - so the modal surfaces the count and offers purge as a
@@ -497,11 +497,11 @@ function DeleteAttributeModal({
           onClose();
         },
         onError: (err) => {
-          // The 409's details carry how many applications are affected, which
+          // The 409's details carry how many projects are affected, which
           // is what turns the retry into an informed decision.
           if (err instanceof ApiError && err.status === 409) {
-            const details = err.details as { applicationsAffected?: number } | undefined;
-            setInUse(details?.applicationsAffected ?? 0);
+            const details = err.details as { projectsAffected?: number } | undefined;
+            setInUse(details?.projectsAffected ?? 0);
           }
         },
       },
@@ -542,7 +542,7 @@ function DeleteAttributeModal({
 
         {inUse !== null ? (
           <div className="rounded-md border border-warn bg-warn-subtle px-3 py-2 text-xs text-warn">
-            <strong>{inUse}</strong> application{inUse === 1 ? " carries" : "s carry"} a value for{" "}
+            <strong>{inUse}</strong> project{inUse === 1 ? " carries" : "s carry"} a value for{" "}
             <code className="font-mono">{target?.key}</code>. Deleting now also removes{" "}
             {inUse === 1 ? "that value" : "those values"} permanently.
           </div>
@@ -550,7 +550,7 @@ function DeleteAttributeModal({
 
         <p>
           Removes the <code className="font-mono text-text-base">{target?.key}</code> attribute from the
-          edit form and from the applications list filters.
+          edit form and from the projects list filters.
         </p>
         <p>
           Hiding it instead keeps every stored value searchable while taking it off the forms - usually the

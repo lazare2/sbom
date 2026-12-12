@@ -65,10 +65,10 @@ export interface PlatformModule {
 }
 
 export interface ProjectUrgencyContributor {
-  /** Counts per application id. The ids are already access-checked by the caller. */
+  /** Counts per project id. The ids are already access-checked by the caller. */
   counts(
     ctx: AppContext,
-    applicationIds: readonly string[],
+    instanceIds: readonly string[],
     visits: ReadonlyMap<string, Date>,
   ): Promise<Map<string, ProjectUrgencyCounts>>;
 }
@@ -120,7 +120,7 @@ export interface ActionPlanContributor {
 }
 
 export interface ActionPlanRequest {
-  readonly applicationId: string;
+  readonly instanceId: string;
   /** The caller's access. The frame has already checked the project is inside it. */
   readonly access: ReadAccess;
   /** The caller's previous visit to the project, for "new since your last visit". */
@@ -130,6 +130,8 @@ export interface ActionPlanRequest {
    * summaries over many projects (My teams), which need the lines but cannot wait for them.
    */
   readonly cachedOnly?: boolean;
+  /** Called when the lines are given before a slow check behind them is done, and may still change. */
+  readonly onChecking?: () => void;
 }
 
 export type { ActionPlanItem, ModuleActionPlanItem } from "@sbom/shared";

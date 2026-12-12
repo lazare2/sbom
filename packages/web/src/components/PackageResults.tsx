@@ -1,18 +1,21 @@
+import { projectHref } from "../lib/projectPaths.ts";
 import { Fragment, useState } from "react";
 import { Link } from "react-router";
 import type {
   PackageAdvisoryCounts,
-  PackageApplicationEntry,
+  PackageAdvisoryRef,
+  PackageProjectEntry,
   PackageSearchRow,
   PackageVersionEntry,
   packageSearchSort,
+  VulnSeverity,
 } from "@sbom/shared";
 import { usePackageDetail } from "../lib/queries.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
 import type { SortControl } from "../lib/useSort.ts";
 import { useClientSort } from "../lib/useSort.ts";
 import { exportDate, ExportTableButton, type ExportColumn } from "./ExportTable.tsx";
-import { CriticalHighBadges } from "./Severity.tsx";
+import { SeverityBadge, SeverityBreakdown, SeverityCells, SeverityHeads, useShownSeverities } from "./Severity.tsx";
 import {
   Badge,
   EcosystemBadge,
@@ -41,18 +44,17 @@ export const PACKAGE_EXPORT_COLUMNS: ExportColumn<PackageSearchRow>[] = [
   { header: "Ecosystem", value: (r) => r.ecosystem, width: 12 },
   { header: "Kind", value: (r) => r.kind, width: 10 },
   { header: "Environment", value: (r) => r.environmentName, width: 14 },
-  { header: "Applications using it now", value: (r) => r.currentApplications, width: 14 },
-  { header: "Applications that dropped it", value: (r) => r.historicalApplications, width: 14 },
-  { header: "Versions in use", value: (r) => r.versionsInUse, width: 10 },
-  { header: "Versions ever used", value: (r) => r.versionsEver, width: 10 },
-  { header: "Sample of versions in use", value: (r) => r.versionSample.join(", "), width: 40 },
-  { header: "Advisories (current use)", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.advisories : null), width: 12 },
+  { header: "Projects Using It Now", value: (r) => r.currentProjects, width: 14 },
+  { header: "Versions In Use", value: (r) => r.versionsInUse, width: 10 },
+  { header: "Versions Ever Used", value: (r) => r.versionsEver, width: 10 },
+  { header: "Sample Of Versions In Use", value: (r) => r.versionSample.join(", "), width: 40 },
+  { header: "Advisories (Current Use)", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.advisories : null), width: 12 },
   { header: "Critical", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.critical : null), width: 10 },
   { header: "High", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.high : null), width: 10 },
-  { header: "Used in real attacks", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.knownExploited : null), width: 10 },
+  { header: "Used In Real Attacks", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.knownExploited : null), width: 10 },
   {
-    header: "Vulnerable applications",
-    value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.vulnerableApplications : null),
+    header: "Vulnerable Projects",
+    value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.vulnerableProjects : null),
     width: 12,
   },
 ];
@@ -61,9 +63,9 @@ export const PACKAGE_EXPORT_COLUMNS: ExportColumn<PackageSearchRow>[] = [
  * One row per package; a row opens into where it is used.
  *
  * Usage first and vulnerabilities after, because that is the question this page answers:
- * which applications ship this package. The advisory columns are context for that answer -
+ * which projects ship this package. The advisory columns are context for that answer -
  * a package with nothing against it is still listed, and still drills down to every
- * application that uses it.
+ * project that uses it.
  */
 export function PackagesTable({
   rows,
@@ -92,7 +94,8 @@ export function PackagesTable({
       return next;
     });
 
-  const columnCount = 5 + (showEnvironment ? 1 : 0) + (showVulns ? 2 : 0);
+  const severities = useShownSeverities();
+  const columnCount = 3 + (showEnvironment ? 1 : 0) + (showVulns ? 2 + severities.length : 0);
 
   return (
     <TableWrap>
@@ -110,37 +113,22 @@ export function PackagesTable({
                 Environment
               </Th>
             ) : null}
-            <Th
-              align="right"
-              width="110px"
-              onSort={() => sort.toggle("currentApplications")}
-              sorted={sort.stateOf("currentApplications")}
-            >
-              Used by now
-            </Th>
-            <Th
-              align="right"
-              width="110px"
-              onSort={() => sort.toggle("historicalApplications")}
-              sorted={sort.stateOf("historicalApplications")}
-            >
-              Dropped by
-            </Th>
             <Th width="200px" onSort={() => sort.toggle("versionsInUse")} sorted={sort.stateOf("versionsInUse")}>
-              Versions in use
+              Versions In Use
             </Th>
             {showVulns ? (
               <>
                 <Th width="170px" onSort={() => sort.toggle("advisories")} sorted={sort.stateOf("advisories")}>
                   Advisories
                 </Th>
+                <SeverityHeads severities={severities} />
                 <Th
                   align="right"
                   width="120px"
-                  onSort={() => sort.toggle("vulnerableApplications")}
-                  sorted={sort.stateOf("vulnerableApplications")}
+                  onSort={() => sort.toggle("vulnerableProjects")}
+                  sorted={sort.stateOf("vulnerableProjects")}
                 >
-                  Vulnerable apps
+                  Vulnerable Projects
                 </Th>
               </>
             ) : null}
@@ -160,9 +148,9 @@ export function PackagesTable({
                       onClick={() => toggle(key)}
                       aria-expanded={isOpen}
                       className="inline-flex items-center gap-1.5 text-left font-medium text-accent hover:underline"
-                      title={isOpen ? "Hide where it is used" : "Show versions and applications"}
+                      title={isOpen ? "Hide where it is used" : "Show the projects that use it"}
                     >
-                      <span aria-hidden="true" className="w-3 text-text-faint">
+                      <span aria-hidden="true" data-detail-hide="" className="w-3 text-text-faint">
                         {isOpen ? "▾" : "▸"}
                       </span>
                       {row.name}
@@ -175,21 +163,21 @@ export function PackagesTable({
                       </span>
                     ) : null}
                   </Td>
-                  <Td>
+                  {/* In the popup, environment and ecosystem are one tile. */}
+                  <Td detail="right" detailLabel={showEnvironment ? "Environment · Ecosystem" : "Ecosystem"}>
+                    {showEnvironment ? (
+                      <span data-detail-only="" hidden className="mr-2 text-sm font-medium">
+                        {row.environmentName}
+                      </span>
+                    ) : null}
                     <EcosystemBadge ecosystem={row.ecosystem} />
                   </Td>
-                  {showEnvironment ? <Td className="text-xs text-text-muted">{row.environmentName}</Td> : null}
-                  <Td align="right" className="nums">
-                    {row.currentApplications > 0 ? (
-                      <span className="font-medium">{formatNumber(row.currentApplications)}</span>
-                    ) : (
-                      <span className="text-text-faint">0</span>
-                    )}
-                  </Td>
-                  <Td align="right" className="nums text-text-muted">
-                    {row.historicalApplications > 0 ? formatNumber(row.historicalApplications) : <span className="text-text-faint">0</span>}
-                  </Td>
-                  <Td className="text-xs" title={row.versionSample.join(", ")}>
+                  {showEnvironment ? (
+                    <Td className="text-xs text-text-muted" detail="skip">
+                      {row.environmentName}
+                    </Td>
+                  ) : null}
+                  <Td className="text-xs" title={row.versionSample.join(", ")} detail="right">
                     {row.versionsInUse > 0 ? (
                       <>
                         <span className="nums font-medium">{formatNumber(row.versionsInUse)}</span>
@@ -204,14 +192,42 @@ export function PackagesTable({
                   </Td>
                   {showVulns ? (
                     <>
-                      <Td>
-                        <AdvisoryCell summary={v} inUse={row.currentApplications > 0} />
-                      </Td>
-                      <Td align="right" className="nums">
-                        {v && v.assessed && row.currentApplications > 0 ? (
-                          <span className={v.vulnerableApplications > 0 ? "font-medium" : "text-text-faint"}>
-                            {formatNumber(v.vulnerableApplications)} of {formatNumber(row.currentApplications)}
+                      <Td detail="left">
+                        <AdvisoryCell summary={v} inUse={row.currentProjects > 0} />
+                        {/* Popup only: each advisory, CVE first, most severe first. */}
+                        {v && v.assessed && row.currentProjects > 0 ? (
+                          <span data-detail-list="wrap" hidden>
+                            {v.advisoryList.map(advisoryEntry)}
                           </span>
+                        ) : null}
+                      </Td>
+                      <SeverityCells
+                        severities={severities}
+                        counts={v && v.assessed && row.currentProjects > 0 ? v : null}
+                        detail="skip"
+                      />
+                      <Td align="right" className="nums" detail="left">
+                        {v && v.assessed && row.currentProjects > 0 ? (
+                          <>
+                            <span className={v.vulnerableProjects > 0 ? "font-medium" : "text-text-faint"}>
+                              {formatNumber(v.vulnerableProjects)} of {formatNumber(row.currentProjects)}
+                            </span>
+                            <span data-detail-list="wrap" hidden>
+                              {v.vulnerableProjectList.map((n) => (
+                                <Link
+                                  key={n}
+                                  to={`/projects?search=${encodeURIComponent(n)}`}
+                                  className="font-mono text-xs text-accent hover:underline"
+                                >
+                                  {n}
+                                </Link>
+                              ))}
+                            </span>
+                            {/* Popup only: every severity in one tile, under the others on the right. */}
+                            <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
+                              <SeverityBreakdown counts={v} />
+                            </span>
+                          </>
                         ) : (
                           <span className="text-text-faint">-</span>
                         )}
@@ -220,7 +236,8 @@ export function PackagesTable({
                   ) : null}
                 </Tr>
                 {isOpen ? (
-                  <tr>
+                  // Holds a table of its own, so a click around it is not a click on this row.
+                  <tr data-row-action="">
                     <td colSpan={columnCount} className="border-b border-border-base bg-bg-subtle px-3 py-3">
                       <PackageDetailPanel
                         name={row.name}
@@ -277,7 +294,6 @@ function AdvisoryCounts({ counts }: { counts: PackageAdvisoryCounts }) {
       <span className="nums font-medium" title="Distinct advisories">
         {formatNumber(counts.advisories)}
       </span>
-      <CriticalHighBadges critical={counts.critical} high={counts.high} />
       {counts.knownExploited > 0 ? (
         <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list">
           {counts.knownExploited} KEV
@@ -287,22 +303,58 @@ function AdvisoryCounts({ counts }: { counts: PackageAdvisoryCounts }) {
   );
 }
 
-const APP_EXPORT_COLUMNS: ExportColumn<PackageApplicationEntry>[] = [
-  { header: "Application", value: (a) => a.applicationName, width: 36 },
+/** One advisory in a row popup's list: its CVE, severity, and whether it is known exploited. */
+function advisoryEntry(a: PackageAdvisoryRef) {
+  return (
+    <span key={a.display} className="inline-flex items-center gap-2">
+      <Link to={`/vulnerabilities/${encodeURIComponent(a.id)}`} className="font-mono text-xs text-accent hover:underline">
+        {a.display}
+      </Link>
+      <SeverityBadge severity={a.severity as VulnSeverity} />
+      {a.knownExploited ? <span className="text-[11px] font-medium text-danger">KEV</span> : null}
+    </span>
+  );
+}
+
+const APP_EXPORT_COLUMNS: ExportColumn<PackageProjectEntry>[] = [
+  { header: "Project", value: (a) => a.projectName, width: 36 },
   {
     header: "Status",
-    value: (a) => (a.applicationStatus === "pending_confirmation" ? "Unconfirmed" : a.applicationStatus === "active" ? "Active" : "Inactive"),
+    value: (a) => (a.projectStatus === "pending_confirmation" ? "Unconfirmed" : a.projectStatus === "active" ? "Active" : "Inactive"),
     width: 14,
   },
   { header: "Usage", value: (a) => (a.usage === "current" ? "Uses it now" : "Dropped it"), width: 14 },
   { header: "Versions", value: (a) => versionsText(a.versions), width: 30 },
-  { header: "Advisories", value: (a) => a.vulnerabilities?.advisories ?? null, width: 12 },
   { header: "Critical", value: (a) => a.vulnerabilities?.critical ?? null, width: 10 },
   { header: "High", value: (a) => a.vulnerabilities?.high ?? null, width: 10 },
-  { header: "Used in real attacks", value: (a) => a.vulnerabilities?.knownExploited ?? null, width: 10 },
-  { header: "Last seen in build", value: (a) => a.lastSeenBuildNumber, width: 14 },
-  { header: "Last seen", value: (a) => exportDate(a.lastSeenAt), width: 18 },
+  { header: "Used In Real Attacks", value: (a) => a.vulnerabilities?.knownExploited ?? null, width: 10 },
+  { header: "Last Seen In Build", value: (a) => a.lastSeenBuildNumber, width: 14 },
+  { header: "Last Seen", value: (a) => exportDate(a.lastSeenAt), width: 18 },
 ];
+
+function UsageBadge({ usage }: { usage: PackageProjectEntry["usage"] }) {
+  return usage === "current" ? (
+    <Badge tone="ok" title="The latest build ships this package.">
+      uses now
+    </Badge>
+  ) : (
+    <Badge tone="warn" title="An earlier build shipped it; the latest ships no version of it.">
+      dropped
+    </Badge>
+  );
+}
+
+/** The last build that shipped the package, and when. */
+function LastSeen({ entry: a }: { entry: PackageProjectEntry }) {
+  return (
+    <>
+      <Link to={`/scans/${a.lastSeenScanId}`} className="text-accent hover:underline" title={formatDateTime(a.lastSeenAt)}>
+        {a.lastSeenBuildNumber ? `build ${a.lastSeenBuildNumber}` : "scan"}
+      </Link>
+      <span className="ml-1.5 text-xs text-text-faint">{formatRelative(a.lastSeenAt)}</span>
+    </>
+  );
+}
 
 /**
  * Where one package is used, in one estate.
@@ -316,13 +368,17 @@ export function PackageDetailPanel({
   environmentId,
   environmentName,
   includeInactive,
+  showVersions = false,
 }: {
   name: string;
   ecosystem: string;
   environmentId: string;
   environmentName: string;
   includeInactive: boolean;
+  /** Adds the per-version table, on the package's own page. */
+  showVersions?: boolean;
 }) {
+  const severities = useShownSeverities();
   const { data, isLoading, error, refetch } = usePackageDetail({
     name,
     ecosystem,
@@ -332,33 +388,31 @@ export function PackageDetailPanel({
 
   const versionSort = useClientSort(
     data?.versions,
-    { version: "text", currentApplications: "number", historicalApplications: "number", advisories: "number" } as const,
-    { sortBy: "currentApplications" },
+    { version: "text", currentProjects: "number", historicalProjects: "number", advisories: "number" } as const,
+    { sortBy: "currentProjects" },
     (v, f) =>
       f === "version"
         ? v.version
-        : f === "currentApplications"
-          ? v.currentApplications
-          : f === "historicalApplications"
-            ? v.historicalApplications
+        : f === "currentProjects"
+          ? v.currentProjects
+          : f === "historicalProjects"
+            ? v.historicalProjects
             : (v.vulnerabilities?.advisories ?? null),
     (v) => v.version ?? "",
   );
   const appSort = useClientSort(
-    data?.applications,
-    { applicationName: "text", usage: "text", versions: "text", advisories: "number", lastSeenAt: "date" } as const,
+    data?.projects,
+    { projectName: "text", usage: "text", versions: "text", lastSeenAt: "date" } as const,
     { sortBy: "usage", sortDir: "asc" },
     (a, f) =>
-      f === "applicationName"
-        ? a.applicationName
+      f === "projectName"
+        ? a.projectName
         : f === "usage"
           ? a.usage
           : f === "versions"
             ? versionsText(a.versions)
-            : f === "advisories"
-              ? (a.vulnerabilities?.advisories ?? null)
-              : new Date(a.lastSeenAt),
-    (a) => a.applicationName.toLowerCase(),
+            : new Date(a.lastSeenAt),
+    (a) => a.projectName.toLowerCase(),
   );
 
   if (isLoading) return <LoadingBlock label="Loading where it is used" />;
@@ -369,7 +423,8 @@ export function PackageDetailPanel({
   const showVulns = data.vulnScanningEnabled;
 
   return (
-    <div className="grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+    <div className={showVersions ? "grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : undefined}>
+      {showVersions ? (
       <section className="min-w-0 rounded-md border border-border-base bg-bg-raised">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-base px-3 py-2">
           <h3 className="text-xs font-semibold text-text-base">
@@ -381,8 +436,8 @@ export function PackageDetailPanel({
             rows={versionSort.rows}
             columns={[
               { header: "Version", value: (v: PackageVersionEntry) => v.version, width: 22 },
-              { header: "Applications using it now", value: (v) => v.currentApplications, width: 14 },
-              { header: "Applications that moved off it", value: (v) => v.historicalApplications, width: 14 },
+              { header: "Projects Using It Now", value: (v) => v.currentProjects, width: 14 },
+              { header: "Projects That Moved Off It", value: (v) => v.historicalProjects, width: 14 },
               { header: "Advisories", value: (v) => v.vulnerabilities?.advisories ?? null, width: 12 },
               { header: "Critical", value: (v) => v.vulnerabilities?.critical ?? null, width: 10 },
               { header: "High", value: (v) => v.vulnerabilities?.high ?? null, width: 10 },
@@ -399,23 +454,26 @@ export function PackageDetailPanel({
                 <Th
                   align="right"
                   width="90px"
-                  onSort={() => versionSort.toggle("currentApplications")}
-                  sorted={versionSort.stateOf("currentApplications")}
+                  onSort={() => versionSort.toggle("currentProjects")}
+                  sorted={versionSort.stateOf("currentProjects")}
                 >
                   Now
                 </Th>
                 <Th
                   align="right"
                   width="100px"
-                  onSort={() => versionSort.toggle("historicalApplications")}
-                  sorted={versionSort.stateOf("historicalApplications")}
+                  onSort={() => versionSort.toggle("historicalProjects")}
+                  sorted={versionSort.stateOf("historicalProjects")}
                 >
-                  Moved off
+                  Moved Off
                 </Th>
                 {showVulns ? (
-                  <Th width="150px" onSort={() => versionSort.toggle("advisories")} sorted={versionSort.stateOf("advisories")}>
-                    Advisories
-                  </Th>
+                  <>
+                    <Th width="110px" onSort={() => versionSort.toggle("advisories")} sorted={versionSort.stateOf("advisories")}>
+                      Advisories
+                    </Th>
+                    <SeverityHeads severities={severities} narrow />
+                  </>
                 ) : null}
               </tr>
             </thead>
@@ -424,27 +482,30 @@ export function PackageDetailPanel({
                 <Tr key={v.version ?? "\u0000"}>
                   <Td className="nums font-mono text-xs">{v.version ?? <span className="text-text-faint">unknown</span>}</Td>
                   <Td align="right" className="nums">
-                    {v.currentApplications > 0 ? (
-                      <span className="font-medium">{v.currentApplications}</span>
+                    {v.currentProjects > 0 ? (
+                      <span className="font-medium">{v.currentProjects}</span>
                     ) : (
-                      <Badge tone="neutral" title="No application ships this version any more.">
+                      <Badge tone="neutral" title="No project ships this version any more.">
                         removed
                       </Badge>
                     )}
                   </Td>
                   <Td align="right" className="nums text-text-muted">
-                    {v.historicalApplications}
+                    {v.historicalProjects}
                   </Td>
                   {showVulns ? (
-                    <Td>
-                      {v.vulnerabilities ? (
-                        <AdvisoryCounts counts={v.vulnerabilities} />
-                      ) : v.currentApplications > 0 && !v.assessed ? (
-                        <span className="text-xs text-text-faint">not assessed yet</span>
-                      ) : (
-                        <span className="text-text-faint">-</span>
-                      )}
-                    </Td>
+                    <>
+                      <Td>
+                        {v.vulnerabilities ? (
+                          <AdvisoryCounts counts={v.vulnerabilities} />
+                        ) : v.currentProjects > 0 && !v.assessed ? (
+                          <span className="text-xs text-text-faint">not assessed yet</span>
+                        ) : (
+                          <span className="text-text-faint">-</span>
+                        )}
+                      </Td>
+                      <SeverityCells severities={severities} counts={v.vulnerabilities} />
+                    </>
                   ) : null}
                 </Tr>
               ))}
@@ -452,19 +513,20 @@ export function PackageDetailPanel({
           </Table>
         </TableWrap>
       </section>
+      ) : null}
 
       <section className="min-w-0 rounded-md border border-border-base bg-bg-raised">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-base px-3 py-2">
           <h3 className="text-xs font-semibold text-text-base">
-            Applications{" "}
+            Projects{" "}
             <span className="font-normal text-text-faint">
-              · {data.applications.filter((a) => a.usage === "current").length} now,{" "}
-              {data.applications.filter((a) => a.usage === "historical").length} dropped
+              · {data.projects.filter((a) => a.usage === "current").length} now,{" "}
+              {data.projects.filter((a) => a.usage === "historical").length} dropped
             </span>
           </h3>
           <ExportTableButton
-            title={`${name} applications`}
-            filename={`applications-${slug}`}
+            title={`${name} projects`}
+            filename={`projects-${slug}`}
             rows={appSort.rows}
             columns={APP_EXPORT_COLUMNS}
           />
@@ -475,10 +537,10 @@ export function PackageDetailPanel({
               <tr>
                 <Th
                   minWidth={NAME_COLUMN_MIN_WIDTH}
-                  onSort={() => appSort.toggle("applicationName")}
-                  sorted={appSort.stateOf("applicationName")}
+                  onSort={() => appSort.toggle("projectName")}
+                  sorted={appSort.stateOf("projectName")}
                 >
-                  Application
+                  Project
                 </Th>
                 <Th width="110px" onSort={() => appSort.toggle("usage")} sorted={appSort.stateOf("usage")}>
                   Usage
@@ -487,40 +549,60 @@ export function PackageDetailPanel({
                   Version
                 </Th>
                 {showVulns ? (
-                  <Th width="150px" onSort={() => appSort.toggle("advisories")} sorted={appSort.stateOf("advisories")}>
-                    Advisories
-                  </Th>
+                  <>
+                    <SeverityHeads severities={severities} narrow />
+                  </>
                 ) : null}
                 <Th width="170px" onSort={() => appSort.toggle("lastSeenAt")} sorted={appSort.stateOf("lastSeenAt")}>
-                  Last seen in
+                  Last Seen In
                 </Th>
               </tr>
             </thead>
             <tbody>
               {appSort.rows.map((a) => (
-                <Tr key={a.applicationId}>
+                <Tr key={a.instanceId}>
                   <Td>
-                    <Link to={`/applications/${a.applicationId}`} className="font-medium text-accent hover:underline">
-                      {a.applicationName}
+                    <Link to={projectHref(a)} className="font-medium text-accent hover:underline">
+                      {a.projectName}
                     </Link>
-                    {a.applicationStatus !== "active" ? (
+                    {a.projectStatus !== "active" ? (
                       <span className="ml-1.5">
-                        <StatusBadge status={a.applicationStatus} />
+                        <StatusBadge status={a.projectStatus} />
+                      </span>
+                    ) : null}
+                    {/* Popup only: the advisories, then usage and version under them; severities on the right. */}
+                    {a.vulnerabilities ? (
+                      <span data-detail-part="left" data-detail-label="Advisories" hidden>
+                        {a.advisoryList.length > 0 ? (
+                          <span className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] items-center gap-x-4 gap-y-1.5">
+                            {a.advisoryList.map(advisoryEntry)}
+                          </span>
+                        ) : (
+                          <span className="font-normal text-text-faint">None known</span>
+                        )}
+                      </span>
+                    ) : null}
+                    <span data-detail-part="left" data-detail-label="Version" hidden>
+                      {versionsText(a.versions)}
+                    </span>
+                    <span data-detail-part="left" data-detail-label="Usage · Last Seen In" hidden>
+                      <span className="inline-flex items-center gap-2">
+                        <UsageBadge usage={a.usage} />
+                        <span>
+                          <LastSeen entry={a} />
+                        </span>
+                      </span>
+                    </span>
+                    {a.vulnerabilities ? (
+                      <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
+                        <SeverityBreakdown counts={a.vulnerabilities} />
                       </span>
                     ) : null}
                   </Td>
-                  <Td>
-                    {a.usage === "current" ? (
-                      <Badge tone="ok" title="The latest build ships this package.">
-                        uses now
-                      </Badge>
-                    ) : (
-                      <Badge tone="warn" title="An earlier build shipped it; the latest ships no version of it.">
-                        dropped
-                      </Badge>
-                    )}
+                  <Td detail="skip">
+                    <UsageBadge usage={a.usage} />
                   </Td>
-                  <Td className="nums font-mono text-xs text-text-muted">
+                  <Td className="nums font-mono text-xs text-text-muted" detail="skip">
                     {/* One per line and unbroken: a distro version wraps at its hyphens into nonsense. */}
                     {a.versions.map((v) => (
                       <span key={v ?? "\u0000"} className="block whitespace-nowrap">
@@ -528,38 +610,9 @@ export function PackageDetailPanel({
                       </span>
                     ))}
                   </Td>
-                  {showVulns ? (
-                    <Td>
-                      {a.vulnerabilities ? (
-                        a.vulnerabilities.advisories > 0 ? (
-                          <Link
-                            to={`/applications/${a.applicationId}?tab=vulnerabilities`}
-                            className="hover:underline"
-                            title="Open this application's findings"
-                          >
-                            <AdvisoryCounts counts={a.vulnerabilities} />
-                          </Link>
-                        ) : (
-                          <Badge tone="ok" title="No known advisories against the version this application ships.">
-                            not vulnerable
-                          </Badge>
-                        )
-                      ) : a.usage === "current" ? (
-                        <span className="text-xs text-text-faint">not assessed yet</span>
-                      ) : (
-                        <span className="text-text-faint">-</span>
-                      )}
-                    </Td>
-                  ) : null}
-                  <Td>
-                    <Link
-                      to={`/scans/${a.lastSeenScanId}`}
-                      className="text-accent hover:underline"
-                      title={formatDateTime(a.lastSeenAt)}
-                    >
-                      {a.lastSeenBuildNumber ? `build ${a.lastSeenBuildNumber}` : "scan"}
-                    </Link>
-                    <span className="ml-1.5 text-xs text-text-faint">{formatRelative(a.lastSeenAt)}</span>
+                  {showVulns ? <SeverityCells severities={severities} counts={a.vulnerabilities} detail="skip" /> : null}
+                  <Td detail="skip">
+                    <LastSeen entry={a} />
                   </Td>
                 </Tr>
               ))}

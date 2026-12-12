@@ -9,6 +9,24 @@ import {
   useRevokeIngestToken,
 } from "../../lib/mutations.ts";
 import { useIngestTokens } from "../../lib/queries.ts";
+import { useEnvironment } from "../../environments/EnvironmentProvider.tsx";
+
+const ANY_ENVIRONMENT = "__any__";
+
+/** Where a token's uploads go, as the table and the export say it. */
+function tokenEnvironment(t: IngestTokenSummary): { label: string; hint: string; unbound: boolean } {
+  if (t.environmentName) {
+    return { label: t.environmentName, hint: `Every upload with this token goes to ${t.environmentName}.`, unbound: false };
+  }
+  if (t.source === "env") {
+    return {
+      label: "Default environment",
+      hint: "Set in INGEST_TOKENS, so it cannot be tied to one. Uploads go to the default environment unless they name another.",
+      unbound: false,
+    };
+  }
+  return { label: "Any environment", hint: "Every upload must name its environment with an `environment` field.", unbound: true };
+}
 import {
   Badge,
   Button,
@@ -21,6 +39,7 @@ import {
   LoadingBlock,
   Modal,
   SecretReveal,
+  Select,
   Table,
   TableWrap,
   Td,
@@ -32,8 +51,8 @@ import {
 /**
  * CI credentials for the ingest endpoint.
  *
- * These attest "a trusted CI system is calling", not which application is being
- * reported - the application comes entirely from the `app_name` form field.
+ * These attest "a trusted CI system is calling", not which project is being
+ * reported - the project comes entirely from the `app_name` form field.
  * Separate named tokens exist so Jenkins and GitLab can be rotated and revoked
  * independently rather than sharing one secret nobody dares change.
  */
@@ -99,7 +118,7 @@ export function AdminTokensPage() {
     <>
       <Card>
         <CardHeader
-          title="CI ingest tokens"
+          title="CI Ingest Tokens"
           subtitle="Presented as an Authorization: Bearer header on POST /api/v1/scans. Store in the Jenkins credentials store or a GitLab group-level CI/CD variable."
           actions={
             <>
@@ -112,11 +131,12 @@ export function AdminTokensPage() {
                 rows={sort.rows}
                 columns={[
                   { header: "Name", value: (t) => t.name, width: 28 },
-                  { header: "Ends in", value: (t) => t.tokenSuffix, width: 10 },
-                  { header: "Defined in", value: (t) => (t.source === "env" ? "Environment" : "Database"), width: 12 },
+                  { header: "Ends In", value: (t) => t.tokenSuffix, width: 10 },
+                  { header: "Environment", value: (t) => tokenEnvironment(t).label, width: 20 },
+                  { header: "Defined In", value: (t) => (t.source === "env" ? "Environment" : "Database"), width: 12 },
                   { header: "Status", value: (t) => (t.isActive ? "active" : "revoked"), width: 10 },
                   { header: "Created", value: (t) => exportDate(t.createdAt), width: 18 },
-                  { header: "Last used", value: (t) => exportDate(t.lastUsedAt), width: 18 },
+                  { header: "Last Used", value: (t) => exportDate(t.lastUsedAt), width: 18 },
                   { header: "Revoked", value: (t) => exportDate(t.revokedAt), width: 18 },
                 ]}
               />
@@ -151,6 +171,7 @@ export function AdminTokensPage() {
                   </Th>
                   {/* The visible suffix is four characters of random hex; ordering it is noise. */}
                   <Th>Token</Th>
+                  <Th>Environment</Th>
                   <Th onSort={() => sort.toggle("source")} sorted={sort.stateOf("source")}>
                     Source
                   </Th>
@@ -158,12 +179,12 @@ export function AdminTokensPage() {
                     Status
                   </Th>
                   <Th onSort={() => sort.toggle("lastUsedAt")} sorted={sort.stateOf("lastUsedAt")}>
-                    Last used
+                    Last Used
                   </Th>
                   <Th onSort={() => sort.toggle("createdAt")} sorted={sort.stateOf("createdAt")}>
                     Created
                   </Th>
-                  <Th />
+                  <Th width="150px" />
                 </tr>
               </thead>
               <tbody>
@@ -172,6 +193,15 @@ export function AdminTokensPage() {
                     <Td className="font-medium text-text-base">{token.name}</Td>
                     <Td>
                       <code className="font-mono text-xs text-text-muted">…{token.tokenSuffix}</code>
+                    </Td>
+                    <Td title={tokenEnvironment(token).hint}>
+                      {tokenEnvironment(token).unbound ? (
+                        <Badge tone="warn">{tokenEnvironment(token).label}</Badge>
+                      ) : token.environmentName ? (
+                        <Badge tone="info">{tokenEnvironment(token).label}</Badge>
+                      ) : (
+                        <span className="text-xs text-text-muted">{tokenEnvironment(token).label}</span>
+                      )}
                     </Td>
                     <Td>
                       {token.source === "env" ? (
@@ -280,11 +310,16 @@ export function AdminTokensPage() {
 
 function CreateTokenModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const createToken = useCreateIngestToken();
+  const { environments, current } = useEnvironment();
   const [name, setName] = useState("");
+  const [envChoice, setEnvChoice] = useState<string | null>(null);
+  const environmentId = envChoice ?? current.id;
+  const [issuedAny, setIssuedAny] = useState(false);
   const [issued, setIssued] = useState<{ name: string; token: string } | null>(null);
 
   function close() {
     setName("");
+    setEnvChoice(null);
     setIssued(null);
     createToken.reset();
     onClose();
@@ -293,7 +328,11 @@ function CreateTokenModal({ open, onClose }: { open: boolean; onClose: () => voi
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     try {
-      const result = await createToken.mutateAsync(name);
+      const result = await createToken.mutateAsync({
+        name,
+        environmentId: environmentId === ANY_ENVIRONMENT ? null : environmentId,
+      });
+      setIssuedAny(environmentId === ANY_ENVIRONMENT);
       setIssued({ name: result.token.name, token: result.plaintext });
     } catch {
       // Rendered from the mutation error state.
@@ -346,7 +385,8 @@ curl -f -X POST "$SBOM_URL/api/v1/scans" \\
   -F "commit_sha=$CI_COMMIT_SHA" \\
   -F "build_number=$CI_PIPELINE_IID" \\
   -F "branch=$CI_COMMIT_REF_NAME" \\
-  -F "image_ref=$IMAGE"`}
+  -F "image_ref=$IMAGE"${issuedAny ? ` \\
+  -F "environment=<test|preprod|prod>"` : ""}`}
             </pre>
             <p className="mt-1 text-xs text-text-faint">
               <code className="font-mono">curl -f</code> makes the step fail on any non-2xx, which is the
@@ -363,6 +403,24 @@ curl -f -X POST "$SBOM_URL/api/v1/scans" \\
             hint="Identifies the CI system. Recorded on every scan it submits, so keep it recognisable - e.g. jenkins-prod."
           >
             <TextInput id="token-name" value={name} onChange={setName} placeholder="jenkins" autoFocus required />
+          </FormRow>
+          <FormRow
+            label="Environment"
+            hint={
+              environmentId === ANY_ENVIRONMENT
+                ? "Uploads must each name their environment with an environment field, or they are refused. A leaked token can write to every environment."
+                : "Every upload with this token goes here. The pipeline does not need to name an environment."
+            }
+          >
+            <Select
+              ariaLabel="Environment"
+              value={environmentId}
+              onChange={setEnvChoice}
+              options={[
+                ...environments.map((e) => ({ value: e.id, label: e.name })),
+                { value: ANY_ENVIRONMENT, label: "Any environment (upload names it)" },
+              ]}
+            />
           </FormRow>
         </form>
       )}

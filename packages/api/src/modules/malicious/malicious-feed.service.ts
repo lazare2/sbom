@@ -12,7 +12,7 @@ import type { MaliciousVersionRange } from "../../db/schema.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import type { Actor } from "../admin/audit.service.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { normalizeEcosystem, normalizePackageName } from "./matching.js";
 import { readTarGz } from "./tar.js";
 

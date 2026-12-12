@@ -109,7 +109,7 @@ function SbomBackfillCard() {
   return (
     <Card>
       <CardHeader
-        title="Package provenance"
+        title="Package Provenance"
         subtitle="Builds ingested before the platform recorded where each package sits and what pulled it in. Both can be recovered from the SBOMs already in storage."
         actions={
           <Button
@@ -182,8 +182,8 @@ function StaleThresholdCard() {
   return (
     <Card>
       <CardHeader
-        title="No recent build (stale applications)"
-        subtitle="How long an application can go without a scan before it is reported as stale."
+        title="No Recent Build (Stale Projects)"
+        subtitle="How long a project can go without a scan before it is reported as stale."
       />
       {query.isLoading ? (
         <LoadingBlock />
@@ -199,13 +199,13 @@ function StaleThresholdCard() {
           <p className="text-xs text-text-muted">
             {/*
               Named consequences rather than a bare range. The number decides what the
-              overview, the applications list and the analytics report each call stale, and
+              overview, the projects list and the analytics report each call stale, and
               a reader deserves to know that before changing it.
             */}
             Between {STALE_THRESHOLD_MIN_DAYS} and {formatDays(STALE_THRESHOLD_MAX_DAYS)}. This
             is the right number for how often your teams actually build: weekly releases and
             quarterly releases disagree about it by an order of magnitude. Changing it takes
-            effect immediately across the overview, the applications list and the analytics
+            effect immediately across the overview, the projects list and the analytics
             report - no scan has to run, and none of the underlying data changes.
           </p>
           {!valid && days.trim() !== "" ? (
@@ -264,7 +264,7 @@ function VulnIntervalCard() {
   return (
     <Card>
       <CardHeader
-        title="Vulnerability database updates"
+        title="Vulnerability Database Updates"
         subtitle="How often to check Anchore for a newer database."
       />
       {query.isLoading ? (
@@ -425,7 +425,7 @@ function ReportDeliveryCard() {
   return (
     <Card>
       <CardHeader
-        title="Monthly report delivery"
+        title="Monthly Report Delivery"
         subtitle="Where the monthly report is sent from, to whom, and what the email says."
       />
       <div className="space-y-4 p-4">

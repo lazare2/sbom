@@ -40,6 +40,9 @@
 param(
     # The released bundle to upgrade from. Its images.tar is loaded if the images are missing.
     [string]$FromBundle = "dist-offline\sbom-platform-offline-0.3.11",
+    # The old version's own smoke test, for the baseline: `git show <release>:scripts/smoke-test.ps1`.
+    # Needed when the addresses it calls have changed since.
+    [string]$BaselineSmokeTest,
     # Images to upgrade to. Built from this checkout unless -SkipBuild.
     [string]$ToApiImage = "sbom-platform/api:rehearsal",
     [string]$ToWebImage = "sbom-platform/web:rehearsal",
@@ -167,6 +170,11 @@ function Invoke-Api {
     if ($OutFile) { $curlArgs += @("-o", $OutFile) }
     $curlArgs += @("-w", "$STATUS%{http_code}")
     $raw = (& curl.exe @curlArgs) -join "`n"
+    # 0 is a connection this PC dropped, not an answer. Repeated once, and only where repeating is harmless.
+    if ($raw.EndsWith("$($STATUS)000") -and $Method -in "GET", "PUT", "PATCH") {
+        Write-Note "connection dropped, retrying: $Method $Path"
+        $raw = (& curl.exe @curlArgs) -join "`n"
+    }
     $idx = $raw.LastIndexOf($STATUS)
     $status = [int]$raw.Substring($idx + $STATUS.Length)
     $text = $raw.Substring(0, $idx)
@@ -229,26 +237,70 @@ function Send-Sbom {
     }
 }
 
+# A check's name in today's words, so one renamed between two versions still compares as itself.
+function Get-CheckName {
+    param([string]$Text)
+    return ($Text -creplace '\b[Aa]n application\b', 'a project' -creplace '\bapplication', 'project')
+}
+
 <#
     Runs scripts\smoke-test.ps1 against the throwaway installation and returns the names of
     the checks that failed, or $null if it did not get as far as its summary.
 #>
 function Invoke-SmokeTest {
-    param([string]$EnvFile, [string]$Name)
+    param([string]$EnvFile, [string]$Name, [string]$Script = (Join-Path $repoRoot "scripts\smoke-test.ps1"))
     $log = Join-Path $work $Name
     $relEnv = $EnvFile.Substring($repoRoot.Length + 1)
     $previous = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot "scripts\smoke-test.ps1") -BaseUrl $baseUrl -EnvFile $relEnv *> $log
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Script -BaseUrl $baseUrl -EnvFile $relEnv *> $log
     $ErrorActionPreference = $previous
     $text = Get-Content $log
     if (-not ($text -match '\d+ passed')) { return $null }
-    return , @($text | ForEach-Object { if ($_ -match '^\s+FAIL\s+(.+?)\s*$') { $Matches[1] } } | Sort-Object -Unique)
+    return , @($text | ForEach-Object { if ($_ -match '^\s+FAIL\s+(.+?)\s*$') { Get-CheckName $Matches[1] } } | Sort-Object -Unique)
 }
 
 # --- fingerprint --------------------------------------------------------------
 $closedOnStart = @{
     "public.vuln_db_update"        = @("finished_at", "outcome", "message")
     "public.malicious_feed_update" = @("finished_at", "outcome", "message")
+}
+
+# Migration 0033/0034 moved grants and decisions from an application in one environment to its
+# project. These columns and tables are gone afterwards, so their rows cannot be compared as they
+# were; Get-ProjectLinks compares what they said instead.
+$movedColumns = @{
+    "public.application_group"         = @("environment_id")
+    "public.application_group_member"  = @("application_id")
+    "public.vulnerability_suppression" = @("environment_id", "application_id")
+    "public.malicious_acknowledgement" = @("application_id")
+    "public.project_visit"             = @("application_id")
+    # Set on an account that could not open every environment; what it reaches is checked by name.
+    "public.user"                      = @("application_access_restricted")
+}
+# Migration 0035 renamed these. An older fingerprint is compared against the new names.
+$renamedTables = @{
+    "public.application"              = "public.project_instance"
+    "public.application_alias"        = "public.project_alias"
+    "public.application_group"        = "public.project_group"
+    "public.application_group_member" = "public.project_group_member"
+}
+$renamedColumns = @{ "application_id" = "instance_id"; "application_name" = "project_name" }
+$movedTables = @("public.squad_application", "public.tribe_application", "public.user_application", "public.user_environment")
+
+# Who was granted what, and which project each decision is about, by name, on either version.
+function Get-ProjectLinks {
+    $byProject = (Invoke-Sql -Sql "SELECT to_regclass('public.squad_project') IS NOT NULL;" | Select-Object -Last 1) -eq "t"
+    $target = if ($byProject) { "project" } else { "application" }
+    $groups = if ((Invoke-Sql -Sql "SELECT to_regclass('public.project_group') IS NOT NULL;" | Select-Object -Last 1) -eq "t") { "project_group" } else { "application_group" }
+    return @(Invoke-Sql -Sql @"
+SELECT DISTINCT x.line FROM (
+  SELECT 'squad|' || s.name || '|' || lower(t.name) FROM squad_$target g JOIN squad s ON s.id = g.squad_id JOIN $target t ON t.id = g.$($target)_id
+  UNION ALL SELECT 'tribe|' || s.name || '|' || lower(t.name) FROM tribe_$target g JOIN tribe s ON s.id = g.tribe_id JOIN $target t ON t.id = g.$($target)_id
+  UNION ALL SELECT 'group|' || lower(s.name) || '|' || lower(t.name) FROM $($groups)_member g JOIN $groups s ON s.id = g.group_id JOIN $target t ON t.id = g.$($target)_id
+  UNION ALL SELECT 'accepted risk|' || g.id || '|' || coalesce(lower(t.name), '(all)') FROM vulnerability_suppression g LEFT JOIN $target t ON t.id = g.$($target)_id
+  UNION ALL SELECT 'malicious|' || g.malicious_package_id || '|' || coalesce(lower(t.name), '(all)') FROM malicious_acknowledgement g LEFT JOIN $target t ON t.id = g.$($target)_id
+) x(line) ORDER BY 1;
+"@ | Where-Object { $_ -match '\|' })
 }
 
 <#
@@ -279,21 +331,28 @@ GROUP BY c.table_schema, c.table_name ORDER BY 1;
         # A background download still running when the platform stops is closed on the next
         # start ("Interrupted: the server restarted"), on every version. Its closing fields are
         # left out of the hash; the row itself, its id, start time and trigger still count.
-        $skip = $closedOnStart[$t]
+        $skip = @($closedOnStart[$t]) + @($movedColumns[$t])
         $use[$t] = (@($source[$t].Split(',') | Where-Object { $skip -notcontains $_ }) -join ',')
     }
 
     $queries = New-Object System.Collections.Generic.List[string]
     foreach ($table in ($use.Keys | Sort-Object)) {
-        if (-not $current.ContainsKey($table)) { continue }   # reported by the comparison
-        $schema, $name = $table.Split('.')
-        $cols = ($use[$table].Split(',') | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ","
+        $now = $table
+        if (-not $current.ContainsKey($now) -and $renamedTables.ContainsKey($now)) { $now = $renamedTables[$now] }
+        if (-not $current.ContainsKey($now)) { continue }   # reported by the comparison
+        $schema, $name = $now.Split('.')
+        # Read under its present name, hashed under the one the first fingerprint used.
+        $present = $current[$now].Split(',')
+        $pairs = ($use[$table].Split(',') | ForEach-Object {
+            $column = if ($present -notcontains $_ -and $renamedColumns.ContainsKey($_)) { $renamedColumns[$_] } else { $_ }
+            "('" + $column.Replace("'", "''") + "','" + $_.Replace("'", "''") + "')"
+        }) -join ","
         $queries.Add(@"
-SELECT '$table' || chr(9) || md5(coalesce((SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(to_jsonb(t)) e WHERE e.key = ANY (ARRAY[$cols]::text[])), '{}'::jsonb)::text) FROM "$schema"."$name" t;
+SELECT '$table' || chr(9) || md5(coalesce((SELECT jsonb_object_agg(c.name, e.value) FROM jsonb_each(to_jsonb(t)) e JOIN (VALUES $pairs) c(key, name) ON c.key = e.key), '{}'::jsonb)::text) FROM "$schema"."$name" t;
 "@)
     }
     $rows = @{}
-    foreach ($table in $use.Keys) { if ($current.ContainsKey($table)) { $rows[$table] = New-Object System.Collections.Generic.List[string] } }
+    foreach ($table in $use.Keys) { if ($current.ContainsKey($table) -or ($renamedTables.ContainsKey($table) -and $current.ContainsKey($renamedTables[$table]))) { $rows[$table] = New-Object System.Collections.Generic.List[string] } }
     foreach ($line in (Invoke-Sql -Sql ($queries -join "`n"))) {
         $tab = $line.IndexOf("`t")
         if ($tab -lt 0) { continue }
@@ -323,6 +382,7 @@ function Compare-Fingerprint {
     $problems = New-Object System.Collections.Generic.List[string]
     $notes = New-Object System.Collections.Generic.List[string]
     foreach ($table in ($Before.Rows.Keys | Sort-Object)) {
+        if ($movedTables -contains $table -and -not $After.Rows.ContainsKey($table)) { $notes.Add("table $table moved to projects"); continue }
         if (-not $After.Rows.ContainsKey($table)) { $problems.Add("table $table is gone"); continue }
         $missing = @{}
         foreach ($h in $Before.Rows[$table]) { $missing[$h] = 1 + [int]$missing[$h] }
@@ -434,6 +494,34 @@ $null = Assert-Status (Send-Sbom -App "payments-api" -Variant 3 -Token $dbToken)
 $devPassword = New-Secret 20
 $dev1 = (Assert-Status (Invoke-Api POST "/api/v1/admin/users" @{ email = "dev.one@rehearsal"; password = $devPassword; mustChangePassword = $false }) 201 "create user").Json.user.id
 $dev2 = (Assert-Status (Invoke-Api POST "/api/v1/admin/users" @{ email = "dev.two@rehearsal"; password = $devPassword; mustChangePassword = $false }) 201 "create user").Json.user.id
+
+# Accounts 0.7.6 could limit by environment, which later versions cannot express. What each one
+# could open is recorded below, before the upgrade, and none may open more afterwards.
+$null = Assert-Status (Invoke-Api POST "/api/v1/admin/environments" @{ name = "rehearsal-other" }) 200, 201 "create a second environment"
+$envList = (Assert-Status (Invoke-Api GET "/api/v1/environments") 200 "list environments").Json.environments
+$otherEnv = ($envList | Where-Object { $_.name -eq "rehearsal-other" }).id
+$mainEnv = ($envList | Where-Object { $_.name -ne "rehearsal-other" } | Select-Object -First 1).id
+$null = Assert-Status (Invoke-Api POST "/api/v1/admin/applications?environment=$otherEnv" @{ name = "other-only"; attributes = @{} }) 201 "register in the second environment"
+$otherApp = (Invoke-Sql -Sql "SELECT id FROM application WHERE name = 'other-only';") | Select-Object -Last 1
+$limited = [ordered]@{
+    "limited.one@rehearsal"   = @{ Environments = @($mainEnv); Access = $null }
+    "limited.none@rehearsal"  = @{ Environments = @(); Access = $null }
+    "limited.grant@rehearsal" = @{ Environments = @($mainEnv); Access = @{ restricted = $true; groupIds = @(); applicationIds = @($appIds["checkout-web"], $otherApp) } }
+}
+foreach ($email in $limited.Keys) {
+    $id = (Assert-Status (Invoke-Api POST "/api/v1/admin/users" @{ email = $email; password = $devPassword; mustChangePassword = $false }) 201 "create $email").Json.user.id
+    if ($limited[$email].Access) { $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/users/$id/application-access" $limited[$email].Access) 200 "access of $email" }
+    $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/users/$id/environments" @{ environmentIds = $limited[$email].Environments }) 200 "environments of $email"
+}
+$expectedReach = @{
+    # Created before the second environment existed, so 0.7.6 never showed it to them.
+    "dev.one@rehearsal"       = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
+    "dev.two@rehearsal"       = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
+    "limited.one@rehearsal"   = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
+    "limited.none@rehearsal"  = ""
+    "limited.grant@rehearsal" = "checkout-web"
+}
+
 $tribe = (Assert-Status (Invoke-Api POST "/api/v1/admin/tribes" @{ name = "Rehearsal tribe" }) 201 "create tribe").Json.tribe.id
 $squad = (Assert-Status (Invoke-Api POST "/api/v1/admin/squads" @{ name = "Payments"; email = "payments@example.test"; tribeIds = @($tribe) }) 201 "create squad").Json.squad.id
 $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/squads/$squad/members" @{ userIds = @($dev1, $dev2) }) 200 "squad members"
@@ -463,7 +551,15 @@ Write-Note "4 applications (1 left unconfirmed), $($scanIds.Count + 1) builds, 3
 $beforeFails = $null
 if (-not $SkipSmokeTest) {
     Write-Step "Running the smoke test against $fromVersion (the baseline)"
-    $beforeFails = Invoke-SmokeTest -EnvFile (Join-Path $old ".env") -Name "smoke-before.log"
+    $baseline = @{}
+    if ($BaselineSmokeTest) {
+        # It finds the repository from its own location, which is not where this copy runs.
+        $copy = Join-Path $work "smoke-baseline.ps1"
+        $text = (Get-Content (Resolve-Path $BaselineSmokeTest) -Raw -Encoding UTF8) -replace '(?m)^\$repoRoot = .*$', "`$repoRoot = '$repoRoot'"
+        Set-Content -Path $copy -Value $text -Encoding UTF8
+        $baseline.Script = $copy
+    }
+    $beforeFails = Invoke-SmokeTest -EnvFile (Join-Path $old ".env") -Name "smoke-before.log" @baseline
     if ($null -ne $beforeFails) { Write-Note "$($beforeFails.Count) check(s) fail on $fromVersion with this data" }
     $null = Assert-Status (Invoke-Api POST "/api/v1/auth/login" @{ email = "admin@sbom.local"; password = $adminPassword }) 200 "admin sign-in"
 }
@@ -472,6 +568,7 @@ if (-not $SkipSmokeTest) {
 Write-Step "Stopping the API and taking the fingerprint"
 $null = Invoke-Compose -ComposeArgs @("stop", "web", "api")
 $before = Get-Fingerprint
+$linksBefore = Get-ProjectLinks
 Save-Fingerprint $before "1-before"
 $rowCount = ($before.Rows.Values | ForEach-Object { $_.Count } | Measure-Object -Sum).Sum
 Write-Note "$($before.Rows.Count) tables, $rowCount rows, $($before.Blobs.Count) stored SBOMs"
@@ -511,6 +608,9 @@ Write-Step "Stopping the API and comparing the fingerprint"
 $null = Invoke-Compose -ComposeArgs @("stop", "web", "api")
 $after = Get-Fingerprint -Columns $before.Columns
 Save-Fingerprint $after "2-after-upgrade"
+$linksAfter = Get-ProjectLinks
+$linksDiffer = @(Compare-Object @($linksBefore) @($linksAfter) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+Add-Result "every grant and decision is on its project" ($linksBefore.Count -gt 0 -and $linksDiffer.Count -eq 0) $(if ($linksDiffer.Count) { $linksDiffer -join "; " } else { "$($linksBefore.Count) compared" })
 $problems = Compare-Fingerprint $before $after
 Add-Result "no row lost or changed" ($problems.Count -eq 0) $(if ($problems.Count) { $problems -join "; " } else { "$rowCount rows checked" })
 Add-Result "every stored SBOM intact" (@($problems | Where-Object { $_ -like "stored SBOM*" }).Count -eq 0) "$($before.Blobs.Count) files"
@@ -525,6 +625,17 @@ $r = Invoke-Api POST "/api/v1/auth/login" @{ email = "admin@sbom.local"; passwor
 Add-Result "existing admin signs in" ($r.Status -eq 200)
 $r = Invoke-Api POST "/api/v1/auth/login" @{ email = "dev.one@rehearsal"; password = $devPassword } -NoSession
 Add-Result "existing user signs in" ($r.Status -eq 200)
+$reachErrors = @()
+foreach ($email in $expectedReach.Keys) {
+    $seen = (Invoke-Sql -Sql @"
+SELECT coalesce(string_agg(DISTINCT p.name, ',' ORDER BY p.name), '')
+  FROM "user" u JOIN project p ON NOT u.project_access_restricted
+       OR EXISTS (SELECT 1 FROM user_project up WHERE up.user_id = u.id AND up.project_id = p.id)
+ WHERE u.email = '$email' AND p.name IN ('checkout-web','ledger-service','payments-api','unconfirmed-tool','other-only');
+"@) | Select-Object -Last 1
+    if ("$seen".Trim() -ne $expectedReach[$email]) { $reachErrors += "$email reaches '$seen', expected '$($expectedReach[$email])'" }
+}
+Add-Result "accounts limited by environment gained no access" ($reachErrors.Count -eq 0) ($reachErrors -join "; ")
 $r = Invoke-Api GET "/api/v1/auth/me" -Bearer $apiToken
 Add-Result "existing personal API token works" ($r.Status -eq 200)
 $r = Send-Sbom -App "payments-api" -Variant 4 -Token $ciToken

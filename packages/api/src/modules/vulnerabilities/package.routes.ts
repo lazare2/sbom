@@ -56,8 +56,14 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
   const { db, settings, fixAdvisor } = fastify.ctx;
 
   async function recommendation(environmentId: string, ecosystem: string, name: string) {
-    const map = await recommendedVersions(db, environmentId, [{ ecosystem, name }], (p) => fixAdvisor.walkMany(p));
-    return map.get(packageKey(ecosystem, name)) ?? null;
+    let checking = false;
+    const map = await recommendedVersions(db, environmentId, [{ ecosystem, name }], async (p) => {
+      const soon = await fixAdvisor.walkSoon(p);
+      checking = soon.checking;
+      return soon.versions;
+    });
+    const rec = map.get(packageKey(ecosystem, name));
+    return rec ? { ...rec, checking } : null;
   }
 
   fastify.get("/packages/recommendation", async (request, reply) => {
@@ -69,6 +75,7 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
       ecosystem,
       recommendedVersion: rec?.version ?? null,
       checked: rec?.checked ?? false,
+      checking: rec?.checking ?? false,
       clears: rec?.clears ?? 0,
       withoutFix: rec?.withoutFix ?? 0,
     };
@@ -129,6 +136,7 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
       }
       const advisories = result.findings.map((f) => ({
         vulnerabilityId: f.vulnerabilityId,
+        aliases: f.aliases,
         severity: f.severity,
         fixedIn: chooseFix(f.fixVersions, version),
       }));

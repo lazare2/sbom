@@ -10,7 +10,6 @@ import {
   useUpdateSquadSettings,
 } from "../../lib/mutations.ts";
 import {
-  useEnvironments,
   useGrantableScope,
   useSquad,
   useSquadSettings,
@@ -43,15 +42,15 @@ import {
 } from "../../components/ui.tsx";
 
 /**
- * Squads: teams of people, granted applications together.
+ * Squads: teams of people, granted projects together.
  *
  * The screen for the way access is meant to be given. Rather than ticking the same twelve
  * services on each new colleague's account, the team is granted them once here, and a person
  * reaches them by being on the team. Taking somebody off the squad takes the access away with
  * nothing else to revisit.
  *
- * A member reaches the squad's applications *in addition to* whatever their own account grants,
- * and the estates those applications live in come with them, so a squad owning a production
+ * A member reaches the squad's projects *in addition to* whatever their own account grants,
+ * and the estates those projects live in come with them, so a squad owning a production
  * service is enough on its own. It never opens the rest of that estate.
  */
 export function AdminSquadsPage() {
@@ -71,7 +70,7 @@ export function AdminSquadsPage() {
       <Card>
         <CardHeader
           title="Squads"
-          subtitle="Teams of people granted applications together. Adding someone to a squad gives them everything the squad is granted; removing them takes it away."
+          subtitle="Teams of people granted projects together. Adding someone to a squad gives them everything the squad is granted; removing them takes it away."
           actions={
             <>
               <Button variant="primary" size="sm" onClick={() => setEditing("new")}>
@@ -88,8 +87,8 @@ export function AdminSquadsPage() {
                   { header: "Email", value: (s) => s.email, width: 28 },
                   { header: "Members", value: (s) => s.memberCount, width: 10 },
                   { header: "Groups", value: (s) => s.groupCount, width: 8 },
-                  { header: "Applications", value: (s) => s.applicationCount, width: 12 },
-                  { header: "Reaches", value: (s) => s.reachableApplicationCount, width: 10 },
+                  { header: "Projects", value: (s) => s.projectCount, width: 12 },
+                  { header: "Reaches", value: (s) => s.reachableProjectCount, width: 10 },
                   { header: "Created", value: (s) => exportDate(s.createdAt), width: 18 },
                 ]}
               />
@@ -113,7 +112,7 @@ export function AdminSquadsPage() {
         ) : all.length === 0 ? (
           <EmptyState
             title="No squads yet"
-            hint="Create one per team, grant it the groups and applications the team owns, and add its people. New colleagues then need only to be put on their squad."
+            hint="Create one per team, grant it the groups and projects the team owns, and add its people. New colleagues then need only to be put on their squad."
           />
         ) : list.length === 0 ? (
           <EmptyState title="No squad matches that search" hint={`Nothing is named like "${search.trim()}".`} />
@@ -127,7 +126,7 @@ export function AdminSquadsPage() {
                   <Th>Email</Th>
                   <Th align="right">Members</Th>
                   <Th align="right">Groups</Th>
-                  <Th align="right">Applications</Th>
+                  <Th align="right">Projects</Th>
                   {/* The figure that matters; the two counts beside it overlap. */}
                   <Th align="right">Reaches</Th>
                   <Th />
@@ -170,15 +169,15 @@ export function AdminSquadsPage() {
                       {formatNumber(squad.groupCount)}
                     </Td>
                     <Td align="right" className="nums">
-                      {formatNumber(squad.applicationCount)}
+                      {formatNumber(squad.projectCount)}
                     </Td>
                     <Td align="right" className="nums">
-                      {squad.reachableApplicationCount === 0 ? (
+                      {squad.reachableProjectCount === 0 ? (
                         <Badge tone="warn" title="Granted nothing yet, so its members gain nothing from it.">
                           0
                         </Badge>
                       ) : (
-                        formatNumber(squad.reachableApplicationCount)
+                        formatNumber(squad.reachableProjectCount)
                       )}
                     </Td>
                     <Td align="right">
@@ -300,10 +299,8 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
   const saveLead = useSetSquadLead();
   const saveAccess = useSetSquadAccess();
   const roleName = useRoleName();
-  const environments = useEnvironments();
-  const environmentIds = (environments.data?.environments ?? []).map((e) => e.id);
   const [tab, setTab] = useState<"members" | "access">("members");
-  const [seg, setSeg] = useState<"groups" | "applications">("groups");
+  const [seg, setSeg] = useState<"groups" | "projects">("groups");
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search, 250);
 
@@ -316,10 +313,10 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
   }));
   const [people, setPeople] = useState<Person[]>(savedPeople);
   const [groups, setGroups] = useState(squad.groups);
-  const [apps, setApps] = useState(squad.applications);
+  const [apps, setApps] = useState(squad.projects);
 
   const users = useUsers({ search: tab === "members" ? debounced || undefined : undefined, pageSize: 50, sortBy: "lastName", sortDir: "asc" });
-  const grantable = useGrantableScope(environmentIds, tab === "access" && seg === "applications" ? debounced : "");
+  const grantable = useGrantableScope(tab === "access" && seg === "projects" ? debounced : "");
   const link = squad.directoryLink;
 
   const savedIds = savedPeople.map((p) => p.id);
@@ -327,7 +324,7 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
   const roleChanges = people.filter((p) => savedPeople.some((x) => x.id === p.id && x.lead !== p.lead)).length +
     people.filter((p) => !savedIds.includes(p.id) && p.lead).length;
   const groupDiff = diffCount(squad.groups.map((g) => g.id), groups.map((g) => g.id));
-  const appDiff = diffCount(squad.applications.map((a) => a.id), apps.map((a) => a.id));
+  const appDiff = diffCount(squad.projects.map((a) => a.id), apps.map((a) => a.id));
   const changes = changeWords(
     memberDiff.added + groupDiff.added + appDiff.added,
     memberDiff.removed + groupDiff.removed + appDiff.removed,
@@ -342,13 +339,12 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
       if (was !== p.lead) await saveLead.mutateAsync({ id: squad.id, userId: p.id, isLead: p.lead });
     }
     if (groupDiff.added + groupDiff.removed + appDiff.added + appDiff.removed > 0) {
-      await saveAccess.mutateAsync({ id: squad.id, body: { groupIds: groups.map((g) => g.id), applicationIds: apps.map((a) => a.id) } });
+      await saveAccess.mutateAsync({ id: squad.id, body: { groupIds: groups.map((g) => g.id), projectIds: apps.map((a) => a.id) } });
     }
     onClose();
   }
 
-  const envName = (id: string) => environments.data?.environments.find((e) => e.id === id)?.name ?? "";
-  const reach = groups.reduce((n, g) => n + (grantable.groups.find((x) => x.id === g.id)?.applicationCount ?? 0), 0) + apps.length;
+  const reach = groups.reduce((n, g) => n + (grantable.groups.find((x) => x.id === g.id)?.projectCount ?? 0), 0) + apps.length;
   const lower = debounced.trim().toLowerCase();
 
   return (
@@ -423,19 +419,18 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
       ) : (
         <TwoPane
           leftTitle="Has access to"
-          leftCount={`${formatNumber(reach)} applications reachable`}
+          leftCount={`${formatNumber(reach)} projects reachable, in every environment`}
           headers={["Name", "Type", "Covers"]}
-          leftPlaceholder="Search granted groups and applications…"
+          leftPlaceholder="Search granted groups and projects…"
           emptyLeft="This squad is granted nothing yet, so its members gain nothing from it."
           rows={[
             ...groups.map((g) => ({
               id: "g" + g.id,
               name: g.name,
-              sub: g.environmentName,
               middle: <TypeTag kind="group" />,
               third: (() => {
-                const n = grantable.groups.find((x) => x.id === g.id)?.applicationCount;
-                return n === undefined ? "" : `${n} application${n === 1 ? "" : "s"}`;
+                const n = grantable.groups.find((x) => x.id === g.id)?.projectCount;
+                return n === undefined ? "" : `${n} project${n === 1 ? "" : "s"}`;
               })(),
               isNew: !squad.groups.some((x) => x.id === g.id),
               onRemove: () => setGroups((l) => l.filter((x) => x.id !== g.id)),
@@ -443,17 +438,17 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
             ...apps.map((a) => ({
               id: "a" + a.id,
               name: a.name,
-              sub: a.environmentName,
-              middle: <TypeTag kind="application" />,
-              third: "1 application",
-              isNew: !squad.applications.some((x) => x.id === a.id),
+              sub: a.environmentNames.join(" · "),
+              middle: <TypeTag kind="project" />,
+              third: "1 project",
+              isNew: !squad.projects.some((x) => x.id === a.id),
               onRemove: () => setApps((l) => l.filter((x) => x.id !== a.id)),
             })),
           ]}
           rightTitle="Grant access"
           segments={[
             { id: "groups", label: "Groups" },
-            { id: "applications", label: "Applications" },
+            { id: "projects", label: "Projects" },
           ]}
           segment={seg}
           onSegment={(v) => {
@@ -462,11 +457,11 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
           }}
           search={search}
           onSearch={setSearch}
-          rightPlaceholder={seg === "groups" ? "Search groups…" : "Search applications…"}
+          rightPlaceholder={seg === "groups" ? "Search groups…" : "Search projects…"}
           addLoading={grantable.isLoading}
           rightNote={
-            seg === "applications" && grantable.truncated ? (
-              <p className="text-[11px] text-warn">More applications exist than are listed: search by name.</p>
+            seg === "projects" && grantable.truncated ? (
+              <p className="text-[11px] text-warn">More projects exist than are listed: search by name.</p>
             ) : null
           }
           addRows={
@@ -477,25 +472,22 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
                   .map((g) => ({
                     id: g.id,
                     name: g.name,
-                    sub: `${g.applicationCount} application${g.applicationCount === 1 ? "" : "s"}`,
-                    onAdd: () =>
-                      setGroups((l) => [...l, { id: g.id, name: g.name, environmentId: g.environmentId, environmentName: envName(g.environmentId) }]),
+                    sub: `${g.projectCount} project${g.projectCount === 1 ? "" : "s"}`,
+                    onAdd: () => setGroups((l) => [...l, { id: g.id, name: g.name }]),
                   }))
-              : grantable.applications
+              : grantable.projects
                   .filter((a) => !apps.some((x) => x.id === a.id))
-                  .sort((a, b) => a.name.localeCompare(b.name))
                   .map((a) => ({
                     id: a.id,
                     name: a.name,
-                    sub: envName(a.environmentId),
-                    onAdd: () =>
-                      setApps((l) => [...l, { id: a.id, name: a.name, environmentId: a.environmentId, environmentName: envName(a.environmentId) }]),
+                    sub: a.environmentNames.join(" · ") || "no builds yet",
+                    onAdd: () => setApps((l) => [...l, a]),
                   }))
           }
           rightHint={
             seg === "groups"
-              ? "A group grants every application in it, including ones added to the group later."
-              : "For a service that is in no group yet."
+              ? "A group grants every project in it, including ones added to the group later."
+              : "A project grant covers every environment the project is deployed to."
           }
         />
       )}

@@ -1,7 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import type {
   CreateTribe,
-  TribeApplication,
   TribeDetail,
   TribeSquad,
   TribeSummary,
@@ -10,17 +9,18 @@ import type {
 import type { Database } from "../../db/client.js";
 import { tribe } from "../../db/schema.js";
 import { ConflictError, isPgError, NotFoundError, PG_UNIQUE_VIOLATION } from "../../lib/errors.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { projectEnvironmentNames, toProjectRef, type ProjectRefRow } from "../projects/project-sql.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
 import type { TeamAttributes } from "./team-attributes.js";
 
 /**
- * Tribes: groups of squads, and applications assigned to the tribe as a whole.
+ * Tribes: groups of squads, and projects assigned to the tribe as a whole.
  *
- * Admin-only and audited throughout, like squads, because assigning an application to a tribe is
+ * Admin-only and audited throughout, like squads, because assigning a project to a tribe is
  * an access decision: every member of every squad under the tribe can see it. What that means for
- * a request is decided where squad grants are (see `SQUAD_APPLICATIONS`); this service only keeps
- * the rows, and keeps each application's "tribe" attribute in step with them.
+ * a request is decided where squad grants are (see `SQUAD_PROJECTS`); this service only keeps
+ * the rows, and keeps each project's "tribe" attribute in step with them.
  */
 export class TribesService {
   constructor(private readonly deps: { db: Database; audit: AuditService; teams: TeamAttributes }) {}
@@ -39,7 +39,7 @@ export class TribesService {
     const row = rowsOf(rows)[0];
     if (!row) throw new NotFoundError("Tribe");
 
-    const [squads, applications] = await Promise.all([
+    const [squads, projects] = await Promise.all([
       this.deps.db.execute<Row<{ id: string; name: string; member_count: number | string }>>(sql`
         SELECT s.id, s.name,
                (SELECT count(*) FROM squad_member sm WHERE sm.squad_id = s.id)::int AS member_count
@@ -47,15 +47,12 @@ export class TribesService {
          WHERE st.tribe_id = ${id}::uuid
          ORDER BY lower(s.name)
       `),
-      this.deps.db.execute<
-        Row<{ id: string; name: string; environment_id: string; environment_name: string }>
-      >(sql`
-        SELECT a.id, a.name, e.id AS environment_id, e.name AS environment_name
-          FROM tribe_application ta
-          JOIN application a ON a.id = ta.application_id
-          JOIN environment e ON e.id = a.environment_id
-         WHERE ta.tribe_id = ${id}::uuid
-         ORDER BY lower(e.name), lower(a.name)
+      this.deps.db.execute<Row<ProjectRefRow>>(sql`
+        SELECT p.id, p.name, ${projectEnvironmentNames("p")} AS environment_names
+          FROM tribe_project tp
+          JOIN project p ON p.id = tp.project_id
+         WHERE tp.tribe_id = ${id}::uuid
+         ORDER BY lower(p.name)
       `),
     ]);
 
@@ -64,14 +61,7 @@ export class TribesService {
       squads: rowsOf(squads).map(
         (s): TribeSquad => ({ id: s.id, name: s.name, memberCount: Number(s.member_count) }),
       ),
-      applications: rowsOf(applications).map(
-        (a): TribeApplication => ({
-          id: a.id,
-          name: a.name,
-          environmentId: a.environment_id,
-          environmentName: a.environment_name,
-        }),
-      ),
+      projects: rowsOf(projects).map(toProjectRef),
     };
   }
 
@@ -119,7 +109,7 @@ export class TribesService {
     if (!updated) throw new NotFoundError("Tribe");
 
     if (updated.name !== existing.name) {
-      await this.deps.teams.refresh(await this.deps.teams.applicationsOf("tribe", id));
+      await this.deps.teams.refresh(await this.deps.teams.projectsOf("tribe", id));
     }
 
     await this.deps.audit.record({
@@ -135,7 +125,7 @@ export class TribesService {
     return this.get(id);
   }
 
-  /** Deletes the tribe. Its squads stay; their members lose only the tribe's own applications. */
+  /** Deletes the tribe. Its squads stay; their members lose only the tribe's own projects. */
   async remove(id: string, actor: Actor): Promise<void> {
     const existing = await this.get(id);
     await this.deps.audit.record({
@@ -146,11 +136,12 @@ export class TribesService {
       metadata: {
         name: existing.name,
         squadIds: existing.squads.map((s) => s.id),
-        applicationIds: existing.applications.map((a) => a.id),
+        projectIds: existing.projects.map((p) => p.id),
       },
     });
+    const assigned = await this.deps.teams.projectsOfProjects(existing.projects.map((p) => p.id));
     await this.deps.db.delete(tribe).where(eq(tribe.id, id));
-    await this.deps.teams.refresh(existing.applications.map((a) => a.id));
+    await this.deps.teams.refresh(assigned);
   }
 
   /** Replaces the tribe's squads with exactly this set. */
@@ -186,37 +177,42 @@ export class TribesService {
     return this.get(id);
   }
 
-  /** Replaces the applications assigned to the tribe directly, and their "tribe" attributes. */
-  async setApplications(id: string, applicationIds: string[], actor: Actor): Promise<TribeDetail> {
+  /**
+   * Replaces the projects assigned to the tribe directly, and the "tribe" attribute on every
+   * instance of them. Each project covers every environment it is deployed to.
+   */
+  async setProjects(id: string, projectIds: string[], actor: Actor): Promise<TribeDetail> {
     const existing = await this.get(id);
-    await this.assertKnown("application", applicationIds);
+    await this.assertKnown("project", projectIds);
 
     await this.deps.db.transaction(async (tx) => {
       await tx.execute(sql`
-        DELETE FROM tribe_application
+        DELETE FROM tribe_project
          WHERE tribe_id = ${id}::uuid
-           AND NOT (application_id = ANY(${sql.param(applicationIds)}::uuid[]))
+           AND NOT (project_id = ANY(${sql.param(projectIds)}::uuid[]))
       `);
-      for (const applicationId of applicationIds) {
+      for (const projectId of projectIds) {
         await tx.execute(sql`
-          INSERT INTO tribe_application (tribe_id, application_id)
-          VALUES (${id}::uuid, ${applicationId}::uuid)
+          INSERT INTO tribe_project (tribe_id, project_id)
+          VALUES (${id}::uuid, ${projectId}::uuid)
           ON CONFLICT DO NOTHING
         `);
       }
     });
 
-    const before = existing.applications.map((a) => a.id);
-    await this.deps.teams.refresh([...before, ...applicationIds]);
+    const before = existing.projects.map((p) => p.id);
+    await this.deps.teams.refresh(
+      await this.deps.teams.projectsOfProjects([...before, ...projectIds]),
+    );
 
     await this.deps.audit.record({
       actor,
-      action: "tribe.applications_set",
+      action: "tribe.projects_set",
       targetType: "tribe",
       targetId: id,
       metadata: {
-        added: applicationIds.filter((a) => !before.includes(a)),
-        removed: before.filter((a) => !applicationIds.includes(a)),
+        added: projectIds.filter((p) => !before.includes(p)),
+        removed: before.filter((p) => !projectIds.includes(p)),
       },
     });
     return this.get(id);
@@ -266,14 +262,14 @@ export class TribesService {
   }
 
   /** Refuses a list naming anything that does not exist, for the reason squads do. */
-  private async assertKnown(table: "squad" | "application", ids: readonly string[]): Promise<void> {
+  private async assertKnown(table: "squad" | "project", ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
     const rows = await this.deps.db.execute<Row<{ n: number | string }>>(sql`
       SELECT count(*)::int AS n FROM ${sql.identifier(table)}
        WHERE id = ANY(${sql.param([...ids])}::uuid[])
     `);
     if (Number(rowsOf(rows)[0]?.n ?? 0) !== ids.length) {
-      throw new NotFoundError(table === "squad" ? "Squad" : "Application");
+      throw new NotFoundError(table === "squad" ? "Squad" : "Project");
     }
   }
 }
@@ -283,7 +279,7 @@ export class TribesService {
 const SUMMARY_COLUMNS = sql`
   t.id, t.name, t.email, t.description, t.created_at, t.updated_at,
   (SELECT count(*) FROM squad_tribe st WHERE st.tribe_id = t.id)::int AS squad_count,
-  (SELECT count(*) FROM tribe_application ta WHERE ta.tribe_id = t.id)::int AS application_count,
+  (SELECT count(*) FROM tribe_project tp WHERE tp.tribe_id = t.id)::int AS project_count,
   (
     SELECT count(DISTINCT sm.user_id)
       FROM squad_tribe st JOIN squad_member sm ON sm.squad_id = st.squad_id
@@ -306,7 +302,7 @@ interface TribeQueryRow {
   created_at: Date | string;
   updated_at: Date | string;
   squad_count: number | string;
-  application_count: number | string;
+  project_count: number | string;
   member_count: number | string;
   managers: Array<{ id: string; email: string; name: string | null }> | null;
 }
@@ -318,7 +314,7 @@ function toSummary(row: TribeQueryRow): TribeSummary {
     email: row.email,
     description: row.description,
     squadCount: Number(row.squad_count),
-    applicationCount: Number(row.application_count),
+    projectCount: Number(row.project_count),
     memberCount: Number(row.member_count),
     managers: row.managers ?? [],
     createdAt: toIso(row.created_at)!,

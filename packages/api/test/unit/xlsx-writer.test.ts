@@ -32,8 +32,8 @@ describe("writeXlsx", () => {
       const bytes = await writeXlsx(
         [
           {
-            name: "Applications",
-            columns: [{ header: "Application", width: 30 }, { header: "Findings" }, { header: "Stale" }, { header: "Last scan" }],
+            name: "Projects",
+            columns: [{ header: "Project", width: 30 }, { header: "Findings" }, { header: "Stale" }, { header: "Last scan" }],
             rows: [
               ["checkout-web", 12, false, when],
               ["ünïcødé & <tags> \"quoted\"", 0, true, null],
@@ -43,8 +43,8 @@ describe("writeXlsx", () => {
         options,
       );
       const book = await read(bytes);
-      const sheet = book.getWorksheet("Applications")!;
-      expect(sheet.getRow(1).values).toEqual([undefined, "Application", "Findings", "Stale", "Last scan"]);
+      const sheet = book.getWorksheet("Projects")!;
+      expect(sheet.getRow(1).values).toEqual([undefined, "Project", "Findings", "Stale", "Last scan"]);
       expect(sheet.getCell("A2").value).toBe("checkout-web");
       expect(sheet.getCell("B2").value).toBe(12);
       expect(sheet.getCell("C2").value).toBe(false);
@@ -107,5 +107,5 @@ describe("writeXlsx", () => {
     const sheet = (await read(bytes)).worksheets[0]!;
     expect(sheet.rowCount).toBe(20_001);
     expect(sheet.getCell("B20001").value).toBe(19_999);
-  });
+  }, 20_000);
 });

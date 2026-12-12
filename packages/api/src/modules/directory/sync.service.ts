@@ -14,7 +14,7 @@ import type { Database } from "../../db/client.js";
 import { setting } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { SessionService } from "../auth/session.service.js";
 import { DirectoryError } from "./connector.js";
 import type { DirectoryService } from "./directory.service.js";

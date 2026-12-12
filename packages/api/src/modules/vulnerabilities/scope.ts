@@ -1,4 +1,4 @@
-import { applicationInScope, type ReadScope } from "../environments/environment.service.js";
+import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
 import {
   osPackageEcosystems,
@@ -65,7 +65,7 @@ export function severityBucketPredicate(buckets: readonly DashboardSeverityBucke
 }
 
 /**
- * Suppression exclusion, over `v` (vulnerability), `c` (component) and `a` (application).
+ * Suppression exclusion, over `v` (vulnerability), `c` (component) and `a` (project).
  *
  * Lives here rather than beside any one query because it is the rule that decides whether an
  * accepted risk is counted, and it is now asked by three independent readers: the sweep that
@@ -75,18 +75,32 @@ export function severityBucketPredicate(buckets: readonly DashboardSeverityBucke
  * rather than in the query, and sends whoever investigates to the wrong file.
  *
  * Nullable columns widen the scope rather than narrow it: both ids null suppresses estate-
- * wide, `component_id` limits it to one package version, `application_id` to one application.
+ * wide, `component_id` limits it to one package version, `instance_id` to one project.
  */
 export const NOT_SUPPRESSED: SQL = sql`NOT EXISTS (
   SELECT 1 FROM vulnerability_suppression sup
   WHERE sup.vulnerability_id = v.id
     AND (sup.expires_at IS NULL OR sup.expires_at > now())
     AND (sup.component_id IS NULL OR sup.component_id = c.id)
-    AND (sup.application_id IS NULL OR sup.application_id = a.id)
+    AND (sup.project_id IS NULL OR sup.project_id = a.project_id)
 )`;
 
 /**
- * Restricts an aggregate to the applications in one group, over the `application` alias given.
+ * The id an advisory is shown and grouped under: the CVE it is about, else its own id.
+ *
+ * Its own id first when that is a CVE. Aliases cannot be trusted over it: Debian bulletins link
+ * every CVE they fix, so CVE-2026-28387 lists CVE-2026-28388 as an alias although they are two
+ * flaws. For the same reason an alias counts only when it is the one CVE named.
+ */
+export function shownAdvisoryId(id: SQL, aliases: SQL): SQL {
+  return sql`CASE
+    WHEN ${id} LIKE 'CVE-%' THEN ${id}
+    ELSE coalesce((SELECT min(al) FROM unnest(${aliases}) al WHERE al LIKE 'CVE-%' HAVING count(DISTINCT al) = 1), ${id})
+  END`;
+}
+
+/**
+ * Restricts an aggregate to the projects in one group, over the `project_instance` alias given.
  *
  * `TRUE` for no group, which is the same trick `severityBucketPredicate` uses: an inert filter
  * that is still a valid expression means every call site interpolates it unconditionally, and
@@ -94,27 +108,27 @@ export const NOT_SUPPRESSED: SQL = sql`NOT EXISTS (
  *
  * EXISTS rather than a join, at every site, for a reason that bites specifically here. Several
  * of these queries carry `count(*) OVER ()` for pagination or aggregate over `scan_component`;
- * joining the membership table would multiply each application row by its group count and
- * inflate both. Membership is also indexed from the application side
- * (`application_group_member_application_idx`), so the EXISTS is a lookup rather than a scan.
+ * joining the membership table would multiply each project row by its group count and
+ * inflate both. Membership is also indexed from the project side
+ * (`project_group_member_instance_idx`), so the EXISTS is a lookup rather than a scan.
  *
  * The alias is passed because these queries do not agree on one - the analytics estate query
  * self-joins as `a2` - and hardcoding `a` would produce a predicate that silently referenced
  * the wrong row.
  *
- * Renamed from `applicationScopePredicate` when environments arrived. The old name described half
+ * Renamed from `instanceScopePredicate` when environments arrived. The old name described half
  * of what it does, and a name mentioning only groups would hide the estate filter from every
  * reader of the 24 queries that depend on it.
  */
-export function applicationScopePredicate(
+export function instanceScopePredicate(
   groupId: string | null | undefined,
   scope: ReadScope,
   alias = "a",
 ): SQL {
   /*
     The scope filter is unconditional and comes first. It used to be that this helper
-    answered only "is this application in the selected group", and a query that passed no
-    group got `TRUE` -- every application in the deployment. Under environments that is a
+    answered only "is this project in the selected group", and a query that passed no
+    group got `TRUE` -- every project in the deployment. Under environments that is a
     query reading somebody else's estate, so there is no longer any argument combination
     that yields an unrestricted predicate.
 
@@ -122,24 +136,24 @@ export function applicationScopePredicate(
     call sites for this helper are most of the platform's aggregate queries, and an optional
     parameter is one a refactor can drop without the compiler noticing.
 
-    `applicationInScope` rather than a hand-written estate comparison, so that the viewer's
-    application access lands here too. That single substitution is what scopes every
+    `instanceInScope` rather than a hand-written estate comparison, so that the viewer's
+    project access lands here too. That single substitution is what scopes every
     dashboard figure, every analytics table and every vulnerability ranking to what the
     reader may actually open -- and writing the estate check inline again, which is exactly
-    what it said before, would silently leave all twenty of them counting applications the
+    what it said before, would silently leave all twenty of them counting projects the
     reader cannot see.
   */
-  const inScope = applicationInScope(alias, scope);
+  const inScope = instanceInScope(alias, scope);
   if (!groupId) return inScope;
 
   /*
     The group *filter* is a different question from the group *grant* above, and both apply.
     A reader who selects a group they were granted sees that group; one who names a group
     they were not granted sees nothing, because the visibility filter has already removed
-    every application the group could have contributed.
+    every project the group could have contributed.
   */
   return sql`${inScope} AND EXISTS (
-    SELECT 1 FROM application_group_member gm
-    WHERE gm.application_id = ${sql.raw(alias)}.id AND gm.group_id = ${groupId}::uuid
+    SELECT 1 FROM project_group_member gm
+    WHERE gm.project_id = ${sql.raw(alias)}.project_id AND gm.group_id = ${groupId}::uuid
   )`;
 }

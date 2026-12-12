@@ -112,7 +112,7 @@ export const authPlugin = fp(
         /*
           The scope ceiling, applied here rather than as a separate hook so that no route can
           be behind authentication without also being behind this. `routeOptions.url` is the
-          router pattern -- `/api/v1/applications/:id` -- which is what the rule is written
+          router pattern -- `/api/v1/projects/:id` -- which is what the rule is written
           against; the resolved URL would make it depend on the uuid of the day.
         */
         if (

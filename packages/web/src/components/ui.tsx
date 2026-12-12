@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import type { ScanSource } from "@sbom/shared";
@@ -55,11 +56,11 @@ export function Badge({
 }
 
 /**
- * Application status.
+ * Project status.
  *
  * `pending_confirmation` renders as "Unconfirmed" in a warning tone. That
  * wording is deliberate: the raw enum value reads like a workflow state, whereas
- * a reader needs to know the data is real but the application record is not yet
+ * a reader needs to know the data is real but the project record is not yet
  * vouched for.
  */
 export function StatusBadge({ status }: { status: string }) {
@@ -67,7 +68,7 @@ export function StatusBadge({ status }: { status: string }) {
     status === "active" ? "ok" : status === "pending_confirmation" ? "warn" : "neutral";
   const title =
     status === "pending_confirmation"
-      ? "Auto-created from a scan whose app_name matched no known application. Awaiting admin confirmation."
+      ? "Auto-created from a scan whose app_name matched no known project. Awaiting admin confirmation."
       : status === "inactive"
         ? "Marked inactive by an administrator. Hidden from the default list view."
         : undefined;
@@ -267,7 +268,7 @@ export function TableWrap({ children }: { children: ReactNode }) {
 }
 
 /**
- * The default minimum for a column that names an application.
+ * The default minimum for a column that names a project.
  *
  * A minimum rather than a width: these columns had no width at all and were squeezed by
  * their fixed-width neighbours until every name wrapped. A fixed 280px would fix that and
@@ -291,13 +292,22 @@ const ColumnResizeContext = createContext<ColumnResize | null>(null);
  * Derived rather than passed so that every table gets resizing without each call site
  * inventing an id. The headings identify a table well, and two tables that share every
  * heading are the same table as far as a reader's column preferences go - the same list on
- * two different applications, for instance. A table that shows or hides a column gets a
+ * two different projects, for instance. A table that shows or hides a column gets a
  * separate entry per layout, which is correct: the stored widths are positional.
  *
  * The sort carets are stripped because they change on every click.
  */
+/**
+ * The header row that names the columns: the last one. Rows above it only group columns
+ * ("App", "Runtime image") with colspans, so they say nothing about single column widths.
+ */
+function columnRow(table: HTMLTableElement): HTMLTableRowElement | undefined {
+  const rows = table.tHead?.rows;
+  return rows?.[rows.length - 1];
+}
+
 function columnKey(table: HTMLTableElement): string | null {
-  const row = table.tHead?.rows[0];
+  const row = columnRow(table);
   if (!row) return null;
   const labels = Array.from(row.cells, (cell) => (cell.textContent ?? "").replace(/[↕▲▼]/g, "").trim());
   return `sbom.columns:${labels.join("|")}`;
@@ -344,6 +354,10 @@ function writeWidths(key: string, widths: number[] | null) {
 export function Table({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLTableElement>(null);
   const [layout, setLayout] = useState<{ key: string; widths: number[] | null } | null>(null);
+  /** The current frozen widths, for the drag handlers, which are created once. */
+  const widthsRef = useRef<number[] | null>(null);
+  /** Column widths in the default layout, measured at the first drag: how far the slack column may shrink back. */
+  const defaults = useRef<number[] | null>(null);
 
   /*
     Runs after every render rather than once: a table can gain or lose a column (findings
@@ -355,7 +369,8 @@ export function Table({ children }: { children: ReactNode }) {
     if (!table) return;
     const key = columnKey(table);
     if (!key || key === layout?.key) return;
-    const columns = table.tHead?.rows[0]?.cells.length ?? 0;
+    const columns = columnRow(table)?.cells.length ?? 0;
+    defaults.current = null;
     setLayout({ key, widths: readWidths(key, columns) });
   });
 
@@ -364,7 +379,7 @@ export function Table({ children }: { children: ReactNode }) {
       begin(event, th) {
         const table = ref.current;
         const key = table ? columnKey(table) : null;
-        const row = table?.tHead?.rows[0];
+        const row = table ? columnRow(table) : undefined;
         if (!table || !key || !row) return;
         event.preventDefault();
         event.stopPropagation();
@@ -372,12 +387,33 @@ export function Table({ children }: { children: ReactNode }) {
         const start = Array.from(row.cells, (cell) => cell.getBoundingClientRect().width);
         const index = th.cellIndex;
         const originX = event.clientX;
+        const container = table.parentElement?.clientWidth ?? 0;
+        /*
+          The column that takes up the slack, so the dragged edge follows the pointer and
+          every other column stays where it is. Without one, a narrower column left the table
+          short of its container and the browser spread the gap across all the columns -
+          the edge drifted off the pointer and the whole table jumped.
+
+          The table's flexible column (a heading given no width) when it is not the one
+          being dragged; otherwise the neighbour.
+        */
+        const flex = Array.from(row.cells).findIndex((cell, i) => i !== index && cell.hasAttribute("data-flex"));
+        const absorber = flex >= 0 ? flex : index + 1 < start.length ? index + 1 : index - 1;
+        // The absorber gives width back down to its default size, then the table scrolls.
+        const floor = absorber >= 0 ? Math.max(MIN_RESIZED_COLUMN_PX, defaults.current?.[absorber] ?? start[absorber]!) : 0;
+        if (!widthsRef.current) defaults.current = start;
         let current = start;
         setLayout({ key, widths: start });
 
         const move = (e: PointerEvent) => {
+          const dx = e.clientX - originX;
           current = start.slice();
-          current[index] = Math.max(MIN_RESIZED_COLUMN_PX, start[index]! + e.clientX - originX);
+          current[index] = Math.max(MIN_RESIZED_COLUMN_PX, start[index]! + dx);
+          if (absorber >= 0) {
+            const total = current.reduce((sum, w) => sum + w, 0);
+            if (total < container) current[absorber]! += container - total;
+            else if (dx > 0) current[absorber] = Math.max(Math.min(floor, start[absorber]!), current[absorber]! - (total - container));
+          }
           setLayout({ key, widths: current });
         };
         const end = () => {
@@ -406,13 +442,14 @@ export function Table({ children }: { children: ReactNode }) {
   );
 
   const widths = layout?.widths ?? null;
+  widthsRef.current = widths;
   const fullText = useContext(FullTextContext);
 
   // Rows of badges ([data-chips]) show only the badges that fit whole, then "+N".
   useLayoutEffect(() => {
     const table = ref.current;
     if (!table || fullText) return;
-    const run = () => table.querySelectorAll<HTMLElement>("tbody [data-chips], tbody td > :is(.flex,.inline-flex):not(:has(button,input,select,a[data-row-keep]))").forEach(fitChips);
+    const run = () => table.querySelectorAll<HTMLElement>("tbody [data-chips], tbody td > :is(.flex,.inline-flex):not([data-no-fit]):not(:has(button,input,select,a[data-row-keep]))").forEach(fitChips);
     run();
     const ro = new ResizeObserver(run);
     ro.observe(table);
@@ -504,10 +541,13 @@ export function FullTextTables({ children }: { children: ReactNode }) {
   stays clickable: a click in the popup is passed to the same element in the table.
 */
 type Linked = Map<Element, Element>;
-type DetailPart =
+/** Where a cell goes in a two-column popup; "skip" leaves it out of the popup altogether. */
+export type DetailSide = "left" | "right" | "skip";
+type DetailPart = { side?: "left" | "right" } & (
   | { kind: "tile"; label: string; node: HTMLElement | null }
-  | { kind: "list"; label: string; nodes: HTMLElement[] }
-  | { kind: "text"; label: string; node: HTMLElement };
+  | { kind: "list"; label: string; nodes: HTMLElement[]; wrap?: boolean }
+  | { kind: "text"; label: string; node: HTMLElement }
+);
 
 interface RowDetails {
   kind: string;
@@ -520,6 +560,10 @@ interface RowDetails {
 }
 
 const STATUS_HEADER = /^(status|severity|state)$/i;
+/** Prose columns: always the full width, so a short one and a long one lay out the same. */
+const PROSE_HEADER = /^(description|summary)$/i;
+/** A row-number column ("#"): never the popup's title, and not repeated inside it. */
+const ROW_NUMBER_HEADER = /^(#|no\.?|rank)$/i;
 
 /** A copy of `src`, each copied element mapped back to its original so clicks can be forwarded. */
 function copyLinked(src: Element, linked: Linked): HTMLElement {
@@ -533,7 +577,9 @@ function copyLinked(src: Element, linked: Linked): HTMLElement {
     if (el.style?.display === "none") el.style.display = "";
     el.style?.removeProperty("height");
   }
-  copy.querySelectorAll("[data-chip-more]").forEach((n) => n.remove());
+  copy.querySelectorAll("[data-chip-more],[data-detail-hide]").forEach((n) => n.remove());
+  // A popup tile carried inside a cell is shown as its own tile, not inside the cell's copy.
+  copy.querySelectorAll("[data-detail-part]").forEach((n) => n.remove());
   return copy;
 }
 
@@ -551,17 +597,46 @@ function readRowDetails(e: React.MouseEvent<HTMLTableElement>): RowDetails | nul
   const tr = target.closest("tr");
   if (!tr || tr.parentElement?.tagName !== "TBODY" || tr.hasAttribute("data-row-action") || tr.onclick) return null;
   const table = e.currentTarget;
-  const heads = [...(table.tHead?.rows[0]?.cells ?? [])].map((th) => (th.textContent ?? "").replace(/[▲▼↕]/g, "").trim());
+  if (tr.closest("table") !== table) return null; // a table inside this one's row: its own click
+  // The last header row names the columns; rows above it group them ("App", "Runtime image").
+  const headRows = table.tHead?.rows;
+  const heads = [...(headRows?.[headRows.length - 1]?.cells ?? [])].map((th) => (th.textContent ?? "").replace(/[▲▼↕]/g, "").trim());
   const linked: Linked = new Map();
-  // The title is the first column that is not a status (Vulnerabilities starts with Severity).
-  const titleAt = Math.max(0, heads.findIndex((h, i) => !STATUS_HEADER.test(h) && !!(tr.cells[i]?.textContent ?? "").trim()));
+  // The title is the first column that is not a status (Vulnerabilities starts with Severity)
+  // nor a row number (ranked report tables start with "#").
+  const titleAt = Math.max(0, heads.findIndex((h, i) => !STATUS_HEADER.test(h) && !ROW_NUMBER_HEADER.test(h) && !!(tr.cells[i]?.textContent ?? "").trim()));
   const d: RowDetails = { kind: heads[titleAt] || "Details", title: document.createElement("span"), badges: [], parts: [], open: null, actions: [], linked };
 
-  const later: DetailPart[] = []; // extras the table hides (Applications groups) go after its columns
+  const later: DetailPart[] = []; // extras the table hides (Projects groups) go after its columns
   [...tr.cells].forEach((td, i) => {
-    const label = heads[i] ?? "";
+    const label = td.dataset.detailLabel ?? heads[i] ?? "";
+    // Extra popup tiles a cell carries for its row ("Vulnerabilities" on Inventory tables).
+    for (const part of td.querySelectorAll<HTMLElement>("[data-detail-part]")) {
+      const s = part.dataset.detailPart;
+      later.push({ side: s === "right" ? "right" : "left", kind: "tile", label: part.dataset.detailLabel ?? "", node: copyLinked(part, linked) });
+    }
     const text = (td.innerText || td.textContent || "").replace(/\s+/g, " ").trim();
     const extras = [...td.querySelectorAll<HTMLElement>("[data-detail-only]")];
+    if (i !== titleAt && ROW_NUMBER_HEADER.test(label)) return;
+    const sideAttr = td.dataset.detailSide as DetailSide | undefined;
+    if (sideAttr === "skip") return;
+    const side = sideAttr === "left" || sideAttr === "right" ? sideAttr : undefined;
+
+    // A count whose names travel with the row (Apps: 3) shows the names, one per line.
+    const named = i === titleAt ? null : td.querySelector<HTMLElement>("[data-detail-list]");
+    if (named) {
+      // data-detail-list="wrap": a long list flows in columns instead of one entry per line.
+      const wrap = named.dataset.detailList === "wrap";
+      d.parts.push({ side, kind: "list", label, wrap, nodes: [...named.children].map((c) => copyLinked(c, linked)) });
+      return;
+    }
+    // A cell placed by its table keeps its own layout, hidden detail-only parts included.
+    if (side) {
+      const copy = contents([...copyLinked(td, linked).childNodes]);
+      const prose = PROSE_HEADER.test(label);
+      d.parts.push(prose ? { side, kind: "text", label, node: copy } : { side, kind: "tile", label, node: copy });
+      return;
+    }
 
     if (i === titleAt) {
       const copy = copyLinked(td, linked);
@@ -612,7 +687,7 @@ function readRowDetails(e: React.MouseEvent<HTMLTableElement>): RowDetails | nul
       return;
     }
     const copy = contents([...copyLinked(td, linked).childNodes]);
-    d.parts.push(text.length > 70 ? { kind: "text", label, node: copy } : { kind: "tile", label, node: copy });
+    d.parts.push(text.length > 70 || PROSE_HEADER.test(label) ? { kind: "text", label, node: copy } : { kind: "tile", label, node: copy });
   });
   d.parts.push(...later);
   return d;
@@ -668,13 +743,17 @@ function RowDetailsDialog({ details: d, onClose }: { details: RowDetails; onClos
         </>
       }
     >
-      <dl className="grid grid-cols-1 gap-x-7 sm:grid-cols-2">
+      {d.parts.some((p) => p.side) ? (
+        <SidedDetails details={d} onClose={onClose} />
+      ) : (
+      /* Each field is its own tile, so neighbouring values never run together. */
+      <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {d.parts.map((p, i) => (
           <div
             key={i}
-            className={`grid min-w-0 grid-cols-[130px_minmax(0,1fr)] items-baseline gap-3 border-b border-border-base py-2.5 ${wide(p) ? "sm:col-span-2" : ""}`}
+            className={`grid min-w-0 grid-cols-[130px_minmax(0,1fr)] items-baseline gap-3 rounded-lg border border-border-base bg-bg-subtle/60 px-3.5 py-2.5 shadow-[0_1px_0_rgb(0_0_0/0.03)] ${wide(p) ? "sm:col-span-2" : ""}`}
           >
-            <dt className="text-xs text-text-muted">{p.label}</dt>
+            <dt className="text-[11px] font-semibold tracking-wide text-text-muted uppercase">{keepCase(p.label)}</dt>
             <dd className="min-w-0 text-sm font-medium text-text-base">
               {p.kind === "list" ? (
                 <span className="flex flex-col items-start gap-1.5">
@@ -693,7 +772,83 @@ function RowDetailsDialog({ details: d, onClose }: { details: RowDetails; onClos
           </div>
         ))}
       </dl>
+      )}
     </Modal>
+  );
+}
+
+/**
+ * The popup for a table that places its own cells: a wide left column (prose and lists) and a
+ * narrower right one (short facts), each field a tile with its name above its value. The
+ * layout is the same whatever the content, so a long description never reshuffles the rest.
+ */
+/** A popup label is shown in capitals; "PKGs" keeps its own case there, as in the headings. */
+function keepCase(label: string): ReactNode {
+  const parts = label.split(/\b(PKGs)\b/);
+  return parts.length === 1 ? label : parts.map((x, i) => (i % 2 ? <span key={i} className="normal-case">{x}</span> : x));
+}
+
+function SidedDetails({ details: d, onClose }: { details: RowDetails; onClose: () => void }) {
+  const left = d.parts.filter((p) => (p.side ?? "left") === "left");
+  const right = d.parts.filter((p) => p.side === "right");
+  /*
+    With as many tiles on each side, they go in pairs, left beside right, so the two in a row
+    share one height. Otherwise each side is its own column, so a long list on one side does
+    not stretch a short tile on the other.
+  */
+  const paired = left.length === right.length;
+  const rows = Math.max(left.length, right.length);
+  const place = (side: DetailPart[], col: number, i: number): CSSProperties =>
+    ({
+      "--c": String(col),
+      "--r": i === side.length - 1 ? `${i + 1} / ${rows + 1}` : String(i + 1),
+    }) as CSSProperties;
+  const tile = (p: DetailPart, style: CSSProperties, key: string) => (
+      <div key={key} style={style} className="min-w-0 rounded-lg sm:[grid-column:var(--c)] sm:[grid-row:var(--r)] border border-border-base bg-bg-subtle/60 px-3.5 py-2.5 shadow-[0_1px_0_rgb(0_0_0/0.03)]">
+        <dt className="mb-1.5 text-[11px] font-semibold tracking-wide text-text-muted uppercase">{keepCase(p.label)}</dt>
+        <dd className="min-w-0 text-sm font-medium text-text-base">
+          {p.kind === "list" ? (
+            p.nodes.length === 0 ? (
+              <span className="font-normal text-text-faint">None</span>
+            ) : (
+              <span
+                className={
+                  p.wrap
+                    ? "grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] items-center gap-x-4 gap-y-1.5"
+                    : "flex flex-col items-start gap-1.5"
+                }
+              >
+                {p.nodes.map((n, j) => (
+                  <Copied key={j} nodes={[n]} linked={d.linked} onDone={onClose} />
+                ))}
+              </span>
+            )
+          ) : p.node ? (
+            <Copied nodes={[p.node]} linked={d.linked} onDone={onClose} className={p.kind === "text" ? "block font-normal" : "block"} />
+          ) : (
+            <span className="font-normal text-text-faint">Not set</span>
+          )}
+        </dd>
+      </div>
+  );
+  if (!paired) {
+    return (
+      <dl
+        className={`grid grid-cols-1 items-start gap-2.5 ${left.length > 0 && right.length > 0 ? "sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}
+      >
+        {[left, right].filter((side) => side.length > 0).map((side, c) => (
+          <div key={c} className="flex min-w-0 flex-col gap-2.5">
+            {side.map((p, i) => tile(p, {}, `${c}${i}`))}
+          </div>
+        ))}
+      </dl>
+    );
+  }
+  return (
+    <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      {left.map((p, i) => tile(p, place(left, 1, i), `l${i}`))}
+      {right.map((p, i) => tile(p, place(right, 2, i), `r${i}`))}
+    </dl>
   );
 }
 
@@ -714,7 +869,7 @@ export function Th({
   width?: string;
   /**
    * A floor for the column under automatic layout, which can still grow past it. Use
-   * `NAME_COLUMN_MIN_WIDTH` for application names.
+   * `NAME_COLUMN_MIN_WIDTH` for project names.
    */
   minWidth?: string;
   onSort?: () => void;
@@ -744,6 +899,8 @@ export function Th({
   return (
     <th
       style={width ? { width } : undefined}
+      // A heading with no width is the table's flexible column: it absorbs the slack when another column is resized.
+      data-flex={width ? undefined : ""}
       /*
         `aria-sort` belongs on the header cell, not on the button inside it. It is only
         defined for `columnheader`/`rowheader`, so on a `<button>` it is invalid ARIA that
@@ -773,7 +930,8 @@ export function Th({
             resize.reset();
           }}
           onClick={(e) => e.stopPropagation()}
-          className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize touch-none select-none group-hover/th:bg-border-strong hover:!bg-accent"
+          // An 8px grab area with a 2px line at the column edge: easy to hit without looking heavy.
+          className="absolute top-0 right-0 bottom-0 z-10 w-2 cursor-col-resize touch-none select-none after:absolute after:top-1.5 after:bottom-1.5 after:right-0 after:w-0.5 after:rounded-full group-hover/th:after:bg-border-strong hover:after:!bg-accent"
         />
       ) : null}
     </th>
@@ -859,17 +1017,25 @@ export function Td({
   align = "left",
   className = "",
   title,
+  detail,
+  detailLabel,
 }: {
   children: ReactNode;
   align?: "left" | "right" | "center";
   className?: string;
   title?: string;
+  /** Where this cell goes in the row popup; set on any cell of a table to use the two-column popup. */
+  detail?: DetailSide;
+  /** The cell's label in the row popup, when it should differ from the column heading. */
+  detailLabel?: string;
 }) {
   const alignClass = align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
   const fullText = useContext(FullTextContext);
   return (
     <td
       title={title}
+      data-detail-side={detail}
+      data-detail-label={detailLabel}
       onMouseEnter={title || fullText ? undefined : showFullTextWhenCut}
       className={`border-b border-border-base px-3 py-2 ${fullText ? "[overflow-wrap:anywhere]" : `h-10 ${ONE_LINE_CELL}`} ${alignClass} ${className}`}
     >
@@ -1066,6 +1232,7 @@ export function Select<T extends string>({
   ariaLabel,
   id,
   disabled = false,
+  footer,
 }: {
   value: T;
   onChange: (value: T) => void;
@@ -1073,6 +1240,8 @@ export function Select<T extends string>({
   ariaLabel?: string;
   id?: string;
   disabled?: boolean;
+  /** Under the options, e.g. a link elsewhere. Called with a function that closes the list. */
+  footer?: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
@@ -1211,6 +1380,7 @@ export function Select<T extends string>({
                   ))
                 )}
               </ul>
+              {footer ? <div className="border-t border-border-base">{footer(() => setOpen(false))}</div> : null}
             </div>,
             // Inside an open <dialog> when there is one: the dialog sits in the top layer, above body.
             buttonRef.current?.closest("dialog") ?? document.body,
@@ -1545,8 +1715,8 @@ export function Modal({
 /**
  * Destructive-action confirmation that requires typing the target's name.
  *
- * Reserved for operations that destroy retained history - deleting an
- * application takes its entire scan record with it. A plain "are you sure"
+ * Reserved for operations that destroy retained history - deleting a
+ * project takes its entire scan record with it. A plain "are you sure"
  * gets clicked through; typing the name does not happen by accident.
  */
 export function ConfirmDeleteModal({

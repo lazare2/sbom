@@ -39,7 +39,7 @@ export function TargetDatesCard() {
   return (
     <Card>
       <CardHeader
-        title="Target dates"
+        title="Target Dates"
         subtitle="Days a team has to fix a vulnerability, counted from when it was first seen in the project. Actions past their date are marked Late. Vulnerabilities without a fix, and lower severities, have no target."
       />
       <div className="grid gap-4 p-4 sm:grid-cols-3">

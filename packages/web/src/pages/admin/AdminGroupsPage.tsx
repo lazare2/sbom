@@ -1,8 +1,8 @@
 import { ExportTableButton, exportDate, exportList, fetchAllPages } from "../../components/ExportTable.tsx";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import type { ApplicationGroupSummary, ApplicationSummary } from "@sbom/shared";
-import { useAllApplications, useGroup, useGroups } from "../../lib/queries.ts";
+import type { ProjectGroupSummary, ProjectRef } from "@sbom/shared";
+import { useGrantableScope, useGroup, useGroups } from "../../lib/queries.ts";
 import {
   useCreateGroup,
   useDeleteGroup,
@@ -51,27 +51,27 @@ import {
  */
 export function AdminGroupsPage() {
   const groups = useGroups({ pageSize: 200 });
-  const [editingMembers, setEditingMembers] = useState<ApplicationGroupSummary | null>(null);
-  const [editingDetails, setEditingDetails] = useState<ApplicationGroupSummary | null>(null);
+  const [editingMembers, setEditingMembers] = useState<ProjectGroupSummary | null>(null);
+  const [editingDetails, setEditingDetails] = useState<ProjectGroupSummary | null>(null);
   const [creating, setCreating] = useState(false);
-  const [deleting, setDeleting] = useState<ApplicationGroupSummary | null>(null);
+  const [deleting, setDeleting] = useState<ProjectGroupSummary | null>(null);
 
   return (
     <>
       <Card>
         <CardHeader
           title="Groups"
-          subtitle="Named sets of applications. One application can belong to as many as you like."
+          subtitle="Named sets of projects. One project can belong to as many as you like."
           actions={
             <ExportTableButton
               title="Groups"
               filename="admin-groups"
               // Every group, not only the first page of 200 the screen fetches.
-              fetchRows={(progress) => fetchAllPages<ApplicationGroupSummary>("/groups", {}, progress)}
+              fetchRows={(progress) => fetchAllPages<ProjectGroupSummary>("/groups", {}, progress)}
               columns={[
                 { header: "Group", value: (g) => g.name, width: 28 },
                 { header: "Description", value: (g) => g.description, width: 40 },
-                { header: "Applications", value: (g) => g.applicationCount, width: 12 },
+                { header: "Projects", value: (g) => g.projectCount, width: 12 },
                 { header: "Members", value: (g) => exportList(g.memberNames), width: 60 },
                 { header: "Created", value: (g) => exportDate(g.createdAt), width: 18 },
               ]}
@@ -86,7 +86,7 @@ export function AdminGroupsPage() {
         ) : !groups.data || groups.data.items.length === 0 ? (
           <EmptyState
             title="No groups yet"
-            hint="Create one, then choose which applications belong to it."
+            hint="Create one, then choose which projects belong to it."
           />
         ) : (
           <TableWrap>
@@ -94,7 +94,7 @@ export function AdminGroupsPage() {
               <thead>
                 <tr>
                   <Th>Group</Th>
-                  <Th>Applications</Th>
+                  <Th>Projects</Th>
                   <Th width="260px">Actions</Th>
                 </tr>
               </thead>
@@ -166,17 +166,17 @@ export function AdminGroupsPage() {
  * work is actually asking - one click away for every row. Capped because a twenty-member group
  * would otherwise own the table's height; the overflow is stated rather than silently trimmed.
  */
-function MemberPreview({ group }: { group: ApplicationGroupSummary }) {
+function MemberPreview({ group }: { group: ProjectGroupSummary }) {
   const CAP = 4;
 
-  if (group.applicationCount === 0) {
-    return <span className="text-xs text-text-faint">No applications yet</span>;
+  if (group.projectCount === 0) {
+    return <span className="text-xs text-text-faint">No projects yet</span>;
   }
 
   // From the list payload, not a per-group fetch. Reading this from the detail endpoint would
   // issue one request per row -- two hundred on a full page -- for a four-name preview.
   const shown = group.memberNames.slice(0, CAP);
-  const rest = group.applicationCount - shown.length;
+  const rest = group.projectCount - shown.length;
 
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -198,7 +198,7 @@ function GroupDetailsModal({
   group,
   onClose,
 }: {
-  group?: ApplicationGroupSummary;
+  group?: ProjectGroupSummary;
   onClose: () => void;
 }) {
   const [name, setName] = useState(group?.name ?? "");
@@ -252,7 +252,7 @@ function GroupDetailsModal({
         </div>
         {!group ? (
           <p className="text-[11px] text-text-faint">
-            You can choose its applications straight after creating it.
+            You can choose its projects straight after creating it.
           </p>
         ) : null}
         {error ? <ErrorBanner error={error} /> : null}
@@ -269,7 +269,7 @@ function GroupDetailsModal({
  * save silently drops a member somebody else just added.
  *
  * Members sort to the top. An admin opening this is checking or amending an existing set, and
- * a plain alphabetical list buries the three applications they care about among fifty they do
+ * a plain alphabetical list buries the three projects they care about among fifty they do
  * not. Sorting is computed once when the data arrives rather than on every tick, so a row does
  * not jump out from under the cursor mid-click.
  */
@@ -277,15 +277,12 @@ function MemberModal({
   group,
   onClose,
 }: {
-  group: ApplicationGroupSummary;
+  group: ProjectGroupSummary;
   onClose: () => void;
 }) {
   const detail = useGroup(group.id);
-  const applications = useAllApplications({
-    status: ["active", "inactive", "pending_confirmation"],
-    sortBy: "name",
-    sortDir: "asc",
-  });
+  // Groups are sets of projects, and a project covers every environment it is deployed to.
+  const grantable = useGrantableScope("");
   const setMembers = useSetGroupMembers();
 
   const [search, setSearch] = useState("");
@@ -293,7 +290,7 @@ function MemberModal({
   const [selected, setSelected] = useState<Set<string> | null>(null);
 
   const original = useMemo(
-    () => new Set(detail.data?.members.map((m) => m.id) ?? []),
+    () => new Set(detail.data?.projects.map((p) => p.id) ?? []),
     [detail.data],
   );
   const current = selected ?? original;
@@ -304,24 +301,21 @@ function MemberModal({
     land on whatever slid into its place.
   */
   const ordered = useMemo(() => {
-    const items = [...(applications.data ?? [])];
+    const items = [...grantable.projects];
     return items.sort((a, b) => {
       const am = original.has(a.id) ? 0 : 1;
       const bm = original.has(b.id) ? 0 : 1;
       if (am !== bm) return am - bm;
       return a.name.localeCompare(b.name);
     });
-  }, [applications.data, original]);
+  }, [grantable.projects, original]);
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return ordered.filter(
       (a) =>
         (!selectedOnly || current.has(a.id)) &&
-        (needle === "" ||
-          a.name.toLowerCase().includes(needle) ||
-          Object.values(a.attributes).some((v) => v !== null && String(v).toLowerCase().includes(needle)) ||
-          a.groups.some((g) => g.name.toLowerCase().includes(needle))),
+        (needle === "" || a.name.toLowerCase().includes(needle)),
     );
   }, [ordered, search, selectedOnly, current]);
 
@@ -336,14 +330,14 @@ function MemberModal({
     setSelected(next);
   }
 
-  const loading = detail.isLoading || applications.isLoading;
+  const loading = detail.isLoading || grantable.isLoading;
 
   return (
     <Modal
       open
       wide
       onClose={onClose}
-      title={`Applications in ${group.name}`}
+      title={`Projects in ${group.name}`}
       footer={
         <>
           {/*
@@ -374,7 +368,7 @@ function MemberModal({
             disabled={!dirty || setMembers.isPending}
             onClick={() =>
               setMembers.mutate(
-                { id: group.id, applicationIds: [...current] },
+                { id: group.id, projectIds: [...current] },
                 { onSuccess: onClose },
               )
             }
@@ -391,9 +385,9 @@ function MemberModal({
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-[200px] flex-1">
               <label htmlFor="mm-search" className="mb-1 block text-[11px] font-medium text-text-muted">
-                Search applications
+                Search projects
               </label>
-              <TextInput id="mm-search" value={search} onChange={setSearch} placeholder="Name, squad, tribe or group…" autoFocus />
+              <TextInput id="mm-search" value={search} onChange={setSearch} placeholder="Project name…" autoFocus />
             </div>
             <Button
               size="sm"
@@ -406,11 +400,11 @@ function MemberModal({
 
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-text-muted">
-              {formatNumber(current.size)} selected of {formatNumber(ordered.length)} applications
+              {formatNumber(current.size)} selected of {formatNumber(ordered.length)} projects
             </span>
             {/*
               Bulk actions act on what is VISIBLE, and say so. Acting on the whole estate from
-              behind a filter is how someone adds two hundred applications while looking at
+              behind a filter is how someone adds two hundred projects while looking at
               five, and the label is the only thing standing between those two outcomes.
             */}
             <span className="flex gap-2">
@@ -440,7 +434,7 @@ function MemberModal({
           <div className="max-h-[46vh] overflow-y-auto rounded border border-border-base">
             {visible.length === 0 ? (
               <EmptyState
-                title="No applications match"
+                title="No projects match"
                 hint={selectedOnly ? "Nothing selected yet." : "Try a shorter search."}
               />
             ) : (
@@ -448,7 +442,7 @@ function MemberModal({
                 {visible.map((app) => (
                   <MemberRow
                     key={app.id}
-                    app={app}
+                    project={app}
                     checked={current.has(app.id)}
                     wasMember={original.has(app.id)}
                     onToggle={() => toggle(app.id)}
@@ -464,22 +458,22 @@ function MemberModal({
 }
 
 /**
- * One application, with enough context to tell it apart from its neighbours.
+ * One project, with enough context to tell it apart from its neighbours.
  *
  * Status and last-scan are here because names alone are not always enough: `payments-api` and
- * `payments-api-v2` are one careless click apart, and an inactive application in a product
+ * `payments-api-v2` are one careless click apart, and an inactive project in a product
  * group is usually a mistake worth seeing before saving rather than after.
  *
  * The row is a single clickable label rather than a checkbox with text beside it, so the whole
  * strip is a target instead of a twelve-pixel box.
  */
 function MemberRow({
-  app,
+  project,
   checked,
   wasMember,
   onToggle,
 }: {
-  app: ApplicationSummary;
+  project: ProjectRef;
   checked: boolean;
   wasMember: boolean;
   onToggle: () => void;
@@ -497,15 +491,14 @@ function MemberRow({
           onChange={onToggle}
           className="size-4 shrink-0 accent-accent"
         />
-        <span className="min-w-0 flex-1 truncate text-sm text-text-base">{app.name}</span>
+        <span className="min-w-0 flex-1 truncate text-sm text-text-base">{project.name}</span>
         {change === "added" ? (
           <Badge tone="ok">Adding</Badge>
         ) : change === "removed" ? (
           <Badge tone="danger">Removing</Badge>
         ) : null}
-        {app.status !== "active" ? <StatusBadge status={app.status} /> : null}
         <span className="shrink-0 text-[11px] text-text-faint">
-          {app.lastScanAt ? formatRelative(app.lastScanAt) : "never scanned"}
+          {project.environmentNames.length > 0 ? project.environmentNames.join(" · ") : "no builds"}
         </span>
       </label>
     </li>
@@ -516,7 +509,7 @@ function DeleteModal({
   group,
   onClose,
 }: {
-  group: ApplicationGroupSummary;
+  group: ProjectGroupSummary;
   onClose: () => void;
 }) {
   const remove = useDeleteGroup();
@@ -547,9 +540,9 @@ function DeleteModal({
         rows are removed - and one sentence is cheaper than the hesitation.
       */}
       <p className="text-sm text-text-muted">
-        The {formatNumber(group.applicationCount)} application
-        {group.applicationCount === 1 ? "" : "s"} in this group{" "}
-        {group.applicationCount === 1 ? "is" : "are"} not deleted - only the group itself and
+        The {formatNumber(group.projectCount)} project
+        {group.projectCount === 1 ? "" : "s"} in this group{" "}
+        {group.projectCount === 1 ? "is" : "are"} not deleted - only the group itself and
         its membership.
       </p>
       {remove.error ? <ErrorBanner error={remove.error} /> : null}

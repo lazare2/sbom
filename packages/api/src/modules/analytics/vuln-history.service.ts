@@ -137,17 +137,17 @@ export class VulnHistoryService {
       await tx.execute(sql`
         CREATE TEMP TABLE vh_apps ON COMMIT DROP AS
         SELECT a.id, a.environment_id, a.name, a.status, a.latest_scan_id, a.last_scan_at
-        FROM application a
+        FROM project_instance a
         WHERE ${IN_SCOPE}
       `);
       await tx.execute(sql`
         CREATE TEMP TABLE vh_cur ON COMMIT DROP AS
-        SELECT a.environment_id, a.id AS application_id, v.id AS vulnerability_id,
+        SELECT a.environment_id, a.id AS instance_id, v.id AS vulnerability_id,
                c.ecosystem AS package_ecosystem, lower(c.name) AS package_name,
                (array_agg(c.id ORDER BY c.id DESC))[1] AS component_id,
                (array_agg(c.version ORDER BY c.id DESC))[1] AS package_version,
                v.severity, v.known_exploited
-        FROM application a
+        FROM project_instance a
         JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
         JOIN component c ON c.id = sc.component_id
         JOIN component_vulnerability cv ON cv.component_id = c.id
@@ -155,31 +155,31 @@ export class VulnHistoryService {
         WHERE ${IN_SCOPE} AND ${NOT_SUPPRESSED}
         GROUP BY a.environment_id, a.id, v.id, c.ecosystem, lower(c.name)
       `);
-      await tx.execute(sql`CREATE INDEX ON vh_cur (application_id, vulnerability_id, package_ecosystem, package_name)`);
+      await tx.execute(sql`CREATE INDEX ON vh_cur (instance_id, vulnerability_id, package_ecosystem, package_name)`);
 
       const closed = await tx.execute(sql`
         UPDATE vuln_finding_span s
         SET closed_on = ${day}::date,
             closed_reason = CASE
-              WHEN NOT EXISTS (SELECT 1 FROM vh_apps x WHERE x.id = s.application_id) THEN 'project_removed'
+              WHEN NOT EXISTS (SELECT 1 FROM vh_apps x WHERE x.id = s.instance_id) THEN 'project_removed'
               WHEN EXISTS (
                 SELECT 1 FROM vulnerability_suppression sup
                 WHERE sup.vulnerability_id = s.vulnerability_id
                   AND (sup.expires_at IS NULL OR sup.expires_at > now())
-                  AND (sup.application_id IS NULL OR sup.application_id = s.application_id)
+                  AND (sup.project_id IS NULL OR sup.project_id = (SELECT project_id FROM project_instance WHERE id = s.instance_id))
                   AND (sup.component_id IS NULL OR sup.component_id = s.component_id)
               ) THEN 'accepted'
               WHEN s.component_id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM vh_apps x
                 JOIN scan_component sc ON sc.scan_id = x.latest_scan_id
-                WHERE x.id = s.application_id AND sc.component_id = s.component_id
+                WHERE x.id = s.instance_id AND sc.component_id = s.component_id
               ) THEN 'withdrawn'
               ELSE 'fixed'
             END
         WHERE s.closed_on IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM vh_cur f
-            WHERE f.application_id = s.application_id AND f.vulnerability_id = s.vulnerability_id
+            WHERE f.instance_id = s.instance_id AND f.vulnerability_id = s.vulnerability_id
               AND f.package_ecosystem = s.package_ecosystem AND f.package_name = s.package_name
           )
       `);
@@ -190,37 +190,37 @@ export class VulnHistoryService {
             component_id = f.component_id, package_version = f.package_version
         FROM vh_cur f
         WHERE s.closed_on IS NULL
-          AND f.application_id = s.application_id AND f.vulnerability_id = s.vulnerability_id
+          AND f.instance_id = s.instance_id AND f.vulnerability_id = s.vulnerability_id
           AND f.package_ecosystem = s.package_ecosystem AND f.package_name = s.package_name
           AND (s.severity IS DISTINCT FROM f.severity OR s.known_exploited IS DISTINCT FROM f.known_exploited
                OR s.component_id IS DISTINCT FROM f.component_id)
       `);
 
       const opened = await tx.execute(sql`
-        INSERT INTO vuln_finding_span (environment_id, application_id, vulnerability_id, package_ecosystem,
+        INSERT INTO vuln_finding_span (environment_id, instance_id, vulnerability_id, package_ecosystem,
           package_name, component_id, package_version, severity, known_exploited, opened_on)
-        SELECT f.environment_id, f.application_id, f.vulnerability_id, f.package_ecosystem, f.package_name,
+        SELECT f.environment_id, f.instance_id, f.vulnerability_id, f.package_ecosystem, f.package_name,
                f.component_id, f.package_version, f.severity, f.known_exploited, ${day}::date
         FROM vh_cur f
         WHERE NOT EXISTS (
           SELECT 1 FROM vuln_finding_span s
           WHERE s.closed_on IS NULL
-            AND f.application_id = s.application_id AND f.vulnerability_id = s.vulnerability_id
+            AND f.instance_id = s.instance_id AND f.vulnerability_id = s.vulnerability_id
             AND f.package_ecosystem = s.package_ecosystem AND f.package_name = s.package_name
         )
       `);
 
       const projects = await tx.execute(sql`
-        INSERT INTO vuln_snapshot_day (snapshot_on, environment_id, application_id, application_name, status,
+        INSERT INTO vuln_snapshot_day (snapshot_on, environment_id, instance_id, project_name, status,
           scan_id, last_scan_at, critical, high, medium, low, negligible, unknown, known_exploited, db_built_at)
         SELECT ${day}::date, x.environment_id, x.id, x.name, x.status, x.latest_scan_id, x.last_scan_at,
                ${severityCounts("f")},
                (SELECT svs.db_built_at FROM scan_vuln_summary svs WHERE svs.scan_id = x.latest_scan_id)
         FROM vh_apps x
-        LEFT JOIN vh_cur f ON f.application_id = x.id
+        LEFT JOIN vh_cur f ON f.instance_id = x.id
         GROUP BY x.environment_id, x.id, x.name, x.status, x.latest_scan_id, x.last_scan_at
-        ON CONFLICT (snapshot_on, application_id) DO UPDATE SET
-          application_name = excluded.application_name, status = excluded.status, scan_id = excluded.scan_id,
+        ON CONFLICT (snapshot_on, instance_id) DO UPDATE SET
+          project_name = excluded.project_name, status = excluded.status, scan_id = excluded.scan_id,
           last_scan_at = excluded.last_scan_at, critical = excluded.critical, high = excluded.high,
           medium = excluded.medium, low = excluded.low, negligible = excluded.negligible,
           unknown = excluded.unknown, known_exploited = excluded.known_exploited,
@@ -255,37 +255,37 @@ export class VulnHistoryService {
       // The last build of each project on each local day, numbered per project.
       await tx.execute(sql`
         CREATE TEMP TABLE vh_builds ON COMMIT DROP AS
-        SELECT application_id, environment_id, scan_id, created_at, day,
-               row_number() OVER (PARTITION BY application_id ORDER BY day) AS k,
-               lead(day) OVER (PARTITION BY application_id ORDER BY day) AS next_day
+        SELECT instance_id, environment_id, scan_id, created_at, day,
+               row_number() OVER (PARTITION BY instance_id ORDER BY day) AS k,
+               lead(day) OVER (PARTITION BY instance_id ORDER BY day) AS next_day
         FROM (
-          SELECT DISTINCT ON (application_id, day) *
+          SELECT DISTINCT ON (instance_id, day) *
           FROM (
-            SELECT s.application_id, a.environment_id, s.id AS scan_id, s.created_at,
+            SELECT s.instance_id, a.environment_id, s.id AS scan_id, s.created_at,
                    (s.created_at AT TIME ZONE ${timeZone})::date AS day
             FROM scan s
-            JOIN application a ON a.id = s.application_id
+            JOIN project_instance a ON a.id = s.instance_id
             WHERE ${IN_SCOPE}
           ) by_day
           WHERE day <= ${through}::date
-          ORDER BY application_id, day, created_at DESC
+          ORDER BY instance_id, day, created_at DESC
         ) last_per_day
       `);
       await tx.execute(sql`
         CREATE TEMP TABLE vh_found ON COMMIT DROP AS
-        SELECT b.application_id, b.environment_id, b.k, v.id AS vulnerability_id,
+        SELECT b.instance_id, b.environment_id, b.k, v.id AS vulnerability_id,
                c.ecosystem AS package_ecosystem, lower(c.name) AS package_name,
                (array_agg(c.id ORDER BY c.id DESC))[1] AS component_id,
                (array_agg(c.version ORDER BY c.id DESC))[1] AS package_version,
                v.severity, v.known_exploited
         FROM vh_builds b
-        JOIN application a ON a.id = b.application_id
+        JOIN project_instance a ON a.id = b.instance_id
         JOIN scan_component sc ON sc.scan_id = b.scan_id
         JOIN component c ON c.id = sc.component_id
         JOIN component_vulnerability cv ON cv.component_id = c.id
         JOIN vulnerability v ON v.id = cv.vulnerability_id
         WHERE ${NOT_SUPPRESSED}
-        GROUP BY b.application_id, b.environment_id, b.k, v.id, c.ecosystem, lower(c.name)
+        GROUP BY b.instance_id, b.environment_id, b.k, v.id, c.ecosystem, lower(c.name)
       `);
 
       // Islands of consecutive builds that carry a finding become one span each. A span
@@ -293,55 +293,55 @@ export class VulnHistoryService {
       const spans = await tx.execute(sql`
         WITH numbered AS (
           SELECT f.*, f.k - row_number() OVER (
-                   PARTITION BY f.application_id, f.vulnerability_id, f.package_ecosystem, f.package_name
+                   PARTITION BY f.instance_id, f.vulnerability_id, f.package_ecosystem, f.package_name
                    ORDER BY f.k) AS island
           FROM vh_found f
         ),
         islands AS (
-          SELECT application_id, environment_id, vulnerability_id, package_ecosystem, package_name, island,
+          SELECT instance_id, environment_id, vulnerability_id, package_ecosystem, package_name, island,
                  min(k) AS first_k, max(k) AS last_k,
                  (array_agg(component_id ORDER BY k DESC))[1] AS component_id,
                  (array_agg(package_version ORDER BY k DESC))[1] AS package_version,
                  (array_agg(severity ORDER BY k DESC))[1] AS severity,
                  bool_or(known_exploited) AS known_exploited
           FROM numbered
-          GROUP BY application_id, environment_id, vulnerability_id, package_ecosystem, package_name, island
+          GROUP BY instance_id, environment_id, vulnerability_id, package_ecosystem, package_name, island
         )
-        INSERT INTO vuln_finding_span (environment_id, application_id, vulnerability_id, package_ecosystem,
+        INSERT INTO vuln_finding_span (environment_id, instance_id, vulnerability_id, package_ecosystem,
           package_name, component_id, package_version, severity, known_exploited, opened_on, closed_on,
           closed_reason, backfilled)
-        SELECT i.environment_id, i.application_id, i.vulnerability_id, i.package_ecosystem, i.package_name,
+        SELECT i.environment_id, i.instance_id, i.vulnerability_id, i.package_ecosystem, i.package_name,
                i.component_id, i.package_version, i.severity, i.known_exploited,
                bo.day, bc.day, CASE WHEN bc.day IS NULL THEN NULL ELSE 'fixed' END, true
         FROM islands i
-        JOIN vh_builds bo ON bo.application_id = i.application_id AND bo.k = i.first_k
-        LEFT JOIN vh_builds bc ON bc.application_id = i.application_id AND bc.k = i.last_k + 1
+        JOIN vh_builds bo ON bo.instance_id = i.instance_id AND bo.k = i.first_k
+        LEFT JOIN vh_builds bc ON bc.instance_id = i.instance_id AND bc.k = i.last_k + 1
       `);
 
       // Per build, the counts; then one row per project per day from its first build on.
       const days = await tx.execute(sql`
         WITH counts AS (
-          SELECT b.application_id, b.k, ${severityCounts("f")}
+          SELECT b.instance_id, b.k, ${severityCounts("f")}
           FROM vh_builds b
-          LEFT JOIN vh_found f ON f.application_id = b.application_id AND f.k = b.k
-          GROUP BY b.application_id, b.k
+          LEFT JOIN vh_found f ON f.instance_id = b.instance_id AND f.k = b.k
+          GROUP BY b.instance_id, b.k
         )
-        INSERT INTO vuln_snapshot_day (snapshot_on, environment_id, application_id, application_name, status,
+        INSERT INTO vuln_snapshot_day (snapshot_on, environment_id, instance_id, project_name, status,
           scan_id, last_scan_at, critical, high, medium, low, negligible, unknown, known_exploited,
           db_built_at, backfilled)
-        SELECT d::date, b.environment_id, b.application_id, a.name, a.status, b.scan_id, b.created_at,
+        SELECT d::date, b.environment_id, b.instance_id, a.name, a.status, b.scan_id, b.created_at,
                n.critical, n.high, n.medium, n.low, n.negligible, n.unknown, n.known_exploited,
                (SELECT svs.db_built_at FROM scan_vuln_summary svs WHERE svs.scan_id = b.scan_id),
                true
         FROM vh_builds b
-        JOIN application a ON a.id = b.application_id
-        JOIN counts n ON n.application_id = b.application_id AND n.k = b.k
+        JOIN project_instance a ON a.id = b.instance_id
+        JOIN counts n ON n.instance_id = b.instance_id AND n.k = b.k
         CROSS JOIN LATERAL generate_series(
           b.day, coalesce(b.next_day - 1, ${through}::date), interval '1 day') AS d
       `);
 
       const projects = await tx.execute<Row<{ n: number | string }>>(
-        sql`SELECT count(DISTINCT application_id) AS n FROM vh_builds`,
+        sql`SELECT count(DISTINCT instance_id) AS n FROM vh_builds`,
       );
       return {
         through,

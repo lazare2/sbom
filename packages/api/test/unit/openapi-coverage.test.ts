@@ -96,12 +96,12 @@ describe("the document itself", () => {
   });
 
   it("turns Fastify parameters into OpenAPI templates, suffixes included", async () => {
-    const doc = buildOpenApiDocument(await routes(), { baseUrl: "https://x/api/v1", version: "t" });
+    const doc = buildOpenApiDocument(await routes(), { baseUrl: "https://x/api/v1", version: "t", catalog: app!.routeCatalog });
     const paths = Object.keys(doc.paths as object);
 
     // No colon form survives, or the document is invalid.
     expect(paths.filter((p) => p.includes(":"))).toEqual([]);
-    expect(paths).toContain("/api/v1/applications/{id}");
+    expect(paths).toContain("/api/v1/projects/{id}/environments/{environment}");
     /*
       `:id.pdf` is one segment holding a parameter and a literal extension. Braces around the
       whole thing would declare a parameter named `id.pdf`, which no operation defines -- an
@@ -131,14 +131,14 @@ describe("the document itself", () => {
   });
 
   it("marks each operation with the credential and scope it needs", async () => {
-    const doc = buildOpenApiDocument(await routes(), { baseUrl: "https://x/api/v1", version: "t" });
+    const doc = buildOpenApiDocument(await routes(), { baseUrl: "https://x/api/v1", version: "t", catalog: app!.routeCatalog });
     const paths = doc.paths as Record<string, Record<string, Record<string, unknown>>>;
 
     // A write names the scope it needs; a read says it can be called with a read-only token.
     const write = paths["/api/v1/admin/groups"]?.post;
     expect(String(write?.description)).toContain("`write` scope");
 
-    const read = paths["/api/v1/applications"]?.get;
+    const read = paths["/api/v1/environments/{environment}/projects"]?.get;
     expect(String(read?.description)).toContain("read-only token");
 
     // The sign-in endpoint is public and must not demand a credential, or a client generated
@@ -168,21 +168,21 @@ describe("the document itself", () => {
 
 describe("the read-only scope rule", () => {
   it("permits every GET and refuses every other method by default", () => {
-    expect(isReadOnlyRequest("GET", "/api/v1/applications")).toBe(true);
-    expect(isReadOnlyRequest("HEAD", "/api/v1/applications")).toBe(true);
+    expect(isReadOnlyRequest("GET", "/api/v1/projects")).toBe(true);
+    expect(isReadOnlyRequest("HEAD", "/api/v1/projects")).toBe(true);
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
       expect(isReadOnlyRequest(method, "/api/v1/admin/groups"), method).toBe(false);
     }
   });
 
-  it("permits the two POSTs that are searches rather than changes", () => {
+  it("permits the POSTs that are searches rather than changes", () => {
     for (const path of readOnlyPostRoutes()) {
       expect(isReadOnlyRequest("POST", path), path).toBe(true);
     }
-    // And the list is the two it is meant to be -- a third appearing silently would widen
+    // And the list is exactly the ones meant to be there -- another appearing silently would widen
     // what every read-only token on the platform can do.
     expect(readOnlyPostRoutes()).toEqual([
-      "/api/v1/admin/users/:id/application-access/preview",
+      "/api/v1/admin/users/:id/project-access/preview",
       "/api/v1/components/bulk-search",
     ]);
   });

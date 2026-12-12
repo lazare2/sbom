@@ -19,8 +19,8 @@ import type {
 
 export interface ExportSource {
   scanId: string;
-  applicationId: string;
-  applicationName: string;
+  instanceId: string;
+  projectName: string;
   createdAt: string;
   imageRef: string | null;
   commitSha: string | null;
@@ -31,11 +31,11 @@ export interface ExportSource {
 }
 
 export interface ExportSubject {
-  kind: "application" | "scan" | "group";
+  kind: "project" | "scan" | "group";
   id: string;
   name: string;
   /**
-   * The builds this document was assembled from -- one for a scan or an application,
+   * The builds this document was assembled from -- one for a scan or a project,
    * potentially dozens for a group.
    *
    * Carried into the rendered output rather than used and discarded. An SBOM with no

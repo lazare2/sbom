@@ -5,13 +5,15 @@ import type { Database } from "../../db/client.js";
 import { CompositeScanner, type ScannerMember } from "../../services/scanner/composite.js";
 import { GrypeScanner } from "../../services/scanner/grype.js";
 import type { VulnerabilityScanner } from "../../services/scanner/index.js";
+import { linkNames } from "../../services/scanner/merge.js";
 import { OsvScanner, OSV_DB_SOURCE } from "../../services/scanner/osv.js";
 import { UnavailableScanner } from "../../services/scanner/provider-scanner.js";
 import { TrivyScanner } from "../../services/scanner/trivy.js";
 import { XrayScanner } from "../../services/scanner/xray.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { FixAdvisorService } from "./fix-advisor.js";
+import { checkAllRecommendations } from "./recommend.js";
 import { SweepService } from "./sweep.service.js";
 import { VulnDbService } from "./vuln-db.service.js";
 import { VulnWorker } from "./vuln-worker.js";
@@ -113,12 +115,21 @@ export function buildVulnerabilityServices(deps: {
         // than to another one that happens to list it as an alias.
         for (const row of rowsOf(rows)) known.set(row.id.toUpperCase(), row.id);
         for (const row of rowsOf(rows)) {
-          for (const alias of row.aliases ?? []) {
+          // A row naming several CVEs does not stand for any of them but its own id.
+          for (const alias of linkNames(row.id, row.aliases ?? [])) {
             const key = alias.toUpperCase();
             if (wanted.has(key) && !known.has(key)) known.set(key, row.id);
           }
         }
         return known;
+      },
+      acceptedAdvisories: async (ids) => {
+        if (ids.length === 0) return new Set();
+        const rows = await db.execute<Row<{ id: string }>>(sql`
+          SELECT DISTINCT vulnerability_id AS id FROM vulnerability_suppression
+          WHERE vulnerability_id = ANY(${sql.param(ids)}::text[]) AND (expires_at IS NULL OR expires_at > now())
+        `);
+        return new Set(rowsOf(rows).map((r) => r.id.toUpperCase()));
       },
       updateSources: {
         grype: async () => config.GRYPE_DB_UPDATE_URL,
@@ -154,7 +165,13 @@ export function buildVulnerabilityServices(deps: {
     logger,
     dbReplacing: (): boolean => vulnDb.replacingDatabase,
   });
-  const vulnWorker = new VulnWorker({ settings, vulnDb, sweep, logger });
+  const vulnWorker = new VulnWorker({
+    settings,
+    vulnDb,
+    sweep,
+    checkRecommendations: () => checkAllRecommendations(db, (p) => fixAdvisor.walkMany(p)),
+    logger,
+  });
   const fixAdvisor = new FixAdvisorService({
     db,
     scanner,

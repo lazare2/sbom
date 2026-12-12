@@ -8,7 +8,7 @@ import type {
 import { accessRequestReasons, accessRequestStatuses } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
-import { toIso } from "../applications/applications.service.js";
+import { toIso } from "../projects/project-instances.service.js";
 import type { Actor } from "../admin/audit.service.js";
 import type { VerifiedIdentity } from "../../services/auth/id-token.js";
 
@@ -19,7 +19,7 @@ import type { VerifiedIdentity } from "../../services/auth/id-token.js";
  * and stays that way. What was missing is the other half: a colleague who authenticates
  * correctly and is turned away leaves no trace, so whether an administrator ever hears about it
  * depends on whether that person bothers to say so. This records it instead, the same way an
- * SBOM arriving under an unknown name becomes an application awaiting confirmation rather than
+ * SBOM arriving under an unknown name becomes a project awaiting confirmation rather than
  * a rejected upload.
  *
  * ## Everything written here was signed by the provider

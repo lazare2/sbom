@@ -65,7 +65,7 @@ describe("assertRequiredPresent", () => {
   });
 
   it("checks only the keys an edit touched when told to", () => {
-    // An application CI created with no owner can still have its squad changed.
+    // A project CI created with no owner can still have its squad changed.
     expect(() => assertRequiredPresent(DEFS, { squad: "payments" }, ["squad"])).not.toThrow();
     expect(() => assertRequiredPresent(DEFS, {}, ["squad"])).toThrow(/required/);
   });

@@ -61,14 +61,14 @@ function report(over: Partial<ManagementReport> = {}): ManagementReport {
     },
     period: periods[3]!,
     periods,
-    newProjects: [{ applicationId: "a1", name: "risk-api", squads: ["Fraud"] }],
-    removedProjects: [{ applicationId: "a2", name: "old-statements", squads: [] }],
+    newProjects: [{ instanceId: "a1", name: "risk-api", squads: ["Fraud"] }],
+    removedProjects: [{ instanceId: "a2", name: "old-statements", squads: [] }],
     exploited: { findings: 12, vulnerabilities: 2, projects: 9 },
     topProjects: [
-      { applicationId: "a3", name: "signup-api", squads: ["Onboarding"], tribes: ["Customer"], critical: 5, high: 18, exploited: 2 },
+      { instanceId: "a3", name: "signup-api", squads: ["Onboarding"], tribes: ["Customer"], critical: 5, high: 18, exploited: 2 },
     ],
     exploitedProjects: [
-      { applicationId: "a3", name: "signup-api", squads: ["Onboarding"], tribes: ["Customer"], exploited: 2, vulnerabilities: ["CVE-2026-19007"] },
+      { instanceId: "a3", name: "signup-api", squads: ["Onboarding"], tribes: ["Customer"], exploited: 2, vulnerabilities: ["CVE-2026-19007"] },
     ],
     topPackages: [
       { name: "openssl", ecosystem: "deb", packages: ["libssl3", "openssl"], versions: 3, critical: 2, high: 14, exploited: 0, projects: 21, fixVersions: ["3.0.15"] },
@@ -127,7 +127,7 @@ describe("monthly report on the management report", () => {
 
   it("files the period's figures and fills the new placeholders", () => {
     const totals = managementTotalsOf(report());
-    expect(totals).toMatchObject({ applications: 42, fixed: 16, introduced: 17, openFindings: 188, openCritical: 9, openHigh: 48, exploited: 12, newProjects: 1 });
+    expect(totals).toMatchObject({ projects: 42, fixed: 16, introduced: 17, openFindings: 188, openCritical: 9, openHigh: 48, exploited: 12, newProjects: 1 });
     const run = { periodLabel: "2026-10", generatedAt: "2026-11-03T03:00:00.000Z" } as never;
     const values = placeholdersFor(run, totals);
     expect(values).toMatchObject({ exploited: "12", newProjects: "1", net: "+1", attention: "n/a" });

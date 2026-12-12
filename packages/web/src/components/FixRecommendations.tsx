@@ -1,3 +1,5 @@
+import { AdvisoryId } from "./AdvisoryId.tsx";
+import { shownId } from "@sbom/shared";
 import { ExportTableButton, exportList, severityColumns } from "./ExportTable.tsx";
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -5,7 +7,7 @@ import type { FixRecommendation, FixRecommendationReport } from "@sbom/shared";
 import { useFixRecommendations } from "../lib/queries.ts";
 import { formatDate, formatNumber } from "../lib/format.ts";
 import { FINDINGS_SCOPE_OPTIONS, type FindingsFilters } from "./Findings.tsx";
-import { SeverityBadge, SeverityCountsInline } from "./Severity.tsx";
+import { SeverityBadge, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "./Severity.tsx";
 import {
   Badge,
   Card,
@@ -46,15 +48,15 @@ const STATUS_EXPORT_LABELS: Record<FixRecommendation["status"], string> = {
 };
 
 export function FixRecommendationsCard({
-  applicationId,
+  projectId,
   scope,
   onScopeChange,
 }: {
-  applicationId: string;
+  projectId: string;
   scope: FindingsFilters["scope"];
   onScopeChange: (scope: FindingsFilters["scope"]) => void;
 }) {
-  const report = useFixRecommendations(applicationId, scope);
+  const report = useFixRecommendations(projectId, scope);
   /*
     Packages with no fix are hidden by default. On a base image they are routinely the large
     majority, and a list of things nobody can act on pushes the handful that can be off the
@@ -62,6 +64,7 @@ export function FixRecommendationsCard({
   */
   const [showNoFix, setShowNoFix] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const severities = useShownSeverities();
 
   const data = report.data;
   const all = data?.recommendations ?? [];
@@ -71,7 +74,7 @@ export function FixRecommendationsCard({
   return (
     <Card>
       <CardHeader
-        title="Recommended upgrades"
+        title="Recommended Upgrades"
         hint="One target version per package: the lowest that clears every advisory reported against it, then checked against the vulnerability database and moved forward if that version is itself affected."
         actions={
           <>
@@ -111,15 +114,15 @@ export function FixRecommendationsCard({
                 { header: "Installed", value: (r) => exportList(r.installedVersions), width: 18 },
                 { header: "Vulnerabilities", value: (r) => r.findings, width: 10 },
                 ...severityColumns<FixRecommendation>("", (r) => r.counts),
-                { header: "Highest severity", value: (r) => r.highestSeverity, width: 15 },
-                { header: "Used in real attacks", value: (r) => r.knownExploited, width: 14 },
-                { header: "Minimum fix", value: (r) => r.minimumVersion, width: 16 },
-                { header: "Upgrade to", value: (r) => r.recommendedVersion, width: 16 },
+                { header: "Highest Severity", value: (r) => r.highestSeverity, width: 15 },
+                { header: "Used In Real Attacks", value: (r) => r.knownExploited, width: 14 },
+                { header: "Minimum Fix", value: (r) => r.minimumVersion, width: 16 },
+                { header: "Upgrade To", value: (r) => r.recommendedVersion, width: 16 },
                 { header: "Status", value: (r) => STATUS_EXPORT_LABELS[r.status], width: 24 },
                 {
                   header: "Advisories",
                   value: (r) =>
-                    exportList(r.advisories.map((a) => `${a.vulnerabilityId} (${a.severity}${a.fixedIn ? `, fixed in ${a.fixedIn}` : ", no fix"})`)),
+                    exportList(r.advisories.map((a) => `${shownId(a)} (${a.severity}${a.fixedIn ? `, fixed in ${a.fixedIn}` : ", no fix"})`)),
                   width: 60,
                 },
               ]}
@@ -153,8 +156,9 @@ export function FixRecommendationsCard({
                   <tr>
                     <Th>Package</Th>
                     <Th width="200px">Installed</Th>
-                    <Th width="190px">Vulnerabilities</Th>
-                    <Th width="220px">Upgrade to</Th>
+                    <Th width="130px">Vulnerabilities</Th>
+                    <SeverityHeads severities={severities} />
+                    <Th width="220px">Upgrade To</Th>
                     <Th width="200px">Checked</Th>
                     <Th width="80px" />
                   </tr>
@@ -165,12 +169,13 @@ export function FixRecommendationsCard({
                       <RecommendationRow
                         rec={rec}
                         verifying={report.verifying}
+                        severities={severities}
                         open={expanded === rec.key}
                         onToggle={() => setExpanded(expanded === rec.key ? null : rec.key)}
                       />
                       {expanded === rec.key ? (
                         <tr>
-                          <td colSpan={6} className="border-b border-border-base bg-bg-subtle px-4 py-3">
+                          <td colSpan={6 + severities.length} className="border-b border-border-base bg-bg-subtle px-4 py-3">
                             <RecommendationDetail rec={rec} />
                           </td>
                         </tr>
@@ -242,11 +247,13 @@ function Summary({
 function RecommendationRow({
   rec,
   verifying,
+  severities,
   open,
   onToggle,
 }: {
   rec: FixRecommendation;
   verifying: boolean;
+  severities: ColumnSeverity[];
   open: boolean;
   onToggle: () => void;
 }) {
@@ -262,7 +269,7 @@ function RecommendationRow({
           <Link
             to={`/search?name=${encodeURIComponent(rec.name)}&match=exact`}
             className="font-medium text-accent hover:underline"
-            title={`Find every application using ${rec.name}`}
+            title={`Find every project using ${rec.name}`}
           >
             {rec.name}
           </Link>
@@ -285,14 +292,12 @@ function RecommendationRow({
         </div>
       </Td>
       <Td>
-        <div className="flex flex-col gap-1">
-          <span className="flex items-center gap-1.5">
-            <SeverityBadge severity={rec.highestSeverity} />
-            <span className="nums text-xs text-text-muted">{formatNumber(rec.findings)}</span>
-          </span>
-          <SeverityCountsInline counts={rec.counts} />
-        </div>
+        <span className="flex items-center gap-1.5">
+          <SeverityBadge severity={rec.highestSeverity} />
+          <span className="nums text-xs text-text-muted">{formatNumber(rec.findings)}</span>
+        </span>
       </Td>
+      <SeverityCells severities={severities} counts={rec.counts} />
       <Td>
         {rec.recommendedVersion === null ? (
           <span className="text-xs text-text-faint">no fix available</span>
@@ -429,12 +434,7 @@ function RecommendationDetail({ rec }: { rec: FixRecommendation }) {
             >
               <span className="flex items-center gap-2">
                 <SeverityBadge severity={advisory.severity} />
-                <Link
-                  to={`/vulnerabilities/${encodeURIComponent(advisory.vulnerabilityId)}`}
-                  className="font-mono text-accent hover:underline"
-                >
-                  {advisory.vulnerabilityId}
-                </Link>
+                <AdvisoryId id={advisory.vulnerabilityId} aliases={advisory.aliases} />
                 {advisory.knownExploited ? <Badge tone="danger">used in attacks</Badge> : null}
                 {rec.installedVersions.length > 1 && advisory.on.length > 0 ? (
                   <span className="text-text-faint">
@@ -501,7 +501,7 @@ function RecommendationDetail({ rec }: { rec: FixRecommendation }) {
                   <ul className="mt-1 ml-4 list-disc space-y-0.5">
                     {check.advisories.slice(0, 8).map((advisory) => (
                       <li key={advisory.vulnerabilityId}>
-                        <span className="font-mono">{advisory.vulnerabilityId}</span> (
+                        <span className="font-mono">{shownId(advisory)}</span> (
                         {advisory.severity}) -{" "}
                         {advisory.fixedIn ? (
                           <>

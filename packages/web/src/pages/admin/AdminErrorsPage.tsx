@@ -91,7 +91,7 @@ export function AdminErrorsPage() {
   return (
     <Card>
       <CardHeader
-        title="Error log"
+        title="Error Log"
         subtitle={
           retentionDays
             ? `Requests this platform refused or failed, kept for ${retentionDays} days. Separate from the audit log, which records changes that succeeded.`
@@ -110,7 +110,7 @@ export function AdminErrorsPage() {
               { header: "Code", value: (e) => e.code, width: 20 },
               { header: "Message", value: (e) => e.message, width: 60 },
               {
-                header: "Field errors",
+                header: "Field Errors",
                 value: (e) =>
                   e.details
                     ? Object.entries(e.details)
@@ -239,7 +239,7 @@ export function AdminErrorsPage() {
                     Code
                   </Th>
                   {/* The reason. Not sortable - it is the free text the row exists to carry. */}
-                  <Th>What went wrong</Th>
+                  <Th>What Went Wrong</Th>
                   <Th>Who</Th>
                 </tr>
               </thead>

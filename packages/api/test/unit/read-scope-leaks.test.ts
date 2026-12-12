@@ -10,7 +10,7 @@ import { teamPredicate } from "../../src/modules/inventory/team-filter.js";
 /**
  * Aggregates that used to read past the caller's access.
  *
- * Each of these once counted rows in every estate - including applications the reader was
+ * Each of these once counted rows in every estate - including projects the reader was
  * never granted - beside figures that were correctly scoped. Nothing errors when that
  * happens: the number is simply larger than it should be. So the queries are rendered here
  * without a database and checked for the one thing that matters: every subquery that reads
@@ -20,11 +20,11 @@ import { teamPredicate } from "../../src/modules/inventory/team-filter.js";
 const ENV_ID = "11111111-1111-4111-8111-111111111111";
 const APP_ID = "22222222-2222-4222-8222-222222222222";
 
-/** A reader narrowed to one application: the case a missing predicate leaks for. */
+/** A reader narrowed to one project: the case a missing predicate leaks for. */
 const RESTRICTED = {
   id: ENV_ID,
   name: "Production",
-  visibility: { unrestricted: false, wholeEnvironmentIds: [], groupIds: [], applicationIds: [APP_ID] },
+  visibility: { unrestricted: false, groupIds: [], projectIds: [APP_ID] },
   __readScope: true,
 } as unknown as ReadScope;
 
@@ -79,7 +79,7 @@ describe("read-scope leaks", () => {
     expect(scopeBindings(queries[0]!)).toBe(3);
   });
 
-  it("limits package suggestions and the ecosystem list to visible applications", async () => {
+  it("limits package suggestions and the ecosystem list to visible projects", async () => {
     const { db, queries } = capturingDb({ name: "x", ecosystem: "npm", version_count: 1, count: 1 });
     const components = new ComponentsService({ db: db as never });
     await components.suggest({ q: "lib", limit: 5 }, [RESTRICTED]);
@@ -91,17 +91,17 @@ describe("read-scope leaks", () => {
     }
   });
 
-  it("drops versions no visible application has shipped, and counts only visible ones", async () => {
+  it("drops versions no visible project has shipped, and counts only visible ones", async () => {
     const { db, queries } = capturingDb({});
     await new ComponentsService({ db: db as never }).listVersions("openssl", [RESTRICTED]);
 
     const text = queries[0]!.sql;
-    expect(text).toContain("count(a.id)::int AS total_applications");
+    expect(text).toContain("count(a.id)::int AS total_projects");
     expect(text).toContain("HAVING count(a.id) > 0");
   });
 
   it("scopes every inventory query, and the team filter only narrows on top of it", async () => {
-    // A null build time, as a row from the largest-applications query can carry.
+    // A null build time, as a row from the largest-projects query can carry.
     const { db, queries } = capturingDb({ scan_at: null });
     const inventory = new InventoryService({
       db: db as never,
@@ -109,18 +109,36 @@ describe("read-scope leaks", () => {
       uncoveredEcosystems: async () => [],
     });
     await inventory.report({
-      scope: RESTRICTED,
+      scopes: [RESTRICTED],
       filter: { squad: ["Payments"], tribe: [], group: [] },
       limit: 5,
     });
 
-    // totals, two package rankings, distributions, runtimes, ecosystems, fragmentation, largest apps.
-    expect(queries).toHaveLength(8);
+    // totals, two package rankings, distributions and their fixable counts, runtimes, ecosystems,
+    // fragmentation, largest apps.
+    expect(queries).toHaveLength(9);
     for (const query of queries) {
-      expect(query.params).toContain(ENV_ID);
+      expect(query.params).toContainEqual([ENV_ID]);
       expect(query.params).toContainEqual([APP_ID]);
       // Lower-cased, so the match is case-insensitive like the advisory list's.
       expect(query.params).toContainEqual(["payments"]);
+    }
+  });
+
+  it("scopes inventory to every ticked environment, never widening visibility", async () => {
+    const { db, queries } = capturingDb({ scan_at: null });
+    const inventory = new InventoryService({
+      db: db as never,
+      settings: { vulnScanningEnabled: async () => true } as never,
+      uncoveredEcosystems: async () => [],
+    });
+    const second = { ...RESTRICTED, id: "22222222-2222-4222-8222-222222222222", name: "preprod" };
+    const report = await inventory.report({ scopes: [RESTRICTED, second], filter: { squad: [], tribe: [], group: [] }, limit: 5 });
+
+    expect(report.environments.map((e) => e.id)).toEqual([ENV_ID, second.id]);
+    for (const query of queries) {
+      expect(query.params).toContainEqual([ENV_ID, second.id]);
+      expect(query.params).toContainEqual([APP_ID]);
     }
   });
 

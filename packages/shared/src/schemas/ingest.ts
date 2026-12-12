@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { applicationNameSchema } from "./application.js";
+import { projectNameSchema } from "./project-instance.js";
 
 /**
  * Metadata fields accepted alongside the `sbom` file part on
@@ -16,7 +16,7 @@ const optionalFormString = (max: number) =>
     .optional();
 
 export const ingestScanFieldsSchema = z.object({
-  app_name: applicationNameSchema,
+  app_name: projectNameSchema,
   /**
    * Which estate this build belongs to, by name.
    *
@@ -41,11 +41,11 @@ export type IngestScanFields = z.infer<typeof ingestScanFieldsSchema>;
 
 /**
  * Metadata accepted alongside the `sbom` file part on
- * `POST /api/v1/applications/:id/scans` - a signed-in user uploading an SBOM by
- * hand from an application's scan history.
+ * `POST /api/v1/projects/:id/scans` - a signed-in user uploading an SBOM by
+ * hand from a project's scan history.
  *
  * Deliberately the same field names as the CI form, minus `app_name` (the
- * application comes from the URL) and `pipeline_id` (a manual upload has no
+ * project comes from the URL) and `pipeline_id` (a manual upload has no
  * pipeline). Matching names mean someone who has read the CI template can fill
  * this in without a second reference, and the stored row is indistinguishable in
  * shape from a pipeline's.
@@ -58,7 +58,7 @@ export const manualUploadFieldsSchema = z.object({
   /** Why this was uploaded by hand. Free text, surfaced on the scan detail page. */
   note: optionalFormString(500),
   /**
-   * Set to `true` to store an SBOM this application has already received.
+   * Set to `true` to store an SBOM this project has already received.
    *
    * Without it, a byte-identical re-upload is refused with a 409 rather than
    * silently creating a second identical build - a double-click on the upload
@@ -71,13 +71,34 @@ export const manualUploadFieldsSchema = z.object({
 });
 export type ManualUploadFields = z.infer<typeof manualUploadFieldsSchema>;
 
+/**
+ * What `POST /scans` answers a pipeline. Pipelines read these fields and nobody updates them in
+ * step with this platform, so they keep the names they had before "application" became "project".
+ */
 export interface IngestScanResponse {
   scanId: string;
   applicationId: string;
+  projectId?: string;
+  environmentId?: string;
   applicationName: string;
   applicationStatus: "active" | "inactive" | "pending_confirmation";
-  /** True when this scan caused the application to be auto-created as pending. */
   applicationCreated: boolean;
+  redirectedFrom: string | null;
+  componentCount: number;
+  skippedComponents: number;
+}
+
+/** What storing a scan produced. */
+export interface StoredScanResult {
+  scanId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
+  projectName: string;
+  projectStatus: "active" | "inactive" | "pending_confirmation";
+  /** True when this scan caused the project to be auto-created as pending. */
+  projectCreated: boolean;
   /** Set when an alias from a merge-always redirected this scan to another app. */
   redirectedFrom: string | null;
   componentCount: number;
@@ -85,11 +106,11 @@ export interface IngestScanResponse {
   skippedComponents: number;
 }
 
-export interface ManualUploadResponse extends IngestScanResponse {
+export interface ManualUploadResponse extends StoredScanResult {
   /** Always `manual` here. Present so the client renders provenance from the response, not an assumption. */
   source: "manual";
   /**
-   * True when this scan is now the application's current build.
+   * True when this scan is now the project's current build.
    *
    * Effectively always true - a manual upload is stamped `now()`, and the latest
    * pointer only moves forward - but reported rather than assumed, because the
@@ -113,6 +134,6 @@ export interface DuplicateSbomDetails {
   existingScanId: string;
   existingScanCreatedAt: string;
   existingBuildNumber: string | null;
-  /** True when the matching scan is the application's current build. */
+  /** True when the matching scan is the project's current build. */
   existingIsLatest: boolean;
 }

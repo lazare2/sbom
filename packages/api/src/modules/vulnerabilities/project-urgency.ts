@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { ProjectUrgencyCounts, TargetDates, VulnSeverity } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { PlanContext, PlanFinding } from "./action-plan.js";
 import { AV_PATTERN } from "./attack-vector.js";
 import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR } from "./scope.js";
@@ -23,11 +23,11 @@ const SOON = sql`(${FIXABLE} AND NOT ${NOW} AND v.severity IN ('critical', 'high
 /**
  * When the vulnerability was first seen in this project: the later of when it was first found in
  * the package version and the project's first build containing that version. Over `cv`, `c`, `a`.
- * The (component_id, application_id) prefix of scan_component_search_idx answers the subquery.
+ * The (component_id, instance_id) prefix of scan_component_search_idx answers the subquery.
  */
 export const STARTED_AT = sql`greatest(cv.first_seen_at, (
   SELECT min(s2.created_at) FROM scan_component sc2 JOIN scan s2 ON s2.id = sc2.scan_id
-   WHERE sc2.component_id = c.id AND sc2.application_id = a.id
+   WHERE sc2.component_id = c.id AND sc2.instance_id = a.id
 ))`;
 
 /** Days allowed by the target-date rules (`targetFor` in @sbom/shared), or NULL for none. */
@@ -40,17 +40,17 @@ function targetDaysSql(t: TargetDates) {
   ) END`;
 }
 
-/** Urgency counts per application, for the ids given (already access-checked by the caller). */
+/** Urgency counts per project, for the ids given (already access-checked by the caller). */
 export async function urgencyCountsFor(
   db: Database,
-  applicationIds: readonly string[],
+  instanceIds: readonly string[],
   targets: TargetDates,
   /** Each project's previous visit by the caller, for "new since your last visit". */
   visits: ReadonlyMap<string, Date> = new Map(),
 ): Promise<Map<string, ProjectUrgencyCounts>> {
   const out = new Map<string, ProjectUrgencyCounts>();
-  if (applicationIds.length === 0) return out;
-  const ids = [...applicationIds];
+  if (instanceIds.length === 0) return out;
+  const ids = [...instanceIds];
   const since = ids.map((id) => visits.get(id)?.toISOString() ?? null);
   const days = targetDaysSql(targets);
   const rows = await db.execute<
@@ -77,7 +77,7 @@ export async function urgencyCountsFor(
            count(*) FILTER (WHERE NOT ${FIXABLE} AND v.severity IN ('critical', 'high'))::int AS none_serious,
            count(*) FILTER (WHERE ${STARTED_AT} + make_interval(days => ${days}) < now())::int AS late,
            count(*) FILTER (WHERE vis.since IS NOT NULL AND ${STARTED_AT} > vis.since)::int AS new_since
-      FROM application a
+      FROM project_instance a
       JOIN unnest(${sql.param(ids)}::uuid[], ${sql.param(since)}::timestamptz[]) AS vis(id, since) ON vis.id = a.id
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id
@@ -105,14 +105,14 @@ export async function urgencyCountsFor(
 /** The findings and build details one project's action plan is built from. */
 export async function planInputFor(
   db: Database,
-  applicationId: string,
+  instanceId: string,
 ): Promise<{ findings: PlanFinding[]; context: PlanContext; environmentId: string | null }> {
   const scans = await db.execute<
     Row<{ latest_scan_id: string | null; environment_id: string; os_pretty: string | null; os_name: string | null; os_version: string | null; image_ref: string | null }>
   >(sql`
     SELECT a.latest_scan_id, a.environment_id, s.os_pretty, s.os_name, s.os_version, s.image_ref
-      FROM application a LEFT JOIN scan s ON s.id = a.latest_scan_id
-     WHERE a.id = ${applicationId}::uuid
+      FROM project_instance a LEFT JOIN scan s ON s.id = a.latest_scan_id
+     WHERE a.id = ${instanceId}::uuid
   `);
   const scan = rowsOf(scans)[0];
   if (!scan?.latest_scan_id) return { findings: [], context: { osPretty: null, imageRef: null }, environmentId: scan?.environment_id ?? null };
@@ -141,12 +141,12 @@ export async function planInputFor(
            v.id AS vulnerability_id, v.severity, v.known_exploited, v.cvss_vector,
            cv.fix_state, cv.fix_versions, sc.paths, sc.pulled_in_by,
            ${STARTED_AT} AS started_at
-      FROM application a
+      FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id
       JOIN component_vulnerability cv ON cv.component_id = c.id
       JOIN vulnerability v ON v.id = cv.vulnerability_id
-     WHERE a.id = ${applicationId}::uuid
+     WHERE a.id = ${instanceId}::uuid
        AND ${NOT_SUPPRESSED}
   `);
   return {

@@ -8,13 +8,13 @@ import { AuthService } from "./modules/auth/auth.service.js";
 import { AuthProviderRegistry } from "./modules/auth/provider.js";
 import { LocalPasswordProvider } from "./modules/auth/providers/local.js";
 import { SessionService } from "./modules/auth/session.service.js";
-import { AdminApplicationsService } from "./modules/admin/applications.admin.service.js";
+import { AdminProjectInstancesService } from "./modules/admin/project-instances.admin.service.js";
 import { AdminUsersService } from "./modules/admin/users.service.js";
 import { AttributeDefinitionsService } from "./modules/admin/attribute-definitions.service.js";
 import { AuditService } from "./modules/admin/audit.service.js";
 import { ApiErrorService } from "./modules/admin/api-error.service.js";
 import { AnalyticsService } from "./modules/analytics/analytics.service.js";
-import { ApplicationsService } from "./modules/applications/applications.service.js";
+import { ProjectInstancesService } from "./modules/projects/project-instances.service.js";
 import { BulkSearchService } from "./modules/components/bulk-search.service.js";
 import { ComponentsService } from "./modules/components/components.service.js";
 import { PackageSearchService } from "./modules/components/package-search.service.js";
@@ -38,7 +38,7 @@ import { MaliciousMatchService } from "./modules/malicious/malicious-match.servi
 import { MaliciousAlertService } from "./modules/malicious/malicious-alert.service.js";
 import { MaliciousWorker } from "./modules/malicious/malicious-worker.js";
 import { GroupsService } from "./modules/groups/groups.service.js";
-import { ApplicationAccessService } from "./modules/access/application-access.service.js";
+import { ProjectAccessService } from "./modules/access/project-access.service.js";
 import { EnvironmentService } from "./modules/environments/environment.service.js";
 import { IngestTokenService } from "./modules/ingestion/ingest-token.service.js";
 import { IngestionService } from "./modules/ingestion/ingestion.service.js";
@@ -88,15 +88,15 @@ export interface AppContext {
   ingestion: IngestionService;
   /** Recovers component locations from SBOMs ingested before the platform recorded them. */
   sbomBackfill: SbomBackfillService;
-  applications: ApplicationsService;
-  /** Reads over named sets of applications. Counts distinct advisories, not summed findings. */
+  projects: ProjectInstancesService;
+  /** Reads over named sets of projects. Counts distinct advisories, not summed findings. */
   groups: GroupsService;
   /*
    * Constructed before anything that reads the estate: every one of those services
    * takes an ReadScope, and a scope can only be produced here.
    */
   environments: EnvironmentService;
-  applicationAccess: ApplicationAccessService;
+  projectAccess: ProjectAccessService;
   scans: ScansService;
   components: ComponentsService;
   packageSearch: PackageSearchService;
@@ -152,7 +152,7 @@ export interface AppContext {
    */
   apiErrors: ApiErrorService;
   adminUsers: AdminUsersService;
-  adminApplications: AdminApplicationsService;
+  adminProjects: AdminProjectInstancesService;
   adminGroups: GroupsAdminService;
   squads: SquadsService;
   tribes: TribesService;
@@ -250,17 +250,17 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
 
   // Read side. Stateless query services over the same pool.
   //
-  // Settings first: the applications list, the overview and the analytics report all
+  // Settings first: the projects list, the overview and the analytics report all
   // resolve the stale threshold through it, and resolving it independently would let them
-  // disagree about which applications are stale.
+  // disagree about which projects are stale.
   const settings = new SettingsService({ db, config });
-  const applications = new ApplicationsService({ db, config, settings });
+  const projects = new ProjectInstancesService({ db, config, settings });
   const environments = new EnvironmentService({ db });
   /*
     The second access axis. Constructed beside `environments` and never after a service that
     reads estate data, because every one of those resolves both restrictions together.
   */
-  const applicationAccess = new ApplicationAccessService({ db });
+  const projectAccess = new ProjectAccessService({ db });
   const groups = new GroupsService({ db, settings });
   const scans = new ScansService({ db, blobStore });
   const components = new ComponentsService({ db });
@@ -340,10 +340,10 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   // Write side. (`audit` is built above, with the auth service that also writes to it.)
   const apiErrors = new ApiErrorService({ db });
   const adminUsers = new AdminUsersService({ db, sessions, audit, environments });
-  // Keeps each application's squad and tribe attributes in step with the assignment tables,
+  // Keeps each project's squad and tribe attributes in step with the assignment tables,
   // from whichever side changes them.
   const teams = new TeamAttributes({ db });
-  const adminApplications = new AdminApplicationsService({ db, audit, applications, teams });
+  const adminProjects = new AdminProjectInstancesService({ db, audit, projects, teams });
   const adminGroups = new GroupsAdminService({ db, audit, groups });
   const squads = new SquadsService({ db, audit, teams, settings });
   const tribes = new TribesService({ db, audit, teams });
@@ -364,10 +364,10 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     ingestTokens,
     ingestion,
     sbomBackfill,
-    applications,
+    projects,
     groups,
     environments,
-    applicationAccess,
+    projectAccess,
     scans,
     components,
     packageSearch,
@@ -398,7 +398,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     audit,
     apiErrors,
     adminUsers,
-    adminApplications,
+    adminProjects,
     adminGroups,
     squads,
     tribes,

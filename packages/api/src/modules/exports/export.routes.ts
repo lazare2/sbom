@@ -1,4 +1,4 @@
-import { readAccess } from "../environments/scope.js";
+import { readAccess, requireScope } from "../environments/scope.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   EXPORT_MEDIA_TYPES,
@@ -10,6 +10,7 @@ import {
 import { idParamSchema } from "@sbom/shared";
 import { AppError } from "../../lib/errors.js";
 import { parseOrThrow } from "../../lib/validate.js";
+import { projectRoute } from "../projects/project-address.js";
 import { renderCycloneDx } from "./cyclonedx.render.js";
 import { renderSpdx } from "./spdx.render.js";
 import { renderVex } from "./vex.render.js";
@@ -32,10 +33,10 @@ export async function exportRoutes(fastify: FastifyInstance): Promise<void> {
 
   fastify.addHook("preHandler", fastify.requireAuth);
 
-  fastify.get("/applications/:id", async (request, reply) => {
+  projectRoute(fastify, { method: "GET", project: "/projects/:id/environments/:environment" }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const query = parseQuery(request.query);
-    return send(reply, await exports.forApplication(id, query.flavour, await readAccess(request)), query);
+    return send(reply, await exports.forInstance(id, query.flavour, await readAccess(request)), query);
   });
 
   fastify.get("/scans/:id", async (request, reply) => {
@@ -47,7 +48,7 @@ export async function exportRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.get("/groups/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const query = parseQuery(request.query);
-    return send(reply, await exports.forGroup(id, query.flavour, await readAccess(request)), query);
+    return send(reply, await exports.forGroup(id, query.flavour, await readAccess(request), (await requireScope(request)).id), query);
   });
 
   /*
@@ -59,9 +60,9 @@ export async function exportRoutes(fastify: FastifyInstance): Promise<void> {
 
     Always CycloneDX: SPDX 2.3 has nowhere to put an analysis, so there is no choice to offer.
   */
-  fastify.get("/applications/:id/vex", async (request, reply) => {
+  projectRoute(fastify, { method: "GET", project: "/projects/:id/environments/:environment/vex" }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    return sendVex(reply, await exports.vexForApplication(id, await readAccess(request)));
+    return sendVex(reply, await exports.vexForInstance(id, await readAccess(request)));
   });
 
   fastify.get("/scans/:id/vex", async (request, reply) => {
@@ -71,7 +72,7 @@ export async function exportRoutes(fastify: FastifyInstance): Promise<void> {
 
   fastify.get("/groups/:id/vex", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    return sendVex(reply, await exports.vexForGroup(id, await readAccess(request)));
+    return sendVex(reply, await exports.vexForGroup(id, await readAccess(request), (await requireScope(request)).id));
   });
 }
 

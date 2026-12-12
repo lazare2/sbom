@@ -36,7 +36,7 @@ export type AnalyticsQuery = z.infer<typeof analyticsQuerySchema>;
 /**
  * Query for the coverage section on its own.
  *
- * Exists so the overview can ask "which applications is nobody scanning" without paying for
+ * Exists so the overview can ask "which projects is nobody scanning" without paying for
  * churn, fragmentation and the package rankings it does not display. The answer comes from
  * the same query the full report uses, so the two can never disagree about what is stale.
  */
@@ -61,15 +61,15 @@ export interface ReportMeta {
 }
 
 export interface EstateTotals {
-  applications: number;
-  activeApplications: number;
-  inactiveApplications: number;
-  pendingApplications: number;
+  projects: number;
+  activeProjects: number;
+  inactiveProjects: number;
+  pendingProjects: number;
   scans: number;
   scansInPeriod: number;
   /** Distinct packages known across all retained history. */
   distinctPackages: number;
-  /** Distinct packages present in some application's current build. */
+  /** Distinct packages present in some project's current build. */
   packagesInUse: number;
   latestScanAt: string | null;
 }
@@ -83,21 +83,24 @@ export interface EstateTotals {
  * number in the report.
  */
 export interface CoverageReport {
-  /** Active applications - the denominator. */
+  /** Active projects - the denominator. */
   eligible: number;
-  /** Active applications with a build inside the stale threshold. */
+  /** Active projects with a build inside the stale threshold. */
   covered: number;
   coveragePct: number;
   stale: number;
   neverScanned: number;
   pendingConfirmation: number;
   /**
-   * The longest-silent applications, oldest first. Never-scanned applications
+   * The longest-silent projects, oldest first. Never-scanned projects
    * sort first with a null `lastScanAt` - they are the worst case, not a missing
    * value.
    */
   worstOffenders: Array<{
-    applicationId: string;
+    instanceId: string;
+    /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+    projectId?: string;
+    environmentId?: string;
     name: string;
     lastScanAt: string | null;
     daysSinceScan: number | null;
@@ -105,14 +108,17 @@ export interface CoverageReport {
 }
 
 /**
- * Applications carrying the most packages in their current build.
+ * Projects carrying the most packages in their current build.
  *
  * A size ranking, not a risk ranking. Large images are worth knowing about
  * because they cost more to review, rebuild and patch, but a 2000-package image
  * is not automatically worse than a 40-package one.
  */
 export interface TopProjectEntry {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   packages: number;
   /** When the counted build arrived, so the reader can judge the figure's age. */
@@ -133,9 +139,11 @@ export interface FragmentationEntry {
   ecosystem: string;
   /** Distinct versions in current builds. */
   versions: number;
-  /** Applications shipping any version of it. */
-  applications: number;
-  /** A sample of the versions, capped, so the row is actionable without a drill-down. */
+  /** Projects shipping any version of it. */
+  projects: number;
+  /** The projects behind that count, capped at EXPANDABLE_LIST_CAP. */
+  projectList: string[];
+  /** The versions in use, capped at EXPANDABLE_LIST_CAP. */
   examples: string[];
 }
 
@@ -153,8 +161,8 @@ export interface NewPackageEntry {
   version: string | null;
   ecosystem: string;
   firstSeenAt: string;
-  /** Applications currently shipping it. */
-  applications: number;
+  /** Projects currently shipping it. */
+  projects: number;
 }
 
 /**
@@ -162,33 +170,33 @@ export interface NewPackageEntry {
  *
  * Counted by package *name* within an ecosystem, not by exact version, so a
  * version bump registers as one upgrade rather than one addition plus one
- * removal. This matches what the per-application diff view already shows, and
+ * removal. This matches what the per-project diff view already shows, and
  * without it a routine patch round would read as thousands of packages added and
  * thousands removed.
  */
 export interface VelocitySummary {
   scans: number;
-  applicationsScanned: number;
-  /** Applications that had a build both before and inside the window. */
-  applicationsCompared: number;
+  projectsScanned: number;
+  /** Projects that had a build both before and inside the window. */
+  projectsCompared: number;
   /**
-   * Applications with no build before the window - onboarded during it, or
+   * Projects with no build before the window - onboarded during it, or
    * scanned for the first time. Excluded from the counts below: every package in
-   * a newly onboarded application would otherwise register as an addition and
+   * a newly onboarded project would otherwise register as an addition and
    * swamp the real churn.
    */
-  applicationsWithoutBaseline: number;
+  projectsWithoutBaseline: number;
   /**
-   * Applications whose newest build predates the window entirely, so they are
+   * Projects whose newest build predates the window entirely, so they are
    * unchanged by definition.
    *
    * Reported rather than left implicit because these three counts have to account
-   * for every scanned application: without this one a reader subtracts the other
-   * two from the application total and gets a number that does not mean what they
-   * think, since the churn buckets span all non-inactive applications while
+   * for every scanned project: without this one a reader subtracts the other
+   * two from the project total and gets a number that does not mean what they
+   * think, since the churn buckets span all non-inactive projects while
    * `CoverageReport.eligible` counts only active ones.
    */
-  applicationsUnchanged: number;
+  projectsUnchanged: number;
   packagesAdded: number;
   packagesRemoved: number;
   packagesUpgraded: number;
@@ -199,12 +207,12 @@ export interface ActivityBucket {
   /** Start of the bucket (a week, or a day for short windows). */
   bucketStart: string;
   scans: number;
-  /** Distinct applications that reported in this bucket. */
-  applications: number;
+  /** Distinct projects that reported in this bucket. */
+  projects: number;
 }
 
 /**
- * One entry in "Top 10 vulnerable applications".
+ * One entry in "Top 10 vulnerable projects".
  *
  * Ranked on one half of the split, never on the sum. Application dependencies by
  * default, and base-image findings only when the filter asks for base image alone -
@@ -212,10 +220,17 @@ export interface ActivityBucket {
  * findings, so a combined ranking is a base-image-age ranking regardless of what its
  * title claims. The other half is carried alongside for context.
  */
-export interface TopVulnerableApplication {
-  applicationId: string;
+export interface TopVulnerableProject {
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   status: string;
+  /** Squads granted the project's project, by name. */
+  squads: string[];
+  /** Tribes granted the project's project, by name. */
+  tribes: string[];
   /**
    * Application-dependency findings matching the active filter, or null when the scope
    * filter excludes application dependencies. Null rather than 0, so a scope that was
@@ -229,7 +244,7 @@ export interface TopVulnerableApplication {
    *
    * The counts below describe that same half, so every number on a row belongs to one
    * set. Ranking never combines the two: on a typical image base-image packages are
-   * around 99% of findings, so a combined ranking orders applications by base-image age
+   * around 99% of findings, so a combined ranking orders projects by base-image age
    * whatever its column header claims.
    */
   rankedBy: "app" | "os";
@@ -242,19 +257,21 @@ export interface TopVulnerableApplication {
   /** Which database build these counts came from, so a stale row is explainable. */
   dbBuiltAt: string | null;
   /** The application's own dependencies; null when the filter excludes them. */
-  app: VulnerableApplicationSide | null;
+  app: VulnerableProjectSide | null;
   /** Its runtime (base) image; null when the filter excludes it. */
-  runtimeImage: VulnerableApplicationSide | null;
+  runtimeImage: VulnerableProjectSide | null;
 }
 
-/** One half of a vulnerable application's row on the overview. */
-export interface VulnerableApplicationSide {
+/** One half of a vulnerable project's row on the overview. */
+export interface VulnerableProjectSide {
   /** Every package on this side of the current build. */
   packages: number;
   /** Packages with at least one finding. */
   vulnerablePackages: number;
   findings: number;
   criticalHigh: number;
+  /** Findings by severity, for one column per severity. */
+  bySeverity: { critical: number; high: number; medium: number; low: number };
   /** Findings known to be exploited in real attacks. */
   exploited: number;
 }
@@ -263,8 +280,8 @@ export interface VulnerableApplicationSide {
  * One entry in "Top 10 vulnerable packages".
  *
  * Ranked by advisory count on the package version itself, over packages in some
- * application's current build. `applications` is the blast radius: a package with four
- * advisories in thirty applications matters more than one with eight in a single service.
+ * project's current build. `projects` is the blast radius: a package with four
+ * advisories in thirty projects matters more than one with eight in a single service.
  *
  * Application dependencies unless the filter asks for base image alone. A list mixing the
  * two would be a list of distribution packages: they outnumber chosen dependencies by
@@ -282,16 +299,16 @@ export interface TopVulnerablePackage {
   critical: number;
   high: number;
   knownExploited: number;
-  /** Applications whose current build contains this package version. */
-  applications: number;
+  /** Projects whose current build contains this package version. */
+  projects: number;
   /**
-   * The applications behind that count, capped at EXPANDABLE_LIST_CAP.
+   * The projects behind that count, capped at EXPANDABLE_LIST_CAP.
    *
    * Produced by the same aggregate and the same WHERE clause as the count, so the two
    * cannot disagree on screen. See EXPANDABLE_LIST_CAP for why that is a constraint rather
    * than a convenience.
    */
-  applicationList: string[];
+  projectList: string[];
   /** True when at least one advisory on it has a fix available. */
   fixAvailable: boolean;
   /** Highest fixed version offered across its advisories, when there is one. */
@@ -330,10 +347,10 @@ export interface VulnerabilityReport {
   /** Grype's build timestamp for the database these figures came from. */
   dbBuiltAt: string | null;
   dbAgeHours: number | null;
-  /** Applications whose current build has been matched. */
-  applicationsScanned: number;
-  /** Applications with a current build that has not been matched yet. */
-  applicationsPending: number;
+  /** Projects whose current build has been matched. */
+  projectsScanned: number;
+  /** Projects with a current build that has not been matched yet. */
+  projectsPending: number;
 
   /**
    * What every figure below was narrowed by.
@@ -348,10 +365,10 @@ export interface VulnerabilityReport {
   /** Base-image and runtime totals, or null when the scope filter excludes them. */
   baseImage: VulnScopeTotals | null;
 
-  /** Applications with at least one finding matching the filter. */
-  applicationsAffected: number;
+  /** Projects with at least one finding matching the filter. */
+  projectsAffected: number;
 
-  topVulnerableApplications: TopVulnerableApplication[];
+  topVulnerableProjects: TopVulnerableProject[];
   topVulnerablePackages: TopVulnerablePackage[];
   /**
    * Base-image exposure grouped by distribution, so "who is on an old image" is visible.
@@ -360,7 +377,7 @@ export interface VulnerabilityReport {
   baseImageExposure: Array<{
     osName: string | null;
     osVersion: string | null;
-    applications: number;
+    projects: number;
     findings: number;
     critical: number;
     high: number;
@@ -476,7 +493,10 @@ export interface ProjectVulnProgress {
 }
 
 export interface ProjectProgress {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   status: string;
   squads: string[];
@@ -486,15 +506,15 @@ export interface ProjectProgress {
   vulnerabilities: ProjectVulnProgress | null;
 }
 
-/** The progress table rolled up to a squad or tribe. An application on two squads counts in both. */
+/** The progress table rolled up to a squad or tribe. A project on two squads counts in both. */
 export interface ProgressRollup {
-  /** Null for the applications assigned to none. */
+  /** Null for the projects assigned to none. */
   name: string | null;
-  applications: number;
+  projects: number;
   buildsInWindow: number;
   /** Mean of the member projects' own averages, over those that have one. */
   averageDaysBetweenBuilds: number | null;
-  flaggedApplications: number;
+  flaggedProjects: number;
   /** Null with scanning off. */
   vulnerabilities: {
     comparedBuilds: number;
@@ -527,7 +547,10 @@ export interface AttentionFlag {
 }
 
 export interface AttentionProject {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   squads: string[];
   tribes: string[];
@@ -536,14 +559,14 @@ export interface AttentionProject {
 
 /**
  * An application dependency worth upgrading first: critical or known-exploited advisories with
- * a fixed version available, ranked by how many applications one upgrade would clear.
+ * a fixed version available, ranked by how many projects one upgrade would clear.
  */
 export interface AttentionPackage {
   name: string;
   ecosystem: string;
-  /** Applications whose current build carries such an advisory on this package. */
-  applications: number;
-  applicationList: string[];
+  /** Projects whose current build carries such an advisory on this package. */
+  projects: number;
+  projectList: string[];
   critical: number;
   knownExploited: number;
   versionsInUse: number;
@@ -558,7 +581,7 @@ export interface FragmentationTrend {
   ecosystem: string;
   versionsAtStart: number;
   versionsNow: number;
-  applications: number;
+  projects: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -585,7 +608,10 @@ export interface BuildDeltaPair {
 }
 
 export interface ProjectBuildDeltas {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   /** Build pairs averaged over, inside the window. */
   comparedBuilds: number;

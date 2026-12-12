@@ -1,7 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import type { AttributeDefinition, AttributeDefinitionInput, UpdateAttributeDefinitionInput } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { application, attributeDefinition, type AttributeDefinitionRow } from "../../db/schema.js";
+import { projectInstance, attributeDefinition, type AttributeDefinitionRow } from "../../db/schema.js";
 import {
   BadRequestError,
   ConflictError,
@@ -9,15 +9,15 @@ import {
   NotFoundError,
   PG_UNIQUE_VIOLATION,
 } from "../../lib/errors.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { Actor, AuditService } from "./audit.service.js";
 
 /**
- * CRUD for the attribute definitions that drive the per-application metadata.
+ * CRUD for the attribute definitions that drive the per-project metadata.
  *
  * These exist as rows, not columns, so that adding "tier" or "cost_centre" is
  * something an admin does at 3pm on a Tuesday rather than a migration and a
- * deploy. The values themselves live in `application.attributes` (jsonb).
+ * deploy. The values themselves live in `project.attributes` (jsonb).
  */
 export class AttributeDefinitionsService {
   constructor(private readonly deps: { db: Database; audit: AuditService }) {}
@@ -71,7 +71,7 @@ export class AttributeDefinitionsService {
    * Update everything except the key.
    *
    * The key is immutable on purpose: it is the property name inside every
-   * application's jsonb document, so renaming it here without rewriting all of
+   * project's jsonb document, so renaming it here without rewriting all of
    * them would orphan every stored value at once. If a key is genuinely wrong,
    * the honest path is create-new, re-tag, delete-old - visible in the audit
    * trail instead of silently losing data.
@@ -141,10 +141,10 @@ export class AttributeDefinitionsService {
     return toDefinition(updated);
   }
 
-  /** How many applications currently carry a value for this key. */
+  /** How many projects currently carry a value for this key. */
   async usageCount(key: string): Promise<number> {
     const rows = await this.deps.db.execute<Row<{ count: number | string }>>(sql`
-      SELECT count(*)::int AS count FROM application a WHERE a.attributes ? ${key}
+      SELECT count(*)::int AS count FROM project_instance a WHERE a.attributes ? ${key}
     `);
     return Number(rowsOf(rows)[0]?.count ?? 0);
   }
@@ -152,8 +152,8 @@ export class AttributeDefinitionsService {
   /**
    * Delete a definition.
    *
-   * Refuses while any application still carries the key, unless `purge` is set -
-   * in which case the values are stripped from every application in the same
+   * Refuses while any project still carries the key, unless `purge` is set -
+   * in which case the values are stripped from every project in the same
    * transaction. Deleting the definition alone would leave the values in the
    * jsonb documents where nothing renders or filters them: invisible data that
    * reappears the day someone recreates the key with a different meaning.
@@ -175,18 +175,18 @@ export class AttributeDefinitionsService {
 
     if (inUse > 0 && !opts.purge) {
       throw new ConflictError(
-        `"${existing.label}" is set on ${inUse} application${inUse === 1 ? "" : "s"}. ` +
+        `"${existing.label}" is set on ${inUse} project${inUse === 1 ? "" : "s"}. ` +
           "Deactivate it to hide it while keeping the values, or delete with purge to remove them.",
-        { key: existing.key, applicationsAffected: inUse },
+        { key: existing.key, projectsAffected: inUse },
       );
     }
 
     await this.deps.db.transaction(async (tx) => {
       if (inUse > 0) {
         // `- text` removes the key from a jsonb object. Restricted to rows that
-        // actually have it so this does not rewrite every application row.
+        // actually have it so this does not rewrite every project row.
         await tx.execute(sql`
-          UPDATE ${application}
+          UPDATE ${projectInstance}
           SET attributes = attributes - ${existing.key}, updated_at = now()
           WHERE attributes ? ${existing.key}
         `);

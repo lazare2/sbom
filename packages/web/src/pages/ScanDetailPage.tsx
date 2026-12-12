@@ -1,3 +1,4 @@
+import { projectHref } from "../lib/projectPaths.ts";
 import { ExportTableButton, fetchAllPages, locationColumns } from "../components/ExportTable.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -121,17 +122,17 @@ export function ScanDetailPage() {
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">
-            <Link to={`/applications/${scan.applicationId}`} className="text-accent hover:underline">
-              {scan.applicationName}
+            <Link to={projectHref(scan)} className="text-accent hover:underline">
+              {scan.projectName}
             </Link>
             <span className="text-text-faint">/</span>
             <span>{scan.buildNumber ? `Build ${scan.buildNumber}` : "Scan"}</span>
             {scan.isLatest ? (
-              <Badge tone="ok" title="This scan is the application's current state.">
+              <Badge tone="ok" title="This scan is the project's current state.">
                 current
               </Badge>
             ) : (
-              <Badge tone="neutral" title="A historical build. The application has newer scans.">
+              <Badge tone="neutral" title="A historical build. The project has newer scans.">
                 historical
               </Badge>
             )}
@@ -148,11 +149,11 @@ export function ScanDetailPage() {
             {/*
               Only offered when there is an earlier build: the diff endpoint
               needs two scans, and a button that always 400s on the first scan
-              of an application is worse than no button.
+              of a project is worse than no button.
             */}
             {scan.previousScanId ? (
               <Link
-                to={`/applications/${scan.applicationId}/diff?from=${scan.previousScanId}&to=${scan.id}`}
+                to={projectHref(scan, `/diff?from=${scan.previousScanId}&to=${scan.id}`)}
               >
                 <Button size="sm">Compare with previous</Button>
               </Link>
@@ -173,7 +174,7 @@ export function ScanDetailPage() {
               is what the platform holds -- convertible to SPDX, and able to carry findings and
               origin that the uploaded document never had.
             */}
-            <ExportMenu subject={scan.applicationName} kind="scans" id={scan.id} />
+            <ExportMenu subject={scan.projectName} path={`scans/${scan.id}`} />
             {/*
               Last in the row, after the navigation and the download.
 
@@ -200,7 +201,7 @@ export function ScanDetailPage() {
 
       <DeleteScanModal
         scan={deleting ? scan : null}
-        applicationName={scan.applicationName}
+        projectName={scan.projectName}
         // The neighbour links are the page's own answer to "is there another build",
         // so no extra request is needed to tell the only-scan case apart.
         isOnlyScan={scan.previousScanId === null && scan.nextScanId === null}
@@ -209,7 +210,7 @@ export function ScanDetailPage() {
         onClose={() => setDeleting(false)}
         onConfirm={() => {
           deleteScan.mutate(
-            { scanId: scan.id, applicationId: scan.applicationId },
+            { scanId: scan.id, projectId: scan.projectId! },
             {
               /*
                 Navigating away is not optional here: this page is a view of the scan
@@ -222,7 +223,7 @@ export function ScanDetailPage() {
               */
               onSuccess: (result) => {
                 setDeleting(false);
-                void navigate(`/applications/${result.applicationId}?tab=history`, {
+                void navigate(projectHref(result, "?tab=history"), {
                   replace: true,
                 });
               },
@@ -232,11 +233,11 @@ export function ScanDetailPage() {
       />
 
       <Card className="mb-4">
-        <CardHeader title="Build provenance" />
+        <CardHeader title="Build Provenance" />
         <dl className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-3 lg:grid-cols-4">
           <div className="col-span-2 sm:col-span-3 lg:col-span-4">
             {/*
-              Per-build, not per-application: comparing this against an earlier
+              Per-build, not per-project: comparing this against an earlier
               scan's value is how a base-image bump becomes visible.
             */}
             <Field label="Runs on">
@@ -305,7 +306,7 @@ export function ScanDetailPage() {
 
       <Card>
         <CardHeader
-          title="Components in this build"
+          title="Components In This Build"
           subtitle={components.data ? `${formatNumber(components.data.total)} matching` : undefined}
           actions={
             <>
@@ -319,7 +320,7 @@ export function ScanDetailPage() {
               </div>
               <ExportTableButton
                 title="Components"
-                filename={`${scan.applicationName}-build-${scan.buildNumber ?? scan.id.slice(0, 8)}-components`}
+                filename={`${scan.projectName}-build-${scan.buildNumber ?? scan.id.slice(0, 8)}-components`}
                 fetchRows={(progress) => fetchAllPages<ScanComponentEntry>(`/scans/${scan.id}/components`, params, progress)}
                 columns={[
                   { header: "Package", value: (c) => c.name, width: 32 },

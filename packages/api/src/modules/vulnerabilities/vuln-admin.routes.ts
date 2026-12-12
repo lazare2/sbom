@@ -65,6 +65,7 @@ export async function updateVulnSettings(
   actor: Actor,
 ): Promise<void> {
   const { before, after } = await ctx.settings.updateVulnSettings(patch, actor);
+  ctx.vulnDb.forgetScannerState();
 
   await ctx.audit.record({
     actor,
@@ -313,7 +314,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.post("/suppressions", async (request, reply) => {
     const body = parseOrThrow(createSuppressionSchema, request.body);
     const actor = actorOf(request);
-    const created = await vulnerabilities.createSuppression(body, actor, (await requireScope(request)).id);
+    const created = await vulnerabilities.createSuppression(body, actor);
 
     await audit.record({
       actor,
@@ -323,7 +324,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
       metadata: {
         reason: body.reason,
         componentId: body.componentId ?? null,
-        applicationId: body.applicationId ?? null,
+        projectId: body.projectId ?? null,
         expiresAt: body.expiresAt ?? null,
         vexStatus: body.vexStatus,
         vexJustification: body.vexJustification ?? null,
@@ -453,6 +454,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
     }
 
     await settings.setVulnScanners(body.scanners);
+    vulnDb.forgetScannerState();
     fastify.ctx.scanner.invalidate?.();
 
     await audit.record({

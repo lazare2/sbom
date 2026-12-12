@@ -11,7 +11,7 @@ import { z } from "zod";
  *
  *   - **A different format.** Syft emitted CycloneDX. A consumer who requires SPDX cannot be
  *     served by re-running the tool, because the artifact that was scanned is long gone.
- *   - **A different subject.** The raw blob is one build of one application. "The SBOM for
+ *   - **A different subject.** The raw blob is one build of one project. "The SBOM for
  *     the payments platform" spans a group, and "the SBOM for payments-api" means whichever
  *     build is current, which is a moving target the caller should not have to resolve.
  *   - **A different content.** The uploaded document knows nothing about vulnerabilities,

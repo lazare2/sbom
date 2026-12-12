@@ -1,3 +1,5 @@
+import { shownId } from "@sbom/shared";
+import { projectHref } from "../lib/projectPaths.ts";
 import { Link } from "react-router";
 import { PROJECT_STATUS_LABELS, projectStatuses, type MyProject, type MyTeam, type TeamAcceptedRisk, type TeamLateAction } from "@sbom/shared";
 import { ProjectStatusBadge } from "../components/ActionPlan.tsx";
@@ -14,26 +16,26 @@ const PROJECT_COLUMNS: ExportColumn<MyProject>[] = [
   { header: "Status", value: (p) => PROJECT_STATUS_LABELS[p.status], width: 16 },
   { header: "Project", value: (p) => p.name, width: 28 },
   { header: "Why", value: (p) => p.reason, width: 70 },
-  { header: "Vulnerabilities past target", value: (p) => p.counts.late, width: 14 },
-  { header: "Fix now", value: (p) => p.counts.now, width: 8 },
-  { header: "Fix soon", value: (p) => p.counts.soon, width: 8 },
+  { header: "Vulnerabilities Past Target", value: (p) => p.counts.late, width: 14 },
+  { header: "Fix Now", value: (p) => p.counts.now, width: 8 },
+  { header: "Fix Soon", value: (p) => p.counts.soon, width: 8 },
   { header: "Vulnerabilities", value: (p) => p.counts.total, width: 12 },
-  { header: "Last build", value: (p) => p.lastBuildAt, width: 20 },
+  { header: "Last Build", value: (p) => p.lastBuildAt, width: 20 },
 ];
 const LATE_COLUMNS: ExportColumn<TeamLateAction>[] = [
-  { header: "Project", value: (a) => a.applicationName, width: 28 },
+  { header: "Project", value: (a) => a.projectName, width: 28 },
   { header: "Action", value: (a) => a.title, width: 60 },
-  { header: "Was due", value: (a) => a.dueAt, width: 20 },
+  { header: "Was Due", value: (a) => a.dueAt, width: 20 },
   { header: "Rule", value: (a) => a.dueRule, width: 40 },
   { header: "Clears", value: (a) => a.clears, width: 8 },
 ];
 const RISK_COLUMNS: ExportColumn<TeamAcceptedRisk>[] = [
   { header: "Ends", value: (r) => r.expiresAt ?? "no end date", width: 20 },
-  { header: "Advisory", value: (r) => r.vulnerabilityId, width: 22 },
-  { header: "Project", value: (r) => r.applicationName, width: 28 },
+  { header: "Advisory", value: (r) => shownId(r), width: 22 },
+  { header: "Project", value: (r) => r.projectName, width: 28 },
   { header: "Package", value: (r) => r.packageLabel ?? "every package", width: 30 },
   { header: "Why", value: (r) => r.reason, width: 60 },
-  { header: "Accepted by", value: (r) => r.acceptedBy, width: 30 },
+  { header: "Accepted By", value: (r) => r.acceptedBy, width: 30 },
 ];
 
 /**
@@ -46,7 +48,7 @@ export function MyTeamsPage() {
   return (
     <>
       <PageHeader
-        title="My teams"
+        title="My Teams"
         subtitle={
           data?.viewAs === "admin"
             ? `Every squad: you are no ${roleName("squad_lead").toLowerCase()} or ${roleName("tribe_manager").toLowerCase()}, and as ${roleName("admin").toLowerCase()} you see them all.`
@@ -113,16 +115,16 @@ function TeamSection({ team }: { team: MyTeam }) {
                   <Th width="140px">Status</Th>
                   <Th width="220px">Project</Th>
                   <Th>Why</Th>
-                  <Th width="150px" align="right">Vulnerabilities past target</Th>
-                  <Th width="130px">Last build</Th>
+                  <Th width="150px" align="right">Vulnerabilities Past Target</Th>
+                  <Th width="130px">Last Build</Th>
                 </tr>
               </thead>
               <tbody>
                 {team.projects.map((p) => (
-                  <Tr key={p.applicationId}>
+                  <Tr key={p.instanceId}>
                     <Td><ProjectStatusBadge status={p.status} /></Td>
                     <Td>
-                      <Link to={`/applications/${p.applicationId}`} className="font-medium text-accent hover:underline">{p.name}</Link>
+                      <Link to={projectHref(p)} className="font-medium text-accent hover:underline">{p.name}</Link>
                     </Td>
                     <Td className="text-sm text-text-muted">{p.reason}</Td>
                     <Td align="right" className={`nums ${p.counts.late > 0 ? "font-medium text-danger" : "text-text-muted"}`}>{p.counts.late}</Td>
@@ -147,8 +149,8 @@ function TeamSection({ team }: { team: MyTeam }) {
           ) : (
             <ul className="divide-y divide-border-base">
               {team.lateActions.map((a, i) => (
-                <li key={`${a.applicationId}:${i}`} className="px-4 py-2 text-sm">
-                  <Link to={`/applications/${a.applicationId}`} className="font-medium text-accent hover:underline">{a.applicationName}</Link>
+                <li key={`${a.instanceId}:${i}`} className="px-4 py-2 text-sm">
+                  <Link to={projectHref(a)} className="font-medium text-accent hover:underline">{a.projectName}</Link>
                   <span className="text-text-base">: {a.title}</span>
                   <div className="text-xs text-danger">Was due {date(a.dueAt)} ({a.dueRule})</div>
                 </li>
@@ -169,8 +171,8 @@ function TeamSection({ team }: { team: MyTeam }) {
             <ul className="divide-y divide-border-base">
               {team.acceptedRisks.map((r) => (
                 <li key={r.id} className="px-4 py-2 text-sm">
-                  <span className="font-mono text-xs">{r.vulnerabilityId}</span> in{" "}
-                  <Link to={`/applications/${r.applicationId}`} className="text-accent hover:underline">{r.applicationName}</Link>
+                  <span className="font-mono text-xs">{shownId(r)}</span> in{" "}
+                  <Link to={projectHref(r)} className="text-accent hover:underline">{r.projectName}</Link>
                   {r.packageLabel ? <span className="text-text-muted"> ({r.packageLabel})</span> : null}
                   {r.endingSoon ? <span className="ml-2"><Badge tone="warn">ends soon</Badge></span> : null}
                   <div className="text-xs text-text-muted">
@@ -186,17 +188,17 @@ function TeamSection({ team }: { team: MyTeam }) {
 
       <Card>
         <CardHeader
-          title="Last four weeks"
+          title="Last Four Weeks"
           subtitle="Critical and high in the build each project had at the end of each week, as known today. Accepted risks left out."
         />
         <TableWrap>
           <Table>
             <thead>
               <tr>
-                <Th>Week ending</Th>
+                <Th>Week Ending</Th>
                 <Th align="right">Critical</Th>
                 <Th align="right">High</Th>
-                <Th align="right">Projects with a build</Th>
+                <Th align="right">Projects With A Build</Th>
               </tr>
             </thead>
             <tbody>

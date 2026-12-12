@@ -10,7 +10,7 @@ import { uuidSchema } from "./common.js";
  * the directory, and is refused. Nothing records that it happened. They are told to ask an
  * administrator, and whether they do is up to them.
  *
- * This is the queue that closes that gap, modelled on applications awaiting confirmation: a
+ * This is the queue that closes that gap, modelled on projects awaiting confirmation: a
  * refusal becomes a row, the row raises a count on the admin nav, and an administrator drains
  * it by creating the account.
  *

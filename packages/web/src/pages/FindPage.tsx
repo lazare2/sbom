@@ -1,4 +1,6 @@
+import { projectHref } from "../lib/projectPaths.ts";
 import { Link, useSearchParams } from "react-router";
+import { AdvisoryId } from "../components/AdvisoryId.tsx";
 import { SeverityBadge } from "../components/Severity.tsx";
 import { Badge, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock, PageHeader } from "../components/ui.tsx";
 import { useFind } from "../lib/queries.ts";
@@ -26,8 +28,8 @@ export function FindPage() {
             ) : (
               <ul className="divide-y divide-border-base">
                 {data.projects.map((p) => (
-                  <li key={p.applicationId} className="px-4 py-2 text-sm">
-                    <Link to={`/applications/${p.applicationId}`} className="font-medium text-accent hover:underline">{p.name}</Link>
+                  <li key={p.instanceId} className="px-4 py-2 text-sm">
+                    <Link to={projectHref(p)} className="font-medium text-accent hover:underline">{p.name}</Link>
                   </li>
                 ))}
               </ul>
@@ -60,11 +62,8 @@ export function FindPage() {
                 {data.advisories.map((a) => (
                   <li key={a.vulnerabilityId} className="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
                     <SeverityBadge severity={a.severity as Parameters<typeof SeverityBadge>[0]["severity"]} />
-                    <Link to={`/vulnerabilities/${encodeURIComponent(a.vulnerabilityId)}`} className="font-mono text-xs text-accent hover:underline">
-                      {a.vulnerabilityId}
-                    </Link>
-                    {a.aliases.length > 0 ? <span className="font-mono text-[11px] text-text-faint">{a.aliases.slice(0, 2).join(", ")}</span> : null}
-                    <span className="text-xs text-text-muted">{a.currentApplications} in use now</span>
+                    <AdvisoryId id={a.vulnerabilityId} aliases={a.aliases} />
+                    <span className="text-xs text-text-muted">{a.currentProjects} in use now</span>
                   </li>
                 ))}
               </ul>

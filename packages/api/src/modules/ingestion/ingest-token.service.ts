@@ -2,7 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { IngestTokenSummary } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
-import { ingestToken } from "../../db/schema.js";
+import { environment, ingestToken } from "../../db/schema.js";
 import { generateToken, safeCompareHex, sha256Hex, tokenSuffix } from "../../lib/crypto.js";
 
 export interface VerifiedIngestToken {
@@ -31,10 +31,10 @@ const LAST_USED_THROTTLE_MS = 60_000;
 /**
  * Bearer-token authentication for the CI/CD ingest endpoint.
  *
- * These tokens attest "a trusted CI system is calling", not which application is
- * being reported - application identity comes entirely from the `app_name` form
+ * These tokens attest "a trusted CI system is calling", not which project is
+ * being reported - project identity comes entirely from the `app_name` form
  * field, per the integration design. That means a leaked token can write a scan
- * for any application name, which is the accepted trade-off for a single
+ * for any project name, which is the accepted trade-off for a single
  * group-level CI variable; individually-named tokens exist so the blast radius
  * can be scoped and rotated per environment.
  */
@@ -123,14 +123,20 @@ export class IngestTokenService {
    * step from that - minting a replacement - is exactly the wrong move.
    */
   async list(): Promise<IngestTokenSummary[]> {
-    const rows = await this.deps.db.select().from(ingestToken).orderBy(desc(ingestToken.createdAt));
+    const rows = await this.deps.db
+      .select({ token: ingestToken, environmentName: environment.name })
+      .from(ingestToken)
+      .leftJoin(environment, eq(environment.id, ingestToken.environmentId))
+      .orderBy(desc(ingestToken.createdAt));
 
-    const fromDb: IngestTokenSummary[] = rows.map((r) => ({
+    const fromDb: IngestTokenSummary[] = rows.map(({ token: r, environmentName }) => ({
       id: r.id,
       name: r.name,
       tokenSuffix: r.tokenSuffix,
       isActive: r.isActive,
       source: "db",
+      environmentId: r.environmentId,
+      environmentName,
       lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
       revokedAt: r.revokedAt?.toISOString() ?? null,
       createdAt: r.createdAt.toISOString(),
@@ -142,6 +148,8 @@ export class IngestTokenService {
       tokenSuffix: tokenSuffix(t.token),
       isActive: true,
       source: "env",
+      environmentId: null,
+      environmentName: null,
       lastUsedAt: null,
       revokedAt: null,
       createdAt: null,

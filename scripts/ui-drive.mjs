@@ -1,8 +1,9 @@
 import { chromium } from "playwright";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Drives the real UI in a headless browser and screenshots each view.
@@ -32,8 +33,21 @@ const OUT =
   at a preview build or a container.
 */
 const BASE = process.env.UI_DRIVE_BASE ?? "http://localhost:5173";
-const EMAIL = "admin@sbom.local";
-const PASSWORD = "jTzq7I-Al4E96PmO";
+/*
+  The administrator to sign in as: UI_DRIVE_EMAIL / UI_DRIVE_PASSWORD, else the bootstrap
+  account in `.env` (or the file UI_DRIVE_ENV_FILE names). Never written here: this file is
+  in git.
+*/
+const envFile =
+  process.env.UI_DRIVE_ENV_FILE ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".env");
+const envText = existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
+const fromEnvFile = (key) => envText.match(new RegExp(`^${key}=(.*)$`, "m"))?.[1].trim();
+const EMAIL = process.env.UI_DRIVE_EMAIL ?? fromEnvFile("BOOTSTRAP_ADMIN_EMAIL") ?? "admin@sbom.local";
+const PASSWORD = process.env.UI_DRIVE_PASSWORD ?? fromEnvFile("BOOTSTRAP_ADMIN_PASSWORD");
+if (!PASSWORD) {
+  console.error("Set UI_DRIVE_PASSWORD, or BOOTSTRAP_ADMIN_PASSWORD in .env, to the administrator's password.");
+  process.exit(1);
+}
 
 // Suffixed so a re-run never collides with data a previous run left behind.
 const SUFFIX = Math.random().toString(36).slice(2, 8);
@@ -77,7 +91,7 @@ function watch(target, prefix = "") {
      * Matched on the request URL rather than on the status alone: a blanket /409/
      * filter would also swallow a genuine conflict from anywhere else in the app,
      * and 409 is the status this codebase uses for real, reportable collisions
-     * (duplicate application name, duplicate attribute key).
+     * (duplicate project name, duplicate attribute key).
      *
      * The path may be followed by a query string. Every request the SPA makes now carries
      * `?environment=`, and this pattern was anchored on the end of the path -- so it
@@ -85,7 +99,7 @@ function watch(target, prefix = "") {
      */
     if (
       /409/.test(msg.text()) &&
-      /\/applications\/[0-9a-f-]+\/scans(\?|$)/.test(msg.location()?.url ?? "")
+      /\/projects\/[0-9a-f-]+\/environments\/[^/]+\/scans(\?|$)/.test(msg.location()?.url ?? "")
     ) {
       return;
     }
@@ -137,10 +151,51 @@ function watch(target, prefix = "") {
      * exists to catch is a request that never completes at all.
      */
     if (answered.has(req)) return;
+    /*
+      Leaving a scanner page while it is asking the scanners about themselves. That read starts
+      their programs and can take seconds during a sweep, and a browser drops it on navigation.
+      Only this read: a dropped save, or any other request, is still reported.
+    */
+    if (
+      req.method() === "GET" &&
+      /\/admin\/vuln\/status(\?|$)/.test(req.url()) &&
+      req.failure()?.errorText === "net::ERR_ABORTED"
+    ) {
+      return;
+    }
     problems.push(`${prefix}requestfailed: ${req.method()} ${req.url()} - ${req.failure()?.errorText}`);
   });
 }
 watch(page);
+
+const open = new Set();
+page.on("request", (req) => /\/api\//.test(req.url()) && open.add(req));
+page.on("requestfinished", (req) => open.delete(req));
+page.on("requestfailed", (req) => open.delete(req));
+
+/**
+ * Waits until the page has had no API request open for 400 ms.
+ *
+ * Not `waitForLoadState("networkidle")`: that describes the last full page load, so after a
+ * click inside the app it returns at once, and on a busy server the next step then runs
+ * against rows that have not arrived. Capped, because some pages poll.
+ */
+async function settled() {
+  const deadline = Date.now() + 20000;
+  let quietSince = Date.now();
+  while (Date.now() < deadline && Date.now() - quietSince < 400) {
+    if (open.size > 0) quietSince = Date.now();
+    await page.waitForTimeout(50);
+  }
+}
+
+// Leaving a page drops whatever it was still fetching, which the hook above would report as a
+// failed request. So every move to another page waits for the one being left.
+const openPage = page.goto.bind(page);
+page.goto = async (...args) => {
+  await settled();
+  return openPage(...args);
+};
 
 let shotIndex = 0;
 async function shot(name) {
@@ -166,12 +221,49 @@ async function darkShot(target, name, options = {}) {
 
 async function expectText(text, label) {
   try {
-    await page.getByText(text, { exact: false }).first().waitFor({ timeout: 8000 });
+    // Visible ones only: the narrow-screen menu holds a hidden copy of every main link.
+    await page.getByText(text, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 8000 });
     log(`  OK   sees "${label ?? text}"`);
   } catch {
     problems.push(`missing expected text: "${text}"`);
     log(`  FAIL does not see "${label ?? text}"`);
   }
+}
+
+/** Clicks the scanning switch and waits for the save, which is slow while the scanners are busy. */
+async function toggleScanning(box) {
+  const saved = page.waitForResponse(
+    (res) => res.request().method() === "PATCH" && /\/admin\/vuln\/settings/.test(res.url()),
+    { timeout: 60000 },
+  );
+  await box.click();
+  await saved;
+  await settled();
+}
+
+/** Chooses from the app's own drop-down: a button that opens a list, not a <select>. */
+async function pick(label, option, scope = page) {
+  await scope.getByLabel(label, { exact: true }).first().click();
+  await page.getByRole("option", { name: option }).first().click();
+  await page.waitForTimeout(300);
+}
+
+/** Opens an admin page the way a person does: the section along the top, then the page under it. */
+async function adminPage(section, label, url) {
+  if (!/\/admin/.test(page.url())) {
+    await page.getByRole("link", { name: "Admin", exact: true }).click();
+    await page.waitForURL(/\/admin/, { timeout: 10000 });
+  }
+  await page
+    .getByRole("navigation", { name: "Admin sections" })
+    .getByRole("link", { name: section })
+    .click();
+  await page
+    .getByRole("navigation", { name: `${section} pages` })
+    .getByRole("link", { name: label })
+    .click();
+  await page.waitForURL(url, { timeout: 10000 });
+  await settled();
 }
 
 async function expectHidden(selectorText, label) {
@@ -203,7 +295,8 @@ async function login(target, email, password) {
 
 // --- 1. login page ---------------------------------------------------------
 log("1. login page");
-await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
+await page.waitForURL(/\/login/, { timeout: 15000 }).catch(() => {});
 if (!page.url().includes("/login")) problems.push(`expected redirect to /login, got ${page.url()}`);
 else log(`  OK   redirected to ${page.url().replace(BASE, "")}`);
 await expectText("Sign in");
@@ -220,19 +313,19 @@ await shot("login-error");
 log("3. sign in");
 await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
 await page.getByRole("button", { name: "Sign in" }).click();
-await page.waitForURL(/\/applications/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await page.waitForURL(/\/projects/, { timeout: 10000 });
+await settled();
 await expectText("payments-api");
 await expectText("Unconfirmed", "unconfirmed status badge");
-await expectText("No recent build", "no-recent-build badge");
-await shot("applications-list");
+await expectText("Stale", "the stale badge on a project with no recent build");
+await shot("projects-list");
 
 // --- 4. dashboard ----------------------------------------------------------
 log("4. dashboard overview");
 await page.getByRole("link", { name: "Overview" }).click();
 await page.waitForURL(`${BASE}/`, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
-await expectText("Applications");
+await settled();
+await expectText("Never scanned", "the estate tiles");
 await expectText("Needs attention", "the triage queue that moved here from analytics");
 await expectText("Recent scans");
 await expectText("Awaiting confirmation");
@@ -250,46 +343,47 @@ log("  OK   the overview no longer duplicates the analytics inventory tables");
 await shot("dashboard");
 
 log("5. a dashboard tile links into a filtered list");
-await page.getByRole("link", { name: /No recent build/ }).first().click();
+await page.getByRole("link", { name: /Stale projects/i }).first().click();
 await page.waitForURL(/staleOnly=true/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
-await expectText("notification-relay", "the stale application");
+await settled();
+await expectText("notification-relay", "the stale project");
 await shot("dashboard-stale-drilldown");
 
 // --- 6. filters ------------------------------------------------------------
-log("6. filter and search on the applications list");
-await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
-await page.getByLabel("Search by name").fill("payments");
+log("6. filter and search on the projects list");
+await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
+await page.getByRole("textbox", { name: "Search by name" }).fill("payments");
 await page.waitForTimeout(700);
-await page.waitForLoadState("networkidle");
+await settled();
 await expectText("payments-worker");
-await shot("applications-search");
+await shot("projects-search");
 
-// --- 7. application detail -------------------------------------------------
-log("7. application detail");
+// --- 7. project detail -------------------------------------------------
+log("7. project detail");
 await page.getByRole("link", { name: "payments-api" }).first().click();
-await page.waitForURL(/\/applications\/[0-9a-f-]+/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await page.waitForURL(/\/projects\/[0-9a-f-]+/, { timeout: 10000 });
+await settled();
 await expectText("Attributes");
-await expectText("Current components");
+await page.getByRole("tab", { name: "Current components" }).click();
+await settled();
 await expectText("log4j-core");
-await expectText("critical", "severity attribute value");
-await expectText("Edit application", "admin-only edit affordance");
-await shot("application-detail");
+await expectText("critical", "business importance attribute value");
+await expectText("Edit project", "admin-only edit affordance");
+await shot("project-detail");
 
 // --- 8. what changed in the latest build -----------------------------------
 log("8. latest build changes (diff)");
 await page.getByRole("tab", { name: "Latest build changes" }).click();
-await page.waitForLoadState("networkidle");
+await settled();
 await page.waitForTimeout(500);
 await expectText("Comparing builds");
 await expectText("unchanged");
-await shot("application-diff");
+await shot("project-diff");
 
 // --- 9. packages no longer used --------------------------------------------
 log("9. packages no longer in the current build");
 await page.getByRole("tab", { name: "No longer used" }).click();
-await page.waitForLoadState("networkidle");
+await settled();
 await page.waitForTimeout(500);
 await expectText("Packages no longer in the current build");
 // The demo data upgrades log4j-core 2.14.1 -> 2.24.1, so the old version must
@@ -297,29 +391,28 @@ await expectText("Packages no longer in the current build");
 // platform retains scan history.
 await expectText("2.14.1", "the dropped log4j version");
 await expectText("build", "the last-seen build reference");
-await shot("application-removed");
+await shot("project-removed");
 
 log("10. hiding version upgrades narrows the list");
 await page.getByLabel("Hide version upgrades").click();
 await page.waitForURL(/ignoreVersion=true/, { timeout: 5000 });
-await page.waitForLoadState("networkidle");
+await settled();
 await page.waitForTimeout(500);
 await expectText("Showing only packages with no remaining version");
-await shot("application-removed-ignore-version");
+await shot("project-removed-ignore-version");
 
 // --- 11. scan history + detail ---------------------------------------------
 log("11. scan history and a historical build");
 await page.getByRole("tab", { name: /Scan history/ }).click();
-await page.waitForLoadState("networkidle");
+await settled();
 await page.waitForTimeout(400);
-await expectText("Nothing is trimmed automatically", "retention note");
 await expectText("Upload SBOM", "the manual upload affordance");
 await shot("scan-history");
 
 // The modal is opened and screenshotted here but deliberately NOT submitted:
 // payments-api's current build is what steps 7-10 above asserted against, and a
 // real upload would replace it. The full upload flow runs later against the
-// application created in the admin section, which starts with no scans at all.
+// project created in the admin section, which starts with no scans at all.
 log("11b. the manual upload dialog");
 await page.getByRole("button", { name: "Upload SBOM" }).click();
 await page.waitForTimeout(400);
@@ -333,9 +426,10 @@ await page.waitForTimeout(300);
 const scanLinks = page.locator('a[href^="/scans/"]');
 const scanCount = await scanLinks.count();
 log(`  found ${scanCount} scan links`);
-await scanLinks.nth(scanCount - 1).click();
+// The second-oldest: historical, and it has a build before it for step 12 to compare with.
+await scanLinks.nth(Math.max(0, scanCount - 2)).click();
 await page.waitForURL(/\/scans\/[0-9a-f-]+/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await settled();
 await expectText("Build provenance");
 await expectText("SBOM SHA-256");
 await expectText("Components in this build");
@@ -347,7 +441,7 @@ const compare = page.getByRole("button", { name: "Compare with previous" });
 if ((await compare.count()) > 0) {
   await compare.click();
   await page.waitForURL(/\/diff\?/, { timeout: 10000 });
-  await page.waitForLoadState("networkidle");
+  await settled();
   await page.waitForTimeout(500);
   await expectText("Compare builds");
   await expectText("From (earlier build)");
@@ -360,86 +454,50 @@ if ((await compare.count()) > 0) {
 log("13. global search, previously-used scope");
 await page.getByRole("link", { name: "Package search" }).click();
 await page.waitForURL(/\/search/, { timeout: 10000 });
-await page.getByLabel("Package name").fill("log4j-core");
+await page.getByLabel("Package name").fill("commons-collections");
 await page.waitForTimeout(800);
-await page.waitForLoadState("networkidle");
+await settled();
 await page.getByRole("radio", { name: "Previously used, not now" }).click();
 await page.waitForTimeout(800);
-await page.waitForLoadState("networkidle");
-await expectText("removed", "removed badge");
-await expectText("2.14.1", "the dropped version");
+await settled();
+// A package every demo project removed outright. log4j-core would find nothing here: its old
+// version was replaced by a newer one, which is an upgrade, not a removal.
+await expectText("dropped", "the dropped badge");
+await expectText("3.2.2", "the version it was last shipped at");
 await shot("search-historical");
 
-// --- 13b. analytics --------------------------------------------------------
-log("13b. analytics page");
+// --- 13b. analytics and inventory -------------------------------------------
+/*
+  Scanning is off at this point of a fresh installation, so analytics has nothing to report
+  and must say so rather than draw a page of zeros. Its filled-in state is step 22e.
+*/
+log("13b. analytics before any vulnerability history");
 await page.getByRole("link", { name: "Analytics" }).click();
 await page.waitForURL(/\/analytics/, { timeout: 15000 });
-await page.waitForLoadState("networkidle");
-await expectText("scan coverage", "the coverage qualifier above the totals");
-await expectText("Top 10 most widely deployed packages");
-await expectText("applications by package count");
-await expectText("Dependency churn, last 30 days");
-await expectText("Version fragmentation");
-await expectText("New to the estate, last 30 days");
-await expectText("Language runtimes");
-/*
-  Coverage gaps moved to the overview, where a work queue belongs. Matched exactly: the
-  default is a case-insensitive substring, which also hits the churn card's legitimate
-  "see coverage gaps" cross-reference and would fail forever on correct output.
-*/
-if ((await page.getByText("Coverage gaps", { exact: true }).count()) > 0) {
-  problems.push("the Coverage gaps card is still on analytics; the overview owns it now");
-}
-await expectText("How to read this page");
-// The one claim the page must make about itself.
-/*
- * Asserted on a claim that holds in both states.
- *
- * The first methodology item tracks the feature flag - it says "no vulnerability data"
- * when scanning is off and describes the Grype source when it is on - and this step runs
- * before step 22 enables it. Pinning either wording here would make the assertion depend
- * on the order of the run, and on whatever the previous run happened to leave behind.
- */
-await expectText("most recent scan", "the current-build definition in the methodology");
+await settled();
+await expectText("Where vulnerabilities stand at the end of a period");
+await expectText("Last 90 days", "the period choices");
 await shot("analytics");
 
-log("13c. the reporting window is URL state, and churn responds to it");
-await page.getByRole("button", { name: "7 days" }).click();
-await page.waitForURL(/periodDays=7/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
-await expectText("Dependency churn, last 7 days");
-await shot("analytics-7-days");
+log("13c. inventory page");
+await page.getByRole("link", { name: "Inventory" }).click();
+await page.waitForURL(/\/inventory/, { timeout: 15000 });
+await settled();
+for (const title of ["Most used packages", "Base Images", "Language Runtimes", "Ecosystem Mix"]) {
+  await expectText(title);
+}
+await shot("inventory");
 
-log("13d. an analytics row drills into a filtered list");
-// Scroll it into view first: the platform tables are below the fold, and a
+log("13d. an inventory row drills into a filtered list");
+// Scroll it into view first: the runtime table is below the fold, and a
 // click on an off-screen row is not the interaction a reader would have.
 const nodeRow = page.getByRole("link", { name: "Node.js" }).first();
 await nodeRow.scrollIntoViewIfNeeded();
 await nodeRow.click();
 await page.waitForURL(/runtime=node/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await settled();
 await expectText("Runs on", "the platform column on the filtered list");
-await shot("analytics-runtime-drilldown");
-
-log("13e. the PDF report downloads");
-await page.goBack();
-await page.waitForLoadState("networkidle");
-const download = await Promise.all([
-  page.waitForEvent("download", { timeout: 30000 }),
-  page.getByRole("link", { name: "Download PDF" }).click(),
-]).then(([d]) => d);
-const pdfPath = path.join(OUT, "estate-report.pdf");
-await download.saveAs(pdfPath);
-const pdfBytes = await fs.readFile(pdfPath);
-if (!pdfBytes.subarray(0, 5).toString().startsWith("%PDF-")) {
-  problems.push(`downloaded report is not a PDF (${pdfBytes.length} bytes)`);
-  log("  FAIL downloaded file is not a PDF");
-} else {
-  log(`  OK   downloaded ${download.suggestedFilename()} (${pdfBytes.length} bytes)`);
-}
-if (!/^sbom-estate-report-\d{4}-\d{2}-\d{2}\.pdf$/.test(download.suggestedFilename())) {
-  problems.push(`unexpected download filename: ${download.suggestedFilename()}`);
-}
+await shot("inventory-runtime-drilldown");
 
 // --- 13f. bulk package list search ------------------------------------------
 /*
@@ -452,7 +510,7 @@ await page.getByRole("link", { name: "Package search" }).click();
 await page.waitForURL(/\/search/, { timeout: 10000 });
 await page.getByRole("button", { name: "A list" }).click();
 await page.waitForURL(/mode=list/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await settled();
 await expectText("Paste a package list");
 await expectText("Search a list of packages", "the empty state before anything is pasted");
 await shot("bulk-empty");
@@ -479,7 +537,7 @@ await page.locator("#bulk-input").fill(BULK_LIST);
 await page.getByRole("button", { name: "Search list" }).click();
 // Submitting registers the list and navigates to its shareable address.
 await page.waitForURL(/\/search\/list\/[0-9a-f-]{36}/, { timeout: 15000 });
-await page.waitForLoadState("networkidle");
+await settled();
 const listUrl = page.url();
 log(`  OK   navigated to a shareable list URL`);
 
@@ -493,10 +551,10 @@ await expectText("not understood", "the unparsed-line warning");
 await expectText("matched across all versions", "the dropped-range notice");
 await shot("bulk-results");
 
-log("13h. the flat by-application view");
-await page.getByRole("button", { name: "By application" }).click();
+log("13h. the flat by-project view");
+await page.getByRole("button", { name: "By project" }).click();
 await page.waitForURL(/view=matches/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await settled();
 await expectText("Last seen in", "the shared hits table");
 await shot("bulk-matches");
 
@@ -538,55 +596,60 @@ await shot("bulk-recent-lists");
 
 log("13l. switching back to single-package mode");
 await page.getByRole("button", { name: "One package" }).click();
-await page.waitForLoadState("networkidle");
+await settled();
 await expectText("Package name", "the single-search form");
 // Mode is not carried in the URL once single is selected, and the list state must
 // not leak across.
 await expectHidden("Paste a package list", "the list form after switching away");
 
-// --- 14. admin: applications ------------------------------------------------
-log("14. admin panel, applications");
+// --- 14. admin: projects ------------------------------------------------
+log("14. admin panel, projects");
 await page.getByRole("link", { name: "Admin", exact: true }).click();
-await page.waitForURL(/\/admin\/applications/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await page.waitForURL(/\/admin\/?$/, { timeout: 10000 });
+await settled();
 await expectText("Administration");
-await expectText("Register application");
-await shot("admin-applications");
+await expectText("Needs you", "the admin home's work list");
+await adminPage("Projects", /^Projects/, /\/admin\/projects/);
+await expectText("Register project");
+await shot("admin-projects");
 
-log("15. register an application");
-await page.getByRole("button", { name: "Register application" }).click();
+log("15. register a project");
+await page.getByRole("button", { name: "Register project" }).click();
 await page.getByLabel("Name", { exact: true }).fill(TEST_APP);
 // Attribute inputs are rendered from the definitions, not hardcoded - filling
 // one proves that indirection actually works end to end.
-await page.getByLabel("Squad").fill("platform");
-await page.getByLabel("Severity").selectOption("high");
-await shot("admin-create-application");
-await page.getByRole("button", { name: "Create application" }).click();
+const registerDialog = page.locator("dialog[open]");
+await registerDialog.getByRole("button", { name: /^Owner/ }).click();
+await registerDialog.getByRole("textbox", { name: "Owner" }).fill("ui-drive");
+await registerDialog.getByRole("button", { name: /^Business importance/ }).click();
+await registerDialog.getByText("high", { exact: true }).click();
+await shot("admin-create-project");
+await page.getByRole("button", { name: "Create project" }).click();
 await page.waitForTimeout(1200);
-await page.waitForLoadState("networkidle");
+await settled();
 /*
- * Filtered to the new application before asserting it exists.
+ * Filtered to the new project before asserting it exists.
  *
  * The admin list is paginated and sorted, so whether a freshly created record
  * lands on the first page depends on its random name suffix. Asserting against the
  * unfiltered list passed for a long time and then started failing - not because
  * creation broke, but because that run drew a suffix that sorted onto page two.
  */
-await page.getByLabel("Search applications").fill(TEST_APP);
+await page.getByLabel("Search projects", { exact: true }).fill(TEST_APP);
 await page.waitForTimeout(900);
-await page.waitForLoadState("networkidle");
-await expectText(TEST_APP, "the newly registered application");
-await shot("admin-application-created");
+await settled();
+await expectText(TEST_APP, "the newly registered project");
+await shot("admin-project-created");
 
 // --- 15b. manual SBOM upload, end to end ------------------------------------
 /*
- * Driven against the application just registered rather than a demo one, because
+ * Driven against the project just registered rather than a demo one, because
  * it has no scans yet. That covers the case the feature most has to work for - an
- * application whose pipeline is not wired up - and it exercises the empty-history
+ * project whose pipeline is not wired up - and it exercises the empty-history
  * state, the first-build path, and the duplicate guard without disturbing any
  * demo data the earlier assertions depend on.
  */
-log("15b. upload an SBOM by hand for the new application");
+log("15b. upload an SBOM by hand for the new project");
 // In the OS temp dir, not OUT: a run that dies mid-flight would otherwise leave a
 // JSON file sitting in the screenshots folder looking like output.
 const uploadFixture = path.join(os.tmpdir(), `ui-drive-upload-${SUFFIX}.cdx.json`);
@@ -668,13 +731,13 @@ await fs.writeFile(
 // deterministic rather than dependent on where the record sorted.
 await page
   .locator("tbody tr", { hasText: TEST_APP })
-  .locator('a[href^="/applications/"]')
+  .locator('a[href^="/projects/"]')
   .first()
   .click();
-await page.waitForURL(/\/applications\/[0-9a-f-]+/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await page.waitForURL(/\/projects\/[0-9a-f-]+/, { timeout: 10000 });
+await settled();
 await page.getByRole("tab", { name: /Scan history/ }).click();
-await page.waitForLoadState("networkidle");
+await settled();
 await page.waitForTimeout(400);
 await expectText("No scans recorded", "the empty-history state");
 await expectText("you can upload one now", "the empty state pointing at the upload button");
@@ -699,11 +762,10 @@ await expectText("View the scan", "the link to the stored scan");
 await shot("scan-upload-receipt");
 await page.getByRole("button", { name: "Done" }).click();
 await page.waitForTimeout(1200);
-await page.waitForLoadState("networkidle");
+await settled();
 
 // The history table must now show the build, badged as a manual upload.
-await expectText("manual-1", "the uploaded build number");
-await expectText("current", "the new scan marked as the current build");
+await expectText(`local/${TEST_APP}`, "the uploaded build, by its image");
 // Located by the badge's own tooltip rather than by the word "manual", which the
 // build number "manual-1" would satisfy on its own - a match that would pass even
 // if the badge were missing entirely.
@@ -734,7 +796,7 @@ await fs.unlink(uploadFixture);
 log("15d. the uploaded scan reads as a normal build");
 await page.locator('a[href^="/scans/"]').first().click();
 await page.waitForURL(/\/scans\/[0-9a-f-]+/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await settled();
 await expectText("Build provenance");
 await expectText("Uploaded by", "the uploader field replacing the ingest token");
 await expectText(EMAIL, "the uploader's identity");
@@ -771,26 +833,17 @@ for (const [label, origin] of [
 }
 await shot("scan-detail-manual");
 
-// Back to the admin panel for the remaining steps.
-await page.getByRole("link", { name: "Admin", exact: true }).click();
-await page.waitForURL(/\/admin\/applications/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
-
 // --- 16. admin: attributes --------------------------------------------------
 log("16. admin panel, attributes");
-await page.getByRole("link", { name: "Attributes" }).click();
-await page.waitForURL(/\/admin\/attributes/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
-await expectText("Application attributes");
+await adminPage("Projects", "Attributes", /\/admin\/attributes/);
+await expectText("Project attributes");
 await expectText("squad");
-await expectText("Choice from a list", "the severity attribute's type");
+await expectText("Choice from a list", "a list attribute's type");
 await shot("admin-attributes");
 
 // --- 17. admin: users -------------------------------------------------------
 log("17. admin panel, users");
-await page.getByRole("link", { name: "Users" }).click();
-await page.waitForURL(/\/admin\/users/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await adminPage("People & access", /^Users/, /\/admin\/access\/users/);
 await expectText("Accounts");
 await expectText(EMAIL);
 await expectText("you", "the self badge");
@@ -811,7 +864,7 @@ if (!TEST_USER_TEMP_PASSWORD || TEST_USER_TEMP_PASSWORD.length < 12) {
 await shot("admin-user-created");
 await page.getByRole("button", { name: "Done" }).click();
 await page.waitForTimeout(800);
-await page.waitForLoadState("networkidle");
+await settled();
 await expectText("temp password", "the must-change-password badge");
 await shot("admin-users-after-create");
 
@@ -835,14 +888,14 @@ await shot("admin-users-after-create");
 */
 log("18z. a new account can change its password and get in");
 {
-  await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.waitForURL(/\/login/, { timeout: 10000 });
-  await page.waitForLoadState("networkidle");
+  await settled();
 
   await login(page, TEST_USER, TEST_USER_TEMP_PASSWORD);
   await page.waitForTimeout(2500);
-  await page.waitForLoadState("networkidle");
+  await settled();
 
   if (!/\/change-password/.test(page.url())) {
     problems.push(`a new account was not sent to the change-password screen (at ${page.url()})`);
@@ -878,7 +931,7 @@ log("18z. a new account can change its password and get in");
 
   // Cleared flag, refetched session, then the redirect. Generous: three round trips.
   await page.waitForTimeout(5000);
-  await page.waitForLoadState("networkidle");
+  await settled();
 
   if (/\/change-password/.test(page.url())) {
     problems.push(`still stranded on the change-password screen after changing it (${page.url()})`);
@@ -888,18 +941,18 @@ log("18z. a new account can change its password and get in");
   await shot("after-forced-password-change");
 
   // Back to the administrator. Everything below this point assumes that session.
-  await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.waitForURL(/\/login/, { timeout: 10000 });
   await login(page, EMAIL, PASSWORD);
   await page.waitForTimeout(2000);
-  await page.waitForLoadState("networkidle");
+  await settled();
   if (/\/login/.test(page.url())) {
     problems.push("could not sign back in as the administrator after step 18z");
   }
 }
 
-// --- 18a. narrowing an account to particular groups and applications --------
+// --- 18a. narrowing an account to particular groups and projects --------
 //
 // The API proof that a restricted account sees only its grants lives in the smoke test.
 // What that cannot reach is whether an administrator can actually express the restriction:
@@ -911,7 +964,7 @@ log("18z. a new account can change its password and get in");
 // from local state - while nothing was stored.
 log("18a. granting an account access to particular groups");
 {
-  await page.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/admin/access/users`, { waitUntil: "networkidle" });
   await page.waitForTimeout(800);
 
   const row = page.locator("tbody tr", { hasText: TEST_USER });
@@ -921,140 +974,82 @@ log("18a. granting an account access to particular groups");
     await row.getByRole("button", { name: "Edit Access" }).first().click();
     await page.waitForTimeout(900);
 
-    await expectText(`Access for ${TEST_USER}`, "the access modal");
-    await expectText("Within those environments", "the restriction section");
+    const dialog = page.locator("dialog[open]");
+    const everything = dialog.getByLabel("All projects");
+    const onlyGranted = dialog.getByLabel("Only what I grant");
+    const tab = (name) => dialog.getByRole("tab", { name });
+    const save = async () => {
+      await dialog.getByRole("button", { name: "Save access" }).click();
+      await page.waitForTimeout(1500);
+      await settled();
+    };
 
-    const dialog = page.locator("dialog");
-    const everything = dialog.getByRole("checkbox", {
-      name: /Everything, including applications added later/,
-    });
-    const onlySelected = dialog.getByRole("checkbox", {
-      name: /Only the groups and applications selected below/,
-    });
-
+    await expectText(`User: ${TEST_USER}`, "the access window");
     // A new account starts unrestricted, and the screen has to say so rather than opening
     // on a restriction nobody chose.
     if (!(await everything.isChecked())) {
-      problems.push("a new account does not open as unrestricted");
+      problems.push("a new account does not open as seeing all projects");
     } else {
-      log("  OK   a new account opens as unrestricted");
+      log("  OK   a new account opens as seeing all projects");
     }
 
     /*
-      The group and application pickers exist only once a restriction is chosen: offering them
-      while the account sees everything would be controls that change nothing. They now sit
-      behind a tab, so this looks for the tab rather than for a heading.
-
-      The "Will reach" panel beside them is NOT conditional -- an unrestricted account reaches
-      everything in its estates, which is a figure worth seeing -- so it is not asserted absent
-      here.
+      The figure has to follow the choices rather than the last save: that is the whole point
+      of showing it beside them.
     */
-    if ((await dialog.getByRole("tab", { name: /Individual applications/ }).count()) > 0) {
-      problems.push("the grant pickers are shown while the account is unrestricted");
-    }
-
-    await onlySelected.click();
+    await onlyGranted.click();
+    await expectText("will see no projects at all", "the warning that nothing is granted yet");
     await page.waitForTimeout(1200);
-    const appTab = dialog.getByRole("tab", { name: /Individual applications/ });
-    if ((await appTab.count()) === 0) {
-      problems.push("the grant tabs are not shown once a restriction is chosen");
-    } else {
-      log("  OK   the grant tabs appear once a restriction is chosen");
+    if (!/\(0\)/.test(await tab(/^Has access to/).innerText())) {
+      problems.push("the reach did not fall to nothing when access was narrowed");
     }
 
-    // Grant exactly one application, save, reopen, and read it back from the server.
-    const appBox = dialog.getByRole("checkbox", { name: TEST_APP });
-    await appBox.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
-    if ((await appBox.count()) === 0) {
-      /*
-        Reported with what the picker actually contained. "Does not offer X" sends the reader
-        looking for a filtering bug; the real cause the first time was every request behind
-        this list returning 400, which the modal then rendered as an empty estate.
-      */
-      const shown = await dialog.getByRole("checkbox").allInnerTexts();
-      problems.push(
-        `the application picker does not offer ${TEST_APP} - it shows: ${shown.join(", ") || "nothing"}`,
-      );
+    // Grant exactly one project, save, reopen, and read it back from the server.
+    await tab(/^Projects/).click();
+    await dialog.getByLabel(/^Search projects/).or(dialog.getByPlaceholder(/^Search projects/)).first().fill(TEST_APP);
+    await page.waitForTimeout(900);
+    await dialog.getByText(TEST_APP, { exact: true }).first().waitFor({ timeout: 10000 });
+    await dialog.getByRole("button", { name: /^Add/ }).first().click();
+    await page.waitForTimeout(1200);
+    if (!/\(1\)/.test(await tab(/^Has access to/).innerText())) {
+      problems.push("the reach does not count a project that was just granted");
     } else {
-      await appBox.check();
-      await page.waitForTimeout(300);
-      await dialog.getByRole("button", { name: "Save access" }).click();
-      await page.waitForTimeout(1800);
-      await page.waitForLoadState("networkidle");
+      log("  OK   the reach follows the choices before anything is saved");
+    }
+    await save();
 
-      // The list has to show that the account is narrowed, or an administrator scanning the
-      // table cannot tell a restricted account from an unrestricted one.
-      const restrictedBadge = page.locator("tbody tr", { hasText: TEST_USER })
-        .getByText("Restricted", { exact: true });
-      if ((await restrictedBadge.count()) === 0) {
-        problems.push("a restricted account is not marked as restricted in the users table");
-      } else {
-        log("  OK   the users table marks the account as restricted");
-      }
+    // The list has to show that the account is narrowed, or an administrator scanning the
+    // table cannot tell a restricted account from an unrestricted one.
+    if ((await row.getByText("Restricted", { exact: true }).count()) === 0) {
+      problems.push("a restricted account is not marked as restricted in the users table");
+    } else {
+      log("  OK   the users table marks the account as restricted");
+    }
 
-      // Reopened, so this reads what was stored rather than what was typed.
-      await page.locator("tbody tr", { hasText: TEST_USER })
-        .getByRole("button", { name: "Edit Access" }).first().click();
-      await page.waitForTimeout(1200);
-
-      const reopened = page.locator("dialog");
-      const stored = reopened.getByRole("checkbox", {
-        name: /Only the groups and applications selected below/,
-      });
-      if (!(await stored.isChecked())) {
-        problems.push("the restriction did not persist");
-      } else if (!(await reopened.getByRole("checkbox", { name: TEST_APP }).isChecked())) {
-        problems.push("the application grant did not persist");
+    // Reopened, so this reads what was stored rather than what was typed.
+    await row.getByRole("button", { name: "Edit Access" }).first().click();
+    await page.waitForTimeout(1200);
+    if (!(await onlyGranted.isChecked())) {
+      problems.push("the restriction did not persist");
+    } else {
+      await tab(/^Has access to/).click();
+      await page.waitForTimeout(500);
+      if ((await dialog.getByText(TEST_APP).count()) === 0) {
+        problems.push("the project grant did not persist");
       } else {
         log("  OK   the restriction and its grant were stored, not just displayed");
       }
+    }
+    await shot("admin-user-access");
 
-      await expectText("Will reach", "the live reach panel");
-
-      /*
-        The figure has to track the boxes rather than the last save. Unticking the one granted
-        application must move it with no save in between -- that is the whole point of scoring
-        a candidate, and a figure read back from the stored grant would satisfy the text
-        assertion above while telling an administrator nothing until they reopened the modal.
-      */
-      try {
-        /*
-          Reads the count beside the heading, not the heading. The figure moved out of a
-          sentence and into its own element when the panel gained a list, so matching on
-          "Will reach" alone would compare two identical headings and report no change.
-        */
-        const reachLine = reopened.getByText(/\d+ applications?$/).first();
-        const reachBefore = (await reachLine.innerText()).trim();
-        await reopened.getByRole("checkbox", { name: TEST_APP }).click();
-        await page.waitForTimeout(1200);
-        await page.waitForLoadState("networkidle");
-        const reachAfter = (await reopened.getByText(/\d+ applications?$/).first().innerText()).trim();
-        if (reachBefore === reachAfter) {
-          problems.push("the reach figure did not move when a grant was unticked");
-        } else {
-          log(`  OK   the reach figure tracks the boxes ("${reachBefore}" -> "${reachAfter}")`);
-        }
-      } catch (err) {
-        problems.push(`could not read the live reach figure: ${err.message}`);
-      }
-      await shot("admin-user-access");
-
-      // Put it back, so the account this run created is left as it was found and the later
-      // password-gate steps are driven against an unrestricted account.
-      await reopened.getByRole("checkbox", {
-        name: /Everything, including applications added later/,
-      }).click();
-      await page.waitForTimeout(300);
-      await reopened.getByRole("button", { name: "Save access" }).click();
-      await page.waitForTimeout(1500);
-      await page.waitForLoadState("networkidle");
-
-      if ((await page.locator("tbody tr", { hasText: TEST_USER })
-        .getByText("Restricted", { exact: true }).count()) > 0) {
-        problems.push("clearing the restriction did not take effect");
-      } else {
-        log("  OK   the restriction can be cleared again");
-      }
+    // Put it back, so the account this run created is left as it was found.
+    await everything.click();
+    await page.waitForTimeout(300);
+    await save();
+    if ((await row.getByText("Restricted", { exact: true }).count()) > 0) {
+      problems.push("clearing the restriction did not take effect");
+    } else {
+      log("  OK   the restriction can be cleared again");
     }
   }
 
@@ -1066,7 +1061,7 @@ log("18a. granting an account access to particular groups");
     timeout naming a nav link that is plainly visible in the screenshot. That is a
     genuinely confusing ten minutes, and it cost them once already.
   */
-  const stillOpen = page.locator("dialog");
+  const stillOpen = page.locator("dialog[open]");
   if ((await stillOpen.count()) > 0) {
     await stillOpen.getByRole("button", { name: "Cancel" }).first().click().catch(() => {});
     await page.waitForTimeout(500);
@@ -1081,16 +1076,14 @@ log("18a. granting an account access to particular groups");
 // console error - the switcher renders but the pages keep showing the previous estate's
 // cached rows, or it switches and the pages never refetch.
 //
-// So this creates a real second estate, switches to it, and checks that an application
+// So this creates a real second estate, switches to it, and checks that a project
 // which is plainly visible in the first one is *absent* - then switches back and checks it
 // returns. An empty list is a weak assertion on its own, which is why both directions are
 // driven.
 log("18b. admin panel, environments");
 const UI_ENV = `ui-drive-env-${SUFFIX}`;
 {
-  await page.getByRole("link", { name: "Environments" }).click();
-  await page.waitForURL(/\/admin\/environments/, { timeout: 10000 });
-  await page.waitForLoadState("networkidle");
+  await adminPage("Projects", "Environments", /\/admin\/environments/);
   await expectText("Side by side");
   await expectText("Packages in use");
   await shot("admin-environments");
@@ -1101,21 +1094,28 @@ const UI_ENV = `ui-drive-env-${SUFFIX}`;
   if ((await switcher.count()) === 0) {
     problems.push("the header has no environment switcher");
   }
-  const startingEnv = await switcher.inputValue().catch(() => null);
+  const startingEnv = (await switcher.getAttribute("title")) ?? "";
+  /** What the switcher offers: opened, read, and closed again. */
+  const offered = async () => {
+    const control = page.getByLabel("Environment", { exact: true });
+    await control.click();
+    const names = await page.getByRole("option").allInnerTexts();
+    await page.keyboard.press("Escape");
+    return names.map((n) => n.trim());
+  };
 
   log("18c. creating a second estate through the UI");
   await page.getByRole("button", { name: "New environment" }).click();
   await page.waitForTimeout(400);
-  await page.getByLabel("Name").fill(UI_ENV);
+  await page.locator("dialog[open]").getByLabel("Name").fill(UI_ENV);
   await page.locator("dialog").getByRole("button", { name: "Create environment" }).click();
   await page.waitForTimeout(1200);
-  await page.waitForLoadState("networkidle");
+  await settled();
   /*
     Asserted against the table row, not with a bare text match.
 
-    The header switcher renders the same name as an <option>, and it comes first in the
-    DOM -- so `getByText(...).first()` resolves to the option, which never reports as
-    visible, and the assertion times out while the row is sitting there in plain sight.
+    The side-by-side table above it carries the same name as a column heading, so a bare
+    text match would pass without the environment being listed at all.
   */
   const newRow = page.locator("tbody tr", { hasText: UI_ENV });
   await newRow.first().waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
@@ -1126,33 +1126,29 @@ const UI_ENV = `ui-drive-env-${SUFFIX}`;
   }
 
   // Present in the switcher, not only in the table it was created from.
-  const options = await switcher.locator("option").allInnerTexts();
-  if (!options.includes(UI_ENV)) {
+  const options = await offered();
+  if (!options.some((name) => name.includes(UI_ENV))) {
     problems.push(`the new environment is not offered in the switcher: ${options.join(", ")}`);
   }
 
   log("18d. switching estate changes what every page shows");
-  const newValue = await switcher
-    .locator("option", { hasText: UI_ENV })
-    .first()
-    .getAttribute("value");
-  await switcher.selectOption(newValue ?? "");
+  await pick("Environment", UI_ENV);
   await page.waitForTimeout(600);
 
-  await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page.waitForTimeout(800);
   // The estate was created seconds ago and nothing has ever been uploaded to it. An
-  // application appearing here is data from the other estate that was never dropped.
-  await expectText("No applications match these filters", "the empty new estate");
-  await expectHidden(TEST_APP, "the other estate's application");
-  await shot("applications-empty-estate");
+  // project appearing here is data from the other estate that was never dropped.
+  await expectText(/No projects/, "the empty new estate");
+  await expectHidden(TEST_APP, "the other estate's project");
+  await shot("projects-empty-estate");
 
   log("18e. switching back restores the original estate");
-  await page.getByLabel("Environment", { exact: true }).selectOption(startingEnv ?? "");
+  await pick("Environment", startingEnv);
   await page.waitForTimeout(600);
-  await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page.waitForTimeout(800);
-  await expectText(TEST_APP, "the original estate's application after switching back");
+  await expectText(TEST_APP, "the original estate's project after switching back");
 
   log("18f. deleting the estate requires its name typed back");
   await page.goto(`${BASE}/admin/environments`, { waitUntil: "networkidle" });
@@ -1176,29 +1172,24 @@ const UI_ENV = `ui-drive-env-${SUFFIX}`;
   await page.locator("#confirm-word").fill(UI_ENV);
   await confirmDelete.click();
   await page.waitForTimeout(1200);
-  await page.waitForLoadState("networkidle");
+  await settled();
   if ((await page.locator("tbody tr", { hasText: UI_ENV }).count()) > 0) {
     problems.push("the deleted environment is still listed in the environments table");
   } else {
     log(`  OK   "${UI_ENV}" is gone from the environments table`);
   }
 
-  const afterOptions = await page
-    .getByLabel("Environment", { exact: true })
-    .locator("option")
-    .allInnerTexts();
-  if (afterOptions.includes(UI_ENV)) {
+  const afterOptions = await offered();
+  if (afterOptions.some((name) => name.includes(UI_ENV))) {
     problems.push("the deleted environment is still offered in the switcher");
   }
 }
 
 // --- 19. admin: pending queue ----------------------------------------------
 log("19. admin panel, pending confirmation queue");
-await page.getByRole("link", { name: /Awaiting confirmation/ }).click();
-await page.waitForURL(/\/admin\/pending/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
-await expectText("Applications awaiting confirmation");
-await expectText("risk-scoring-svc", "the seeded unconfirmed application");
+await adminPage("Projects", /Awaiting confirmation/, /\/admin\/pending/);
+await expectText("Projects awaiting confirmation");
+await expectText("risk-scoring-svc", "the seeded unconfirmed project");
 await shot("admin-pending");
 
 log("20. the merge dialog offers once vs. always");
@@ -1213,9 +1204,7 @@ await page.waitForTimeout(400);
 
 // --- 21. admin: CI tokens ---------------------------------------------------
 log("21. admin panel, CI tokens");
-await page.getByRole("link", { name: "CI tokens" }).click();
-await page.waitForURL(/\/admin\/tokens/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await adminPage("Integrations", "CI tokens", /\/admin\/tokens/);
 await expectText("CI ingest tokens");
 // Env-configured tokens must be listed, or an operator is told "no tokens" on a
 // deployment where CI is authenticating perfectly well.
@@ -1230,10 +1219,8 @@ await shot("admin-tokens");
   moving on, so a run of this script leaves the estate as it found it.
 */
 log("21b. admin panel, configuration");
-await page.getByRole("link", { name: "Configuration" }).click();
-await page.waitForURL(/\/admin\/configuration/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
-await expectText("Stale applications");
+await adminPage("System", "Configuration", /\/admin\/configuration/);
+await expectText("Stale projects");
 // The three sections that were gathered here from three different tabs.
 await expectText("Vulnerability database updates");
 await expectText("Monthly report delivery");
@@ -1459,11 +1446,9 @@ await page.waitForTimeout(600);
 
 // --- 22. admin: audit log ---------------------------------------------------
 log("22. admin panel, audit log");
-await page.getByRole("link", { name: "Audit log" }).click();
-await page.waitForURL(/\/admin\/audit/, { timeout: 10000 });
-await page.waitForLoadState("networkidle");
+await adminPage("System", "Audit log", /\/admin\/audit/);
 await expectText("Audit log");
-await expectText("Registered application", "the create entry from step 15");
+await expectText("Registered project", "the create entry from step 15");
 await expectText("Created account", "the create entry from step 18");
 await expectText(EMAIL, "the actor");
 await shot("admin-audit");
@@ -1645,23 +1630,23 @@ if (!wasEnabled) {
 
   log("22c. enable scanning and wait for the sweep");
   await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
-  await page.getByLabel("Enable Grype scan").click();
-  await page.waitForTimeout(2500);
+  await toggleScanning(page.getByLabel("Enable Grype scan"));
 }
 
 // Wait for coverage to reach 100% (or give up and report, rather than hanging).
-let swept = false;
-for (let attempt = 0; attempt < 25; attempt += 1) {
-  await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
-  await page.waitForTimeout(1000);
-  const body = await page.locator("body").innerText();
-  if (/\(100%\)/.test(body)) {
-    swept = true;
-    break;
-  }
-  await page.waitForTimeout(3000);
-}
+// Ten minutes: three scanners over every package, on a machine that may have to unpack their
+// databases first.
+await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "load" });
+// The page refreshes itself while a sweep runs, so it is watched rather than reloaded:
+// that is also what an administrator sees.
+const swept = await page
+  .getByText(/\(100%\)/)
+  .first()
+  .waitFor({ timeout: 10 * 60 * 1000 })
+  .then(() => true, () => false);
+await settled();
 log(`  sweep complete: ${swept}`);
+if (!swept) problems.push("the vulnerability sweep did not finish within ten minutes");
 
 if (swept) {
   await page.goto(`${BASE}/vulnerabilities`, { waitUntil: "networkidle" });
@@ -1674,17 +1659,22 @@ if (swept) {
   // log4j 2.14.1 was upgraded away in the demo estate, so it is only reachable with
   // dropped packages included - which is also the realistic shape of this question when
   // someone checks historical exposure to an old CVE.
-  await page.getByLabel("Include dropped packages").click();
-  await page.waitForTimeout(600);
+  await page.goto(`${BASE}/vulnerabilities?currentOnly=false`, { waitUntil: "networkidle" });
   await page.getByLabel("Search advisories").fill("CVE-2021-44228");
   await page.waitForTimeout(1800);
-  await page.waitForLoadState("networkidle");
+  await settled();
   const advisoryLink = page.locator('a[href^="/vulnerabilities/"]').first();
   if ((await advisoryLink.count()) > 0) {
+    // The CVE is the name people know it by, whatever id the database files it under.
+    const shown = (await advisoryLink.innerText()).trim();
+    if (!shown.startsWith("CVE-2021-44228")) {
+      problems.push(`an advisory with a CVE is listed as ${shown}`);
+    } else {
+      log("  OK   the advisory is listed under its CVE");
+    }
     await advisoryLink.click();
     await page.waitForURL(/\/vulnerabilities\/.+/, { timeout: 10000 });
-    await page.waitForLoadState("networkidle");
-    await expectText("Advisory");
+    await settled();
     await expectText("Also known as", "the alias field that makes CVE search work");
     await shot("vuln-advisory-detail");
   } else {
@@ -1695,31 +1685,44 @@ if (swept) {
   await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
   await page.waitForTimeout(1200);
   // The overview's half of the split: who to chase. The packages ranking is on analytics.
-  await expectText("Vulnerable Applications");
-  /*
-    The row count in the title. These tables are the server's worst N, and sorting reorders
-    only those N - so ascending shows the least vulnerable *of the worst N*. Without the cap
-    on screen that reads as "our safest applications", so the cap is a correctness assertion
-    rather than a cosmetic one.
-  */
-  await expectText("\u00b7 top ", "the row cap that stops an ascending sort reading as an estate ranking");
+  await expectText("Vulnerable projects");
   // The combined total, then the split that explains it. All three have to be present:
   // the total alone would be a base-image-age figure wearing a dependency label.
-  await expectText("vulnerability findings in total");
-  await expectText("Application dependencies");
-  await expectText("Base image and runtimes");
-  // The merged column, so the pair reads as a pair rather than two addable numbers.
-  await expectText("Findings (app / base image)");
+  await expectText("findings in total");
+  await expectText("Application libraries");
+  await expectText("Runtime image libraries");
   await shot("overview-with-vulnerabilities");
 
-  await page.goto(`${BASE}/analytics`, { waitUntil: "networkidle" });
-  await page.waitForTimeout(2000);
-  // Analytics' half: what to fix, and how much of it nobody's team owns.
-  await expectText("Vulnerable Packages");
-  await expectText("Base image exposure");
-  await expectText("vulnerability findings in total");
-  await shot("analytics-with-vulnerabilities");
+  await driveSort("/", "Project", { markerColumn: "Expl" });
+  await driveSort("/", "High", { markerColumn: "Expl" });
+  await driveSort("/inventory", "Package", { markerColumn: "Vulnerable Projects" });
+  await driveSort("/inventory", "Findings", { markerColumn: "Distribution" });
+  await driveSort("/vulnerabilities", "Advisory");
+  await driveSort("/vulnerabilities", "Projects");
 
+  log("22e-1. the analytics report, its period and its PDF");
+  await page.goto(`${BASE}/analytics`, { waitUntil: "networkidle" });
+  await page.waitForTimeout(1500);
+  await expectText("Open vulnerabilities", "the headline tile");
+  await expectText("What changed in", "the change table");
+  await page.getByRole("button", { name: "Last 90 days" }).click();
+  await page.waitForURL(/period=/, { timeout: 10000 });
+  await settled();
+  await shot("analytics-with-vulnerabilities");
+  {
+    // Followed rather than clicked: the PDF is served to open in the browser, not to save.
+    const href = await page.getByRole("link", { name: "Download PDF" }).getAttribute("href");
+    const pdf = await page.request.get(`${BASE}${href}`);
+    const bytes = await pdf.body();
+    if (!pdf.ok() || bytes.subarray(0, 5).toString() !== "%PDF-") {
+      problems.push(`the analytics PDF is not a PDF: status ${pdf.status()}, ${bytes.length} bytes`);
+    } else {
+      log(`  OK   the analytics PDF downloads (${bytes.length} bytes)`);
+    }
+  }
+
+  await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
+  await page.waitForTimeout(1000);
   // --- 22e-2. the dashboard filter ------------------------------------------
   /*
    * The filter is the part with the most ways to mislead, so it is driven rather than just
@@ -1733,7 +1736,7 @@ if (swept) {
   await page.waitForTimeout(1800);
   await expectText("Filtered:", "the banner naming the active filter");
   await expectText("Unfiltered, for reference", "what the figures were narrowed from");
-  await shot("analytics-filtered-severity");
+  await shot("overview-filtered-severity");
 
   log("22e-3. filtering to application dependencies only");
   await page.getByRole("group", { name: "Package scope" }).getByRole("button", { name: "App deps" }).click();
@@ -1741,13 +1744,8 @@ if (swept) {
   await page.waitForTimeout(1800);
   // Excluded, not zero. This is the invariant the whole feature is built around, one level
   // down from the feature flag.
-  await expectText("Excluded by the current filter", "the base-image panel under an app-only filter");
-  if (await page.getByText("Base image exposure").isVisible().catch(() => false)) {
-    problems.push("base image exposure card rendered while excluded by the scope filter");
-  } else {
-    log("  OK   base-image exposure card dropped rather than shown empty");
-  }
-  await shot("analytics-filtered-scope");
+  await expectText("Excluded by the current filter", "the runtime-image panel under an app-only filter");
+  await shot("overview-filtered-scope");
 
   log("22e-4. clearing the filter");
   await page.getByRole("button", { name: "Clear filter" }).click();
@@ -1762,19 +1760,19 @@ if (swept) {
     log("  OK   filter cleared from the URL and the page");
   }
 
-  log("22f. per-application findings tab");
-  await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+  log("22f. per-project findings tab");
+  await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page.getByRole("link", { name: "payments-api" }).first().click();
-  await page.waitForURL(/\/applications\/[0-9a-f-]+/, { timeout: 10000 });
-  await page.getByRole("tab", { name: "Vulnerabilities" }).click();
-  await page.waitForLoadState("networkidle");
+  await page.waitForURL(/\/projects\/[0-9a-f-]+/, { timeout: 10000 });
+  await page.getByRole("tab", { name: "Vulnerabilities", exact: true }).click();
+  await settled();
   await page.waitForTimeout(1200);
   // Asserted on copy unique to the tiles: the filter dropdown carries the same two
   // labels as <option> elements, and an unselected option is not visible, so a plain
   // text match resolves to the hidden one and times out.
   await expectText("Fixed by rebuilding on a newer base image", "the base-image tile");
   await expectText("across", "the affected-package count on the app tile");
-  await shot("application-vulnerabilities");
+  await shot("project-vulnerabilities");
 
   // --- 22g. accepting a risk ------------------------------------------------
   /*
@@ -1790,7 +1788,7 @@ if (swept) {
   log("22g. accepting a risk keeps its dialog open");
   const acceptButton = page.getByRole("button", { name: "Accept risk" }).first();
   if ((await acceptButton.count()) === 0) {
-    log("  note: no unsuppressed finding on this application to accept");
+    log("  note: no unsuppressed finding on this project to accept");
   } else {
     await acceptButton.click();
     await page.waitForTimeout(900);
@@ -1822,7 +1820,7 @@ if (swept) {
       */
       await expectText("What are you claiming?", "the VEX status field");
       const statusSelect = dialog.getByLabel("VEX status");
-      if ((await statusSelect.inputValue()) !== "") {
+      if (!/Choose one/.test(await statusSelect.innerText())) {
         problems.push("the VEX status defaulted to a value instead of asking");
       }
       await dialog.getByLabel(/Why is this risk accepted/).fill("ui-drive: checking the form");
@@ -1836,16 +1834,14 @@ if (swept) {
       // Justification is asked for `not affected` and only there -- it is the one state the
       // spec attaches one to, because there is nothing to justify about a finding you agree
       // is real. The API rejects the mismatch either way, so the form must not offer it.
-      await statusSelect.selectOption("not_affected");
-      await page.waitForTimeout(400);
+      await pick("VEX status", /^Not affected/, dialog);
       await expectText("Why is it not affected?", "the justification field for not_affected");
       if (await submit.isEnabled()) {
         problems.push("submit was enabled for not_affected with no justification chosen");
       }
       await shot("accept-risk-modal");
 
-      await statusSelect.selectOption("affected");
-      await page.waitForTimeout(400);
+      await pick("VEX status", /^Affected/, dialog);
       if ((await dialog.getByLabel("VEX justification").count()) > 0) {
         problems.push("the justification field stayed visible on a status that cannot carry one");
       } else {
@@ -1874,8 +1870,7 @@ if (swept) {
       await page.waitForTimeout(900);
       const live = page.locator("dialog[open]");
       await live.getByLabel(/Why is this risk accepted/).fill(REASON);
-      await live.getByLabel("VEX status").selectOption("affected");
-      await page.waitForTimeout(300);
+      await pick("VEX status", /^Affected/, live);
       await live.getByRole("button", { name: "Accept risk" }).click();
       await page.waitForTimeout(1500);
 
@@ -1889,7 +1884,6 @@ if (swept) {
       if ((await acceptedRow.count()) === 0) {
         problems.push("the accepted risk did not appear in the admin table");
       } else {
-        await expectText("Published as", "the published-status column on accepted risks");
         // The label, not the raw enum: "affected" alone reads as a database value, and this
         // column is where somebody checks what is being said on their behalf.
         await expectText("Affected, risk accepted", "the published status of the new row");
@@ -1916,8 +1910,7 @@ if (!wasEnabled) {
   await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
   const box = page.getByLabel(/Enabled . packages are matched|Enable Grype scan/);
   if ((await box.count()) > 0) {
-    await box.first().click();
-    await page.waitForTimeout(1500);
+    await toggleScanning(box.first());
     log("  restored scanning to disabled");
   }
 }
@@ -1929,21 +1922,25 @@ if (!wasEnabled) {
 // where one does not.
 log("22b-dep. dependants in the component list");
 {
-  await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page
     .locator("tbody tr", { hasText: TEST_APP })
-    .locator('a[href^="/applications/"]')
+    .locator('a[href^="/projects/"]')
     .first()
     .click();
-  await page.waitForURL(/\/applications\/[0-9a-f-]+/, { timeout: 10000 });
-  await page.waitForLoadState("networkidle");
+  await page.waitForURL(/\/projects\/[0-9a-f-]+/, { timeout: 10000 });
+  await settled();
   await page.waitForTimeout(600);
+
+  await page.getByRole("tab", { name: "Current components" }).click();
+  await settled();
+  await page.waitForTimeout(400);
 
   const lodashRow = page.locator("tbody tr", { hasText: "lodash" }).first();
   const expressRow = page.locator("tbody tr", { hasText: "express" }).first();
 
   if ((await lodashRow.count()) === 0 || (await expressRow.count()) === 0) {
-    problems.push("the uploaded fixture's packages are not on the application page");
+    problems.push("the uploaded fixture's packages are not on the project page");
   } else {
     const lodashText = (await lodashRow.innerText()).replace(/\s+/g, " ");
     const expressText = (await expressRow.innerText()).replace(/\s+/g, " ");
@@ -1983,15 +1980,15 @@ log("22b-dep. dependants in the component list");
 // So this follows the href for real rather than trusting that a link exists.
 log("22b-raw. SBOM download from the scan history");
 {
-  await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page
     .locator("tbody tr", { hasText: TEST_APP })
-    .locator('a[href^="/applications/"]')
+    .locator('a[href^="/projects/"]')
     .first()
     .click();
-  await page.waitForURL(/\/applications\/[0-9a-f-]+/, { timeout: 10000 });
+  await page.waitForURL(/\/projects\/[0-9a-f-]+/, { timeout: 10000 });
   await page.getByRole("tab", { name: /Scan history/ }).click();
-  await page.waitForLoadState("networkidle");
+  await settled();
 
   const link = page.locator('tbody tr a[href*="/raw"]').first();
 
@@ -2054,16 +2051,16 @@ log("22b-raw. SBOM download from the scan history");
 // and rejected on click.
 log("22c. export dialog");
 {
-  await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page
     .locator("tbody tr", { hasText: TEST_APP })
-    .locator('a[href^="/applications/"]')
+    .locator('a[href^="/projects/"]')
     .first()
     .click();
-  await page.waitForURL(/\/applications\/[0-9a-f-]+/, { timeout: 10000 });
-  await page.waitForLoadState("networkidle");
+  await page.waitForURL(/\/projects\/[0-9a-f-]+/, { timeout: 10000 });
+  await settled();
 
-  await page.getByRole("button", { name: "Export…" }).click();
+  await page.getByRole("button", { name: "Export SBOM…" }).click();
   await page.waitForTimeout(400);
 
   await expectText("Format", "the export format field");
@@ -2073,7 +2070,7 @@ log("22c. export dialog");
   await expectText("Safe to send outside the organisation", "the inventory disclosure hint");
 
   const sbomHref = await page
-    .locator('a[href*="/api/v1/exports/applications/"]')
+    .locator('a[href*="/api/v1/exports/projects/"]')
     .first()
     .getAttribute("href");
   if (!/format=cyclonedx&flavour=inventory/.test(sbomHref ?? "")) {
@@ -2081,12 +2078,12 @@ log("22c. export dialog");
   }
 
   const vexHref = await page.locator('a[href$="/vex"]').first().getAttribute("href");
-  if (!/\/api\/v1\/exports\/applications\/[0-9a-f-]+\/vex$/.test(vexHref ?? "")) {
+  if (!/\/api\/v1\/exports\/projects\/[0-9a-f-]+\/environments\/[0-9a-f-]+\/vex$/.test(vexHref ?? "")) {
     problems.push(`VEX link malformed: ${vexHref}`);
   }
 
   // Enriched must warn about what it carries, in different words from the inventory hint.
-  await page.getByLabel("Export contents").selectOption("enriched");
+  await pick("Export contents", "Inventory with findings");
   await page.waitForTimeout(300);
   await expectText("Internal use", "the enriched disclosure hint");
   await shot("export-dialog-enriched");
@@ -2096,14 +2093,16 @@ log("22c. export dialog");
     AND stop offering the combination: a Download button that is guaranteed to 400 would be a
     trap rather than a safeguard, and this is the interaction that produces it.
   */
-  await page.getByLabel("Export format").selectOption("spdx");
+  await pick("Export format", /SPDX/);
   await page.waitForTimeout(300);
-  const flavourOptions = await page.getByLabel("Export contents").locator("option").count();
+  await page.getByLabel("Export contents", { exact: true }).click();
+  const flavourOptions = await page.getByRole("option").count();
+  await page.getByRole("option").first().click();
   if (flavourOptions !== 1) {
     problems.push(`SPDX still offers ${flavourOptions} content options; expected only inventory`);
   }
   const spdxHref = await page
-    .locator('a[href*="/api/v1/exports/applications/"]')
+    .locator('a[href*="/api/v1/exports/projects/"]')
     .first()
     .getAttribute("href");
   if (!/format=spdx&flavour=inventory/.test(spdxHref ?? "")) {
@@ -2114,17 +2113,17 @@ log("22c. export dialog");
 
   // getByLabel, not getByRole: the modal carries both an aria-labelled x and a footer button
   // reading "Close", and a role lookup by name matches them both.
-  await page.getByLabel("Close").click();
+  await page.locator("dialog[open]").getByLabel("Close").first().click();
   await page.waitForTimeout(300);
   log("  OK   export dialog offers only combinations the API will serve");
 }
 
 // --- 23. clean up the records this run created ------------------------------
 log("23. clean up");
-// Navigated by URL rather than by link text. "Applications" and "Users" each
+// Navigated by URL rather than by link text. "Projects" and "Users" each
 // appear twice - once in the main nav, once as an admin tab - and a name-based
 // locator resolves to the main-nav one, which leaves the admin panel entirely.
-await page.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
+await page.goto(`${BASE}/admin/access/users`, { waitUntil: "networkidle" });
 
 /*
  * Loops over every `ui-drive-user` account, not just this run's.
@@ -2134,18 +2133,19 @@ await page.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
  * one - and the confirmation dialog then asked for a name this run had never generated, so
  * cleanup hung waiting for a label that would never appear. The failure looked like a
  * broken dialog and was really an accumulated fixture, so this drains them all, exactly as
- * the application cleanup below already does.
+ * the project cleanup below already does.
  */
 let usersDeleted = 0;
 for (let attempt = 0; attempt < 10; attempt += 1) {
   await page.getByLabel("Search accounts").fill("ui-drive-user");
   await page.waitForTimeout(900);
-  await page.waitForLoadState("networkidle");
+  await settled();
 
-  const deleteButtons = page.getByRole("button", { name: "Delete" });
-  if ((await deleteButtons.count()) === 0) break;
+  const menus = page.getByRole("button", { name: /^More actions for ui-drive-user/ });
+  if ((await menus.count()) === 0) break;
 
-  await deleteButtons.first().click();
+  await menus.first().click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.waitForTimeout(400);
 
   const dialog = page.locator("dialog[open]");
@@ -2178,38 +2178,38 @@ if (usersDeleted === 0) {
   log(`  OK   removed ${usersDeleted} test account(s)`);
 }
 
-await page.goto(`${BASE}/admin/applications`, { waitUntil: "networkidle" });
-await page.getByLabel("Search applications").fill("ui-drive-app");
+await page.goto(`${BASE}/admin/projects`, { waitUntil: "networkidle" });
+await page.getByLabel("Search projects", { exact: true }).fill("ui-drive-app");
 await page.waitForTimeout(900);
-await page.waitForLoadState("networkidle");
+await settled();
 
 // Loops rather than deleting one, so a run that crashed partway through does
-// not leave its application behind for every subsequent run to accumulate.
+// not leave its project behind for every subsequent run to accumulate.
 for (let attempt = 0; attempt < 10; attempt += 1) {
-  const rows = page.locator('tbody tr a[href^="/applications/"]');
+  const rows = page.locator('tbody tr a[href^="/projects/"]');
   if ((await rows.count()) === 0) break;
 
   const name = (await rows.first().innerText()).trim();
   await page.getByRole("button", { name: "Delete" }).first().click();
   await page.waitForTimeout(400);
-  // The confirm word is the application's own name, so it has to be read from
+  // The confirm word is the project's own name, so it has to be read from
   // the row rather than assumed to be this run's.
   await page.getByLabel(`Type ${name} to confirm`).fill(name);
   const appDeleted = page.waitForResponse(
-    (res) => res.request().method() === "DELETE" && /\/admin\/applications\//.test(res.url()),
+    (res) => res.request().method() === "DELETE" && /\/admin\/projects\//.test(res.url()),
     { timeout: 10000 },
   );
   await page.getByRole("button", { name: "Delete", exact: true }).last().click();
   const appDeleteRes = await appDeleted;
   if (appDeleteRes.status() !== 200) {
-    problems.push(`application delete returned ${appDeleteRes.status()}, expected 200`);
+    problems.push(`project delete returned ${appDeleteRes.status()}, expected 200`);
   }
   await page.waitForTimeout(600);
-  await page.waitForLoadState("networkidle");
+  await settled();
   log(`  OK   removed ${name}`);
 }
 
-await expectHidden(TEST_APP, "the deleted test application");
+await expectHidden(TEST_APP, "the deleted test project");
 await shot("admin-after-cleanup");
 
 // --- 24. dark mode ---------------------------------------------------------
@@ -2247,7 +2247,7 @@ await expectText("/api/v1", "the API base URL");
     // And it actually authenticates. Fetched from inside the page so it travels through the
     // same origin the app uses.
     const status = await page.evaluate(async (token) => {
-      const r = await fetch("/api/v1/applications?pageSize=1", {
+      const r = await fetch("/api/v1/projects?pageSize=1", {
         headers: { Authorization: `Bearer ${token}` },
         // No cookie, so the bearer header is the only credential.
         credentials: "omit",
@@ -2297,8 +2297,8 @@ async function driveSort(route, headerName, { expectRowsChange = true, markerCol
   await page.locator("tbody tr").first().waitFor({ timeout: 15000 });
 
   /*
-    The overview and analytics pages carry several tables at once, and they share column
-    names - "Package" and "Apps" each appear in two of them. Unscoped, the lookup would
+    The overview and inventory pages carry several tables at once, and they share column
+    names - "Package" and "Projects" each appear in several of them. Unscoped, the lookup would
     take whichever header came first in the DOM and then compare row text from every table
     on the page, so a sort that worked would look broken and a broken one could look fine.
     `markerColumn` names a column unique to the intended table and scopes both to it.
@@ -2333,7 +2333,7 @@ async function driveSort(route, headerName, { expectRowsChange = true, markerCol
 
   // First click: the column's natural direction.
   await button.click();
-  await page.waitForLoadState("networkidle");
+  await settled();
   await page.waitForTimeout(350);
   const firstDir = await sortState();
   const afterFirst = await rowsNow();
@@ -2345,7 +2345,7 @@ async function driveSort(route, headerName, { expectRowsChange = true, markerCol
 
   // Second click: the reverse.
   await button.click();
-  await page.waitForLoadState("networkidle");
+  await settled();
   await page.waitForTimeout(350);
   const secondDir = await sortState();
   const afterSecond = await rowsNow();
@@ -2371,92 +2371,24 @@ async function driveSort(route, headerName, { expectRowsChange = true, markerCol
 log("23b. sortable column headers");
 // One server-paginated table per shape, plus two client-sorted ones. Between them these
 // cover both hooks, the attribute-keyed sort, and a ranked (non-alphabetical) column.
-await driveSort("/applications", "Application");
-await driveSort("/applications", "Components");
-await driveSort("/applications", "Squad");
-await driveSort("/admin/users", "Identifier", { expectRowsChange: false });
+await driveSort("/projects", "Project");
+await driveSort("/projects", "Components");
+await driveSort("/projects", "Squad");
+await driveSort("/admin/access/users", "Identifier", { expectRowsChange: false });
 await driveSort("/admin/audit", "Action");
 await driveSort("/admin/tokens", "Name", { expectRowsChange: false });
-await driveSort("/analytics", "Ecosystem");
+await driveSort("/inventory", "Ecosystem", { markerColumn: "Share" });
+await driveSort("/inventory", "Distribution", { markerColumn: "Distribution" });
+await driveSort("/inventory", "Runtime", { markerColumn: "Runtime" });
 
-/*
-  The analytics platform table sorted nothing until these tables were unified: it mapped the
-  unsorted rows while the header flipped its caret and announced a direction, so the control
-  looked correct and did nothing. driveSort's row-reordering assertion is exactly the check
-  for that, and it had simply never been pointed here. Both tabs now, because the point of
-  sharing the component is that neither can drift again.
-*/
-/*
-  Scoped on "Name", not "Share": several tables on these pages carry a Share column, and the
-  widely-deployed-packages table has one and sits earlier in the DOM, so a "Share" marker
-  resolved to a table whose first column is "Package". "Name" is the platform tables' own
-  distinctive header. Both platform tables have it and .first() takes the OS one, which is
-  the point of sharing the component -- driving either exercises both.
-*/
-await driveSort("/analytics", "Name", { markerColumn: "Name" });
-await driveSort("/analytics", "Apps", { markerColumn: "Name" });
-
-/*
-  The two vulnerability rankings. Both are one shared component that the overview and the
-  analytics page each render, so the full click cycle runs here against the overview copy
-  and the analytics copy is checked for the controls themselves below - that pair catches a
-  page that stopped sharing the component without doubling the runtime.
-
-  "Application" and "Package" are text columns (first click ascending); "Fixable" and
-  "Advisories" are numeric (first click descending). Driving one of each proves the
-  type-aware first direction reaches these tables and not just the paginated ones.
-*/
-await driveSort("/", "Application", { markerColumn: "Findings \\(app / base image\\)" });
-/*
-  "Fixable" rather than "Crit" for the numeric case. Critical counts are 0 on every row of
-  the seeded estate, and reversing a uniform column legitimately cannot reorder anything -
-  equal values fall through to the tiebreaker, which stays ascending in both directions by
-  design. Asserting a reordering there would be a claim about the fixture, not the control.
-  Crit is still driven, for its caret and its announcement, with that assertion off.
-*/
-await driveSort("/", "Fixable", { markerColumn: "Findings \\(app / base image\\)" });
-await driveSort("/", "Crit", {
-  markerColumn: "Findings \\(app / base image\\)",
-  expectRowsChange: false,
-});
-await driveSort("/analytics", "Advisories", { markerColumn: "Advisories" });
-await driveSort("/analytics", "Package", { markerColumn: "Advisories" });
-
-/*
-  Each page owns exactly one of the two rankings: the overview answers "who do I chase" and
-  analytics answers "what do we fix". Asserted as ownership rather than presence, because the
-  failure worth catching is a card quietly reappearing on both pages, which looks fine.
-*/
-await page.goto(`${BASE}/analytics`, { waitUntil: "networkidle" });
-await page.waitForTimeout(2000);
-if ((await page.getByText("Vulnerable Applications").count()) > 0) {
-  problems.push("Vulnerable Applications is back on analytics; the overview owns it");
-} else {
-  log("  OK   analytics does not duplicate the overview's application ranking");
-}
-for (const [title, marker] of [["Vulnerable Packages", "Advisories"]]) {
-  const table = page
-    .locator("table")
-    .filter({ has: page.getByRole("columnheader", { name: new RegExp(marker, "i") }) })
-    .first();
-  if ((await table.count()) === 0) {
-    log(`  note: ${title} has no rows on /analytics, so its headers cannot be checked`);
-    continue;
-  }
-  const buttons = await table.locator("thead button").count();
-  if (buttons === 0) {
-    problems.push(`${title} on /analytics renders no sort buttons`);
-  } else {
-    log(`  OK   /analytics ${title}: ${buttons} sortable headers`);
-  }
-}
+// The tables that only exist while scanning is on are sorted in step 22e.
 
 // The neutral state: a column nobody has clicked must announce itself as unsorted, or the
 // caret is decoration rather than state.
-await page.goto(`${BASE}/applications`, { waitUntil: "networkidle" });
+await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
 await page.locator("tbody tr").first().waitFor({ timeout: 15000 });
 const untouched = await page
-  .getByRole("columnheader", { name: /Scans/i })
+  .getByRole("columnheader", { name: /Components/i })
   .first()
   .getAttribute("aria-sort");
 if (untouched !== "none") {
@@ -2490,7 +2422,7 @@ if ((await exactBox.count()) === 0) {
     freshly resolved locator instead.
   */
   await exactBox.click();
-  await page.waitForLoadState("networkidle");
+  await settled();
   await page.waitForTimeout(800);
 
   if (!(await page.getByLabel("Exact name match").isChecked())) {
@@ -2520,7 +2452,7 @@ if ((await exactBox.count()) === 0) {
   await shot("exact-name-match");
 
   await page.getByLabel("Exact name match").click();
-  await page.waitForLoadState("networkidle");
+  await settled();
   await page.waitForTimeout(500);
   if (page.url().includes("match=exact")) {
     problems.push("unchecking exact match left match=exact in the URL");
@@ -2541,141 +2473,6 @@ if ((await listExact.count()) === 0) {
   problems.push("the list search's exact-match checkbox does not default to checked");
 } else {
   log("  OK   the list search defaults to exact matching");
-}
-
-// --- 23d. top advisories card and its expandable package list ---------------
-/*
-  Two things to prove. The card sorts by blast radius by default while the full table on the
-  vulnerabilities tab sorts by severity, so the two must not have been wired to one shared
-  default. And the package count must open: a count that cannot be expanded is exactly the
-  state this replaced, and it would look identical in a screenshot.
-
-  Scoped on "Severity" rather than "Advisory". markerColumn is an unanchored regex, and
-  /Advisory/i also matches the "Advisories" header on the Vulnerable Packages card, which
-  sits earlier in the DOM -- the lookup would have quietly measured the wrong table.
-*/
-log("23d. top advisories card and package disclosure");
-
-/*
-  Every table that counts applications opens to name them. Analytics only, now that it owns
-  all four of them -- the packages ranking, the advisories card and both platform tables.
-  The counts come from four different aggregates, and a cell wired to the wrong one would
-  still expand and still look right, so several are sampled rather than one.
-*/
-for (const route of ["/analytics"]) {
-  await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
-  await page.waitForTimeout(1800);
-  const appSummaries = page.locator("tbody details > summary");
-  const n = await appSummaries.count();
-  if (n === 0) {
-    problems.push(`no expandable counts anywhere on ${route}`);
-    continue;
-  }
-  let opened = 0;
-  for (let i = 0; i < Math.min(n, 6); i++) {
-    const s = appSummaries.nth(i);
-    const before = await page.locator("tbody details[open] a").count();
-    await s.click();
-    await page.waitForTimeout(180);
-    const after = await page.locator("tbody details[open] a").count();
-    if (after > before) opened += 1;
-  }
-  if (opened === 0) {
-    problems.push(`${route}: no expandable count revealed anything`);
-  } else {
-    log(`  OK   ${route}: ${opened} of ${Math.min(n, 6)} sampled counts expanded (${n} total)`);
-  }
-  await shot("expandable-counts-analytics");
-}
-
-await driveSort("/analytics", "Advisory", { markerColumn: "Severity" });
-await driveSort("/analytics", "Apps", { markerColumn: "Severity" });
-
-// Analytics only: the advisories ranking answers "what should we fix", which is this
-// page's question. The overview keeps the applications ranking instead.
-await page.goto(`${BASE}/analytics`, { waitUntil: "networkidle" });
-await page.waitForTimeout(1800);
-const advisoryCard = page
-  .locator("table")
-  .filter({ has: page.getByRole("columnheader", { name: /Severity/i }) })
-  .first();
-if ((await advisoryCard.count()) === 0) {
-  problems.push("the advisories card is missing on /analytics");
-} else {
-  log("  OK   /analytics carries the advisories card");
-}
-
-/*
-  currentOnly=false deliberately. The default view adds `sc.scan_id = a.latest_scan_id` to
-  the WHERE clause, which makes the historical count's own FILTER
-  (`sc.scan_id <> a.latest_scan_id`) unsatisfiable -- so "Apps dropped" is structurally 0
-  there, and a count with an empty list renders as a plain number rather than a disclosure.
-  Driving the default view would assert two disclosures and never exercise the historical
-  list at all.
-*/
-await page.goto(`${BASE}/vulnerabilities?currentOnly=false`, { waitUntil: "networkidle" });
-await page.waitForTimeout(1500);
-if ((await page.locator("tbody tr").count()) === 0) {
-  log("  note: no advisories in this estate, so the disclosure cannot be driven");
-} else {
-  /*
-    Three disclosures per row: affected packages, applications now, applications with
-    history. Each is driven, because they read from different aggregates with different
-    FILTERs and a cell wired to the wrong one would still expand and still look right.
-  */
-  const firstRow = page.locator("tbody tr").first();
-  const summaries = firstRow.locator("details > summary");
-  const found = await summaries.count();
-
-  /*
-    Not a fixed count of disclosures. Any of the three numbers can legitimately be zero -- an
-    advisory can affect no current build, or every build except the current one -- and a zero
-    renders as a plain number by design, because a control that opens onto an empty box is
-    worse than the number it replaced. Asserting "three" made the test a claim about the
-    fixture; twice it failed while the feature was correct.
-
-    So the rule under test is the actual invariant: a cell is a disclosure exactly when it
-    counted something. The expected number is read from the row itself.
-  */
-  const cells = firstRow.locator("td");
-  const cellCount = await cells.count();
-  if (cellCount !== 7) {
-    problems.push(`advisory row shape changed: expected 7 cells, found ${cellCount} -- the count columns below are positional`);
-  }
-  // Severity, Advisory, Description, [Packages, Apps now, Apps dropped], Fix
-  let expected = 0;
-  for (const i of [3, 4, 5]) {
-    // Closed <details> hides its chips and its overflow note, so this is just the number.
-    const text = (await cells.nth(i).innerText()).trim();
-    const n = Number(text.split(/\s+/)[0].replace(/,/g, ""));
-    if (Number.isFinite(n) && n > 0) expected++;
-  }
-  if (found !== expected) {
-    problems.push(
-      `advisory row has ${expected} non-zero count(s) but ${found} expandable one(s): a count that counted something must be openable`,
-    );
-  } else {
-    log(`  OK   ${found} of 3 counts are non-zero, and exactly those are expandable`);
-  }
-  /*
-    Counted under details[open] rather than as plain descendants. A closed <details> keeps
-    its children in the DOM, so counting all of them would report the same number before and
-    after the click and the assertion could never fail. The selector is any link, not just
-    the package one: application chips point at /applications instead.
-  */
-  const open = firstRow.locator("details[open] a");
-  for (let i = 0; i < found; i++) {
-    const before = await open.count();
-    await summaries.nth(i).click();
-    await page.waitForTimeout(250);
-    const after = await open.count();
-    if (after <= before) {
-      problems.push(`expanding count ${i + 1} on an advisory row revealed nothing (${before} -> ${after})`);
-    } else {
-      log(`  OK   advisory disclosure ${i + 1} of ${found} listed ${after - before} entr(y/ies)`);
-    }
-  }
-  await shot("advisory-packages-expanded");
 }
 
 // --- 24. the authentication tab -------------------------------------------
@@ -2731,7 +2528,7 @@ await page
   .filter({ hasText: /^(Failed|Working|Reachable)$/ })
   .first()
   .waitFor({ timeout: 20000 });
-await page.waitForLoadState("networkidle");
+await settled();
 
 {
   const body = await page.locator("body").innerText();
@@ -2782,11 +2579,10 @@ await darkPage.getByText("Needs attention").waitFor({ timeout: 10000 });
 await darkShot(darkPage, "dark-dashboard");
 
 await darkPage.goto(`${BASE}/analytics`, { waitUntil: "networkidle" });
-// `.first()`: "scan coverage" appears both in the banner and as a tile label.
-await darkPage.getByText("scan coverage").first().waitFor({ timeout: 15000 });
+await darkPage.getByText("Where vulnerabilities stand").first().waitFor({ timeout: 15000 });
 await darkShot(darkPage, "dark-analytics", { fullPage: true });
 
-await darkPage.goto(`${BASE}/admin/users`, { waitUntil: "networkidle" });
+await darkPage.goto(`${BASE}/admin/access/users`, { waitUntil: "networkidle" });
 await darkPage.locator("tbody tr").first().waitFor({ timeout: 10000 });
 await darkShot(darkPage, "dark-admin-users");
 
@@ -2797,14 +2593,14 @@ if (bg === "rgba(0, 0, 0, 0)" || bg === "transparent") {
 }
 
 // --- 25. horizontal overflow ------------------------------------------------
-// `/analytics` and a bulk result carry the widest tables in the app - seven
-// columns including version lists and platform summaries - so they are the routes
-// most likely to push the body sideways.
+// `/inventory` and a bulk result carry the widest tables in the app, so they are the
+// routes most likely to push the body sideways.
 const OVERFLOW_ROUTES = [
   "/",
-  "/applications",
+  "/projects",
   "/search",
   "/analytics",
+  "/inventory",
   // The saved list from step 13g, so the check covers a populated rollup table
   // rather than the empty state.
   listUrl.replace(BASE, ""),

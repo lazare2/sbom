@@ -1,3 +1,4 @@
+import { projectHref } from "../lib/projectPaths.ts";
 import { Link } from "react-router";
 import { Badge, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock, PageHeader, Table, TableWrap, Td, Th, Tr } from "../components/ui.tsx";
 import { ProjectStatusBadge } from "../components/ActionPlan.tsx";
@@ -14,7 +15,7 @@ export function MyProjectsPage() {
   return (
     <>
       <PageHeader
-        title="My projects"
+        title="My Projects"
         subtitle={
           data?.viewAs === "admin"
             ? "Every project: you are on no squad, and as an administrator you see them all. Most urgent first."
@@ -33,8 +34,8 @@ export function MyProjectsPage() {
               ) : (
                 <>
                   You are not on a squad and no project is granted to you. Ask an administrator to add you to your
-                  squad. Meanwhile, <Link to="/applications" className="text-accent hover:underline">all applications</Link>{" "}
-                  you may see are listed under Applications.
+                  squad. Meanwhile, <Link to="/projects" className="text-accent hover:underline">all projects</Link>{" "}
+                  you may see are listed under Projects.
                 </>
               )
             }
@@ -54,18 +55,18 @@ export function MyProjectsPage() {
                   <Th width="140px">Status</Th>
                   <Th width="240px">Project</Th>
                   <Th>Why</Th>
-                  <Th width="140px">Last build</Th>
+                  <Th width="140px">Last Build</Th>
                   <Th width="200px">Through</Th>
                 </tr>
               </thead>
               <tbody>
                 {data.projects.map((p) => (
-                  <Tr key={p.applicationId}>
+                  <Tr key={p.instanceId}>
                     <Td>
                       <ProjectStatusBadge status={p.status} />
                     </Td>
                     <Td>
-                      <Link to={`/applications/${p.applicationId}`} className="font-medium text-accent hover:underline">
+                      <Link to={projectHref(p)} className="font-medium text-accent hover:underline">
                         {p.name}
                       </Link>
                     </Td>

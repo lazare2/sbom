@@ -1,3 +1,6 @@
+import { AdvisoryId } from "../components/AdvisoryId.tsx";
+import { otherIds, shownId } from "@sbom/shared";
+import { projectPath } from "../lib/projectPaths.ts";
 import { Link, useParams } from "react-router";
 import { ExportMenu } from "../components/ExportMenu.tsx";
 import { groupAdvisorySort, sortDirections } from "@sbom/shared";
@@ -7,8 +10,9 @@ import {
   SeverityBadge,
   SeverityCountsInline,
 } from "../components/Severity.tsx";
-import { useGroup, useGroupAdvisories, useVulnStatus } from "../lib/queries.ts";
-import { ExportTableButton, exportDate, fetchAllPages } from "../components/ExportTable.tsx";
+import { useGroup, useGroupAdvisories, useVulnStatus } from "../lib/queries.ts";
+
+import { ExportTableButton, exportDate, exportList, fetchAllPages } from "../components/ExportTable.tsx";
 import { useServerSort } from "../lib/useSort.ts";
 import {
   readEnum,
@@ -67,11 +71,11 @@ const urlSpec = {
 /**
  * One group: what is in it, and what it is exposed to.
  *
- * The page is built around a single question the applications list cannot answer - "is this
+ * The page is built around a single question the projects list cannot answer - "is this
  * advisory everywhere in the product, or in one corner of it". A CVE in one of eight images is
  * a rebuild; the same CVE in eight of eight is a base image nobody has updated. Severity does
  * not distinguish those, so the member spread is given its own column rather than being left
- * to be worked out by opening each application.
+ * to be worked out by opening each project.
  */
 export function GroupDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -110,22 +114,22 @@ export function GroupDetailPage() {
       <PageHeader
         title={group.name}
         subtitle={group.description ?? undefined}
-        actions={<ExportMenu subject={group.name} kind="groups" id={group.id} />}
+        actions={<ExportMenu subject={group.name} path={`groups/${group.id}`} />}
       />
 
       <div className="mb-4 grid gap-3 md:grid-cols-2">
         <Card>
           <CardHeader title="Membership" />
           <dl className="grid grid-cols-2 gap-4 p-4">
-            <Field label="Applications">
-              {formatNumber(group.applicationCount)}
+            <Field label="Projects">
+              {formatNumber(group.projectCount)}
             </Field>
             <Field label="Assessed">
               {counts ? (
                 <>
-                  {formatNumber(counts.assessedApplicationCount)}
+                  {formatNumber(counts.assessedProjectCount)}
                   <span className="ml-1 text-[11px] text-text-faint">
-                    of {formatNumber(group.applicationCount)}
+                    of {formatNumber(group.projectCount)}
                   </span>
                 </>
               ) : (
@@ -135,10 +139,10 @@ export function GroupDetailPage() {
           </dl>
           <div className="border-t border-border-base px-4 pb-3">
             <Link
-              to={`/applications?group=${group.id}`}
+              to={`/projects?group=${group.id}`}
               className="text-xs text-accent hover:underline"
             >
-              Open these in the applications list →
+              Open these in the projects list →
             </Link>
           </div>
         </Card>
@@ -147,7 +151,7 @@ export function GroupDetailPage() {
           <Card>
             {/*
               The subtitle is on the card rather than in a tooltip on purpose. This number is
-              deliberately not the dashboard's for the same applications, and a reader with
+              deliberately not the dashboard's for the same projects, and a reader with
               both open needs the reason on screen, not on hover.
             */}
             <CardHeader
@@ -166,9 +170,9 @@ export function GroupDetailPage() {
                   {formatNumber(counts.advisories)}
                 </p>
                 <p className="mt-1 text-xs text-text-muted">
-                  affecting {formatNumber(counts.affectedApplicationCount)} of{" "}
-                  {formatNumber(counts.assessedApplicationCount)} assessed
-                  applications
+                  affecting {formatNumber(counts.affectedProjectCount)} of{" "}
+                  {formatNumber(counts.assessedProjectCount)} assessed
+                  projects
                 </p>
                 <div className="mt-3">
                   <SeverityCountsInline counts={counts.bySeverity} />
@@ -181,14 +185,14 @@ export function GroupDetailPage() {
 
       <Card className="mb-4">
         <CardHeader
-          title="Applications in this group"
+          title="Projects In This Group"
           actions={
             <ExportTableButton
               title="Group members"
-              filename={`${group.name}-applications`}
+              filename={`${group.name}-projects`}
               rows={group.members}
               columns={[
-                { header: "Application", value: (m) => m.name, width: 36 },
+                { header: "Project", value: (m) => m.name, width: 36 },
                 {
                   header: "Status",
                   value: (m) =>
@@ -198,29 +202,29 @@ export function GroupDetailPage() {
                 ...(showAdvisories
                   ? [{ header: "Advisories", value: (m: GroupMember) => m.advisories, width: 11 }]
                   : []),
-                { header: "Last scan", value: (m) => exportDate(m.lastScanAt), width: 18 },
+                { header: "Last Scan", value: (m) => exportDate(m.lastScanAt), width: 18 },
               ]}
             />
           }
         />
         {group.members.length === 0 ? (
           <EmptyState
-            title="No applications yet"
-            hint="An admin can add applications to this group under Admin → Access → Groups."
+            title="No projects yet"
+            hint="An admin can add projects to this group under Admin → People & access → Groups."
           />
         ) : (
           <TableWrap>
             <Table>
               <thead>
                 <tr>
-                  <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Application</Th>
+                  <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Project</Th>
                   <Th width="140px">Status</Th>
                   {showAdvisories ? (
                     <Th align="right" width="120px">
                       Advisories
                     </Th>
                   ) : null}
-                  <Th width="150px">Last scan</Th>
+                  <Th width="150px">Last Scan</Th>
                 </tr>
               </thead>
               <tbody>
@@ -228,7 +232,7 @@ export function GroupDetailPage() {
                   <Tr key={member.id}>
                     <Td>
                       <Link
-                        to={`/applications/${member.id}`}
+                        to={projectPath(member.projectId, member.environmentId)}
                         className="font-medium text-accent hover:underline"
                       >
                         {member.name}
@@ -269,19 +273,20 @@ export function GroupDetailPage() {
       {showAdvisories ? (
         <Card>
           <CardHeader
-            title="Advisories across this group"
+            title="Advisories Across This Group"
             actions={
               <ExportTableButton
                 title="Group advisories"
                 filename={`${group.name}-advisories`}
                 fetchRows={(progress) => fetchAllPages<GroupAdvisory>(`/groups/${group.id}/advisories`, advisoryParams, progress)}
                 columns={[
-                  { header: "Advisory", value: (a) => a.vulnerabilityId, width: 22 },
+                  { header: "Advisory", value: (a) => shownId(a), width: 22 },
+                  { header: "Aliases", value: (a) => exportList(otherIds(a)), width: 22 },
                   { header: "Severity", value: (a) => a.severity, width: 10 },
                   { header: "CVSS", value: (a) => a.cvssScore, width: 7 },
-                  { header: "Affected applications", value: (a) => a.affectedMembers, width: 20 },
-                  { header: "Affected packages", value: (a) => a.affectedPackages, width: 17 },
-                  { header: "Fix available", value: (a) => (a.fixable ? "yes" : "no"), width: 12 },
+                  { header: "Affected Projects", value: (a) => a.affectedMembers, width: 20 },
+                  { header: "Affected Packages", value: (a) => a.affectedPackages, width: 17 },
+                  { header: "Fix Available", value: (a) => (a.fixable ? "yes" : "no"), width: 12 },
                 ]}
               />
             }
@@ -342,10 +347,10 @@ export function GroupDetailPage() {
                         align="right"
                         width="150px"
                       >
-                        Members affected
+                        Members Affected
                       </Th>
                       <Th align="right" width="110px">
-                        Packages
+                        <span title="Packages" className="normal-case">PKGs</span>
                       </Th>
                       <Th width="90px">Fixable</Th>
                     </tr>
@@ -354,12 +359,7 @@ export function GroupDetailPage() {
                     {advisories.data.items.map((advisory) => (
                       <Tr key={advisory.vulnerabilityId}>
                         <Td>
-                          <Link
-                            to={`/vulnerabilities/${advisory.vulnerabilityId}`}
-                            className="font-mono text-xs text-accent hover:underline"
-                          >
-                            {advisory.vulnerabilityId}
-                          </Link>
+                          <AdvisoryId id={advisory.vulnerabilityId} aliases={advisory.aliases} />
                         </Td>
                         <Td>
                           <SeverityBadge
@@ -371,7 +371,7 @@ export function GroupDetailPage() {
                           <span className="ml-1 text-[11px] text-text-faint">
                             of{" "}
                             {formatNumber(
-                              counts?.assessedApplicationCount ?? 0,
+                              counts?.assessedProjectCount ?? 0,
                             )}
                           </span>
                         </Td>

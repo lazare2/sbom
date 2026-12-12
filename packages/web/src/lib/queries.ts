@@ -26,10 +26,14 @@ import type {
   AdvisorySummary,
   AnalyticsReport,
   ManagementReport,
-  ApplicationDetail,
-  ApplicationGroupDetail,
-  ApplicationGroupSummary,
-  ApplicationSummary,
+  ProjectInEnvironmentDetail,
+  ProjectGroupDetail,
+  ProjectGroupSummary,
+  ProjectDetail,
+  ProjectMatrix,
+  PromotionDiff,
+  ProjectRef,
+  ProjectInEnvironment,
   AttributeDefinition,
   ApiErrorEntry,
   ApiErrorLogSummary,
@@ -60,10 +64,10 @@ import type {
   SortDirection,
   SuppressionSummary,
   TopComponentEntry,
-  UserApplicationAccess,
+  UserProjectAccess,
   OidcSettings,
-  ApplicationAccessPreview,
-  PreviewUserApplicationAccess,
+  ProjectAccessPreview,
+  PreviewUserProjectAccess,
   UserSummary,
   VulnBreakdown,
   VulnDbUpdateAttempt,
@@ -84,6 +88,7 @@ import type {
 } from "@sbom/shared";
 import type { componentSearchSort } from "@sbom/shared";
 import { api, toQueryString } from "./api.ts";
+import { environmentApi, projectApi } from "./projectPaths.ts";
 
 /**
  * Query keys are structured as [entity, scope, params] so an invalidation can
@@ -92,18 +97,18 @@ import { api, toQueryString } from "./api.ts";
 export const queryKeys = {
   me: ["auth", "me"] as const,
   attributeDefinitions: ["attribute-definitions"] as const,
-  applications: (params: Record<string, unknown>) => ["applications", "list", params] as const,
+  projects: (params: Record<string, unknown>) => ["projects", "list", params] as const,
   groups: (params: Record<string, unknown>) => ["groups", "list", params] as const,
   group: (id: string) => ["groups", "detail", id] as const,
   groupAdvisories: (id: string, params: Record<string, unknown>) =>
     ["groups", id, "advisories", params] as const,
-  application: (id: string) => ["applications", "detail", id] as const,
-  applicationComponents: (id: string, params: Record<string, unknown>) =>
-    ["applications", id, "components", params] as const,
-  applicationEcosystems: (id: string) => ["applications", id, "ecosystems"] as const,
-  applicationScans: (id: string, params: Record<string, unknown>) =>
-    ["applications", id, "scans", params] as const,
-  attributeValues: (key: string) => ["applications", "attribute-values", key] as const,
+  project: (id: string) => ["projects", "detail", id] as const,
+  projectComponents: (id: string, params: Record<string, unknown>) =>
+    ["projects", id, "components", params] as const,
+  projectEcosystems: (id: string) => ["projects", id, "ecosystems"] as const,
+  projectScans: (id: string, params: Record<string, unknown>) =>
+    ["projects", id, "scans", params] as const,
+  attributeValues: (key: string) => ["projects", "attribute-values", key] as const,
   scan: (id: string) => ["scans", "detail", id] as const,
   scanComponents: (id: string, params: Record<string, unknown>) => ["scans", id, "components", params] as const,
   componentSearch: (params: Record<string, unknown>) => ["components", "search", params] as const,
@@ -118,10 +123,10 @@ export const queryKeys = {
   maliciousList: (params: Record<string, unknown>) => ["malicious", "list", params] as const,
   maliciousFinding: (id: string) => ["malicious", "detail", id] as const,
   dashboardMalicious: ["dashboard", "malicious"] as const,
-  applicationDiff: (id: string, params: Record<string, unknown>) =>
-    ["applications", id, "diff", params] as const,
-  applicationRemoved: (id: string, params: Record<string, unknown>) =>
-    ["applications", id, "removed", params] as const,
+  projectDiff: (id: string, params: Record<string, unknown>) =>
+    ["projects", id, "diff", params] as const,
+  projectRemoved: (id: string, params: Record<string, unknown>) =>
+    ["projects", id, "removed", params] as const,
   dashboardStats: ["dashboard", "stats"] as const,
   dashboardEcosystems: ["dashboard", "ecosystems"] as const,
   dashboardPlatforms: ["dashboard", "platforms"] as const,
@@ -141,16 +146,15 @@ export const queryKeys = {
     with administration.
   */
   environments: ["environments"] as const,
-  userEnvironments: (id: string) => ["admin", "user-environments", id] as const,
-  userApplicationAccess: (id: string) => ["admin", "user-application-access", id] as const,
+  userProjectAccess: (id: string) => ["admin", "user-project-access", id] as const,
   oidcSettings: () => ["admin", "oidc-settings"] as const,
   oidcEnabled: () => ["auth", "oidc-enabled"] as const,
   accessRequests: (status: string) => ["admin", "access-requests", status] as const,
   apiAccess: ["auth", "api-access"] as const,
   apiTokens: ["auth", "api-tokens"] as const,
   allApiTokens: ["admin", "api-tokens"] as const,
-  userApplicationAccessPreview: (id: string, candidate: unknown) =>
-    ["admin", "user-application-access-preview", id, candidate] as const,
+  userProjectAccessPreview: (id: string, candidate: unknown) =>
+    ["admin", "user-project-access-preview", id, candidate] as const,
   environmentComparison: ["admin", "environment-comparison"] as const,
   auditLog: (params: Record<string, unknown>) => ["admin", "audit-log", params] as const,
   apiErrors: (params: Record<string, unknown>) => ["admin", "errors", params] as const,
@@ -175,12 +179,12 @@ export const queryKeys = {
     ["dashboard", "vulnerabilities", vulnFilter] as const,
   advisorySearch: (params: Record<string, unknown>) => ["vuln", "advisories", params] as const,
   advisoryImpact: (id: string) => ["vuln", "advisory", id] as const,
-  applicationVulnerabilities: (id: string, params: Record<string, unknown>) =>
-    ["applications", id, "vulnerabilities", params] as const,
+  projectVulnerabilities: (id: string, params: Record<string, unknown>) =>
+    ["projects", id, "vulnerabilities", params] as const,
   scanVulnerabilities: (id: string, params: Record<string, unknown>) =>
     ["scans", id, "vulnerabilities", params] as const,
   fixRecommendations: (id: string, params: Record<string, unknown>) =>
-    ["applications", id, "vulnerabilities", "recommendations", params] as const,
+    ["projects", id, "vulnerabilities", "recommendations", params] as const,
   squads: ["admin", "squads"] as const,
   squad: (id: string) => ["admin", "squads", id] as const,
   squadSettings: ["admin", "squad-settings"] as const,
@@ -192,8 +196,8 @@ export const queryKeys = {
 // --- auth ------------------------------------------------------------------
 
 export interface ScanDetailResponse extends ScanSummary {
-  applicationName: string;
-  applicationStatus: string;
+  projectName: string;
+  projectStatus: string;
   specVersion: string | null;
   serialNumber: string | null;
   ingestTokenName: string | null;
@@ -204,7 +208,7 @@ export interface ScanDetailResponse extends ScanSummary {
   nextScanId: string | null;
 }
 
-export interface ApplicationComponentsResponse extends Paginated<ScanComponentEntry> {
+export interface ProjectComponentsResponse extends Paginated<ScanComponentEntry> {
   scanId: string | null;
   /** Null when this build's SBOM has never had a location pass. See ComponentLocationCell. */
   locationsExtractedAt: string | null;
@@ -225,8 +229,8 @@ export interface ComponentVersionUsage {
   componentId: string;
   version: string | null;
   ecosystem: string;
-  currentApplications: number;
-  totalApplications: number;
+  currentProjects: number;
+  totalProjects: number;
 }
 
 // --- hooks -----------------------------------------------------------------
@@ -259,10 +263,10 @@ export function useAttributeDefinitions(includeInactive = false) {
   });
 }
 
-export function useApplications(params: Record<string, unknown>) {
+export function useProjects(params: Record<string, unknown>) {
   return useQuery({
-    queryKey: queryKeys.applications(params),
-    queryFn: () => api.get<Paginated<ApplicationSummary>>(`/applications${toQueryString(params)}`),
+    queryKey: queryKeys.projects(params),
+    queryFn: () => api.get<Paginated<ProjectInEnvironment>>(`${environmentApi("/projects")}${toQueryString(params)}`),
     // Keeps the previous page visible while the next one loads, so paging and
     // filtering don't flash an empty table.
     placeholderData: (previous) => previous,
@@ -270,21 +274,21 @@ export function useApplications(params: Record<string, unknown>) {
 }
 
 /**
- * EVERY application matching `params`, page by page, for pickers that search on the client.
+ * EVERY project matching `params`, page by page, for pickers that search on the client.
  *
  * A picker that loads one page and then filters it silently hides whatever fell past that page,
- * which is how the group membership popup came to "miss" applications. 200 per request is the
+ * which is how the group membership popup came to "miss" projects. 200 per request is the
  * API's maximum; the loop stops at the reported total.
  */
-export function useAllApplications(params: Record<string, unknown>, enabled = true) {
+export function useAllProjects(params: Record<string, unknown>, enabled = true) {
   return useQuery({
-    queryKey: [...queryKeys.applications(params), "all"],
+    queryKey: [...queryKeys.projects(params), "all"],
     enabled,
     queryFn: async () => {
-      const items: ApplicationSummary[] = [];
+      const items: ProjectInEnvironment[] = [];
       for (let page = 1; page <= 500; page++) {
-        const res = await api.get<Paginated<ApplicationSummary>>(
-          `/applications${toQueryString({ ...params, page, pageSize: 200 })}`,
+        const res = await api.get<Paginated<ProjectInEnvironment>>(
+          `${environmentApi("/projects")}${toQueryString({ ...params, page, pageSize: 200 })}`,
         );
         items.push(...res.items);
         if (page >= res.totalPages || res.items.length === 0) break;
@@ -304,7 +308,7 @@ export function useAllApplications(params: Record<string, unknown>, enabled = tr
 export function useGroups(params: Record<string, unknown> = { pageSize: 200 }) {
   return useQuery({
     queryKey: queryKeys.groups(params),
-    queryFn: () => api.get<Paginated<ApplicationGroupSummary>>(`/groups${toQueryString(params)}`),
+    queryFn: () => api.get<Paginated<ProjectGroupSummary>>(`/groups${toQueryString(params)}`),
     placeholderData: (previous) => previous,
   });
 }
@@ -312,7 +316,7 @@ export function useGroups(params: Record<string, unknown> = { pageSize: 200 }) {
 export function useGroup(id: string | undefined) {
   return useQuery({
     queryKey: queryKeys.group(id ?? ""),
-    queryFn: () => api.get<{ group: ApplicationGroupDetail }>(`/groups/${id}`),
+    queryFn: () => api.get<{ group: ProjectGroupDetail }>(`/groups/${id}`),
     enabled: Boolean(id),
     select: (data) => data.group,
   });
@@ -327,37 +331,37 @@ export function useGroupAdvisories(id: string | undefined, params: Record<string
   });
 }
 
-export function useApplication(id: string | undefined) {
+export function useProject(id: string | undefined) {
   return useQuery({
-    queryKey: queryKeys.application(id ?? ""),
-    queryFn: () => api.get<ApplicationDetail>(`/applications/${id}`),
+    queryKey: queryKeys.project(id ?? ""),
+    queryFn: () => api.get<ProjectInEnvironmentDetail>(projectApi(id!)),
     enabled: Boolean(id),
   });
 }
 
-export function useApplicationComponents(id: string | undefined, params: Record<string, unknown>) {
+export function useProjectComponents(id: string | undefined, params: Record<string, unknown>) {
   return useQuery({
-    queryKey: queryKeys.applicationComponents(id ?? "", params),
+    queryKey: queryKeys.projectComponents(id ?? "", params),
     queryFn: () =>
-      api.get<ApplicationComponentsResponse>(`/applications/${id}/components${toQueryString(params)}`),
+      api.get<ProjectComponentsResponse>(`${projectApi(id!, "/components")}${toQueryString(params)}`),
     enabled: Boolean(id),
     placeholderData: (previous) => previous,
   });
 }
 
-export function useApplicationEcosystems(id: string | undefined) {
+export function useProjectEcosystems(id: string | undefined) {
   return useQuery({
-    queryKey: queryKeys.applicationEcosystems(id ?? ""),
-    queryFn: () => api.get<{ ecosystems: EcosystemCount[] }>(`/applications/${id}/ecosystems`),
+    queryKey: queryKeys.projectEcosystems(id ?? ""),
+    queryFn: () => api.get<{ ecosystems: EcosystemCount[] }>(`${projectApi(id!, "/ecosystems")}`),
     enabled: Boolean(id),
     select: (data) => data.ecosystems,
   });
 }
 
-export function useApplicationScans(id: string | undefined, params: Record<string, unknown>) {
+export function useProjectScans(id: string | undefined, params: Record<string, unknown>) {
   return useQuery({
-    queryKey: queryKeys.applicationScans(id ?? "", params),
-    queryFn: () => api.get<Paginated<ScanSummary>>(`/applications/${id}/scans${toQueryString(params)}`),
+    queryKey: queryKeys.projectScans(id ?? "", params),
+    queryFn: () => api.get<Paginated<ScanSummary>>(`${projectApi(id!, "/scans")}${toQueryString(params)}`),
     enabled: Boolean(id),
     placeholderData: (previous) => previous,
   });
@@ -366,7 +370,7 @@ export function useApplicationScans(id: string | undefined, params: Record<strin
 export function useAttributeValues(key: string) {
   return useQuery({
     queryKey: queryKeys.attributeValues(key),
-    queryFn: () => api.get<{ values: string[] }>(`/applications/attribute-values/${key}`),
+    queryFn: () => api.get<{ values: string[] }>(environmentApi(`/attribute-values/${key}`)),
     staleTime: 5 * 60 * 1000,
     select: (data) => data.values,
   });
@@ -411,7 +415,7 @@ export function usePackageSearch(params: Record<string, unknown>, options: { ena
   });
 }
 
-/** One package in one estate: versions and every application that uses or used it. */
+/** One package in one estate: versions and every project that uses or used it. */
 export function usePackageDetail(params: { name: string; ecosystem: string; environment: string; includeInactive?: boolean }) {
   return useQuery({
     queryKey: queryKeys.packageDetail(params),
@@ -455,7 +459,7 @@ export function useRecentScans(limit = 15) {
   return useQuery({
     queryKey: queryKeys.recentScans(limit),
     queryFn: () =>
-      api.get<{ scans: Array<ScanSummary & { applicationName: string }> }>(`/scans/recent?limit=${limit}`),
+      api.get<{ scans: Array<ScanSummary & { projectName: string }> }>(`/scans/recent?limit=${limit}`),
     select: (data) => data.scans,
   });
 }
@@ -466,14 +470,14 @@ export interface RemovedComponentsResponse extends Paginated<RemovedComponent> {
   latestScanId: string | null;
 }
 
-export function useApplicationDiff(
+export function useProjectDiff(
   id: string | undefined,
   params: Record<string, unknown>,
   options: { enabled?: boolean } = {},
 ) {
   return useQuery({
-    queryKey: queryKeys.applicationDiff(id ?? "", params),
-    queryFn: () => api.get<ScanDiff>(`/applications/${id}/diff${toQueryString(params)}`),
+    queryKey: queryKeys.projectDiff(id ?? "", params),
+    queryFn: () => api.get<ScanDiff>(`${projectApi(id!, "/diff")}${toQueryString(params)}`),
     enabled: Boolean(id) && (options.enabled ?? true),
     // A diff against a fixed pair of scans can never change: scans are
     // append-only and their component sets are immutable once written.
@@ -485,9 +489,9 @@ export function useApplicationDiff(
 
 export function useRemovedComponents(id: string | undefined, params: Record<string, unknown>) {
   return useQuery({
-    queryKey: queryKeys.applicationRemoved(id ?? "", params),
+    queryKey: queryKeys.projectRemoved(id ?? "", params),
     queryFn: () =>
-      api.get<RemovedComponentsResponse>(`/applications/${id}/removed-components${toQueryString(params)}`),
+      api.get<RemovedComponentsResponse>(`${projectApi(id!, "/removed-components")}${toQueryString(params)}`),
     enabled: Boolean(id),
     placeholderData: (previous) => previous,
   });
@@ -506,7 +510,7 @@ export function useDashboardStats() {
 /**
  * OS and runtime counts across current builds.
  *
- * Serves both the dashboard card and the applications-list filter dropdowns, so
+ * Serves both the dashboard card and the projects-list filter dropdowns, so
  * the two can never disagree about which platforms exist.
  */
 export function usePlatformBreakdown() {
@@ -666,14 +670,6 @@ export function useEnvironments() {
   });
 }
 
-export function useUserEnvironments(id: string | null) {
-  return useQuery({
-    queryKey: queryKeys.userEnvironments(id ?? ""),
-    queryFn: () => api.get<{ environmentIds: string[] }>(`/admin/users/${id}/environments`),
-    enabled: id !== null,
-  });
-}
-
 /**
  * Whether the organisation sign-in button should be offered. Readable without a session.
  *
@@ -712,11 +708,11 @@ export function useAccessRequests(status: AccessRequestStatus = "pending") {
   });
 }
 
-/** Which groups and applications one account may see. Admin only. */
-export function useUserApplicationAccess(id: string | null) {
+/** Which groups and projects one account may see. Admin only. */
+export function useUserProjectAccess(id: string | null) {
   return useQuery({
-    queryKey: queryKeys.userApplicationAccess(id ?? ""),
-    queryFn: () => api.get<UserApplicationAccess>(`/admin/users/${id}/application-access`),
+    queryKey: queryKeys.userProjectAccess(id ?? ""),
+    queryFn: () => api.get<UserProjectAccess>(`/admin/users/${id}/project-access`),
     enabled: id !== null,
   });
 }
@@ -732,16 +728,16 @@ export function useUserApplicationAccess(id: string | null) {
  * The previous answer is held while the next is in flight. Blanking it on each tick makes the
  * number flicker, and a number that flickers is one an administrator stops reading.
  */
-export function useApplicationAccessPreview(
+export function useProjectAccessPreview(
   id: string | null,
-  candidate: PreviewUserApplicationAccess,
+  candidate: PreviewUserProjectAccess,
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: queryKeys.userApplicationAccessPreview(id ?? "", candidate),
+    queryKey: queryKeys.userProjectAccessPreview(id ?? "", candidate),
     queryFn: () =>
-      api.post<ApplicationAccessPreview>(
-        `/admin/users/${id}/application-access/preview`,
+      api.post<ProjectAccessPreview>(
+        `/admin/users/${id}/project-access/preview`,
         candidate,
       ),
     enabled: id !== null && enabled,
@@ -750,88 +746,78 @@ export function useApplicationAccessPreview(
 }
 
 /**
- * The groups and applications an administrator can grant, gathered per environment.
+ * The groups and projects an administrator can grant.
  *
- * One request per estate rather than one for all of them, because both list endpoints are
- * scoped to a single environment by design - that scoping is the feature the rest of this
- * platform rests on, and adding a cross-estate mode to it so one admin screen could avoid a
- * few requests would be widening a boundary to save a round trip.
+ * Both are platform-wide: a group is a set of projects, and a project covers every
+ * environment it is deployed to, so neither list depends on the selected environment.
  *
- * Only the environments the account has actually been granted are fetched. Offering a group
- * from an estate the account cannot reach would let an administrator tick something that
- * grants nothing, since the two restrictions compose by intersection.
- *
- * ## Why the search term goes to the server
- *
- * The page size below is a cap, not a total. Filtering the fetched page in the browser
- * therefore searches the first two hundred applications per estate rather than the estate --
- * and the failure is silent and backwards: the application somebody is looking for is missing
- * precisely when there are enough applications to need a search. Passing the term through
- * means the server picks the two hundred, so a name that exists is always findable.
+ * The search term goes to the server. The page size is a cap, not a total, so filtering in the
+ * browser would search only the first page and silently miss the project being looked for
+ * exactly when there are enough projects to need a search.
  */
-const GRANT_PAGE_SIZE = 200;
+const GRANT_PAGE_SIZE = 500;
 
-export function useGrantableScope(environmentIds: string[], applicationSearch = "") {
-  const search = applicationSearch.trim();
-  const groups = useQueries({
-    queries: environmentIds.map((environment) => ({
-      queryKey: queryKeys.groups({ pageSize: 200, environment }),
-      queryFn: () =>
-        api.get<Paginated<ApplicationGroupSummary>>(
-          `/groups${toQueryString({ pageSize: 200, environment })}`,
-        ),
-      staleTime: 60 * 1000,
-    })),
+export function useGrantableScope(projectSearch = "") {
+  const search = projectSearch.trim();
+  const groups = useQuery({
+    queryKey: queryKeys.groups({ pageSize: 200, grant: true }),
+    queryFn: () => api.get<Paginated<ProjectGroupSummary>>(`/groups${toQueryString({ pageSize: 200 })}`),
+    staleTime: 60 * 1000,
   });
-
-  const applications = useQueries({
-    queries: environmentIds.map((environment) => ({
-      queryKey: queryKeys.applications({
-        pageSize: GRANT_PAGE_SIZE,
-        environment,
-        forGrant: true,
-        search,
-      }),
-      queryFn: () =>
-        api.get<Paginated<ApplicationSummary>>(
-          `/applications${toQueryString({
-            pageSize: GRANT_PAGE_SIZE,
-            environment,
-            ...(search === "" ? {} : { search }),
-            // Inactive and unconfirmed applications are grantable too: a service somebody
-            // needs access to is often exactly the one that has just appeared and not yet
-            // been confirmed.
-            status: ["active", "inactive", "pending_confirmation"],
-          })}`,
-        ),
-      staleTime: 60 * 1000,
-      // Keeps the previous page on screen while a new search term is in flight, so typing
-      // does not flash an empty list between keystrokes.
-      placeholderData: (previous: Paginated<ApplicationSummary> | undefined) => previous,
-    })),
+  const projects = useQuery({
+    queryKey: ["projects", { search, limit: GRANT_PAGE_SIZE }] as const,
+    queryFn: () =>
+      api.get<{ projects: ProjectRef[] }>(
+        `/projects${toQueryString({ limit: GRANT_PAGE_SIZE + 1, ...(search === "" ? {} : { q: search }) })}`,
+      ),
+    staleTime: 60 * 1000,
+    // Keeps the previous list on screen while a new term is in flight.
+    placeholderData: (previous: { projects: ProjectRef[] } | undefined) => previous,
   });
-
-  const all = [...groups, ...applications];
+  const list = projects.data?.projects ?? [];
   return {
-    // Each tagged with the environment it was fetched for: the lists carry no environment of their own.
-    groups: groups.flatMap((q, i) => (q.data?.items ?? []).map((g) => ({ ...g, environmentId: environmentIds[i]! }))),
-    applications: applications.flatMap((q, i) => (q.data?.items ?? []).map((a) => ({ ...a, environmentId: environmentIds[i]! }))),
-    isLoading: all.some((q) => q.isLoading),
+    groups: groups.data?.items ?? [],
+    projects: list.slice(0, GRANT_PAGE_SIZE),
+    isLoading: groups.isLoading || projects.isLoading,
     /*
-      Surfaced rather than swallowed. A failed request leaves both lists empty, and an empty
-      list here renders as "no applications in the selected environments" -- which is a
-      statement of fact about the estate, made on the strength of a request that failed. The
-      administrator would then conclude there is nothing to grant.
-
-      Found exactly that way: pageSize was over the API's cap, every request 400'd, and the
-      screen calmly reported an empty estate.
+      Surfaced rather than swallowed: a failed request leaves both lists empty, and an empty
+      list reads as "there is nothing to grant", a statement about the estate made on the
+      strength of a request that failed.
     */
-    error: all.find((q) => q.error)?.error ?? null,
-    /** True only when the lists are known to be complete. */
-    truncated: all.some((q) => (q.data?.total ?? 0) > GRANT_PAGE_SIZE),
-    /** Whether a search term is narrowing the application list, which the screen says. */
+    error: groups.error ?? projects.error ?? null,
+    truncated: (groups.data?.total ?? 0) > 200 || list.length > GRANT_PAGE_SIZE,
     searching: search !== "",
   };
+}
+
+/**
+ * The "Environments overview" page: every visible project, one cell per environment.
+ */
+export function useProjectMatrix(params: { q?: string; squad?: string }, enabled = true) {
+  return useQuery({
+    queryKey: ["environments", "overview", params] as const,
+    queryFn: () => api.get<ProjectMatrix>(`/environments/overview${toQueryString(params)}`),
+    enabled,
+    placeholderData: (previous: ProjectMatrix | undefined) => previous,
+  });
+}
+
+/** One project across its environments: each build, and its findings listed once. */
+export function useProjectDetail(projectId: string | undefined) {
+  return useQuery({
+    queryKey: ["projects", projectId] as const,
+    queryFn: () => api.get<ProjectDetail>(`/projects/${projectId}`),
+    enabled: !!projectId,
+  });
+}
+
+/** What deploying `from`'s build to `to` would change. */
+export function usePromotionDiff(projectId: string | undefined, from: string | null, to: string | null) {
+  return useQuery({
+    queryKey: ["projects", projectId, "promotion", from, to] as const,
+    queryFn: () => api.get<PromotionDiff>(`/projects/${projectId}/deploy-diff${toQueryString({ from: from!, to: to! })}`),
+    enabled: !!projectId && !!from && !!to && from !== to,
+  });
 }
 
 /**
@@ -934,6 +920,8 @@ export function useIngestTokens() {
  */
 export interface VulnStatusResponse {
   enabled: boolean;
+  /** Which severities tables show as columns, chosen by an administrator. Absent from an older server. */
+  severities?: import("@sbom/shared").SeverityDisplay;
   scannerAvailable: boolean | null;
   database: {
     present: boolean;
@@ -965,7 +953,7 @@ export function usePlatformSettings() {
 /**
  * Scan coverage, without the rest of the analytics report.
  *
- * The overview shows which applications nobody is scanning; fetching the full report to
+ * The overview shows which projects nobody is scanning; fetching the full report to
  * render one table would compute churn, fragmentation and every package ranking to throw
  * them away. Same server-side query as the report, so the two always agree.
  */
@@ -1010,11 +998,15 @@ export function useModules() {
   });
 }
 
+/** How often a page asks again while recommended versions are being checked. */
+const CHECKING_REFRESH_MS = 4_000;
+
 /** A package's recommended version - the one every action plan names too. */
 export function usePackageRecommendation(ecosystem: string, name: string) {
   return useQuery({
     queryKey: ["packages", "recommendation", ecosystem, name],
     queryFn: () => api.get<PackageRecommendation>(`/packages/recommendation${toQueryString({ ecosystem, name })}`),
+    refetchInterval: (query) => (query.state.data?.checking ? CHECKING_REFRESH_MS : false),
   });
 }
 
@@ -1059,13 +1051,14 @@ export function useMyProjects() {
  * Opening it records a visit. `since` keeps "new since your last visit" measured from the same
  * point while the page stays open, rather than each refresh clearing the marks just shown.
  */
-export function useActionPlan(applicationId: string, since?: string | null) {
+export function useActionPlan(instanceId: string, since?: string | null) {
   return useQuery({
-    queryKey: [...queryKeys.actionPlan(applicationId), since ?? null],
+    queryKey: [...queryKeys.actionPlan(instanceId), since ?? null],
     queryFn: () =>
       api.get<ActionPlanResponse>(
-        `/applications/${encodeURIComponent(applicationId)}/action-plan${since ? `?since=${encodeURIComponent(since)}` : ""}`,
+        `${projectApi(instanceId!, "/action-plan")}${since ? `?since=${encodeURIComponent(since)}` : ""}`,
       ),
+    refetchInterval: (query) => (query.state.data?.checking ? CHECKING_REFRESH_MS : false),
   });
 }
 
@@ -1111,6 +1104,9 @@ export function useVulnHistory(limit = 20) {
     queryKey: queryKeys.vulnHistory(limit),
     queryFn: () => api.get<{ attempts: VulnDbUpdateAttempt[] }>(`/admin/vuln/history?limit=${limit}`),
     select: (data) => data.attempts,
+    // While a row says it is running, so the table notices when it stops.
+    refetchInterval: (query) =>
+      query.state.data?.attempts.some((attempt) => attempt.finishedAt === null) ? 5_000 : false,
   });
 }
 
@@ -1182,14 +1178,14 @@ export interface FindingsResponse extends Paginated<VulnerabilityFinding> {
   breakdown: VulnBreakdown;
 }
 
-export function useApplicationVulnerabilities(
+export function useProjectVulnerabilities(
   id: string | undefined,
   params: Record<string, unknown>,
   enabled = true,
 ) {
   return useQuery({
-    queryKey: queryKeys.applicationVulnerabilities(id ?? "", params),
-    queryFn: () => api.get<FindingsResponse>(`/applications/${id}/vulnerabilities${toQueryString(params)}`),
+    queryKey: queryKeys.projectVulnerabilities(id ?? "", params),
+    queryFn: () => api.get<FindingsResponse>(`${projectApi(id!, "/vulnerabilities")}${toQueryString(params)}`),
     enabled: Boolean(id) && enabled,
     placeholderData: (previous) => previous,
   });
@@ -1209,7 +1205,7 @@ export function useScanVulnerabilities(
 }
 
 /**
- * Fix recommendations for an application's current build, in two passes.
+ * Fix recommendations for a project's current build, in two passes.
  *
  * The unverified pass is a single query and draws the table at once. The verified pass may
  * run the scanner over every recommended version the first time a build is opened, which can
@@ -1221,7 +1217,7 @@ export function useFixRecommendations(id: string | undefined, scope: string, ena
     queryKey: queryKeys.fixRecommendations(id ?? "", { scope, verify: false }),
     queryFn: () =>
       api.get<FixRecommendationReport>(
-        `/applications/${id}/vulnerabilities/recommendations${toQueryString({ scope, verify: "false" })}`,
+        `${projectApi(id!, "/vulnerabilities/recommendations")}${toQueryString({ scope, verify: "false" })}`,
       ),
     enabled: Boolean(id) && enabled,
     placeholderData: (previous) => previous,
@@ -1230,7 +1226,7 @@ export function useFixRecommendations(id: string | undefined, scope: string, ena
     queryKey: queryKeys.fixRecommendations(id ?? "", { scope, verify: true }),
     queryFn: () =>
       api.get<FixRecommendationReport>(
-        `/applications/${id}/vulnerabilities/recommendations${toQueryString({ scope, verify: "true" })}`,
+        `${projectApi(id!, "/vulnerabilities/recommendations")}${toQueryString({ scope, verify: "true" })}`,
       ),
     enabled: Boolean(id) && enabled,
     // Checked versions change only when the database does; re-asking on every window focus

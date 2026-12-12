@@ -107,7 +107,7 @@ export interface PaneRow {
   sub?: string;
   /** Role dropdown or a type tag. */
   middle?: ReactNode;
-  /** Short right-hand fact: "9 applications", "Production". */
+  /** Short right-hand fact: "9 projects", "Production". */
   third?: string;
   isNew?: boolean;
   /** Absent: the row cannot be removed here (a directory-linked squad). */
@@ -123,7 +123,7 @@ export interface AddRow {
 
 /**
  * What it has (left, searchable, remove on each row) beside what can be added (right, with
- * search and optional Groups | Applications style switch). Both lists scroll inside the
+ * search and optional Groups | Projects style switch). Both lists scroll inside the
  * fixed frame.
  */
 export function TwoPane({
@@ -282,14 +282,14 @@ export function TwoPane({
 }
 
 /** A small tag naming what a granted row is. */
-export function TypeTag({ kind }: { kind: "group" | "application" | "squad" | "tribe" }) {
+export function TypeTag({ kind }: { kind: "group" | "project" | "squad" | "tribe" }) {
   const tone =
     kind === "group"
       ? "bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200"
-      : kind === "application"
+      : kind === "project"
         ? "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200"
         : "bg-bg-subtle text-text-muted";
-  const label = { group: "Group", application: "Application", squad: "Squad", tribe: "Tribe" }[kind];
+  const label = { group: "Group", project: "Project", squad: "Squad", tribe: "Tribe" }[kind];
   return <span className={`rounded px-2 py-0.5 text-[11px] font-medium ${tone}`}>{label}</span>;
 }
 

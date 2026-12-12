@@ -1,16 +1,17 @@
 import { asc, eq, sql } from "drizzle-orm";
 import type {
-  ApplicationDetail,
+  ProjectInstanceDetail,
   Attributes,
-  ConfirmApplicationRequest,
-  CreateApplicationRequest,
-  MergeApplicationRequest,
-  MergeApplicationResponse,
-  UpdateApplicationRequest,
+  ConfirmProjectRequest,
+  CreateProjectRequest,
+  MergeProjectResponse,
+  ProjectRef,
+  UpdateProjectInstanceRequest,
+  UpdateProjectRequest,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { UNRESTRICTED_READ, type ReadScope } from "../environments/environment.service.js";
-import { application, applicationAlias, attributeDefinition } from "../../db/schema.js";
+import { projectInstance, projectAlias, attributeDefinition, project } from "../../db/schema.js";
 import {
   BadRequestError,
   ConflictError,
@@ -18,7 +19,7 @@ import {
   NotFoundError,
   PG_UNIQUE_VIOLATION,
 } from "../../lib/errors.js";
-import type { ApplicationsService } from "../applications/applications.service.js";
+import type { ProjectInstancesService } from "../projects/project-instances.service.js";
 import {
   TEAM_ATTRIBUTE_KEY,
   type TeamAssignments,
@@ -27,38 +28,48 @@ import {
 import type { AttributeDefinitionRow } from "../../db/schema.js";
 import { assertRequiredPresent, mergeAttributes, validateAttributes } from "./attributes.js";
 import type { Actor, AuditService } from "./audit.service.js";
+import {
+  dropProjectIfEmpty,
+  ensureProject,
+  otherProjectNamed,
+  projectEnvironmentNames,
+  renameProject,
+  toProjectRef,
+  type ProjectRefRow,
+} from "../projects/project-sql.js";
+import { rowsOf, type Row } from "../../lib/rows.js";
 
 /**
- * Admin write operations on applications.
+ * Admin write operations on projects.
  *
- * Kept separate from `ApplicationsService` (which is read-only and used by every
+ * Kept separate from `ProjectsService` (which is read-only and used by every
  * authenticated user) so the boundary between "anyone can read this" and "only
  * an admin can do this" is a file boundary, not a per-method annotation someone
  * can forget.
  */
-export class AdminApplicationsService {
+export class AdminProjectInstancesService {
   constructor(
     private readonly deps: {
       db: Database;
       audit: AuditService;
-      applications: ApplicationsService;
+      projects: ProjectInstancesService;
       teams: TeamAttributes;
     },
   ) {}
 
   /**
-   * Pre-register an application before its first scan arrives.
+   * Pre-register a project before its first scan arrives.
    *
-   * Worth doing for applications that matter: the app exists with its squad and
+   * Worth doing for projects that matter: the app exists with its squad and
    * owner filled in from day one, and the first CI upload lands on an `active`
    * record instead of creating a `pending_confirmation` one somebody has to
    * triage.
    */
   async create(
-    input: CreateApplicationRequest,
+    input: CreateProjectRequest,
     actor: Actor,
     scope: ReadScope,
-  ): Promise<ApplicationDetail> {
+  ): Promise<ProjectInstanceDetail> {
     const { definitions, plain, assignments } = await this.prepare(input.attributes);
     assertRequiredPresent(definitions, finalView({}, plain, assignments));
     const attributes = mergeAttributes({}, plain);
@@ -67,9 +78,10 @@ export class AdminApplicationsService {
     try {
       created = await this.deps.db.transaction(async (tx) => {
         const [row] = await tx
-          .insert(application)
+          .insert(projectInstance)
           .values({
             environmentId: scope.id,
+            projectId: await ensureProject(tx, input.name),
             name: input.name,
             status: input.status,
             attributes,
@@ -85,7 +97,7 @@ export class AdminApplicationsService {
     } catch (err) {
       if (isPgError(err, PG_UNIQUE_VIOLATION)) {
         throw new ConflictError(
-          `An application named "${input.name}" already exists. Names are matched case-insensitively.`,
+          `A project named "${input.name}" already exists. Names are matched case-insensitively.`,
         );
       }
       throw err;
@@ -93,20 +105,20 @@ export class AdminApplicationsService {
 
     await this.deps.audit.record({
       actor,
-      action: "application.create",
-      targetType: "application",
+      action: "project_instance.create",
+      targetType: "project_instance",
       targetId: created.id,
       metadata: { name: created.name, status: created.status, attributes, teams: assignments },
     });
 
     // Behind requireAdmin, so every estate is already readable by this caller.
-    return this.deps.applications.getById(created.id, UNRESTRICTED_READ);
+    return this.deps.projects.getById(created.id, UNRESTRICTED_READ);
   }
 
-  async update(id: string, input: UpdateApplicationRequest, actor: Actor): Promise<ApplicationDetail> {
-    const existing = await this.requireApplication(id);
+  async update(id: string, input: UpdateProjectInstanceRequest, actor: Actor): Promise<ProjectInstanceDetail> {
+    const existing = await this.requireInstance(id);
 
-    const patch: Partial<typeof application.$inferInsert> = { updatedAt: new Date() };
+    const patch: Partial<typeof projectInstance.$inferInsert> = { updatedAt: new Date() };
     let assignments: TeamAssignments = {};
 
     if (input.attributes !== undefined) {
@@ -124,32 +136,37 @@ export class AdminApplicationsService {
       if (existing.status === "pending_confirmation") {
         // Confirming has its own endpoint because it means something different:
         // it is an assertion that this auto-created record is a real
-        // application, and it is recorded as such on the audit trail.
+        // project, and it is recorded as such on the audit trail.
         throw new BadRequestError(
-          "This application is awaiting confirmation. Use confirm, merge, or delete to resolve it.",
+          "This project is awaiting confirmation. Use confirm, merge, or delete to resolve it.",
         );
       }
       patch.status = input.status;
     }
 
+    const renamed = input.name !== undefined && input.name !== existing.name;
     try {
       await this.deps.db.transaction(async (tx) => {
-        await tx.update(application).set(patch).where(eq(application.id, id));
+        await tx.update(projectInstance).set(patch).where(eq(projectInstance.id, id));
+        if (renamed) {
+          if (await otherProjectNamed(tx, input.name!, existing.projectId)) throw nameTaken(input.name!);
+          await renameProject(tx, existing.projectId, input.name!);
+        }
         await this.deps.teams.assign(id, assignments, tx);
         await this.deps.teams.refresh([id], tx);
       });
     } catch (err) {
       if (isPgError(err, PG_UNIQUE_VIOLATION)) {
-        throw new ConflictError(`An application named "${input.name}" already exists.`);
+        throw new ConflictError(`A project named "${input.name}" already exists.`);
       }
       throw err;
     }
-    const saved = await this.requireApplication(id);
+    const saved = await this.requireInstance(id);
 
     await this.deps.audit.record({
       actor,
-      action: "application.update",
-      targetType: "application",
+      action: "project_instance.update",
+      targetType: "project_instance",
       targetId: id,
       metadata: {
         name: patch.name ?? existing.name,
@@ -160,17 +177,77 @@ export class AdminApplicationsService {
           attributes: saved.attributes,
         },
         // A rename frees the old name. The next CI build posting under it will
-        // auto-create a fresh pending application rather than landing here,
+        // auto-create a fresh pending project rather than landing here,
         // unless an alias is added - surfaced in the UI as a warning.
-        renamed: input.name !== undefined && input.name !== existing.name,
+        renamed,
       },
     });
 
-    return this.deps.applications.getById(id, UNRESTRICTED_READ);
+    return this.deps.projects.getById(id, UNRESTRICTED_READ);
   }
 
   /**
-   * Delete an application and its entire scan history.
+   * Change what belongs to the project as a whole: its name, and the squads and tribes it is
+   * assigned to. All of it applies in every environment.
+   */
+  async updateProject(projectId: string, input: UpdateProjectRequest, actor: Actor): Promise<ProjectRef> {
+    const [existing] = await this.deps.db.select().from(project).where(eq(project.id, projectId)).limit(1);
+    // Any instance will do: team assignments are per project and read the same on each.
+    const [instance] = await this.deps.db
+      .select()
+      .from(projectInstance)
+      .where(eq(projectInstance.projectId, projectId))
+      .limit(1);
+    if (!existing || !instance) throw new NotFoundError("Project");
+
+    const teams: Attributes = {
+      ...(input.squads ? { [TEAM_ATTRIBUTE_KEY.squad]: input.squads.join(", ") || null } : {}),
+      ...(input.tribes ? { [TEAM_ATTRIBUTE_KEY.tribe]: input.tribes.join(", ") || null } : {}),
+    };
+    const { definitions, plain, assignments } = await this.prepare(teams);
+    assertRequiredPresent(definitions, finalView(instance.attributes ?? {}, plain, assignments), Object.keys(teams));
+
+    const renamed = input.name !== undefined && input.name !== existing.name;
+    await this.deps.db.transaction(async (tx) => {
+      if (renamed) {
+        if (await otherProjectNamed(tx, input.name!, projectId)) throw nameTaken(input.name!);
+        await renameProject(tx, projectId, input.name!);
+      }
+      await this.deps.teams.assign(instance.id, assignments, tx);
+      await this.deps.teams.refresh([instance.id], tx);
+
+      const [after] = await tx.select().from(projectInstance).where(eq(projectInstance.id, instance.id)).limit(1);
+      const view = (name: string, attributes: Attributes) => ({
+        name,
+        squad: attributes[TEAM_ATTRIBUTE_KEY.squad] ?? null,
+        tribe: attributes[TEAM_ATTRIBUTE_KEY.tribe] ?? null,
+      });
+      await this.deps.audit.record(
+        {
+          actor,
+          action: "project.update",
+          targetType: "project",
+          targetId: projectId,
+          metadata: {
+            name: input.name ?? existing.name,
+            before: view(existing.name, instance.attributes ?? {}),
+            after: view(input.name ?? existing.name, after?.attributes ?? {}),
+            renamed,
+          },
+        },
+        tx,
+      );
+    });
+
+    const rows = await this.deps.db.execute<Row<ProjectRefRow>>(sql`
+      SELECT p.id, p.name, ${projectEnvironmentNames("p")} AS environment_names
+        FROM project p WHERE p.id = ${projectId}::uuid
+    `);
+    return toProjectRef(rowsOf(rows)[0]!);
+  }
+
+  /**
+   * Delete a project and its entire scan history.
    *
    * The only operation in the system that destroys retained SBOM data, so it is
    * deliberately blunt: no soft delete, no undo. `inactive` exists precisely so
@@ -180,15 +257,15 @@ export class AdminApplicationsService {
    * Cascades to `scan` and `scan_component`. Deliberately does NOT touch
    * `component`: those rows are shared across the whole estate, and the FK from
    * `scan_component` is ON DELETE RESTRICT so an accidental cascade there would
-   * fail loudly rather than delete another application's package identities.
+   * fail loudly rather than delete another project's package identities.
    */
   async remove(id: string, actor: Actor): Promise<{ scansDeleted: number }> {
-    const existing = await this.requireApplication(id);
+    const existing = await this.requireInstance(id);
 
     await this.deps.audit.record({
       actor,
-      action: "application.delete",
-      targetType: "application",
+      action: "project_instance.delete",
+      targetType: "project_instance",
       targetId: id,
       metadata: {
         name: existing.name,
@@ -198,7 +275,11 @@ export class AdminApplicationsService {
       },
     });
 
-    await this.deps.db.delete(application).where(eq(application.id, id));
+    await this.deps.db.transaction(async (tx) => {
+      await tx.delete(projectInstance).where(eq(projectInstance.id, id));
+      // The project goes too once no environment has it; its grants go with it.
+      await dropProjectIfEmpty(tx, existing.projectId);
+    });
     return { scansDeleted: existing.scanCount };
   }
 
@@ -206,48 +287,60 @@ export class AdminApplicationsService {
   // Pending-confirmation resolution
   // -------------------------------------------------------------------------
 
-  /** Confirm: this auto-created record is a real application. Fills attributes and activates. */
-  async confirm(id: string, input: ConfirmApplicationRequest, actor: Actor): Promise<ApplicationDetail> {
+  /** Confirm: this auto-created record is a real project. Fills attributes and activates. */
+  async confirm(id: string, input: ConfirmProjectRequest, actor: Actor): Promise<ProjectInstanceDetail> {
     const existing = await this.requirePending(id);
     const { definitions, plain, assignments } = await this.prepare(input.attributes);
     assertRequiredPresent(definitions, finalView(existing.attributes ?? {}, plain, assignments));
 
-    const patch: Partial<typeof application.$inferInsert> = {
+    const patch: Partial<typeof projectInstance.$inferInsert> = {
       status: "active",
       attributes: mergeAttributes(existing.attributes ?? {}, plain),
       updatedAt: new Date(),
     };
-    if (input.name !== undefined) patch.name = input.name;
+    const renamed = input.name !== undefined && input.name !== existing.name;
+    if (renamed) patch.name = input.name!;
 
     try {
       await this.deps.db.transaction(async (tx) => {
-        await tx.update(application).set(patch).where(eq(application.id, id));
+        if (renamed) {
+          /*
+            The name decides the project. One already used in another environment means this is
+            that service, so it joins that project; a new one renames this record's project.
+            The same name in this environment is a duplicate, refused by the unique index below.
+          */
+          const joined = await otherProjectNamed(tx, input.name!, existing.projectId);
+          if (joined) patch.projectId = joined;
+          else await renameProject(tx, existing.projectId, input.name!);
+        }
+        await tx.update(projectInstance).set(patch).where(eq(projectInstance.id, id));
+        if (patch.projectId) await dropProjectIfEmpty(tx, existing.projectId, patch.projectId);
         await this.deps.teams.assign(id, assignments, tx);
         await this.deps.teams.refresh([id], tx);
       });
     } catch (err) {
       if (isPgError(err, PG_UNIQUE_VIOLATION)) {
-        throw new ConflictError(`An application named "${input.name}" already exists.`);
+        throw new ConflictError(`A project named "${input.name}" already exists.`);
       }
       throw err;
     }
 
     await this.deps.audit.record({
       actor,
-      action: "application.confirm",
-      targetType: "application",
+      action: "project_instance.confirm",
+      targetType: "project_instance",
       targetId: id,
       metadata: { name: patch.name ?? existing.name, previousName: existing.name },
     });
 
-    return this.deps.applications.getById(id, UNRESTRICTED_READ);
+    return this.deps.projects.getById(id, UNRESTRICTED_READ);
   }
 
   /**
-   * Merge a pending application into an existing one.
+   * Merge a pending project into an existing one.
    *
    * `always: false` moves the scans and deletes the pending record. A future
-   * build under the same unmatched name creates a new pending application.
+   * build under the same unmatched name creates a new pending project.
    *
    * `always: true` additionally records an alias, so ingest redirects that
    * `app_name` automatically from then on. That is the difference between
@@ -255,23 +348,26 @@ export class AdminApplicationsService {
    * arriving every single build wants the alias.
    *
    * The whole thing runs in one transaction. A half-applied merge would leave
-   * scans pointing at a deleted application, or an application whose
+   * scans pointing at a deleted project, or a project whose
    * `latest_scan_id` is someone else's scan.
    */
-  async merge(id: string, input: MergeApplicationRequest, actor: Actor): Promise<MergeApplicationResponse> {
+  async merge(id: string, input: { targetInstanceId: string; always: boolean }, actor: Actor): Promise<Omit<MergeProjectResponse, "targetProjectId">> {
     const source = await this.requirePending(id);
 
-    if (source.id === input.targetApplicationId) {
-      throw new BadRequestError("An application cannot be merged into itself.");
+    if (source.id === input.targetInstanceId) {
+      throw new BadRequestError("A project cannot be merged into itself.");
     }
 
     const [target] = await this.deps.db
       .select()
-      .from(application)
-      .where(eq(application.id, input.targetApplicationId))
+      .from(projectInstance)
+      .where(eq(projectInstance.id, input.targetInstanceId))
       .limit(1);
-    if (!target) throw new NotFoundError("Target application");
+    if (!target) throw new NotFoundError("Target project");
 
+    if (target.environmentId !== source.environmentId) {
+      throw new BadRequestError("A project can only be merged into one in the same environment.");
+    }
     if (target.status === "pending_confirmation") {
       throw new BadRequestError(
         `"${target.name}" is itself awaiting confirmation. Confirm it first, then merge into it.`,
@@ -279,28 +375,28 @@ export class AdminApplicationsService {
     }
 
     const result = await this.deps.db.transaction(async (tx) => {
-      // Move the history. `scan_component.application_id` is denormalised from
+      // Move the history. `scan_component.instance_id` is denormalised from
       // `scan` for the global-search index, so it has to move in step or
-      // cross-application package search would keep attributing these packages
-      // to an application that no longer exists.
+      // cross-project package search would keep attributing these packages
+      // to a project that no longer exists.
       const moved = await tx.execute(sql`
-        UPDATE scan SET application_id = ${target.id}::uuid
-        WHERE application_id = ${source.id}::uuid
+        UPDATE scan SET instance_id = ${target.id}::uuid
+        WHERE instance_id = ${source.id}::uuid
       `);
       await tx.execute(sql`
-        UPDATE scan_component SET application_id = ${target.id}::uuid
-        WHERE application_id = ${source.id}::uuid
+        UPDATE scan_component SET instance_id = ${target.id}::uuid
+        WHERE instance_id = ${source.id}::uuid
       `);
 
       // Full recompute rather than an increment: the merged scans may interleave
       // with the target's own history, so the newest scan overall - and
       // therefore the current state - can come from either side.
       await tx.execute(sql`
-        UPDATE application a SET
-          scan_count = (SELECT count(*) FROM scan s WHERE s.application_id = a.id),
-          last_scan_at = (SELECT max(s.created_at) FROM scan s WHERE s.application_id = a.id),
+        UPDATE project_instance a SET
+          scan_count = (SELECT count(*) FROM scan s WHERE s.instance_id = a.id),
+          last_scan_at = (SELECT max(s.created_at) FROM scan s WHERE s.instance_id = a.id),
           latest_scan_id = (
-            SELECT s.id FROM scan s WHERE s.application_id = a.id
+            SELECT s.id FROM scan s WHERE s.instance_id = a.id
             ORDER BY s.created_at DESC, s.id DESC LIMIT 1
           ),
           updated_at = now()
@@ -311,14 +407,14 @@ export class AdminApplicationsService {
       if (input.always) {
         try {
           await tx
-            .insert(applicationAlias)
+            .insert(projectAlias)
             .values({
               // The target's estate, not a passed-in one: an alias that resolved in a
-              // different environment from the application it points at would send a
+              // different environment from the project it points at would send a
               // pipeline's build across the boundary.
               environmentId: target.environmentId,
               aliasName: source.name,
-              applicationId: target.id,
+              instanceId: target.id,
               createdByUserId: actor.id,
             });
           aliasCreated = source.name;
@@ -333,19 +429,20 @@ export class AdminApplicationsService {
         }
       }
 
-      // Safe only because the scans were reassigned above: `scan.application_id`
+      // Safe only because the scans were reassigned above: `scan.instance_id`
       // is ON DELETE CASCADE, so deleting first would destroy the history this
       // operation exists to preserve.
-      await tx.delete(application).where(eq(application.id, source.id));
+      await tx.delete(projectInstance).where(eq(projectInstance.id, source.id));
+      await dropProjectIfEmpty(tx, source.projectId, target.projectId);
 
       await this.deps.audit.record(
         {
           actor,
-          action: input.always ? "application.merge_always" : "application.merge_once",
-          targetType: "application",
+          action: input.always ? "project_instance.merge_always" : "project_instance.merge_once",
+          targetType: "project_instance",
           targetId: target.id,
           metadata: {
-            sourceApplicationId: source.id,
+            sourceInstanceId: source.id,
             sourceName: source.name,
             targetName: target.name,
             scansMoved: moved.rowCount ?? 0,
@@ -358,46 +455,42 @@ export class AdminApplicationsService {
       return { scansMoved: moved.rowCount ?? 0, aliasCreated };
     });
 
-    return {
-      targetApplicationId: target.id,
-      scansMoved: result.scansMoved,
-      aliasCreated: result.aliasCreated,
-    };
+    return result;
   }
 
   // -------------------------------------------------------------------------
   // Aliases
   // -------------------------------------------------------------------------
 
-  async addAlias(applicationId: string, aliasName: string, actor: Actor): Promise<void> {
-    const app = await this.requireApplication(applicationId);
+  async addAlias(instanceId: string, aliasName: string, actor: Actor): Promise<void> {
+    const app = await this.requireInstance(instanceId);
 
-    // An alias that shadows a real application name is unreachable: ingest
+    // An alias that shadows a real project name is unreachable: ingest
     // matches names before aliases, so the scan would never get here. Rejecting
     // is better than storing a rule that silently never fires.
     const [clash] = await this.deps.db
-      .select({ id: application.id, name: application.name })
-      .from(application)
+      .select({ id: projectInstance.id, name: projectInstance.name })
+      .from(projectInstance)
       /*
-        Scoped to the application's own estate. The same name in another environment is a
-        different application entirely, and refusing the alias because of it would block a
+        Scoped to the project's own estate. The same name in another environment is a
+        different project entirely, and refusing the alias because of it would block a
         legitimate rename in test on the grounds that production has a service by that name.
       */
       .where(
-        sql`lower(${application.name}) = lower(${aliasName}) AND ${application.environmentId} = ${app.environmentId}::uuid`,
+        sql`lower(${projectInstance.name}) = lower(${aliasName}) AND ${projectInstance.environmentId} = ${app.environmentId}::uuid`,
       )
       .limit(1);
     if (clash) {
       throw new ConflictError(
-        `"${clash.name}" is already an application name. Ingest matches names before aliases, so this alias would never be used.`,
+        `"${clash.name}" is already a project name. Ingest matches names before aliases, so this alias would never be used.`,
       );
     }
 
     try {
-      await this.deps.db.insert(applicationAlias).values({
+      await this.deps.db.insert(projectAlias).values({
         environmentId: app.environmentId,
         aliasName,
-        applicationId,
+        instanceId,
         createdByUserId: actor.id,
       });
     } catch (err) {
@@ -409,28 +502,28 @@ export class AdminApplicationsService {
 
     await this.deps.audit.record({
       actor,
-      action: "application.alias_add",
-      targetType: "application",
-      targetId: applicationId,
+      action: "project_instance.alias_add",
+      targetType: "project_instance",
+      targetId: instanceId,
       metadata: { aliasName },
     });
   }
 
-  async removeAlias(applicationId: string, aliasName: string, actor: Actor): Promise<void> {
+  async removeAlias(instanceId: string, aliasName: string, actor: Actor): Promise<void> {
     const deleted = await this.deps.db
-      .delete(applicationAlias)
+      .delete(projectAlias)
       .where(
-        sql`${applicationAlias.applicationId} = ${applicationId}::uuid AND lower(${applicationAlias.aliasName}) = lower(${aliasName})`,
+        sql`${projectAlias.instanceId} = ${instanceId}::uuid AND lower(${projectAlias.aliasName}) = lower(${aliasName})`,
       )
-      .returning({ id: applicationAlias.id });
+      .returning({ id: projectAlias.id });
 
     if (deleted.length === 0) throw new NotFoundError("Alias");
 
     await this.deps.audit.record({
       actor,
-      action: "application.alias_remove",
-      targetType: "application",
-      targetId: applicationId,
+      action: "project_instance.alias_remove",
+      targetType: "project_instance",
+      targetId: instanceId,
       metadata: { aliasName },
     });
   }
@@ -456,14 +549,14 @@ export class AdminApplicationsService {
     return { definitions, plain, assignments };
   }
 
-  private async requireApplication(id: string) {
-    const [row] = await this.deps.db.select().from(application).where(eq(application.id, id)).limit(1);
-    if (!row) throw new NotFoundError("Application");
+  private async requireInstance(id: string) {
+    const [row] = await this.deps.db.select().from(projectInstance).where(eq(projectInstance.id, id)).limit(1);
+    if (!row) throw new NotFoundError("Project");
     return row;
   }
 
   private async requirePending(id: string) {
-    const row = await this.requireApplication(id);
+    const row = await this.requireInstance(id);
     if (row.status !== "pending_confirmation") {
       throw new BadRequestError(
         `"${row.name}" is not awaiting confirmation (status: ${row.status}).`,
@@ -473,8 +566,13 @@ export class AdminApplicationsService {
   }
 }
 
+/** A rename onto a name another project uses: joining the two is what merge is for. */
+function nameTaken(name: string): ConflictError {
+  return new ConflictError(`A project named "${name}" already exists. Merge into it instead of renaming.`);
+}
+
 /**
- * What the application's attributes will read after a save, for the required-attribute check.
+ * What the project's attributes will read after a save, for the required-attribute check.
  *
  * Squad and tribe come from the assignments the save will make, since their stored value is
  * rewritten from those; a kind the save did not mention keeps the value it has now.

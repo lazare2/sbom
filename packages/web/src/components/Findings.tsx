@@ -1,4 +1,6 @@
+import { otherIds, shownId } from "@sbom/shared";
 import { useState } from "react";
+import { AdvisoryId } from "./AdvisoryId.tsx";
 import { Link } from "react-router";
 import type { Paginated, SortDirection, VulnBreakdown, VulnerabilityFinding, VulnSeverity } from "@sbom/shared";
 import {
@@ -51,7 +53,7 @@ import {
 } from "./ui.tsx";
 
 /**
- * Findings presentation, shared by the application view and the per-scan view.
+ * Findings presentation, shared by the project view and the per-scan view.
  *
  * Extracted so those two cannot drift: they answer the same question about different
  * scopes, and a finding that rendered differently depending on which page you reached it
@@ -282,14 +284,14 @@ function advisoryPath(f: VulnerabilityFinding): string {
   return `/vulnerabilities/${encodeURIComponent(f.vulnerabilityId)}`;
 }
 
-/** The link to the advisory's own page, across every application. */
+/** The link to the advisory's own page, across every project. */
 function MoreInfoLink({ finding }: { finding: VulnerabilityFinding }) {
   return (
     <Link
       to={advisoryPath(finding)}
       onClick={(e) => e.stopPropagation()}
       className="inline-flex h-7 items-center rounded-md px-2 text-xs font-medium whitespace-nowrap text-accent hover:bg-bg-subtle"
-      title={`${finding.vulnerabilityId} across every application`}
+      title={`${shownId(finding)} across every project`}
     >
       More info →
     </Link>
@@ -298,13 +300,13 @@ function MoreInfoLink({ finding }: { finding: VulnerabilityFinding }) {
 
 /**
  * One line per finding. The whole row, the advisory id included, opens the details for this
- * application; "More info" is the one way to the advisory's page across all applications.
+ * project; "More info" is the one way to the advisory's page across all projects.
  */
 export function FindingsTable({
   data,
   isLoading,
   isFetching,
-  applicationId,
+  projectId,
   onPageChange,
   sort,
   canAcceptRisk,
@@ -312,8 +314,8 @@ export function FindingsTable({
   data: Paginated<VulnerabilityFinding> | undefined;
   isLoading: boolean;
   isFetching?: boolean;
-  /** Scopes an "accept risk" action to one application when set. */
-  applicationId?: string;
+  /** Scopes an "accept risk" action to one project when set. */
+  projectId?: string;
   onPageChange: (page: number) => void;
   /** Omit for a table rendered without sortable headers. */
   sort?: SortControl<(typeof findingSort)["fields"][number]>;
@@ -322,7 +324,7 @@ export function FindingsTable({
 }) {
   const { isAdmin } = useAuth();
   // Administrators keep their wider option; a team lead gets the project-only one.
-  const leadOnly = !isAdmin && canAcceptRisk === true && applicationId !== undefined;
+  const leadOnly = !isAdmin && canAcceptRisk === true && projectId !== undefined;
   const showAccept = isAdmin || leadOnly;
   const [accepting, setAccepting] = useState<VulnerabilityFinding | null>(null);
   const [viewing, setViewing] = useState<VulnerabilityFinding | null>(null);
@@ -356,7 +358,7 @@ export function FindingsTable({
               </Th>
               {/* Sorts on whether a fix exists - see findingOrderBy for why not the version. */}
               <Th onSort={on("fixVersion")} sorted={at("fixVersion")} width="150px">
-                Fixed in
+                Fixed In
               </Th>
               <Th width={showAccept ? "220px" : "110px"} />
             </tr>
@@ -375,7 +377,7 @@ export function FindingsTable({
                 </Td>
                 <Td>
                   <span className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-xs text-accent">{finding.vulnerabilityId}</span>
+                    <AdvisoryId id={finding.vulnerabilityId} aliases={finding.aliases} link={false} />
                     {finding.knownExploited ? (
                       <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
                         used in attacks
@@ -438,15 +440,15 @@ export function FindingsTable({
         }}
       />
       {leadOnly ? (
-        <LeadAcceptRiskModal finding={accepting} applicationId={applicationId!} onClose={() => setAccepting(null)} />
+        <LeadAcceptRiskModal finding={accepting} projectId={projectId!} onClose={() => setAccepting(null)} />
       ) : (
-        <AcceptRiskModal finding={accepting} applicationId={applicationId} onClose={() => setAccepting(null)} />
+        <AcceptRiskModal finding={accepting} projectId={projectId} onClose={() => setAccepting(null)} />
       )}
     </>
   );
 }
 
-/** One finding in this application: what it is, where the package sits, how to fix it. */
+/** One finding in this project: what it is, where the package sits, how to fix it. */
 function FindingDetailModal({
   finding,
   canAccept,
@@ -471,14 +473,14 @@ function FindingDetailModal({
       open
       onClose={onClose}
       wide
-      title={`${finding.vulnerabilityId} in ${finding.componentName} ${finding.componentVersion ?? ""}`.trim()}
+      title={`${shownId(finding)} in ${finding.componentName} ${finding.componentVersion ?? ""}`.trim()}
       footer={
         <>
           <Link
             to={advisoryPath(finding)}
             className="mr-auto inline-flex items-center text-sm font-medium text-accent hover:underline"
           >
-            More info: {finding.vulnerabilityId} across every application →
+            More info: {shownId(finding)} across every project →
           </Link>
           {canAccept && !finding.suppressed ? <Button onClick={() => onAccept(finding)}>Accept risk</Button> : null}
           <Button variant="primary" onClick={onClose}>
@@ -496,8 +498,8 @@ function FindingDetailModal({
             </Badge>
           ) : null}
           {finding.suppressed ? <Badge tone="neutral">accepted risk</Badge> : null}
-          {finding.aliases.length > 0 ? (
-            <span className="font-mono text-xs text-text-faint">{finding.aliases.join(", ")}</span>
+          {otherIds(finding).length > 0 ? (
+            <span className="font-mono text-xs text-text-faint">{otherIds(finding).join(", ")}</span>
           ) : null}
         </div>
         {headline ? <p className="text-sm text-text-base">{headline}</p> : null}
@@ -570,16 +572,16 @@ function FindingDetailModal({
  */
 function AcceptRiskModal({
   finding,
-  applicationId,
+  projectId,
   onClose,
 }: {
   finding: VulnerabilityFinding | null;
-  applicationId?: string;
+  projectId?: string;
   onClose: () => void;
 }) {
   const create = useCreateSuppression();
   const [reason, setReason] = useState("");
-  const [scope, setScope] = useState<"package" | "application" | "everywhere">("package");
+  const [scope, setScope] = useState<"package" | "project" | "everywhere">("package");
   /*
     No default. The three statuses are not degrees of the same thing -- "the scanner was
     wrong" and "this is real and we accept it" are opposite claims -- and a pre-selected one
@@ -603,7 +605,7 @@ function AcceptRiskModal({
       {
         vulnerabilityId: target.vulnerabilityId,
         ...(scope === "package" ? { componentId: target.componentId } : {}),
-        ...(scope === "application" && applicationId ? { applicationId } : {}),
+        ...(scope === "project" && projectId ? { projectId } : {}),
         reason: reason.trim(),
         vexStatus,
         // Sent only where it means something. The API rejects a justification on any other
@@ -625,7 +627,7 @@ function AcceptRiskModal({
     <Modal
       open
       onClose={onClose}
-      title={`Accept ${finding.vulnerabilityId}`}
+      title={`Accept ${shownId(finding)}`}
       footer={
         <>
           <Button onClick={onClose} disabled={create.isPending}>
@@ -654,7 +656,7 @@ function AcceptRiskModal({
                 value: "package",
                 label: `Only ${finding.componentName} ${finding.componentVersion ?? ""}`.trim(),
               },
-              ...(applicationId ? [{ value: "application", label: "Only this application" }] : []),
+              ...(projectId ? [{ value: "project", label: "Only this project, in every environment" }] : []),
               { value: "everywhere", label: "Everywhere in the estate" },
             ]}
           />
@@ -671,7 +673,7 @@ function AcceptRiskModal({
         <FormRow
           label="What are you claiming?"
           htmlFor="accept-vex-status"
-          hint="Published in the VEX document that goes out with this application's SBOM. Internally these three read the same; to somebody outside they do not."
+          hint="Published in the VEX document that goes out with this project's SBOM. Internally these three read the same; to somebody outside they do not."
         >
           <Select
             id="accept-vex-status"
@@ -741,14 +743,14 @@ function AcceptRiskModal({
  */
 function LeadAcceptRiskModal({
   finding,
-  applicationId,
+  projectId,
   onClose,
 }: {
   finding: VulnerabilityFinding | null;
-  applicationId: string;
+  projectId: string;
   onClose: () => void;
 }) {
-  const accept = useAcceptRisk(applicationId);
+  const accept = useAcceptRisk(projectId);
   const [reason, setReason] = useState("");
   const [until, setUntil] = useState("");
   const [scope, setScope] = useState<"package" | "project">("package");
@@ -792,7 +794,7 @@ function LeadAcceptRiskModal({
     <Modal
       open
       onClose={onClose}
-      title={`Accept ${finding.vulnerabilityId} in this project`}
+      title={`Accept ${shownId(finding)} in this project`}
       footer={
         <>
           <Button onClick={onClose} disabled={accept.isPending}>
@@ -807,7 +809,7 @@ function LeadAcceptRiskModal({
       <div className="space-y-4">
         <p className="text-xs text-text-muted">
           As {roleName("squad_lead").toLowerCase()} or {roleName("tribe_manager").toLowerCase()} of this project you decide
-          this alone. It is left out of this project's counts and action plan until the end date, then it comes back by
+          this alone. It is left out of this project's counts and action plan in every environment until the end date, then it comes back by
           itself. It is recorded with your name and listed under Accepted risks.
         </p>
         <FormRow label="Applies to" htmlFor="lead-accept-scope">
@@ -878,17 +880,17 @@ export function useFindingsSort(
 /** One row per package and advisory, as the findings table shows them. */
 export const FINDING_EXPORT_COLUMNS: ExportColumn<VulnerabilityFinding>[] = [
   { header: "Severity", value: (f) => f.severity, width: 10 },
-  { header: "Advisory", value: (f) => f.vulnerabilityId, width: 22 },
-  { header: "Aliases", value: (f) => exportList(f.aliases), width: 22 },
+  { header: "Advisory", value: (f) => shownId(f), width: 22 },
+  { header: "Aliases", value: (f) => exportList(otherIds(f)), width: 22 },
   { header: "Package", value: (f) => f.componentName, width: 32 },
   { header: "Version", value: (f) => f.componentVersion, width: 16 },
   { header: "Ecosystem", value: (f) => f.ecosystem, width: 12 },
   { header: "Kind", value: (f) => f.kind, width: 10 },
-  { header: "Fix state", value: (f) => f.fixState, width: 12 },
-  { header: "Fixed in", value: (f) => exportList(f.fixVersions), width: 20 },
-  { header: "Found by", value: (f) => exportList(f.foundBy.map((s) => VULN_SCANNER_LABELS[s])), width: 22 },
+  { header: "Fix State", value: (f) => f.fixState, width: 12 },
+  { header: "Fixed In", value: (f) => exportList(f.fixVersions), width: 20 },
+  { header: "Found By", value: (f) => exportList(f.foundBy.map((s) => VULN_SCANNER_LABELS[s])), width: 22 },
   {
-    header: "Per scanner",
+    header: "Per Scanner",
     value: (f) =>
       f.sources
         .map((s) => `${VULN_SCANNER_LABELS[s.scanner]}: ${s.fixVersions.length > 0 ? `fixed in ${s.fixVersions.join(", ")}` : s.fixState}${s.affectedRange ? ` (affects ${s.affectedRange})` : ""}`)
@@ -897,15 +899,15 @@ export const FINDING_EXPORT_COLUMNS: ExportColumn<VulnerabilityFinding>[] = [
   },
   { header: "CVSS", value: (f) => f.cvssBaseScore, width: 7 },
   { header: "EPSS", value: (f) => f.epssScore, width: 8 },
-  { header: "Used in real attacks", value: (f) => (f.knownExploited ? "yes" : "no"), width: 14 },
-  { header: "Attack from", value: (f) => exportAttackVector(f.exploitability), width: 34 },
-  { header: "Accepted risk", value: (f) => (f.suppressed ? "yes" : "no"), width: 13 },
-  { header: "Accepted risk reason", value: (f) => f.suppressionReason, width: 30 },
+  { header: "Used In Real Attacks", value: (f) => (f.knownExploited ? "yes" : "no"), width: 14 },
+  { header: "Attack From", value: (f) => exportAttackVector(f.exploitability), width: 34 },
+  { header: "Accepted Risk", value: (f) => (f.suppressed ? "yes" : "no"), width: 13 },
+  { header: "Accepted Risk Reason", value: (f) => f.suppressionReason, width: 30 },
   ...locationColumns<VulnerabilityFinding>((f) => f.location),
   { header: "Summary", value: (f) => f.summary, width: 40 },
   { header: "Description", value: (f) => f.description, width: 60 },
   { header: "Weaknesses (CWE)", value: (f) => exportList(f.cwes), width: 18 },
-  { header: "Data source", value: (f) => f.dataSource, width: 30 },
+  { header: "Data Source", value: (f) => f.dataSource, width: 30 },
   { header: "References", value: (f) => exportList(f.urls), width: 50 },
   { header: "Package URL", value: (f) => f.purl, width: 50 },
 ];

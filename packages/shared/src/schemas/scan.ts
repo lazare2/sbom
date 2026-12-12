@@ -6,7 +6,7 @@ import type { ComponentLocation } from "./location.js";
 import type { SeverityCounts } from "./vulnerability.js";
 
 /**
- * Sortable columns of an application's scan history.
+ * Sortable columns of a project's scan history.
  *
  * Defaults to newest first - a build list is read from the top, and "what shipped most
  * recently" is the question the page exists to answer.
@@ -31,7 +31,7 @@ export const listScansQuerySchema = paginationQuerySchema
   .merge(scanHistorySort.querySchema);
 export type ListScansQuery = z.infer<typeof listScansQuerySchema>;
 
-/** A language runtime or application server observed in the image. */
+/** A language runtime or project server observed in the image. */
 export interface DetectedRuntime {
   /** Canonical name: `node`, `python`, `java`, `nginx`, ... */
   name: string;
@@ -59,7 +59,10 @@ export interface ScanPlatform {
 
 export interface ScanSummary {
   id: string;
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   createdAt: string;
   commitSha: string | null;
   buildNumber: string | null;
@@ -71,7 +74,7 @@ export interface ScanSummary {
   toolName: string | null;
   toolVersion: string | null;
   sbomSizeBytes: number;
-  /** True when this scan is its application's current state. */
+  /** True when this scan is its project's current state. */
   isLatest: boolean;
   platform: ScanPlatform;
   /**
@@ -107,6 +110,11 @@ export interface ScanSummary {
    * never been matched (scanning off, or not reached yet).
    */
   vulnerabilities: ScanVulnerabilityCounts | null;
+  /**
+   * This build's packages split the same way as `vulnerabilities`: its own dependencies
+   * (`app`) and its runtime image (`os`). Only the scan history list selects it.
+   */
+  packages?: { app: number; os: number };
 }
 
 /** One build's findings by severity, split into its own dependencies and its base image. */
@@ -119,7 +127,7 @@ export interface ScanVulnerabilityCounts {
   /** Against the current vulnerability database. Moves with every database update. */
   today: ScanSeverityCounts;
   /**
-   * As they stood when a newer build replaced this one as the application's current state,
+   * As they stood when a newer build replaced this one as the project's current state,
    * frozen at that moment. Null for the current build, and for builds replaced before these
    * figures were recorded.
    */
@@ -127,7 +135,7 @@ export interface ScanVulnerabilityCounts {
   replacedAt: string | null;
 }
 
-/** Sortable columns of a component list - a scan's inventory, or an application's. */
+/** Sortable columns of a component list - a scan's inventory, or a project's. */
 export const componentListSort = defineSortTable(
   { name: "text", version: "text", ecosystem: "text", purl: "text" } as const,
   "name",
@@ -166,9 +174,9 @@ export interface ScanComponentEntry extends ComponentRef {
 // --- diff -------------------------------------------------------------------
 
 /**
- * Compare two scans of the same application. When `fromScanId` is omitted the
+ * Compare two scans of the same project. When `fromScanId` is omitted the
  * API picks the immediately-previous scan; when `toScanId` is omitted it uses
- * the application's latest scan.
+ * the project's latest scan.
  */
 export const scanDiffQuerySchema = z.object({
   fromScanId: uuidSchema.optional(),
@@ -177,14 +185,17 @@ export const scanDiffQuerySchema = z.object({
 export type ScanDiffQuery = z.infer<typeof scanDiffQuerySchema>;
 
 export interface RemovedComponent extends ComponentRef {
-  /** The most recent scan of this application that still contained the component. */
+  /** The most recent scan of this project that still contained the component. */
   lastSeenScanId: string;
   lastSeenAt: string;
   lastSeenBuildNumber: string | null;
 }
 
 export interface ScanDiff {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   fromScan: Pick<ScanSummary, "id" | "createdAt" | "commitSha" | "buildNumber">;
   toScan: Pick<ScanSummary, "id" | "createdAt" | "commitSha" | "buildNumber">;
   added: ComponentRef[];
@@ -204,7 +215,7 @@ export interface ScanDiff {
 }
 
 /**
- * Everything this application has *ever* shipped that its current build does
+ * Everything this project has *ever* shipped that its current build does
  * not contain.
  *
  * Distinct from the scan-to-scan diff: this looks across the whole retained
@@ -239,26 +250,29 @@ export type ListRemovedComponentsQuery = z.infer<typeof listRemovedComponentsQue
 // --- deletion ---------------------------------------------------------------
 
 /**
- * The outcome of removing one scan from an application's history.
+ * The outcome of removing one scan from a project's history.
  *
  * Every field exists because the caller cannot infer it. A deletion here is not a
  * row disappearing from a table: removing the current build promotes the one
- * before it, which changes the application's component list, its findings, and
+ * before it, which changes the project's component list, its findings, and
  * its contribution to every dashboard figure. The UI has to be able to say which
  * of those happened, and the audit trail has to record it.
  */
 export interface DeleteScanResponse {
-  applicationId: string;
-  /** True when the deleted scan had been the application's current state. */
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
+  /** True when the deleted scan had been the project's current state. */
   wasLatest: boolean;
   /**
-   * The build promoted back to current, or null when the application now has no
+   * The build promoted back to current, or null when the project now has no
    * scans at all and has returned to "never scanned".
    *
    * Only meaningful when `wasLatest`; otherwise it is the unchanged current build.
    */
   currentScanId: string | null;
-  /** Scans left in this application's history. */
+  /** Scans left in this project's history. */
   remainingScanCount: number;
   /**
    * Whether the raw CycloneDX document was removed along with the scan.

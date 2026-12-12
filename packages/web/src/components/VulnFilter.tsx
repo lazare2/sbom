@@ -28,12 +28,12 @@ export interface VulnFilterUrlState {
   scope: VulnScope;
   severity: DashboardSeverityBucket[];
   /**
-   * Restricts every figure on the page to one group's applications, or "" for the estate.
+   * Restricts every figure on the page to one group's projects, or "" for the estate.
    *
    * Reaches further than the other two, and that difference is the reason it is rendered as a
    * dropdown rather than a chip row. Scope and severity describe *findings*, so they narrow
-   * only the vulnerability panels. A group describes *applications*, and every panel on these
-   * pages is an aggregate over applications - so it narrows coverage, churn and the platform
+   * only the vulnerability panels. A group describes *projects*, and every panel on these
+   * pages is an aggregate over projects - so it narrows coverage, churn and the platform
    * mix as well. `VulnFilterBanner` says which of the two is in force.
    */
   group: string;
@@ -180,7 +180,7 @@ export function VulnFilterControl({
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       {/*
         A dropdown rather than chips, and first in the row, because it is the only control here
-        that changes which applications the page describes. Chips would put it visually on a
+        that changes which projects the page describes. Chips would put it visually on a
         par with scope and severity, which narrow findings within a fixed population.
       */}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -198,7 +198,7 @@ export function VulnFilterControl({
             { value: "", label: "Whole estate" },
             ...(groups.data?.items ?? []).map((g) => ({
               value: g.id,
-              label: `${g.name} (${g.applicationCount})`,
+              label: `${g.name} (${g.projectCount})`,
             })),
           ]}
         />
@@ -267,7 +267,7 @@ export function VulnFilterBanner({
    * inventory and coverage really are estate-wide while only the vulnerability panels narrow.
    * With one, everything on the page narrows - and leaving the old sentence up would be an
    * explicit, on-screen assurance that the coverage figure covers the whole estate when it
-   * covers four applications.
+   * covers four projects.
    */
   groupScoped = false,
 }: {
@@ -280,7 +280,7 @@ export function VulnFilterBanner({
       <p className="text-xs font-medium text-warn">Filtered: {label}</p>
       <p className="mt-0.5 text-[11px] text-text-muted">
         {groupScoped
-          ? "Every figure on this page - inventory, coverage, platform mix and vulnerabilities - describes only this group's applications."
+          ? "Every figure on this page - inventory, coverage, platform mix and vulnerabilities - describes only this group's projects."
           : "Every vulnerability figure below counts only matching findings. Inventory, coverage and platform figures are unfiltered and describe the whole estate."}
       </p>
     </div>

@@ -4,7 +4,7 @@ import { formatNumber } from "../lib/format.ts";
 /**
  * One headline figure, optionally a link to the list behind it.
  *
- * A figure you cannot drill into is trivia - "9 stale applications" only becomes work once you
+ * A figure you cannot drill into is trivia - "9 stale projects" only becomes work once you
  * can see which nine - so a tile takes `to` wherever such a list exists.
  */
 export function StatTile({
@@ -61,7 +61,8 @@ export function StatTile({
 export function ShareBar({ value, max }: { value: number; max: number }) {
   const pct = max > 0 ? Math.max(1, Math.round((value / max) * 100)) : 0;
   return (
-    <div className="flex items-center gap-2">
+    // data-no-fit: a bar and its figure are one thing, not a row of badges to cut down to "+N".
+    <div data-no-fit="" className="flex items-center gap-2">
       <div className="h-1.5 w-20 overflow-hidden rounded-full bg-neutral-subtle">
         <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
       </div>

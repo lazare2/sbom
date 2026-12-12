@@ -18,13 +18,16 @@ import { compareVersions } from "./versions.js";
  *   - A CVE links findings only when it is the one CVE a finding is about. An advisory that
  *     covers several (a distro bulletin, the odd multi-CVE GHSA) would otherwise chain
  *     unrelated findings into one and undercount.
- *   - Two findings from the same scanner are never merged. A scanner that reports two ids
- *     against one package means two advisories, whatever their aliases say.
+ *   - Two findings from the same scanner stay two, whatever their aliases say, with one
+ *     exception. Grype reports some flaws twice on one package: under the CVE (from NVD) and
+ *     under the GitHub advisory for it. Those two are one finding when the advisory is the
+ *     only one that scanner has there for that CVE, and neither names any other CVE.
  *
  * ## Which id the merged finding keeps
  *
- * The one the platform already knows, when any of its names is already a stored advisory -
- * so accepted risks, history and links keep pointing at it. Then Grype's, the scanner this
+ * One with an accepted risk in force, so merging never brings back a flaw somebody accepted
+ * under its other id. Then the one the platform already knows, when any of its names is already a stored advisory -
+ * so history and links keep pointing at it. Then Grype's, the scanner this
  * platform has always reported under. Then a GHSA, then a CVE.
  *
  * ## What the merged finding says
@@ -54,9 +57,26 @@ function names(f: ParsedFinding): string[] {
 
 /** The names that may link this finding to another one; see the module comment. */
 function linkKeys(f: ParsedFinding): string[] {
-  const all = names(f);
+  return linkNames(f.vulnerabilityId, f.aliases);
+}
+
+/** The same for any advisory, stored ones included. */
+export function linkNames(id: string, aliases: readonly string[]): string[] {
+  const all = [...new Set([id, ...aliases])];
   const cves = all.filter((n) => CVE.test(n));
   return all.filter((n) => !CVE.test(n) || cves.length === 1);
+}
+
+/**
+ * Scanner order, then a scanner's own advisory before its bare CVE record: the advisory is
+ * written for the package, and it is the id Grype uses for everything it reports once.
+ */
+function byPreference(a: ParsedFinding, b: ParsedFinding): number {
+  return (
+    ORDER.indexOf(a.source) - ORDER.indexOf(b.source) ||
+    Number(CVE.test(a.vulnerabilityId)) - Number(CVE.test(b.vulnerabilityId)) ||
+    a.vulnerabilityId.localeCompare(b.vulnerabilityId)
+  );
 }
 
 function mergeFixState(states: FixState[]): FixState {
@@ -72,8 +92,10 @@ function mergeFixState(states: FixState[]): FixState {
  * `known` maps any upper-cased name to the id of a stored advisory that carries it, as the id
  * or as an alias.
  */
-function canonicalId(group: ParsedFinding[], known: ReadonlyMap<string, string>): string {
-  const bySource = [...group].sort((a, b) => ORDER.indexOf(a.source) - ORDER.indexOf(b.source));
+function canonicalId(group: ParsedFinding[], known: ReadonlyMap<string, string>, accepted: ReadonlySet<string>): string {
+  const bySource = [...group].sort(byPreference);
+  const acceptedOne = bySource.find((f) => accepted.has(f.vulnerabilityId.toUpperCase()));
+  if (acceptedOne) return acceptedOne.vulnerabilityId;
   for (const f of bySource) {
     const stored = known.get(f.vulnerabilityId.toUpperCase());
     if (stored) return stored;
@@ -96,9 +118,8 @@ function canonicalId(group: ParsedFinding[], known: ReadonlyMap<string, string>)
   );
 }
 
-function mergeGroup(group: ParsedFinding[], known: ReadonlyMap<string, string>): ParsedFinding {
-  const bySource = [...group].sort((a, b) => ORDER.indexOf(a.source) - ORDER.indexOf(b.source));
-  const id = canonicalId(group, known);
+function mergeGroup(group: ParsedFinding[], id: string): ParsedFinding {
+  const bySource = [...group].sort(byPreference);
   const top = Math.max(...group.map((f) => SEVERITY_RANK[f.severity]));
   const severest = bySource.filter((f) => SEVERITY_RANK[f.severity] === top);
   // The score shown beside a severity should be one that produced it.
@@ -146,79 +167,94 @@ function mergeGroup(group: ParsedFinding[], known: ReadonlyMap<string, string>):
   };
 }
 
-/**
- * Merge the findings of several scanners into one finding per (component, flaw).
- *
- * `known` maps upper-cased advisory names to stored advisory ids - see `canonicalId`. Pass an
- * empty map to merge without reference to what is stored.
- */
-export function mergeFindings(findings: readonly ParsedFinding[], known: ReadonlyMap<string, string> = new Map()): ParsedFinding[] {
-  const byComponent = new Map<number, ParsedFinding[]>();
-  for (const f of findings) byComponent.set(f.componentId, [...(byComponent.get(f.componentId) ?? []), f]);
-
-  const out: ParsedFinding[] = [];
-  for (const list of byComponent.values()) {
-    // Union-find over this component's findings. Each set records which scanners it holds,
-    // so a union that would put two findings from one scanner together can be refused.
-    const parent = list.map((_, i) => i);
-    const sources = list.map((f) => new Set<VulnScanner>([f.source]));
-    const find = (i: number): number => {
-      while (parent[i] !== i) {
-        parent[i] = parent[parent[i]!]!;
-        i = parent[i]!;
-      }
-      return i;
-    };
-    const union = (a: number, b: number) => {
-      const ra = find(a);
-      const rb = find(b);
-      if (ra === rb) return;
-      for (const s of sources[rb]!) if (sources[ra]!.has(s)) return;
-      parent[rb] = ra;
-      for (const s of sources[rb]!) sources[ra]!.add(s);
-    };
-
-    const owner = new Map<string, number>();
-    // Grype first, so its findings anchor the groups the others join.
-    const order = list.map((_, i) => i).sort((a, b) => ORDER.indexOf(list[a]!.source) - ORDER.indexOf(list[b]!.source));
-    for (const i of order) {
-      for (const key of linkKeys(list[i]!).map((n) => n.toUpperCase())) {
-        const j = owner.get(key);
-        if (j === undefined) owner.set(key, i);
-        else union(j, i);
-      }
-    }
-
-    const groups = new Map<number, ParsedFinding[]>();
-    for (let i = 0; i < list.length; i++) groups.set(find(i), [...(groups.get(find(i)) ?? []), list[i]!]);
-
-    // One scanner can report one flaw twice under two match rules; that collapses here too.
-    const merged = new Map<string, ParsedFinding>();
-    for (const group of groups.values()) {
-      const m = mergeGroup(group, known);
-      const prior = merged.get(m.vulnerabilityId);
-      merged.set(m.vulnerabilityId, prior ? mergeGroup([...priorMembers(prior), ...group], known) : m);
-    }
-    out.push(...merged.values());
-  }
-  return out;
+/** The one CVE a finding is about, upper-cased; null when it names none or several. */
+function soleCve(f: ParsedFinding): string | null {
+  const cves = new Set(names(f).filter((n) => CVE.test(n)).map((n) => n.toUpperCase()));
+  return cves.size === 1 ? [...cves][0]! : null;
 }
 
 /**
- * The findings a merged one was built from, rebuilt from its per-source detail. Needed only
- * when two separately merged groups land on the same id - rare, but merging them again must
- * not drop what the first one knew.
+ * Whether two sets of findings on one component may become one finding.
+ *
+ * Always, unless a scanner would end up in it under two ids. Then only for the one case in
+ * the module comment: a CVE record and the only other advisory that scanner has for exactly
+ * that CVE, with nothing else in the result naming a different CVE.
  */
-function priorMembers(prior: ParsedFinding): ParsedFinding[] {
-  return (prior.sources ?? []).map((s) => ({
-    ...prior,
-    vulnerabilityId: s.advisoryId,
-    severity: s.severity,
-    fixState: s.fixState,
-    fixVersions: s.fixVersions,
-    affectedRange: s.affectedRange,
-    source: s.scanner,
-    foundBy: undefined,
-    sources: undefined,
-  }));
+function mayMerge(a: ParsedFinding[], b: ParsedFinding[], onComponent: readonly ParsedFinding[]): boolean {
+  const all = [...a, ...b];
+  for (const scanner of new Set(all.map((f) => f.source))) {
+    const own = all.filter((f) => f.source === scanner);
+    const ids = new Set(own.map((f) => f.vulnerabilityId.toUpperCase()));
+    if (ids.size === 1) continue;
+    const cve = soleCve(own[0]!);
+    if (cve === null || ids.size !== 2 || !ids.has(cve)) return false;
+    if (own.some((f) => soleCve(f) !== cve)) return false;
+    if (all.some((f) => names(f).some((n) => CVE.test(n) && n.toUpperCase() !== cve))) return false;
+    // Two advisories for one CVE: which of them the CVE record repeats cannot be told.
+    const others = new Set(
+      onComponent
+        .filter((f) => f.source === scanner && names(f).some((n) => n.toUpperCase() === cve))
+        .map((f) => f.vulnerabilityId.toUpperCase())
+        .filter((id) => id !== cve),
+    );
+    if (others.size !== 1) return false;
+  }
+  return true;
+}
+
+/**
+ * Merge the findings of several scanners into one finding per (component, flaw).
+ *
+ * `known` maps upper-cased advisory names to stored advisory ids, and `accepted` holds the
+ * upper-cased ids with an accepted risk in force - see `canonicalId`. Leave both empty to
+ * merge without reference to what is stored.
+ */
+export function mergeFindings(
+  findings: readonly ParsedFinding[],
+  known: ReadonlyMap<string, string> = new Map(),
+  accepted: ReadonlySet<string> = new Set(),
+): ParsedFinding[] {
+  const byComponent = new Map<number, ParsedFinding[]>();
+  for (const f of findings) {
+    const list = byComponent.get(f.componentId);
+    if (list) list.push(f);
+    else byComponent.set(f.componentId, [f]);
+  }
+
+  const out: ParsedFinding[] = [];
+  for (const unsorted of byComponent.values()) {
+    // Grype first, so its findings anchor the groups the others join.
+    const list = [...unsorted].sort(byPreference);
+    const groupOf = new Map<ParsedFinding, ParsedFinding[]>(list.map((f) => [f, [f]]));
+    const owner = new Map<string, ParsedFinding>();
+    for (const f of list) {
+      for (const key of linkKeys(f).map((n) => n.toUpperCase())) {
+        const first = owner.get(key);
+        if (first === undefined) {
+          owner.set(key, f);
+          continue;
+        }
+        const a = groupOf.get(first)!;
+        const b = groupOf.get(f)!;
+        if (a === b || !mayMerge(a, b, list)) continue;
+        a.push(...b);
+        for (const member of b) groupOf.set(member, a);
+      }
+    }
+
+    // Groups reported under the id they end up with go first: one that only resolved to that
+    // id through an alias gives way to them when the two may not merge.
+    const groups = [...new Set(groupOf.values())].map((group) => ({ group, id: canonicalId(group, known, accepted) }));
+    const direct = (g: (typeof groups)[number]) => (g.group.some((f) => f.vulnerabilityId === g.id) ? 0 : 1);
+    groups.sort((x, y) => direct(x) - direct(y));
+
+    const merged = new Map<string, ParsedFinding[]>();
+    for (const { group, id } of groups) {
+      const taken = merged.get(id);
+      const key = taken && !mayMerge(taken, group, list) ? canonicalId(group, new Map(), new Set()) : id;
+      merged.set(key, [...(merged.get(key) ?? []), ...group]);
+    }
+    for (const [id, group] of merged) out.push(mergeGroup(group, id));
+  }
+  return out;
 }

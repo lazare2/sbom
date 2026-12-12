@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { emailDomainAllowed } from "@sbom/shared";
 import { AuthService } from "../../src/modules/auth/auth.service.js";
-import { combineAccess } from "../../src/modules/access/application-access.service.js";
+import { combineAccess } from "../../src/modules/access/project-access.service.js";
 import type { Database } from "../../src/db/client.js";
 import type { VerifiedIdentity } from "../../src/services/auth/id-token.js";
 
@@ -92,7 +92,7 @@ describe("an identity with no account, when provisioning is on", () => {
       authSubject: IDENTITY.subject,
       passwordHash: null,
       // The line that makes this safe: unrestricted would be the whole of every estate.
-      applicationAccessRestricted: true,
+      projectAccessRestricted: true,
       firstName: "Bob",
       lastName: "Jones",
     });
@@ -169,75 +169,53 @@ describe("which domains may have an account made for them", () => {
 });
 
 describe("what a squad adds to an account", () => {
-  const NO_SQUAD = { groupIds: [], applicationIds: [] };
-  const SQUAD = { groupIds: ["payments-group"], applicationIds: ["ledger-app"] };
+  const NO_SQUAD = { groupIds: [], projectIds: [] };
+  const SQUAD = { groupIds: ["payments-group"], projectIds: ["ledger"] };
 
   it("leaves an unrestricted account on no squad exactly as it was", () => {
     expect(
-      combineAccess({
-        restricted: false,
-        ownEnvironmentIds: ["test"],
-        ownGroupIds: [],
-        ownApplicationIds: [],
-        squad: NO_SQUAD,
-      }),
+      combineAccess({ restricted: false, ownGroupIds: [], ownProjectIds: [], squad: NO_SQUAD }),
     ).toMatchObject({ unrestricted: true });
   });
 
-  it("keeps an unrestricted account's own estates whole and adds only the squad's applications", () => {
+  it("keeps an unrestricted account unrestricted when it joins a squad", () => {
     /*
-      The case that needs the new field. An account that sees everything in test, put on a
-      squad owning one production service, must see that service -- not the whole of
-      production, which is what simply adding production to its estates would mean.
+      Access is per project and covers every environment, so an account that already sees
+      every project gains nothing from a squad, and must not be narrowed to the squad's.
     */
     expect(
       combineAccess({
         restricted: false,
-        ownEnvironmentIds: ["test"],
         ownGroupIds: ["ignored-while-unrestricted"],
-        ownApplicationIds: [],
+        ownProjectIds: [],
         squad: SQUAD,
       }),
-    ).toEqual({
-      unrestricted: false,
-      wholeEnvironmentIds: ["test"],
-      groupIds: ["payments-group"],
-      applicationIds: ["ledger-app"],
-    });
+    ).toMatchObject({ unrestricted: true });
   });
 
   it("unions a restricted account's own grants with the squad's", () => {
     expect(
       combineAccess({
         restricted: true,
-        ownEnvironmentIds: ["prod"],
         ownGroupIds: ["mine"],
-        ownApplicationIds: ["ledger-app"],
+        ownProjectIds: ["ledger"],
         squad: SQUAD,
       }),
     ).toEqual({
       unrestricted: false,
-      wholeEnvironmentIds: [],
       groupIds: ["mine", "payments-group"],
       // Granted twice is granted once.
-      applicationIds: ["ledger-app"],
+      projectIds: ["ledger"],
     });
   });
 
   it("gives a freshly provisioned account on a squad exactly the squad's reach", () => {
     expect(
-      combineAccess({
-        restricted: true,
-        ownEnvironmentIds: [],
-        ownGroupIds: [],
-        ownApplicationIds: [],
-        squad: SQUAD,
-      }),
+      combineAccess({ restricted: true, ownGroupIds: [], ownProjectIds: [], squad: SQUAD }),
     ).toEqual({
       unrestricted: false,
-      wholeEnvironmentIds: [],
       groupIds: ["payments-group"],
-      applicationIds: ["ledger-app"],
+      projectIds: ["ledger"],
     });
   });
 });

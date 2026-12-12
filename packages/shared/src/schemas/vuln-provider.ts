@@ -196,7 +196,7 @@ export interface XrayConnection {
 /**
  * Which package ecosystems this Xray deployment actually assesses.
  *
- * Not a guess, and not a constant. Xray's graph scan is documented for application
+ * Not a guess, and not a constant. Xray's graph scan is documented for project
  * dependencies, and whether a given deployment also returns findings for operating-system
  * packages depends on its version and configuration. That distinction decides whether a
  * base-image figure of zero is a clean bill of health or a question nobody asked - and on a

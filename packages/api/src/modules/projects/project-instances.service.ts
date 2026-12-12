@@ -1,13 +1,13 @@
 import { rowsOf, type Row } from "../../lib/rows.js";
 import { sql, type SQL } from "drizzle-orm";
 import type {
-  ApplicationDetail,
-  ApplicationStatus,
-  ApplicationSummary,
-  ApplicationVulnCounts,
+  ProjectInstanceDetail,
+  ProjectInstanceStatus,
+  ProjectInstanceSummary,
+  ProjectVulnCounts,
   Attributes,
   ComponentRef,
-  ListApplicationsQuery,
+  ListProjectInstancesQuery,
   ListScanComponentsQuery,
   Paginated,
   ScanComponentEntry,
@@ -16,7 +16,7 @@ import type {
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import type { EnvironmentAccess } from "@sbom/shared";
-import { applicationInScope, applicationReadableBy, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
+import { instanceInScope, instanceReadableBy, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
@@ -26,16 +26,16 @@ import { scopePredicate } from "../vulnerabilities/scope.js";
 import { toScanPlatform, type PlatformRow } from "../ingestion/platform-row.js";
 
 /**
- * Read side for applications.
+ * Read side for projects.
  *
  * Written as tagged SQL rather than the query builder for the list and search
  * paths. Two reasons: the `count(*) OVER ()` total has no builder equivalent, and
  * the attribute filters must compile to jsonb containment (`@>`) to hit the GIN
  * index - a `->>` comparison silently degrades to a sequential scan over every
- * application, which is precisely the regression that is easy to introduce and
+ * project, which is precisely the regression that is easy to introduce and
  * hard to notice.
  */
-export class ApplicationsService {
+export class ProjectInstancesService {
   constructor(
     private readonly deps: { db: Database; config: Config; settings: SettingsService },
   ) {}
@@ -45,17 +45,17 @@ export class ApplicationsService {
    *
    * It used to read the environment directly, which made it a deployment constant. It is now
    * an administrator's setting, and three separate queries compare against it -- if they
-   * resolved it independently the applications list could disagree with the overview about
-   * which applications are stale.
+   * resolved it independently the projects list could disagree with the overview about
+   * which projects are stale.
    */
   private staleInterval(): Promise<SQL> {
     return this.deps.settings.staleInterval();
   }
 
   async list(
-    query: ListApplicationsQuery,
+    query: ListProjectInstancesQuery,
     scope: ReadScope,
-  ): Promise<Paginated<ApplicationSummary>> {
+  ): Promise<Paginated<ProjectInstanceSummary>> {
     const { db } = this.deps;
     const staleInterval = await this.staleInterval();
     /*
@@ -70,17 +70,17 @@ export class ApplicationsService {
       The estate filter is the first condition rather than one appended among the others,
       so it cannot be lost by an edit to the optional filters below it.
     */
-    const conditions: SQL[] = [applicationInScope("a", scope)];
+    const conditions: SQL[] = [instanceInScope("a", scope)];
 
     /**
      * Default visibility: active plus pending_confirmation.
      *
-     * Per the access model, unconfirmed applications are visible to every
+     * Per the access model, unconfirmed projects are visible to every
      * authenticated user - a scan arriving for an unknown repo should be
      * discoverable immediately, not hidden until an admin gets to it. Inactive
-     * apps are the ones that stay out of the way unless explicitly requested.
+     * projects are the ones that stay out of the way unless explicitly requested.
      */
-    const statuses: ApplicationStatus[] = query.status ?? ["active", "pending_confirmation"];
+    const statuses: ProjectInstanceStatus[] = query.status ?? ["active", "pending_confirmation"];
     /**
      * Built as an explicit `IN (...)` bind list rather than `= ANY($1::text[])`.
      *
@@ -102,19 +102,19 @@ export class ApplicationsService {
 
     /*
       Squad and tribe filter on the assignments their attributes are built from, not on the
-      attribute text: an application can be on several squads, and its attribute then reads
+      attribute text: a project can be on several squads, and its attribute then reads
       "payments, storefront", which a containment match on "payments" would miss.
     */
     const anyOf = (parts: SQL[]) => sql`(${sql.join(parts, sql` OR `)})`;
     if (query.squad?.length) {
       conditions.push(sql`EXISTS (
-        SELECT 1 FROM squad_application fsa JOIN squad fs ON fs.id = fsa.squad_id
-         WHERE fsa.application_id = a.id AND lower(fs.name) IN (${sql.join(query.squad.map((v) => sql`lower(${v})`), sql`, `)}))`);
+        SELECT 1 FROM squad_project fsa JOIN squad fs ON fs.id = fsa.squad_id
+         WHERE fsa.project_id = a.project_id AND lower(fs.name) IN (${sql.join(query.squad.map((v) => sql`lower(${v})`), sql`, `)}))`);
     }
     if (query.tribe?.length) {
       conditions.push(sql`EXISTS (
-        SELECT 1 FROM tribe_application fta JOIN tribe ft ON ft.id = fta.tribe_id
-         WHERE fta.application_id = a.id AND lower(ft.name) IN (${sql.join(query.tribe.map((v) => sql`lower(${v})`), sql`, `)}))`);
+        SELECT 1 FROM tribe_project fta JOIN tribe ft ON ft.id = fta.tribe_id
+         WHERE fta.project_id = a.project_id AND lower(ft.name) IN (${sql.join(query.tribe.map((v) => sql`lower(${v})`), sql`, `)}))`);
     }
 
     // The other attribute filters as jsonb containment so the GIN index applies.
@@ -147,7 +147,7 @@ export class ApplicationsService {
 
     /**
      * Platform filters, matched against the CURRENT build via the join to
-     * `latest_scan_id` below. This is the "which applications are still on
+     * `latest_scan_id` below. This is the "which projects are still on
      * Debian 11 or Node 18" query.
      */
     // Each value is `name` or `name|version`; several values are alternatives.
@@ -187,13 +187,13 @@ export class ApplicationsService {
     }
 
     /*
-      Membership filter. EXISTS rather than a join so an application in two of the selected
+      Membership filter. EXISTS rather than a join so a project in two of the selected
       group's overlapping sets still appears once - a join would emit it per matching row.
     */
     if (query.group?.length) {
       conditions.push(sql`EXISTS (
-        SELECT 1 FROM application_group_member gm
-        WHERE gm.application_id = a.id AND gm.group_id IN (${sql.join(query.group.map((g) => sql`${g}::uuid`), sql`, `)})
+        SELECT 1 FROM project_group_member gm
+        WHERE gm.project_id = a.project_id AND gm.group_id IN (${sql.join(query.group.map((g) => sql`${g}::uuid`), sql`, `)})
       )`);
     }
 
@@ -207,9 +207,12 @@ export class ApplicationsService {
     const limit = query.pageSize;
     const offset = offsetOf(query);
 
-    const rows = await db.execute<Row<ApplicationListRow>>(sql`
+    const rows = await db.execute<Row<ProjectListRow>>(sql`
       SELECT
         a.id,
+        a.project_id,
+        a.environment_id,
+        (SELECT e.name FROM environment e WHERE e.id = a.environment_id) AS environment_name,
         a.name,
         a.status,
         a.attributes,
@@ -226,9 +229,9 @@ export class ApplicationsService {
         */
         COALESCE(
           (SELECT json_agg(json_build_object('id', g.id, 'name', g.name) ORDER BY lower(g.name))
-           FROM application_group_member gm
-           JOIN application_group g ON g.id = gm.group_id
-           WHERE gm.application_id = a.id),
+           FROM project_group_member gm
+           JOIN project_group g ON g.id = gm.group_id
+           WHERE gm.project_id = a.project_id),
           '[]'::json
         ) AS groups,
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
@@ -237,7 +240,7 @@ export class ApplicationsService {
         vs.app_high, vs.os_high,
         (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}) AS is_stale,
         count(*) OVER () AS total
-      FROM application a
+      FROM project_instance a
       LEFT JOIN scan s ON s.id = a.latest_scan_id
       /*
         The frozen per-scan summary, not a live join over findings. One primary-key lookup
@@ -254,18 +257,18 @@ export class ApplicationsService {
       LIMIT ${limit} OFFSET ${offset}
     `);
 
-    const items = rowsOf(rows).map((row) => toApplicationSummary(row, vulnEnabled));
+    const items = rowsOf(rows).map((row) => toProjectInstanceSummary(row, vulnEnabled));
     return paginate(items, totalFromRows(rowsOf(rows)), query);
   }
 
   /**
-   * Sort clause for the applications list.
+   * Sort clause for the projects list.
    *
    * A `switch` over literals, not interpolation of the incoming value: see the notes in
    * lib/sorting.ts for why the column can never come from the client and why every branch
    * ends in `a.id`.
    */
-  private orderByClause(query: ListApplicationsQuery): SQL {
+  private orderByClause(query: ListProjectInstancesQuery): SQL {
     const { sortBy, sortDir: dir } = query;
     const dir_ = direction(dir);
     const nulls = directionNullsLast(dir);
@@ -293,7 +296,7 @@ export class ApplicationsService {
       case "status":
         return orderBy([sql`a.status ${dir_}`, byName], sql`a.id`);
       case "platform":
-        // Sorts on the current build's OS. Applications with no scan have no platform at
+        // Sorts on the current build's OS. Projects with no scan have no platform at
         // all, which is why this is nullable rather than an empty string.
         return orderBy([sql`s.os_pretty ${nulls}`, byName], sql`a.id`);
       case "componentCount":
@@ -302,14 +305,14 @@ export class ApplicationsService {
         /*
           The combined total, matching what the column displays.
 
-          NULLS LAST in both directions. An application whose current build has no summary row
+          NULLS LAST in both directions. A project whose current build has no summary row
           has not been assessed, and ranking it either first or last on a numeric scale would
           assert something the data does not support - so it sorts out of the way instead,
           exactly as `lastScanAt` treats "never scanned".
 
           Sorting on the sum does not use `scan_vuln_summary_rank_idx`, which is on
           `app_findings` alone. That is acceptable here and nowhere else: this query is already
-          limited to one page of applications, of which there are hundreds rather than
+          limited to one page of projects, of which there are hundreds rather than
           millions. A ranking over the whole findings table must still use the index.
         */
         return orderBy([sql`(vs.app_findings + vs.os_findings) ${nulls}`, byName], sql`a.id`);
@@ -321,13 +324,16 @@ export class ApplicationsService {
     }
   }
 
-  async getById(id: string, access: ReadAccess): Promise<ApplicationDetail> {
+  async getById(id: string, access: ReadAccess): Promise<ProjectInstanceDetail> {
     const { db } = this.deps;
     const staleInterval = await this.staleInterval();
 
-    const rows = await db.execute<Row<ApplicationListRow & { aliases: string[] | null; updated_at: Date }>>(sql`
+    const rows = await db.execute<Row<ProjectListRow & { aliases: string[] | null; updated_at: Date }>>(sql`
       SELECT
         a.id,
+        a.project_id,
+        a.environment_id,
+        (SELECT e.name FROM environment e WHERE e.id = a.environment_id) AS environment_name,
         a.name,
         a.status,
         a.attributes,
@@ -345,9 +351,9 @@ export class ApplicationsService {
         */
         COALESCE(
           (SELECT json_agg(json_build_object('id', g.id, 'name', g.name) ORDER BY lower(g.name))
-           FROM application_group_member gm
-           JOIN application_group g ON g.id = gm.group_id
-           WHERE gm.application_id = a.id),
+           FROM project_group_member gm
+           JOIN project_group g ON g.id = gm.group_id
+           WHERE gm.project_id = a.project_id),
           '[]'::json
         ) AS groups,
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
@@ -357,33 +363,33 @@ export class ApplicationsService {
         (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}) AS is_stale,
         COALESCE(
           (SELECT array_agg(al.alias_name ORDER BY al.alias_name)
-           FROM application_alias al WHERE al.application_id = a.id),
+           FROM project_alias al WHERE al.instance_id = a.id),
           ARRAY[]::text[]
         ) AS aliases
-      FROM application a
+      FROM project_instance a
       LEFT JOIN scan s ON s.id = a.latest_scan_id
       LEFT JOIN scan_vuln_summary vs ON vs.scan_id = a.latest_scan_id
-      WHERE a.id = ${id}::uuid AND ${applicationReadableBy("a", access)}
+      WHERE a.id = ${id}::uuid AND ${instanceReadableBy("a", access)}
     `);
 
     const row = rowsOf(rows)[0];
-    if (!row) throw new NotFoundError("Application");
+    if (!row) throw new NotFoundError("Project");
 
     return {
-      ...toApplicationSummary(row, await this.deps.settings.vulnScanningEnabled()),
+      ...toProjectInstanceSummary(row, await this.deps.settings.vulnScanningEnabled()),
       aliases: row.aliases ?? [],
       updatedAt: new Date(row.updated_at).toISOString(),
     };
   }
 
   /**
-   * Components of the application's current state.
+   * Components of the project's current state.
    *
    * Resolves `latest_scan_id` and delegates, so "current dependencies" and
    * "dependencies of scan X" run the identical query and cannot disagree.
    */
   async listLatestComponents(
-    applicationId: string,
+    instanceId: string,
     query: ListScanComponentsQuery,
     access: ReadAccess,
   ): Promise<
@@ -396,7 +402,7 @@ export class ApplicationsService {
     const { db } = this.deps;
 
     /*
-     * The extraction marker travels with the page, not with the application.
+     * The extraction marker travels with the page, not with the project.
      *
      * It describes the scan these components came from, and it is the only thing that lets the
      * page tell "this SBOM had no locations" from "nobody has extracted this SBOM's locations
@@ -411,16 +417,16 @@ export class ApplicationsService {
       }>
     >(sql`
       SELECT a.latest_scan_id, s.locations_extracted_at, s.dependencies_extracted_at
-      FROM application a
+      FROM project_instance a
       LEFT JOIN scan s ON s.id = a.latest_scan_id
-      WHERE a.id = ${applicationId}::uuid AND ${applicationReadableBy("a", access)}
+      WHERE a.id = ${instanceId}::uuid AND ${instanceReadableBy("a", access)}
     `);
     const app = rowsOf(appRows)[0];
-    if (!app) throw new NotFoundError("Application");
+    if (!app) throw new NotFoundError("Project");
 
     if (!app.latest_scan_id) {
       // Pre-registered but never scanned. An empty page is the honest answer;
-      // a 404 would wrongly imply the application does not exist.
+      // a 404 would wrongly imply the project does not exist.
       return {
         ...paginate<ScanComponentEntry>([], 0, query),
         scanId: null,
@@ -449,11 +455,11 @@ export class ApplicationsService {
     const conditions: SQL[] = [
       sql`sc.scan_id = ${scanId}::uuid`,
       /*
-        Joined through the application rather than trusting that the caller reached this
+        Joined through the project rather than trusting that the caller reached this
         scan id legitimately. A scan id is a uuid somebody can paste, and the components of
         a build are the build.
       */
-      applicationReadableBy("a", access),
+      instanceReadableBy("a", access),
     ];
 
     if (query.search) {
@@ -478,7 +484,7 @@ export class ApplicationsService {
              count(*) OVER () AS total
       FROM scan_component sc
       JOIN component c ON c.id = sc.component_id
-      JOIN application a ON a.id = sc.application_id
+      JOIN project_instance a ON a.id = sc.instance_id
       ${where}
       ${componentOrderBy(query.sortBy, query.sortDir)}
       LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}
@@ -496,30 +502,30 @@ export class ApplicationsService {
       SELECT c.ecosystem, count(*)::int AS count
       FROM scan_component sc
       JOIN component c ON c.id = sc.component_id
-      JOIN application a ON a.id = sc.application_id
-      WHERE sc.scan_id = ${scanId}::uuid AND ${applicationReadableBy("a", access)}
+      JOIN project_instance a ON a.id = sc.instance_id
+      WHERE sc.scan_id = ${scanId}::uuid AND ${instanceReadableBy("a", access)}
       GROUP BY c.ecosystem
       ORDER BY count DESC, c.ecosystem ASC
     `);
     return rowsOf(rows).map((r) => ({ ecosystem: r.ecosystem, count: Number(r.count) }));
   }
 
-  /** Distinct attribute values across all applications, for filter dropdowns. */
+  /** Distinct attribute values across all projects, for filter dropdowns. */
   async listAttributeValues(key: string, scope: ReadScope): Promise<string[]> {
     // One entry per squad or tribe rather than per distinct attribute text, which for an
-    // application on two squads would offer "payments, storefront" as a value of its own.
+    // project on two squads would offer "payments, storefront" as a value of its own.
     if (key === "squad" || key === "tribe") {
       const teamRows = await this.deps.db.execute<Row<{ value: string }>>(
         key === "squad"
           ? sql`SELECT DISTINCT t.name AS value
-                  FROM squad_application x JOIN squad t ON t.id = x.squad_id
-                  JOIN application a ON a.id = x.application_id
-                 WHERE ${applicationInScope("a", scope)}
+                  FROM squad_project x JOIN squad t ON t.id = x.squad_id
+                  JOIN project_instance a ON a.project_id = x.project_id
+                 WHERE ${instanceInScope("a", scope)}
                  ORDER BY value ASC LIMIT 500`
           : sql`SELECT DISTINCT t.name AS value
-                  FROM tribe_application x JOIN tribe t ON t.id = x.tribe_id
-                  JOIN application a ON a.id = x.application_id
-                 WHERE ${applicationInScope("a", scope)}
+                  FROM tribe_project x JOIN tribe t ON t.id = x.tribe_id
+                  JOIN project_instance a ON a.project_id = x.project_id
+                 WHERE ${instanceInScope("a", scope)}
                  ORDER BY value ASC LIMIT 500`,
       );
       return rowsOf(teamRows).map((r) => r.value);
@@ -528,9 +534,9 @@ export class ApplicationsService {
     // `key` reaches SQL as a bind parameter, never interpolated.
     const rows = await this.deps.db.execute<Row<{ value: string }>>(sql`
       SELECT DISTINCT a.attributes ->> ${key} AS value
-      FROM application a
+      FROM project_instance a
       WHERE a.attributes ? ${key} AND a.attributes ->> ${key} <> ''
-        AND ${applicationInScope("a", scope)}
+        AND ${instanceInScope("a", scope)}
       ORDER BY value ASC
       LIMIT 500
     `);
@@ -541,7 +547,7 @@ export class ApplicationsService {
 }
 
 /**
- * Sort clause for a component list - a scan's inventory, or an application's history.
+ * Sort clause for a component list - a scan's inventory, or a project's history.
  *
  * Exported and shared by every component table rather than repeated per query: they are
  * the same columns over the same join, and one function is what stops the same header
@@ -576,10 +582,13 @@ export function componentOrderBy(sortBy: ListScanComponentsQuery["sortBy"], dir:
  */
 export { rowsOf, type Row } from "../../lib/rows.js";
 
-interface ApplicationListRow extends PlatformRow {
+interface ProjectListRow extends PlatformRow {
   id: string;
+  project_id: string;
+  environment_id: string;
+  environment_name: string;
   name: string;
-  status: ApplicationStatus;
+  status: ProjectInstanceStatus;
   attributes: Attributes | null;
   latest_scan_id: string | null;
   last_scan_at: Date | string | null;
@@ -640,11 +649,11 @@ function toIso(value: Date | string | null): string | null {
  */
 export function toVulnCounts(
   row: Pick<
-    ApplicationListRow,
+    ProjectListRow,
     "app_findings" | "os_findings" | "app_critical" | "os_critical" | "app_high" | "os_high"
   >,
   vulnEnabled: boolean,
-): ApplicationVulnCounts | null {
+): ProjectVulnCounts | null {
   if (!vulnEnabled) return null;
   // The whole row is absent or present together, so one column decides it.
   if (row.app_findings === null || row.app_findings === undefined) return null;
@@ -663,9 +672,11 @@ export function toVulnCounts(
   };
 }
 
-function toApplicationSummary(row: ApplicationListRow, vulnEnabled: boolean): ApplicationSummary {
+function toProjectInstanceSummary(row: ProjectListRow, vulnEnabled: boolean): ProjectInstanceSummary {
   return {
     id: row.id,
+    projectId: row.project_id,
+    environment: { id: row.environment_id, name: row.environment_name },
     name: row.name,
     status: row.status,
     attributes: row.attributes ?? {},
@@ -681,7 +692,7 @@ function toApplicationSummary(row: ApplicationListRow, vulnEnabled: boolean): Ap
     isStale: row.is_stale === true,
     createdAt: toIso(row.created_at)!,
     createdBy: row.created_by_label ?? null,
-    // Null when the application has never been scanned. Distinct from a scan
+    // Null when the project has never been scanned. Distinct from a scan
     // whose SBOM revealed no platform, which yields an object of nulls - a
     // scratch image is not the same as no data.
     platform: row.latest_scan_id === null ? null : toScanPlatform(row),

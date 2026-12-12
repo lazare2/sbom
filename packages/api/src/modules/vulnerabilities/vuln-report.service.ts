@@ -7,7 +7,7 @@ import {
   severitiesForBuckets,
   vulnSeverities,
   type SeverityCounts,
-  type TopVulnerableApplication,
+  type TopVulnerableProject,
   type TopVulnerablePackage,
   type VulnerabilityReport,
   type VulnFilterState,
@@ -15,9 +15,9 @@ import {
   type VulnSeverity,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import {
-  applicationScopePredicate,
+  instanceScopePredicate,
   NOT_SUPPRESSED,
   SCOPE_GROUP_EXPR,
   scopePredicate,
@@ -38,10 +38,10 @@ import {
  * exact version of the same number, because the first time those disagreed nobody would
  * be able to say which was right.
  *
- *   Severity counts, applicationsAffected, base-image exposure
- *     From `scan_vuln_summary.counts`, one jsonb row per application. It already holds
+ *   Severity counts, projectsAffected, base-image exposure
+ *     From `scan_vuln_summary.counts`, one jsonb row per project. It already holds
  *     all six severities for both halves of the split, so a severity filter over estate
- *     totals is arithmetic over one row per application rather than a join across
+ *     totals is arithmetic over one row per project rather than a join across
  *     millions of findings.
  *
  *   fixable, knownExploited, affectedPackages
@@ -64,7 +64,7 @@ import {
  *
  * ## Consistency with the snapshots
  *
- * Every query is restricted to applications that have a `scan_vuln_summary` row, which
+ * Every query is restricted to projects that have a `scan_vuln_summary` row, which
  * the sweep only writes once every component in that scan has been matched. Without that
  * restriction the findings-side figures would include half-matched builds while the
  * snapshot-side ones did not, and the two would drift apart on exactly the estates where
@@ -98,8 +98,8 @@ interface SnapshotRow {
   apps_affected: number | string;
 }
 
-interface TopApplicationRow {
-  application_id: string;
+interface TopProjectRow {
+  instance_id: string;
   name: string;
   status: string;
   db_built_at: Date | string | null;
@@ -118,11 +118,19 @@ interface TopApplicationRow {
   os_vulnerable_packages: number | string;
   os_critical_high: number | string;
   os_kev: number | string;
+  app_critical: number | string;
+  app_high: number | string;
+  app_medium: number | string;
+  app_low: number | string;
+  os_critical: number | string;
+  os_high: number | string;
+  os_medium: number | string;
+  os_low: number | string;
 }
 
 /**
- * Every package in each application's current build, split into its own dependencies and its
- * runtime image - the "of N" beside the vulnerable-package counts. Over `a` (application).
+ * Every package in each project's current build, split into its own dependencies and its
+ * runtime image - the "of N" beside the vulnerable-package counts. Over `a` (project).
  */
 const PACKAGE_TOTALS = sql`
   LEFT JOIN LATERAL (
@@ -162,8 +170,8 @@ export class VulnReportService {
     filter: VulnFilterState,
     limit: number,
     scope: ReadScope,
-    /** How many applications to rank; the overview lists every one, page by page. */
-    applicationLimit: number = limit,
+    /** How many projects to rank; the overview lists every one, page by page. */
+    projectLimit: number = limit,
   ): Promise<VulnerabilityReport> {
     /*
      * With base image selected alone there is no application half to rank, so the
@@ -172,12 +180,12 @@ export class VulnReportService {
      */
     const rankedScope: "app" | "os" = filter.scope === "os" ? "os" : "app";
 
-    const [meta, counts, findingSide, topVulnerableApplications, topVulnerablePackages, exposure] =
+    const [meta, counts, findingSide, topVulnerableProjects, topVulnerablePackages, exposure] =
       await Promise.all([
         this.snapshotMeta(filter, scope),
         this.severityCounts(filter, scope),
         this.findingTotals(filter, scope),
-        this.topApplications(filter, rankedScope, applicationLimit, scope),
+        this.topProjects(filter, rankedScope, projectLimit, scope),
         this.topPackages(filter, rankedScope, limit, scope),
         scopeIncludes(filter.scope, "os")
           ? this.baseImageExposure(filter, scope)
@@ -215,8 +223,8 @@ export class VulnReportService {
         builtAt === null
           ? null
           : Math.round(((Date.now() - new Date(builtAt).getTime()) / 3_600_000) * 10) / 10,
-      applicationsScanned: meta.applicationsScanned,
-      applicationsPending: meta.applicationsPending,
+      projectsScanned: meta.projectsScanned,
+      projectsPending: meta.projectsPending,
       filter,
       app: scopeTotals("app"),
       /*
@@ -231,8 +239,8 @@ export class VulnReportService {
         "not assessed" rendering applies unchanged everywhere it is shown.
       */
       baseImage: baseImageAssessable ? scopeTotals("os") : null,
-      applicationsAffected: meta.applicationsAffected,
-      topVulnerableApplications,
+      projectsAffected: meta.projectsAffected,
+      topVulnerableProjects,
       topVulnerablePackages,
       baseImageExposure: baseImageAssessable ? exposure : null,
       /*
@@ -246,9 +254,9 @@ export class VulnReportService {
   }
 
   /**
-   * Coverage and provenance, plus how many applications the filter actually reaches.
+   * Coverage and provenance, plus how many projects the filter actually reaches.
    *
-   * `applicationsPending` is the honest qualifier on everything else: a partially swept
+   * `projectsPending` is the honest qualifier on everything else: a partially swept
    * estate's totals are a floor, and a catch-up in progress would otherwise read as an
    * improvement in exposure.
    */
@@ -257,12 +265,12 @@ export class VulnReportService {
     scope: ReadScope,
   ): Promise<{
     dbBuiltAt: string | null;
-    applicationsScanned: number;
-    applicationsPending: number;
-    applicationsAffected: number;
+    projectsScanned: number;
+    projectsPending: number;
+    projectsAffected: number;
   }> {
     const severities = severitiesForBuckets(filter.severities);
-    const groupIn = applicationScopePredicate(filter.group, scope);
+    const groupIn = instanceScopePredicate(filter.group, scope);
 
     /*
      * "Reached by the filter" means at least one finding in a selected severity, on a
@@ -281,13 +289,13 @@ export class VulnReportService {
       WITH current_summaries AS (
         SELECT vs.*
         FROM scan_vuln_summary vs
-        JOIN application a ON a.latest_scan_id = vs.scan_id
+        JOIN project_instance a ON a.latest_scan_id = vs.scan_id
         WHERE a.status <> 'inactive' AND ${groupIn}
       )
       SELECT
         (SELECT max(db_built_at) FROM current_summaries) AS db_built_at,
         (SELECT count(*) FROM current_summaries)::int AS apps_scanned,
-        (SELECT count(*) FROM application a
+        (SELECT count(*) FROM project_instance a
           WHERE a.status <> 'inactive' AND ${groupIn} AND a.latest_scan_id IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM scan_vuln_summary vs WHERE vs.scan_id = a.latest_scan_id)
         )::int AS apps_pending,
@@ -297,9 +305,9 @@ export class VulnReportService {
     const row = rowsOf(rows)[0];
     return {
       dbBuiltAt: toIso(row?.db_built_at ?? null),
-      applicationsScanned: Number(row?.apps_scanned ?? 0),
-      applicationsPending: Number(row?.apps_pending ?? 0),
-      applicationsAffected: Number(row?.apps_affected ?? 0),
+      projectsScanned: Number(row?.apps_scanned ?? 0),
+      projectsPending: Number(row?.apps_pending ?? 0),
+      projectsAffected: Number(row?.apps_affected ?? 0),
     };
   }
 
@@ -317,7 +325,7 @@ export class VulnReportService {
     unfiltered: { app: SeverityCounts; os: SeverityCounts };
   }> {
     const selected = new Set(severitiesForBuckets(filter.severities));
-    const groupIn = applicationScopePredicate(filter.group, scope);
+    const groupIn = instanceScopePredicate(filter.group, scope);
 
 
     const columns = (["app", "os"] as const).flatMap((group) =>
@@ -332,7 +340,7 @@ export class VulnReportService {
     const rows = await this.deps.db.execute<Row<Record<string, number | string>>>(sql`
       SELECT ${sql.join(columns, sql`, `)}
       FROM scan_vuln_summary vs
-      JOIN application a ON a.latest_scan_id = vs.scan_id
+      JOIN project_instance a ON a.latest_scan_id = vs.scan_id
       WHERE a.status <> 'inactive' AND ${groupIn}
     `);
 
@@ -368,7 +376,7 @@ export class VulnReportService {
   ): Promise<
     Record<"app" | "os", { fixable: number; knownExploited: number; affectedPackages: number }>
   > {
-    const groupIn = applicationScopePredicate(filter.group, scope);
+    const groupIn = instanceScopePredicate(filter.group, scope);
     const rows = await this.deps.db.execute<
       Row<{
         scope_group: string;
@@ -382,7 +390,7 @@ export class VulnReportService {
         count(*) FILTER (WHERE cv.fix_state = 'fixed')::int AS fixable,
         count(*) FILTER (WHERE v.known_exploited)::int AS known_exploited,
         count(DISTINCT c.id)::int AS affected_packages
-      FROM application a
+      FROM project_instance a
       JOIN scan_vuln_summary vs ON vs.scan_id = a.latest_scan_id
       JOIN scan_component sc ON sc.scan_id = vs.scan_id
       JOIN component c ON c.id = sc.component_id
@@ -408,30 +416,33 @@ export class VulnReportService {
   }
 
   /**
-   * Top vulnerable applications.
+   * Top vulnerable projects.
    *
    * Two paths producing identical row shapes. With no severity filter the per-scan
    * snapshot already holds every figure a row needs, which is one indexed row per
-   * application. With a severity filter it does not - the snapshot's `fixable` and
+   * project. With a severity filter it does not - the snapshot's `fixable` and
    * `known_exploited` are not severity-split - so the ranking is computed over the
    * findings themselves. Slower, and correct: a row where the findings count is filtered
    * and the fixable count beside it is not would be worse than a slow page.
    */
-  private async topApplications(
+  private async topProjects(
     filter: VulnFilterState,
     rankedScope: "app" | "os",
     limit: number,
     scope: ReadScope,
-  ): Promise<TopVulnerableApplication[]> {
+  ): Promise<TopVulnerableProject[]> {
     const rows =
       filter.severities.length === 0
-        ? await this.topApplicationsFromSnapshot(rankedScope, limit, scope, filter.group)
-        : await this.topApplicationsFromFindings(filter, rankedScope, limit, scope);
+        ? await this.topProjectsFromSnapshot(rankedScope, limit, scope, filter.group)
+        : await this.topProjectsFromFindings(filter, rankedScope, limit, scope);
+    const teams = await this.teamsOf(rows.map((row) => row.instance_id));
 
     return rows.map((row) => ({
-      applicationId: row.application_id,
+      instanceId: row.instance_id,
       name: row.name,
       status: row.status,
+      squads: teams.get(row.instance_id)?.squads ?? [],
+      tribes: teams.get(row.instance_id)?.tribes ?? [],
       /*
        * Null, not zero, for a half the filter excluded. The merged "app / base image"
        * column renders null as an em dash: "not counted" and "counted, found none" are
@@ -452,6 +463,12 @@ export class VulnReportService {
             vulnerablePackages: Number(row.app_vulnerable_packages),
             findings: Number(row.app_findings),
             criticalHigh: Number(row.app_critical_high),
+            bySeverity: {
+              critical: Number(row.app_critical),
+              high: Number(row.app_high),
+              medium: Number(row.app_medium),
+              low: Number(row.app_low),
+            },
             exploited: Number(row.app_kev),
           }
         : null,
@@ -461,13 +478,36 @@ export class VulnReportService {
             vulnerablePackages: Number(row.os_vulnerable_packages),
             findings: Number(row.os_findings),
             criticalHigh: Number(row.os_critical_high),
+            bySeverity: {
+              critical: Number(row.os_critical),
+              high: Number(row.os_high),
+              medium: Number(row.os_medium),
+              low: Number(row.os_low),
+            },
             exploited: Number(row.os_kev),
           }
         : null,
     }));
   }
 
-  private async topApplicationsFromSnapshot(
+  /** Squads and tribes granted each project's project, for the ranking's team columns. */
+  private async teamsOf(ids: string[]): Promise<Map<string, { squads: string[]; tribes: string[] }>> {
+    const out = new Map<string, { squads: string[]; tribes: string[] }>();
+    if (ids.length === 0) return out;
+    const rows = await this.deps.db.execute<Row<{ id: string; squads: string[] | null; tribes: string[] | null }>>(sql`
+      SELECT a.id,
+             (SELECT array_agg(s.name ORDER BY s.name) FROM squad_project sp JOIN squad s ON s.id = sp.squad_id
+               WHERE sp.project_id = a.project_id) AS squads,
+             (SELECT array_agg(t.name ORDER BY t.name) FROM tribe_project tp JOIN tribe t ON t.id = tp.tribe_id
+               WHERE tp.project_id = a.project_id) AS tribes
+      FROM project_instance a
+      WHERE a.id = ANY(${sql.param([...new Set(ids)])}::uuid[])
+    `);
+    for (const r of rowsOf(rows)) out.set(r.id, { squads: r.squads ?? [], tribes: r.tribes ?? [] });
+    return out;
+  }
+
+  private async topProjectsFromSnapshot(
     rankedScope: "app" | "os",
     limit: number,
     /*
@@ -478,8 +518,8 @@ export class VulnReportService {
     */
     scope: ReadScope,
     groupId: string | null,
-  ): Promise<TopApplicationRow[]> {
-    const groupIn = applicationScopePredicate(groupId, scope);
+  ): Promise<TopProjectRow[]> {
+    const groupIn = instanceScopePredicate(groupId, scope);
     // Column set for the ranked half. The snapshot is symmetric, so this is a choice of
     // prefix rather than two separate queries.
     const ranked =
@@ -500,16 +540,16 @@ export class VulnReportService {
             kev: sql`vs.os_known_exploited`,
             packages: sql`vs.os_affected_packages`,
           };
-    // The other half breaks ties, so an application with no critical or high of its own still
+    // The other half breaks ties, so a project with no critical or high of its own still
     // lists above one with nothing at all when its runtime image has them.
     const other =
       rankedScope === "app"
         ? { findings: sql`vs.os_findings`, critical: sql`vs.os_critical`, high: sql`vs.os_high` }
         : { findings: sql`vs.app_findings`, critical: sql`vs.app_critical`, high: sql`vs.app_high` };
 
-    const rows = await this.deps.db.execute<Row<TopApplicationRow>>(sql`
+    const rows = await this.deps.db.execute<Row<TopProjectRow>>(sql`
       SELECT
-        a.id AS application_id, a.name, a.status, vs.db_built_at,
+        a.id AS instance_id, a.name, a.status, vs.db_built_at,
         vs.app_findings, vs.os_findings,
         ${ranked.critical} AS ranked_critical,
         ${ranked.high} AS ranked_high,
@@ -519,9 +559,15 @@ export class VulnReportService {
         coalesce(pk.app_packages, 0) AS app_packages, vs.app_affected_packages AS app_vulnerable_packages,
         vs.app_critical + vs.app_high AS app_critical_high, vs.app_known_exploited AS app_kev,
         coalesce(pk.os_packages, 0) AS os_packages, vs.os_affected_packages AS os_vulnerable_packages,
-        vs.os_critical + vs.os_high AS os_critical_high, vs.os_known_exploited AS os_kev
+        vs.os_critical + vs.os_high AS os_critical_high, vs.os_known_exploited AS os_kev,
+        vs.app_critical, vs.app_high,
+        coalesce((vs.counts->'app'->>'medium')::int, 0) AS app_medium,
+        coalesce((vs.counts->'app'->>'low')::int, 0) AS app_low,
+        vs.os_critical, vs.os_high,
+        coalesce((vs.counts->'os'->>'medium')::int, 0) AS os_medium,
+        coalesce((vs.counts->'os'->>'low')::int, 0) AS os_low
       FROM scan_vuln_summary vs
-      JOIN application a ON a.latest_scan_id = vs.scan_id
+      JOIN project_instance a ON a.latest_scan_id = vs.scan_id
       ${PACKAGE_TOTALS}
       WHERE a.status <> 'inactive' AND ${groupIn} AND ${ranked.findings} + ${other.findings} > 0
       ORDER BY ${ranked.critical} + ${ranked.high} DESC, ${other.critical} + ${other.high} DESC,
@@ -531,21 +577,21 @@ export class VulnReportService {
     return rowsOf(rows);
   }
 
-  private async topApplicationsFromFindings(
+  private async topProjectsFromFindings(
     filter: VulnFilterState,
     rankedScope: "app" | "os",
     limit: number,
     scope: ReadScope,
-  ): Promise<TopApplicationRow[]> {
-    const groupIn = applicationScopePredicate(filter.group, scope);
-    const rows = await this.deps.db.execute<Row<TopApplicationRow>>(sql`
+  ): Promise<TopProjectRow[]> {
+    const groupIn = instanceScopePredicate(filter.group, scope);
+    const rows = await this.deps.db.execute<Row<TopProjectRow>>(sql`
       WITH matched AS (
         SELECT
-          a.id AS application_id, a.name, a.status, vs.db_built_at,
+          a.id AS instance_id, a.name, a.status, vs.db_built_at,
           ${SCOPE_GROUP_EXPR} AS scope_group,
           c.id AS component_id, v.known_exploited, v.severity, cv.fix_state,
           coalesce(pk.app_packages, 0) AS app_packages, coalesce(pk.os_packages, 0) AS os_packages
-        FROM application a
+        FROM project_instance a
         JOIN scan_vuln_summary vs ON vs.scan_id = a.latest_scan_id
         ${PACKAGE_TOTALS}
         JOIN scan_component sc ON sc.scan_id = vs.scan_id
@@ -557,7 +603,7 @@ export class VulnReportService {
           AND ${NOT_SUPPRESSED}
       )
       SELECT
-        application_id, name, status, db_built_at,
+        instance_id, name, status, db_built_at,
         count(*) FILTER (WHERE scope_group = 'app')::int AS app_findings,
         count(*) FILTER (WHERE scope_group = 'os')::int AS os_findings,
         count(*) FILTER (WHERE scope_group = ${rankedScope})::int AS ranked_findings,
@@ -573,9 +619,17 @@ export class VulnReportService {
         count(*) FILTER (WHERE scope_group = 'os' AND severity IN ('critical', 'high'))::int AS os_critical_high,
         count(*) FILTER (WHERE scope_group = 'app' AND known_exploited)::int AS app_kev,
         count(*) FILTER (WHERE scope_group = 'os' AND known_exploited)::int AS os_kev,
+        count(*) FILTER (WHERE scope_group = 'app' AND severity = 'critical')::int AS app_critical,
+        count(*) FILTER (WHERE scope_group = 'app' AND severity = 'high')::int AS app_high,
+        count(*) FILTER (WHERE scope_group = 'app' AND severity = 'medium')::int AS app_medium,
+        count(*) FILTER (WHERE scope_group = 'app' AND severity = 'low')::int AS app_low,
+        count(*) FILTER (WHERE scope_group = 'os' AND severity = 'critical')::int AS os_critical,
+        count(*) FILTER (WHERE scope_group = 'os' AND severity = 'high')::int AS os_high,
+        count(*) FILTER (WHERE scope_group = 'os' AND severity = 'medium')::int AS os_medium,
+        count(*) FILTER (WHERE scope_group = 'os' AND severity = 'low')::int AS os_low,
         count(*) FILTER (WHERE scope_group <> ${rankedScope} AND severity IN ('critical', 'high'))::int AS other_critical_high
       FROM matched
-      GROUP BY application_id, name, status, db_built_at
+      GROUP BY instance_id, name, status, db_built_at
       HAVING count(*) > 0
       ORDER BY count(*) FILTER (WHERE scope_group = ${rankedScope} AND severity IN ('critical', 'high')) DESC,
                other_critical_high DESC, ranked_findings DESC, name ASC
@@ -587,7 +641,7 @@ export class VulnReportService {
   /**
    * Top vulnerable packages in current use.
    *
-   * "In use now" is what makes the list actionable: a package version no application
+   * "In use now" is what makes the list actionable: a package version no project
    * still ships is history, not work. Restricted to the ranked half rather than the
    * filter's full scope - with both halves in one list, distribution packages would take
    * every row and the ranking would stop naming anything a team can act on.
@@ -598,7 +652,7 @@ export class VulnReportService {
     limit: number,
     scope: ReadScope,
   ): Promise<TopVulnerablePackage[]> {
-    const groupIn = applicationScopePredicate(filter.group, scope);
+    const groupIn = instanceScopePredicate(filter.group, scope);
     const rows = await this.deps.db.execute<
       Row<{
         component_id: number | string;
@@ -610,8 +664,8 @@ export class VulnReportService {
         critical: number | string;
         high: number | string;
         kev: number | string;
-        applications: number | string;
-        application_list: string[] | null;
+        projects: number | string;
+        project_list: string[] | null;
         fix_available: boolean;
         fix_versions: string[] | null;
       }>
@@ -623,10 +677,10 @@ export class VulnReportService {
         count(DISTINCT v.id) FILTER (WHERE v.severity = 'critical')::int AS critical,
         count(DISTINCT v.id) FILTER (WHERE v.severity = 'high')::int AS high,
         count(DISTINCT v.id) FILTER (WHERE v.known_exploited)::int AS kev,
-        count(DISTINCT a.id)::int AS applications,
+        count(DISTINCT a.id)::int AS projects,
         -- Same joins, same WHERE, same grouping as the count directly above, so the
         -- expandable list on the row cannot disagree with the number it opens from.
-        (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS application_list,
+        (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS project_list,
         bool_or(cv.fix_state = 'fixed') AS fix_available,
         array_remove(array_agg(DISTINCT fv), NULL) AS fix_versions
       FROM component_vulnerability cv
@@ -634,14 +688,14 @@ export class VulnReportService {
       JOIN component c ON c.id = cv.component_id
       JOIN scan_component sc ON sc.component_id = c.id
       JOIN scan_vuln_summary vs ON vs.scan_id = sc.scan_id
-      JOIN application a ON a.latest_scan_id = sc.scan_id
+      JOIN project_instance a ON a.latest_scan_id = sc.scan_id
       LEFT JOIN LATERAL unnest(cv.fix_versions) AS fv ON TRUE
       WHERE a.status <> 'inactive' AND ${groupIn}
         AND ${scopePredicate(rankedScope)}
         AND ${severityBucketPredicate(filter.severities)}
         AND ${NOT_SUPPRESSED}
       GROUP BY c.id, c.name, c.version, c.ecosystem, c.kind
-      ORDER BY findings DESC, critical DESC, applications DESC, lower(c.name) ASC
+      ORDER BY findings DESC, critical DESC, projects DESC, lower(c.name) ASC
       LIMIT ${limit}
     `);
 
@@ -650,13 +704,13 @@ export class VulnReportService {
       name: row.name,
       version: row.version,
       ecosystem: row.ecosystem,
-      applicationList: row.application_list ?? [],
+      projectList: row.project_list ?? [],
       baseImage: row.base_image === true,
       findings: Number(row.findings),
       critical: Number(row.critical),
       high: Number(row.high),
       knownExploited: Number(row.kev),
-      applications: Number(row.applications),
+      projects: Number(row.projects),
       fixAvailable: row.fix_available === true,
       fixVersions: (row.fix_versions ?? []).slice(0, 5),
     }));
@@ -666,7 +720,7 @@ export class VulnReportService {
    * Base-image exposure, grouped by distribution.
    *
    * The separate home for the 99% of findings that come from base packages. Grouped by
-   * image rather than by application because that is the actionable unit: twelve services
+   * image rather than by project because that is the actionable unit: twelve services
    * on Debian 11 are one base-image upgrade, not twelve pieces of work.
    *
    * Read from the jsonb breakdown rather than the snapshot's integer columns so it can
@@ -677,7 +731,7 @@ export class VulnReportService {
     scope: ReadScope,
   ): Promise<NonNullable<VulnerabilityReport["baseImageExposure"]>> {
     const severities = severitiesForBuckets(filter.severities);
-    const groupIn = applicationScopePredicate(filter.group, scope);
+    const groupIn = instanceScopePredicate(filter.group, scope);
     const selected = jsonbSeveritySum("os", severities);
     const critical = jsonbSeveritySum("os", severities.includes("critical") ? ["critical"] : []);
     const high = jsonbSeveritySum("os", severities.includes("high") ? ["high"] : []);
@@ -686,7 +740,7 @@ export class VulnReportService {
       Row<{
         os_name: string | null;
         os_version: string | null;
-        applications: number | string;
+        projects: number | string;
         findings: number | string;
         critical: number | string;
         high: number | string;
@@ -694,24 +748,24 @@ export class VulnReportService {
     >(sql`
       SELECT
         s.os_name, s.os_version,
-        count(DISTINCT a.id)::int AS applications,
+        count(DISTINCT a.id)::int AS projects,
         COALESCE(sum(${selected}), 0)::int AS findings,
         COALESCE(sum(${critical}), 0)::int AS critical,
         COALESCE(sum(${high}), 0)::int AS high
-      FROM application a
+      FROM project_instance a
       JOIN scan s ON s.id = a.latest_scan_id
       JOIN scan_vuln_summary vs ON vs.scan_id = s.id
       WHERE a.status <> 'inactive' AND ${groupIn}
       GROUP BY s.os_name, s.os_version
       HAVING COALESCE(sum(${selected}), 0) > 0
-      ORDER BY findings DESC, applications DESC
+      ORDER BY findings DESC, projects DESC
       LIMIT 20
     `);
 
     return rowsOf(rows).map((row) => ({
       osName: row.os_name,
       osVersion: row.os_version,
-      applications: Number(row.applications),
+      projects: Number(row.projects),
       findings: Number(row.findings),
       critical: Number(row.critical),
       high: Number(row.high),

@@ -87,17 +87,17 @@ export class ModuleRegistry {
    */
   async urgencyCounts(
     ctx: AppContext,
-    applicationIds: readonly string[],
+    instanceIds: readonly string[],
     visits: ReadonlyMap<string, Date> = new Map(),
   ): Promise<Map<string, ProjectUrgencyCounts> | null> {
     let any = false;
     const total = new Map<string, ProjectUrgencyCounts>();
-    for (const id of applicationIds) total.set(id, { ...EMPTY_URGENCY_COUNTS });
+    for (const id of instanceIds) total.set(id, { ...EMPTY_URGENCY_COUNTS });
     for (const module of this.list) {
       if (!module.projectUrgency) continue;
       if (module.toggle && !(await module.toggle.enabled(ctx))) continue;
       any = true;
-      const counts = await module.projectUrgency.counts(ctx, applicationIds, visits);
+      const counts = await module.projectUrgency.counts(ctx, instanceIds, visits);
       for (const [appId, c] of counts) {
         const t = total.get(appId);
         if (!t) continue;
@@ -110,23 +110,29 @@ export class ModuleRegistry {
   /**
    * A project's action plan: what every switched-on module says should be done.
    *
-   * The project is fetched against the caller's access first, so an application outside it is a
+   * The project is fetched against the caller's access first, so a project outside it is a
    * 404 before any module is asked - a module cannot leak a project by forgetting to check.
    */
   async actionPlan(
     ctx: AppContext,
-    applicationId: string,
+    instanceId: string,
     access: ReadAccess,
     since: Date | null = null,
-    options: { cachedOnly?: boolean } = {},
+    options: { cachedOnly?: boolean; onChecking?: () => void } = {},
   ): Promise<ModuleActionPlanItem[]> {
-    await ctx.applications.getById(applicationId, access);
+    await ctx.projects.getById(instanceId, access);
 
     const items: ModuleActionPlanItem[] = [];
     for (const module of this.list) {
       if (!module.actionPlan) continue;
       if (module.toggle && !(await module.toggle.enabled(ctx))) continue;
-      const actions = await module.actionPlan.actions(ctx, { applicationId, access, since, cachedOnly: options.cachedOnly === true });
+      const actions = await module.actionPlan.actions(ctx, {
+        instanceId,
+        access,
+        since,
+        cachedOnly: options.cachedOnly === true,
+        ...(options.onChecking ? { onChecking: options.onChecking } : {}),
+      });
       for (const action of actions) items.push({ ...action, moduleId: module.id });
     }
     // Most urgent first; within the same urgency, the order modules are listed in.

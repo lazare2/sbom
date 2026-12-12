@@ -22,7 +22,7 @@ export interface RoleLabel {
 }
 
 export const DEFAULT_ROLE_LABELS: Record<RoleKey, { name: string; description: string }> = {
-  admin: { name: "Administrator", description: "Runs the platform: every application, every setting, every person." },
+  admin: { name: "Administrator", description: "Runs the platform: every project, every setting, every person." },
   tribe_manager: {
     name: "Tribe manager",
     description: "Oversees whole tribes: sees all their projects and can accept risks on any of them.",
@@ -37,7 +37,7 @@ export const DEFAULT_ROLE_LABELS: Record<RoleKey, { name: string; description: s
 /** What each role may do, in words. Fixed: shown beside the editable name so it cannot drift. */
 export const ROLE_PERMISSIONS: Record<RoleKey, string[]> = {
   admin: [
-    "Sees every application in every environment",
+    "Sees every project in every environment",
     "Changes every setting, user and team",
     "Accepts risks on any project",
   ],

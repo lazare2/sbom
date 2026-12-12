@@ -54,7 +54,7 @@ export interface ReportRunSummary {
    * claim a month in which nothing happened.
    */
   totals: {
-    applications: number;
+    projects: number;
     fixed: number | null;
     introduced: number | null;
     /** Earlier report format only; null for runs of the management report. */

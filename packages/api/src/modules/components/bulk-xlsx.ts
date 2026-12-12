@@ -7,7 +7,7 @@ import type { BulkSearchResult, ComponentSearchHit } from "@sbom/shared";
  * A genuine spreadsheet rather than a CSV with an `.xls` name - Excel shows a
  * "the file format does not match" warning for those, and the warning teaches
  * people to distrust exports. The format also earns its place here: one file
- * carries three sheets, so the verdict, the matching applications and the
+ * carries three sheets, so the verdict, the matching projects and the
  * unparsed lines travel together, which CSV cannot do.
  *
  * `exceljs` pulls in `uuid@8`, which carries a moderate advisory about a missing
@@ -63,7 +63,7 @@ export async function renderBulkXlsx(input: BulkXlsxInput): Promise<Buffer> {
  *
  * First sheet because a spreadsheet gets forwarded, renamed and quoted weeks
  * later, and an export whose scope and date are unknown is one whose numbers get
- * misattributed. It also records the *scope*, without which "12 applications" is
+ * misattributed. It also records the *scope*, without which "12 projects" is
  * not a claim anyone can check.
  */
 function summarySheet(book: ExcelJS.Workbook, input: BulkXlsxInput): void {
@@ -89,7 +89,7 @@ function summarySheet(book: ExcelJS.Workbook, input: BulkXlsxInput): void {
     // though the package itself may be deployed.
     ["No match", result.summary.notFound],
     ["In a current build", result.summary.inCurrentUse],
-    ["Applications affected", result.summary.applicationsAffected],
+    ["Projects affected", result.summary.projectsAffected],
     ["", ""],
     ["Lines submitted", result.parse.lines],
     ["Duplicates collapsed", result.parse.duplicatesCollapsed],
@@ -133,9 +133,9 @@ function rollupSheet(book: ExcelJS.Workbook, result: BulkSearchResult): void {
     { header: "Result", key: "result", width: 14 },
     { header: "Ecosystems", key: "ecosystems", width: 18 },
     { header: "Versions present", key: "versions", width: 40 },
-    // Application counts, deliberately not reusing the verdict words.
-    { header: "Apps now", key: "current", width: 12 },
-    { header: "Apps dropped", key: "historical", width: 14 },
+    // Project counts, deliberately not reusing the verdict words.
+    { header: "Projects now", key: "current", width: 12 },
+    { header: "Projects dropped", key: "historical", width: 14 },
   ];
   styleHeader(sheet);
 
@@ -150,8 +150,8 @@ function rollupSheet(book: ExcelJS.Workbook, result: BulkSearchResult): void {
       result: verdict.label,
       ecosystems: row.ecosystems.join(", "),
       versions: row.versionsFound.join(", ") + (row.versionsTruncated ? ", …" : ""),
-      current: row.currentApplications,
-      historical: row.historicalApplications,
+      current: row.currentProjects,
+      historical: row.historicalProjects,
     });
 
     // Colour carries the verdict at a glance, which is how a 200-row sheet is
@@ -169,7 +169,7 @@ function rollupSheet(book: ExcelJS.Workbook, result: BulkSearchResult): void {
   sheet.autoFilter = { from: "A1", to: { row: 1, column: sheet.columnCount } };
 }
 
-/** The flat package × application table: which application, which build, still there or not. */
+/** The flat package × project table: which project, which build, still there or not. */
 function matchesSheet(
   book: ExcelJS.Workbook,
   matches: readonly ComponentSearchHit[],
@@ -180,8 +180,8 @@ function matchesSheet(
     { header: "Package", key: "name", width: 30 },
     { header: "Version", key: "version", width: 22 },
     { header: "Ecosystem", key: "ecosystem", width: 14 },
-    { header: "Application", key: "application", width: 30 },
-    { header: "App status", key: "status", width: 14 },
+    { header: "Project", key: "project", width: 30 },
+    { header: "Project status", key: "status", width: 14 },
     { header: "Usage", key: "usage", width: 12 },
     { header: "Last seen build", key: "build", width: 16 },
     { header: "Last seen", key: "lastSeen", width: 22 },
@@ -194,8 +194,8 @@ function matchesSheet(
       name: hit.componentName,
       version: hit.componentVersion ?? " - ",
       ecosystem: hit.ecosystem,
-      application: hit.applicationName,
-      status: hit.applicationStatus,
+      project: hit.projectName,
+      status: hit.projectStatus,
       usage: hit.usage === "current" ? "Current" : "Removed",
       build: hit.lastSeenBuildNumber ?? " - ",
       lastSeen: hit.lastSeenAt.replace("T", " ").slice(0, 16),
@@ -207,7 +207,7 @@ function matchesSheet(
   }
 
   if (matches.length === 0) {
-    sheet.addRow({ name: "No application matched any package on the list." }).font = {
+    sheet.addRow({ name: "No project matched any package on the list." }).font = {
       italic: true,
       color: { argb: "FF6B7280" },
     };
@@ -274,7 +274,7 @@ function verdictOf(row: BulkSearchResult["rollup"][number]): {
   fill: string;
   text: string;
 } {
-  if (row.found && row.currentApplications > 0) {
+  if (row.found && row.currentProjects > 0) {
     return { label: "In use", fill: "FFECFDF5", text: "FF047857" };
   }
   if (row.found) {

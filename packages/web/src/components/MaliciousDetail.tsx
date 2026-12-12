@@ -1,10 +1,11 @@
+import { projectHref } from "../lib/projectPaths.ts";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
   MALICIOUS_ACK_LABELS,
   maliciousAckStates,
   type MaliciousAckState,
-  type MaliciousApplicationImpact,
+  type MaliciousProjectImpact,
   type MaliciousFinding,
 } from "@sbom/shared";
 import { useMaliciousFinding } from "../lib/queries.ts";
@@ -42,7 +43,7 @@ import {
  * The layout is ordered by what the reader has to do, not by what the database holds. The
  * remediation notice comes first because the instinct on seeing this is to delete the package
  * and move on, and that leaves the actual damage -- credentials read at install time -- in
- * place. Then the affected applications, split by whether they still ship it, because those
+ * place. Then the affected projects, split by whether they still ship it, because those
  * two groups need different work. Upstream's description of the payload comes last but is
  * always present: it is what turns "rotate everything" into "rotate the npm token".
  */
@@ -94,13 +95,13 @@ export function MaliciousDetailModal({
             </Field>
             <Field label="Ecosystem">{finding.ecosystem}</Field>
             <Field label="In current builds">
-              {finding.currentApplications > 0 ? (
-                <Badge tone="danger">{formatNumber(finding.currentApplications)}</Badge>
+              {finding.currentProjects > 0 ? (
+                <Badge tone="danger">{formatNumber(finding.currentProjects)}</Badge>
               ) : (
                 <span className="text-text-muted">None</span>
               )}
             </Field>
-            <Field label="Ever shipped by">{formatNumber(finding.affectedApplications)}</Field>
+            <Field label="Ever shipped by">{formatNumber(finding.affectedProjects)}</Field>
             <Field label="Versions seen here">
               {finding.observedVersions.length > 0 ? finding.observedVersions.join(", ") : " - "}
             </Field>
@@ -199,7 +200,7 @@ export function MaliciousDetailModal({
                         {MALICIOUS_ACK_LABELS[ack.state]}
                       </Badge>
                       <span className="text-text-muted">
-                        {ack.applicationName ?? "Every application"}
+                        {ack.projectName ?? "Every project"}
                       </span>
                       <span className="text-text-faint">
                         {ack.acknowledgedByEmail ?? "unknown"} · {formatRelative(ack.createdAt)}
@@ -235,7 +236,7 @@ function ImpactTable({
 }: {
   title: string;
   hint: string;
-  rows: MaliciousApplicationImpact[];
+  rows: MaliciousProjectImpact[];
   tone: "danger" | "warn";
 }) {
   if (rows.length === 0) return null;
@@ -249,27 +250,27 @@ function ImpactTable({
         <Table>
           <thead>
             <tr>
-              <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Application</Th>
-              <Th width="300px">Where it is</Th>
+              <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Project</Th>
+              <Th width="300px">Where It Is</Th>
               <Th width="120px">Versions</Th>
               <Th align="right" width="80px">
                 Builds
               </Th>
-              <Th width="130px">First seen</Th>
-              <Th width="130px">Last seen</Th>
+              <Th width="130px">First Seen</Th>
+              <Th width="130px">Last Seen</Th>
             </tr>
           </thead>
           <tbody>
             {rows.map((impact) => (
-              <Tr key={impact.applicationId}>
+              <Tr key={impact.instanceId}>
                 <Td>
                   <Link
-                    to={`/applications/${impact.applicationId}`}
+                    to={projectHref(impact)}
                     className="text-accent hover:underline"
                   >
-                    {impact.applicationName}
+                    {impact.projectName}
                   </Link>
-                  <StatusBadge status={impact.applicationStatus as "active"} />
+                  <StatusBadge status={impact.projectStatus as "active"} />
                   {impact.acknowledgement ? (
                     <Badge tone="neutral">{MALICIOUS_ACK_LABELS[impact.acknowledgement.state]}</Badge>
                   ) : null}

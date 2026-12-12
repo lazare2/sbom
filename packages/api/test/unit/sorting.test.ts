@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   advisorySort,
-  applicationSort,
+  projectSort,
   auditSort,
   componentListSort,
   componentSearchSort,
@@ -34,7 +34,7 @@ import { escapeLikeTerm } from "../../src/modules/components/bulk-search.service
  */
 
 const ALL_TABLES: Array<[string, SortTable<string>]> = [
-  ["application", applicationSort],
+  ["project", projectSort],
   ["componentList", componentListSort],
   ["removedComponent", removedComponentSort],
   ["scanHistory", scanHistorySort],
@@ -61,7 +61,7 @@ describe("sort table declarations", () => {
       it("rejects anything it does not declare", () => {
         // Second line of defence behind the ORDER BY whitelists: a column name reaching SQL
         // from the client is an injection, so this must never be permissive.
-        expect(() => table.querySchema.parse({ sortBy: "id; DROP TABLE application" })).toThrow();
+        expect(() => table.querySchema.parse({ sortBy: "id; DROP TABLE project" })).toThrow();
         expect(() => table.querySchema.parse({ sortBy: "no_such_column" })).toThrow();
       });
 
@@ -94,11 +94,11 @@ describe("sort table declarations", () => {
     expect(firstDirectionFor("date")).toBe("desc");
   });
 
-  it("opens the applications list on names A→Z and the audit trail on newest first", () => {
+  it("opens the projects list on names A→Z and the audit trail on newest first", () => {
     // Spot-checks that the type-aware rule reaches the two tables people open most.
-    expect(applicationSort.defaultDirection).toBe("asc");
-    expect(applicationSort.firstDirectionFor("lastScanAt")).toBe("desc");
-    expect(applicationSort.firstDirectionFor("componentCount")).toBe("desc");
+    expect(projectSort.defaultDirection).toBe("asc");
+    expect(projectSort.firstDirectionFor("lastScanAt")).toBe("desc");
+    expect(projectSort.firstDirectionFor("componentCount")).toBe("desc");
     expect(auditSort.defaultDirection).toBe("desc");
   });
 
@@ -126,7 +126,7 @@ describe("sort table declarations", () => {
   it("shares one declaration between the single search and the list search", () => {
     // Both render ComponentHitsTable. Two declarations would let the same header sort
     // differently on the two screens.
-    expect(componentSearchSort.fields).toContain("applicationName");
+    expect(componentSearchSort.fields).toContain("projectName");
     expect(componentSearchSort.fields).toContain("lastSeenAt");
   });
 });
@@ -159,7 +159,7 @@ describe("sortRows", () => {
   it("puts missing values last in BOTH directions", () => {
     /*
       The property worth a test of its own. Absent data is not an extreme value: a
-      never-scanned application floated to the top of "newest first" would read as the most
+      never-scanned project floated to the top of "newest first" would read as the most
       recently scanned one, which is the opposite of the truth.
     */
     const ascending = sortRows(rows, (r) => r.count, "asc").map((r) => r.name);

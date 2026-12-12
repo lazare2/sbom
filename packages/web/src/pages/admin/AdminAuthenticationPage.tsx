@@ -131,7 +131,7 @@ function SingleSignOnCard() {
   return (
     <Card>
       <CardHeader
-        title="Single sign-on (OpenID Connect)"
+        title="Single Sign-on (OpenID Connect)"
         subtitle="Works with any OpenID Connect provider - Microsoft Entra ID, Keycloak, Okta - because every endpoint is read from the issuer's own discovery document."
       />
 
@@ -238,7 +238,7 @@ function SingleSignOnCard() {
             />
             <p className="text-xs text-text-faint">
               {provision
-                ? "The new account is a read-only user with no access to any application or environment. They can sign in and see that they are in; an administrator then grants applications from Users, or adds them to a squad. Each one is listed under Users → No access yet, and recorded in the audit log."
+                ? "The new account is a read-only user with no access to any project or environment. They can sign in and see that they are in; an administrator then grants projects from Users, or adds them to a squad. Each one is listed under Users → No access yet, and recorded in the audit log."
                 : "Somebody with no account is refused, and their attempt is queued under Users → Access requests for an administrator to create one."}
             </p>
             {provision ? (

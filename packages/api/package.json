@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "db:seed:demo": "tsx --env-file-if-exists=../../.env src/db/seed-demo.ts",
     "db:seed:drift": "tsx --env-file-if-exists=../../.env src/db/seed-drift-demo.ts",
+    "db:seed:environments": "tsx --env-file-if-exists=../../.env src/db/seed-environments-demo.ts",
     "db:backfill:platform": "tsx --env-file-if-exists=../../.env src/db/backfill-platform.ts"
   },
   "dependencies": {

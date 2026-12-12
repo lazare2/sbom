@@ -173,7 +173,10 @@ export function targetFor(
 // --- My projects -------------------------------------------------------------------------
 
 export interface MyProject {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   status: ProjectStatus;
   reason: string;
@@ -241,7 +244,10 @@ export interface ModuleActionPlanItem extends ActionPlanItem {
 }
 
 export interface ActionPlanResponse {
-  applicationId: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
   name: string;
   /** The person's previous visit, which "new" is measured from. Null on a first visit. */
   previousVisitAt: string | null;
@@ -252,6 +258,8 @@ export interface ActionPlanResponse {
   reason: string;
   counts: ProjectUrgencyCounts;
   lastBuildAt: string | null;
+  /** True while the versions named are still being put to the scanner: ask again for the final ones. */
+  checking: boolean;
   items: ModuleActionPlanItem[];
 }
 
@@ -259,8 +267,11 @@ export interface ActionPlanResponse {
 // --- My teams (team lead view) -----------------------------------------------------------
 
 export interface TeamLateAction {
-  applicationId: string;
-  applicationName: string;
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
+  projectName: string;
   title: string;
   urgency: Urgency;
   dueAt: string;
@@ -271,8 +282,13 @@ export interface TeamLateAction {
 export interface TeamAcceptedRisk {
   id: string;
   vulnerabilityId: string;
-  applicationId: string;
-  applicationName: string;
+  /** Its other ids. `preferCve` picks the one to show. */
+  aliases: string[];
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
+  projectName: string;
   /** "name version" when it is accepted for one package version only. */
   packageLabel: string | null;
   reason: string;
@@ -320,8 +336,8 @@ export interface MyTeamsResponse {
 
 export interface FindResults {
   query: string;
-  projects: Array<{ applicationId: string; name: string }>;
+  projects: Array<{ instanceId: string; name: string }>;
   packages: Array<{ name: string; ecosystem: string; versionCount: number }>;
   /** Null when vulnerability scanning is switched off. */
-  advisories: Array<{ vulnerabilityId: string; aliases: string[]; severity: string; currentApplications: number }> | null;
+  advisories: Array<{ vulnerabilityId: string; aliases: string[]; severity: string; currentProjects: number }> | null;
 }

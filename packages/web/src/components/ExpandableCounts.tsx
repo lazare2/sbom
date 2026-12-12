@@ -1,13 +1,13 @@
 import { EXPANDABLE_LIST_CAP, type AdvisorySummary } from "@sbom/shared";
 import { Link } from "react-router";
 import { formatNumber } from "../lib/format.ts";
-import { Td } from "./ui.tsx";
+import { Td, type DetailSide } from "./ui.tsx";
 
 /**
  * Counts on an advisory row that open to show what they counted.
  *
  * A count alone was the honest answer for as long as the detail was not on the row: one
- * advisory reaches many packages and many applications, so there is no single value to put
+ * advisory reaches many packages and many projects, so there is no single value to put
  * in the cell. Now that the lists travel with the row there is something to open, and
  * opening it is the point - "8 packages" and "eight versions of openssl" are very different
  * findings, and only the second says it is one upgrade.
@@ -26,6 +26,8 @@ export function ExpandableCountCell({
   overflowTitle,
   className,
   summaryTitle,
+  detail,
+  detailLabel,
 }: {
   count: number;
   items: string[];
@@ -34,6 +36,10 @@ export function ExpandableCountCell({
   overflowTitle: string;
   className: string;
   summaryTitle: string;
+  /** Where the cell goes in the row popup, for tables with a two-column popup. */
+  detail?: DetailSide;
+  /** Its label in the row popup, when not the column heading. */
+  detailLabel?: string;
 }) {
   /*
     Derived rather than carried as a flag, so it cannot disagree with the list it describes.
@@ -46,36 +52,33 @@ export function ExpandableCountCell({
   // Nothing to open. A disclosure control that reveals an empty box is worse than a number.
   if (items.length === 0) {
     return (
-      <Td align="right" className={`nums ${className}`}>
+      <Td align="right" className={`nums ${className}`} detail={detail} detailLabel={detailLabel}>
         {formatNumber(count)}
       </Td>
     );
   }
 
   return (
-    <Td align="right" className={className}>
-      <details>
-        <summary className="nums cursor-pointer list-none hover:text-accent" title={summaryTitle}>
-          {formatNumber(count)}
-        </summary>
-        <div className="mt-1 flex flex-wrap justify-end gap-1">
-          {items.map((item) => (
-            <Link
-              key={item}
-              to={hrefFor(item)}
-              title={linkTitle(item)}
-              className="rounded border border-border-base px-1.5 py-0.5 font-mono text-[11px] whitespace-nowrap text-text-muted hover:border-accent hover:text-accent"
-            >
-              {item}
-            </Link>
-          ))}
-        </div>
+    <Td align="right" className={`nums ${className}`} detail={detail} detailLabel={detailLabel}>
+      {/* The row shows the count only; its popup lists the names (data-detail-list) in its place. */}
+      {formatNumber(count)}
+      <div data-detail-list="" hidden>
+        {items.map((item) => (
+          <Link
+            key={item}
+            to={hrefFor(item)}
+            title={linkTitle(item)}
+            className="rounded border border-border-base px-1.5 py-0.5 font-mono text-[11px] whitespace-nowrap text-text-muted hover:border-accent hover:text-accent"
+          >
+            {item}
+          </Link>
+        ))}
         {hidden > 0 ? (
-          <p className="mt-1 text-[11px] text-warn" title={overflowTitle}>
+          <span className="text-[11px] font-normal text-warn" title={overflowTitle}>
             {formatNumber(hidden)} more not shown here; Export table has the full list
-          </p>
+          </span>
         ) : null}
-      </details>
+      </div>
     </Td>
   );
 }
@@ -105,67 +108,76 @@ export function AdvisoryPackagesCell({ advisory }: { advisory: AdvisorySummary }
 }
 
 /**
- * Application count, expanding to which applications.
+ * Project count, expanding to which projects.
  *
  * `historical` changes only the wording, never the reading. The two counts are *not*
- * complements: an application shipping one affected version in an older build and a
+ * complements: a project shipping one affected version in an older build and a
  * different affected version in its current one appears under both, so the historical list
  * says "has history with this advisory" rather than "is clean now". Labelling it as resolved
- * would turn a still-vulnerable application into a fixed one.
+ * would turn a still-vulnerable project into a fixed one.
  */
-export function AdvisoryApplicationsCell({
+export function AdvisoryProjectsCell({
   advisory,
   historical = false,
+  detail,
 }: {
   advisory: AdvisorySummary;
   historical?: boolean;
+  detail?: DetailSide;
 }) {
   return (
     <ExpandableCountCell
-      count={historical ? advisory.historicalApplications : advisory.currentApplications}
-      items={historical ? advisory.historicalApplicationList : advisory.currentApplicationList}
-      hrefFor={(name) => `/applications?search=${encodeURIComponent(name)}`}
+      detail={detail}
+      count={historical ? advisory.historicalProjects : advisory.currentProjects}
+      items={historical ? advisory.historicalProjectList : advisory.currentProjectList}
+      hrefFor={(name) => `/projects?search=${encodeURIComponent(name)}`}
       linkTitle={(name) => `Open ${name}`}
       overflowTitle={`Only the first ${EXPANDABLE_LIST_CAP} are carried on the row. Open the advisory for the full list.`}
       className={historical ? "text-text-faint" : "font-medium text-text-base"}
       summaryTitle={
         historical
-          ? "Show the applications that shipped an affected package in an earlier build"
-          : "Show the applications whose current build is affected"
+          ? "Show the projects that shipped an affected package in an earlier build"
+          : "Show the projects whose current build is affected"
       }
     />
   );
 }
 
 /**
- * An application count on any row, expanding to which applications.
+ * A project count on any row, expanding to which projects.
  *
- * Every table that counts applications uses this one cell, so "click the number to see who"
+ * Every table that counts projects uses this one cell, so "click the number to see who"
  * is learned once rather than per table. The names must come from the same aggregate as the
  * count -- see ExpandableCountCell -- which is why each caller passes both together rather
  * than fetching the list on expand.
  */
-export function ApplicationsCell({
+export function ProjectsCell({
   count,
   names,
   className = "text-text-muted",
   what,
+  detail,
+  detailLabel,
 }: {
   count: number;
   names: string[];
   className?: string;
-  /** What the applications have in common, for the tooltip: "ship this package". */
+  /** What the projects have in common, for the tooltip: "ship this package". */
   what: string;
+  detail?: DetailSide;
+  detailLabel?: string;
 }) {
   return (
     <ExpandableCountCell
       count={count}
       items={names}
-      hrefFor={(name) => `/applications?search=${encodeURIComponent(name)}`}
+      hrefFor={(name) => `/projects?search=${encodeURIComponent(name)}`}
       linkTitle={(name) => `Open ${name}`}
       overflowTitle={`Only the first ${EXPANDABLE_LIST_CAP} are carried on the row.`}
       className={className}
-      summaryTitle={`Show the applications that ${what}`}
+      summaryTitle={`Show the projects that ${what}`}
+      detail={detail}
+      detailLabel={detailLabel}
     />
   );
 }

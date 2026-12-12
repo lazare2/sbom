@@ -1,17 +1,18 @@
+import { environmentApi, projectPath } from "../../lib/projectPaths.ts";
 import { ExportTableButton, exportDate, fetchAllPages } from "../../components/ExportTable.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import type { ApplicationSummary, Attributes, SortDirection } from "@sbom/shared";
-import { applicationSort } from "@sbom/shared";
+import type { ProjectInEnvironment, Attributes, SortDirection } from "@sbom/shared";
+import { projectSort } from "@sbom/shared";
 import { useServerSort } from "../../lib/useSort.ts";
 import { AttributeFields, missingRequiredAttributes } from "../../components/AttributeFields.tsx";
 import { formatNumber, formatRelative } from "../../lib/format.ts";
 import {
-  useConfirmApplication,
-  useDeleteApplication,
-  useMergeApplication,
+  useConfirmProject,
+  useDeleteProject,
+  useMergeProject,
 } from "../../lib/mutations.ts";
-import { useApplications, useAttributeDefinitions } from "../../lib/queries.ts";
+import { useProjects, useAttributeDefinitions } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
 import {
   Button,
@@ -35,7 +36,7 @@ import {
 } from "../../components/ui.tsx";
 
 /**
- * Triage for applications the ingest endpoint created on its own.
+ * Triage for projects the ingest endpoint created on its own.
  *
  * These exist because a scan arrived under an `app_name` matching nothing. The
  * platform never rejects that upload - losing a build's SBOM because nobody
@@ -43,18 +44,18 @@ import {
  * queue, and the four resolutions below are how it gets drained.
  */
 export function AdminPendingPage() {
-  const [confirmTarget, setConfirmTarget] = useState<ApplicationSummary | null>(null);
-  const [mergeTarget, setMergeTarget] = useState<ApplicationSummary | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<ApplicationSummary | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<ProjectInEnvironment | null>(null);
+  const [mergeTarget, setMergeTarget] = useState<ProjectInEnvironment | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ProjectInEnvironment | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
 
-  const deleteApp = useDeleteApplication();
+  const deleteApp = useDeleteProject();
 
   /*
     Local sort state rather than the URL: this queue is a working screen reached from the
     admin nav, not something anyone links to in a particular order.
   */
-  const [sortBy, setSortBy] = useState<(typeof applicationSort)["fields"][number]>("lastScanAt");
+  const [sortBy, setSortBy] = useState<(typeof projectSort)["fields"][number]>("lastScanAt");
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
 
   const params = {
@@ -63,9 +64,9 @@ export function AdminPendingPage() {
     sortDir,
     pageSize: 100,
   };
-  const pending = useApplications(params);
+  const pending = useProjects(params);
 
-  const sort = useServerSort(applicationSort, { sortBy, sortDir }, (patch) => {
+  const sort = useServerSort(projectSort, { sortBy, sortDir }, (patch) => {
     if (patch.sortBy) setSortBy(patch.sortBy);
     if (patch.sortDir) setSortDir(patch.sortDir);
   });
@@ -74,19 +75,19 @@ export function AdminPendingPage() {
     <>
       <Card>
         <CardHeader
-          title="Applications awaiting confirmation"
-          subtitle="Created automatically when a scan arrived under a name that matched no application or alias."
+          title="Projects Awaiting Confirmation"
+          subtitle="Created automatically when a scan arrived under a name that matched no project or alias."
           actions={
             <ExportTableButton
               title="Awaiting confirmation"
-              filename="applications-awaiting-confirmation"
-              fetchRows={(progress) => fetchAllPages<ApplicationSummary>("/applications", params, progress)}
+              filename="projects-awaiting-confirmation"
+              fetchRows={(progress) => fetchAllPages<ProjectInEnvironment>(environmentApi("/projects"), params, progress)}
               columns={[
-                { header: "Name reported by CI", value: (a) => a.name, width: 36 },
+                { header: "Name Reported By CI", value: (a) => a.name, width: 36 },
                 { header: "Scans", value: (a) => a.scanCount, width: 8 },
                 { header: "Packages", value: (a) => a.latestComponentCount, width: 10 },
-                { header: "First seen", value: (a) => exportDate(a.createdAt), width: 18 },
-                { header: "Last scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
+                { header: "First Seen", value: (a) => exportDate(a.createdAt), width: 18 },
+                { header: "Last Scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
               ]}
             />
           }
@@ -107,7 +108,7 @@ export function AdminPendingPage() {
         ) : !pending.data || pending.data.items.length === 0 ? (
           <EmptyState
             title="Nothing to confirm"
-            hint="Every application that has reported a scan is a recognised one. New unconfirmed records appear here automatically."
+            hint="Every project that has reported a scan is a recognised one. New unconfirmed records appear here automatically."
           />
         ) : (
           <TableWrap>
@@ -115,7 +116,7 @@ export function AdminPendingPage() {
               <thead>
                 <tr>
                   <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
-                    Name reported by CI
+                    Name Reported By CI
                   </Th>
                   <Th onSort={() => sort.toggle("scanCount")} sorted={sort.stateOf("scanCount")} align="right">
                     Scans
@@ -125,13 +126,13 @@ export function AdminPendingPage() {
                     sorted={sort.stateOf("componentCount")}
                     align="right"
                   >
-                    Packages
+                    <span title="Packages" className="normal-case">PKGs</span>
                   </Th>
                   <Th onSort={() => sort.toggle("createdAt")} sorted={sort.stateOf("createdAt")}>
-                    First seen
+                    First Seen
                   </Th>
                   <Th onSort={() => sort.toggle("lastScanAt")} sorted={sort.stateOf("lastScanAt")}>
-                    Last scan
+                    Last Scan
                   </Th>
                   <Th />
                 </tr>
@@ -141,7 +142,7 @@ export function AdminPendingPage() {
                   <Tr key={app.id}>
                     <Td>
                       <Link
-                        to={`/applications/${app.id}`}
+                        to={projectPath(app.id, app.environment.id)}
                         className="font-mono text-xs font-medium text-accent hover:underline"
                       >
                         {app.name}
@@ -164,7 +165,7 @@ export function AdminPendingPage() {
                             setActionError(null);
                             setConfirmTarget(app);
                           }}
-                          title="This is a real application under its own name"
+                          title="This is a real project under its own name"
                         >
                           Confirm
                         </Button>
@@ -174,7 +175,7 @@ export function AdminPendingPage() {
                             setActionError(null);
                             setMergeTarget(app);
                           }}
-                          title="These scans belong to an application that already exists"
+                          title="These scans belong to a project that already exists"
                         >
                           Merge
                         </Button>
@@ -205,7 +206,7 @@ export function AdminPendingPage() {
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
         confirmWord={deleteTarget?.name ?? ""}
-        title="Delete unconfirmed application"
+        title={`Delete unconfirmed project from ${deleteTarget?.environment.name ?? ""}`}
         busy={deleteApp.isPending}
         onConfirm={() => {
           if (!deleteTarget) return;
@@ -233,9 +234,9 @@ export function AdminPendingPage() {
 
 // ---------------------------------------------------------------------------
 
-function ConfirmModal({ target, onClose }: { target: ApplicationSummary | null; onClose: () => void }) {
+function ConfirmModal({ target, onClose }: { target: ProjectInEnvironment | null; onClose: () => void }) {
   const definitions = useAttributeDefinitions();
-  const confirmApp = useConfirmApplication();
+  const confirmApp = useConfirmProject();
   const [name, setName] = useState("");
   const [attributes, setAttributes] = useState<Attributes>({});
   const missing = missingRequiredAttributes(definitions.data ?? [], attributes);
@@ -267,7 +268,7 @@ function ConfirmModal({ target, onClose }: { target: ApplicationSummary | null; 
       open={target !== null}
       xl
       onClose={onClose}
-      title="Confirm application"
+      title="Confirm project"
       footer={
         <>
           <Button onClick={onClose} disabled={confirmApp.isPending}>
@@ -288,7 +289,7 @@ function ConfirmModal({ target, onClose }: { target: ApplicationSummary | null; 
         <FormError error={confirmApp.error} />
 
         <p className="text-sm text-text-muted">
-          Marks this as a real application and makes it active. Its{" "}
+          Marks this as a real project and makes it active. Its{" "}
           {formatNumber(target?.scanCount ?? 0)} existing scan
           {target?.scanCount === 1 ? "" : "s"} are kept.
         </p>
@@ -298,7 +299,7 @@ function ConfirmModal({ target, onClose }: { target: ApplicationSummary | null; 
           htmlFor="confirm-name"
           hint={
             name !== target?.name
-              ? "Renaming means future scans under the old CI name will create a new unconfirmed record. Merge with an alias instead if the CI name is not going to change."
+              ? "This renames the project in every environment. If another environment already has a project with this name, this one joins it. Future scans under the old CI name will create a new unconfirmed record. Merge with an alias instead if the CI name is not going to change."
               : "Leave as-is unless the CI name is wrong; this is the name CI posts."
           }
         >
@@ -323,8 +324,8 @@ function ConfirmModal({ target, onClose }: { target: ApplicationSummary | null; 
   );
 }
 
-function MergeModal({ target, onClose }: { target: ApplicationSummary | null; onClose: () => void }) {
-  const mergeApp = useMergeApplication();
+function MergeModal({ target, onClose }: { target: ProjectInEnvironment | null; onClose: () => void }) {
+  const mergeApp = useMergeProject();
   const [search, setSearch] = useState("");
   const [targetId, setTargetId] = useState("");
   const [always, setAlways] = useState(true);
@@ -332,7 +333,7 @@ function MergeModal({ target, onClose }: { target: ApplicationSummary | null; on
 
   // Merge destinations must already be confirmed - merging one unconfirmed
   // record into another just moves the problem.
-  const candidates = useApplications({
+  const candidates = useProjects({
     search: debounced || undefined,
     status: ["active", "inactive"],
     pageSize: 50,
@@ -350,7 +351,7 @@ function MergeModal({ target, onClose }: { target: ApplicationSummary | null; on
 
   const options = useMemo(
     () => [
-      { value: "", label: "- choose an application -" },
+      { value: "", label: "- choose a project -" },
       ...(candidates.data?.items ?? []).map((a) => ({ value: a.id, label: a.name })),
     ],
     [candidates.data],
@@ -360,7 +361,7 @@ function MergeModal({ target, onClose }: { target: ApplicationSummary | null; on
     e.preventDefault();
     if (!target || !targetId) return;
     try {
-      await mergeApp.mutateAsync({ id: target.id, body: { targetApplicationId: targetId, always } });
+      await mergeApp.mutateAsync({ id: target.id, body: { targetProjectId: targetId, always } });
       onClose();
     } catch {
       // Rendered from the mutation error state.
@@ -394,7 +395,7 @@ function MergeModal({ target, onClose }: { target: ApplicationSummary | null; on
         <p className="text-sm text-text-muted">
           Moves all {formatNumber(target?.scanCount ?? 0)} scan
           {target?.scanCount === 1 ? "" : "s"} from{" "}
-          <code className="font-mono text-xs text-text-base">{target?.name}</code> into the application
+          <code className="font-mono text-xs text-text-base">{target?.name}</code> into the project
           you choose, then deletes this record. No SBOM data is lost.
         </p>
 

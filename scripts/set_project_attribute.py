@@ -1,14 +1,14 @@
 """
-Sets one attribute to one value across a list of applications.
+Sets one attribute to one value across a list of projects.
 
     set SBOM_API_URL=https://sbom.example.com    (default http://localhost:8080)
     set SBOM_API_TOKEN=sbp_...
     python scripts/set_project_attribute.py --attribute team_owner --value Payments
     python scripts/set_project_attribute.py --attribute team_owner --value Payments --apply
 
-Reads application names from a file, one per line, and PATCHes the named attribute on each.
+Reads project names from a file, one per line, and PATCHes the named attribute on each.
 Nothing is written without `--apply`: the default is a dry run that reports exactly what would
-change, because this touches every application in the file in one pass and the way back is by
+change, because this touches every project in the file in one pass and the way back is by
 hand.
 
 No third-party packages -- standard library only, so it runs on a locked-down machine with no
@@ -16,19 +16,19 @@ pip access.
 
 ## Three things this is careful about, each because the obvious version gets them wrong
 
-**The status filter is a trap.** Omitting `status` from the applications query defaults to
+**The status filter is a trap.** Omitting `status` from the projects query defaults to
 active *plus* pending_confirmation. Passing `status=active&status=inactive` is therefore
-NARROWER than passing nothing, and it hides every unconfirmed application -- which is most of
-them, since CI auto-creates an application as unconfirmed and it stays that way until somebody
+NARROWER than passing nothing, and it hides every unconfirmed project -- which is most of
+them, since CI auto-creates a project as unconfirmed and it stays that way until somebody
 confirms it. A script that filters that way reports "not found" for the whole estate while the
 request returns 200. This sends no status filter at all.
 
 **"Not found" and "the request failed" are different answers.** A single `None` for both means
-an expired token reports every application as missing. They are distinguished here, and a
+an expired token reports every project as missing. They are distinguished here, and a
 transport or authentication failure stops the run rather than being counted as 199 skips.
 
 **The attribute has to exist first.** Values are validated against the definition, so an
-undefined key is a 400 per application. That is checked once, up front, before anything is
+undefined key is a 400 per project. That is checked once, up front, before anything is
 written.
 """
 
@@ -65,7 +65,7 @@ VERIFY_SSL = os.environ.get("SBOM_VERIFY_TLS", "1").strip().lower() not in ("0",
 # second estate exists, silently and in the dangerous direction.
 ENVIRONMENT = os.environ.get("SBOM_ENVIRONMENT", "Production")
 
-# The applications query caps at 200 per page. Names are searched one at a time, so this is a
+# The projects query caps at 200 per page. Names are searched one at a time, so this is a
 # ceiling on how many near-matches one name may have before the exact one could be missed.
 PAGE_SIZE = 200
 
@@ -73,7 +73,7 @@ TIMEOUT = 30
 
 
 class ApiError(RuntimeError):
-    """A request that did not succeed. Distinct from 'the application does not exist'."""
+    """A request that did not succeed. Distinct from 'the project does not exist'."""
 
     def __init__(self, status: int, body: str, url: str) -> None:
         super().__init__(f"HTTP {status} from {url}: {body[:400]}")
@@ -125,13 +125,13 @@ def check_token() -> dict[str, Any]:
     Who the token is, and whether it can write.
 
     Run before anything else so a bad credential is one clear message rather than one per
-    application. An expired token on the old script reported the whole estate as missing.
+    project. An expired token on the old script reported the whole estate as missing.
     """
     me = request("GET", "/auth/me")["user"]
     if me["role"] != "admin":
         sys.exit(
             f"The token belongs to '{me['email']}', which is not an administrator.\n"
-            "Changing application attributes needs an admin account."
+            "Changing project attributes needs an admin account."
         )
     return me
 
@@ -140,7 +140,7 @@ def check_attribute(key: str, value: str) -> None:
     """
     That the attribute is defined, and that the value is one it will accept.
 
-    Checked once. Without this the first sign of an undefined key is a 400 per application,
+    Checked once. Without this the first sign of an undefined key is a 400 per project,
     after the run has already started.
     """
     definitions = request("GET", "/attribute-definitions")["definitions"]
@@ -159,7 +159,7 @@ def check_attribute(key: str, value: str) -> None:
         sys.exit(f"The attribute '{key}' exists but is not active, so values cannot be set.")
 
     # A select attribute rejects anything outside its options, and the message it returns is
-    # per-application. Caught here instead.
+    # per-project. Caught here instead.
     options = match.get("options")
     if match["type"] == "select" and options and value not in options:
         sys.exit(
@@ -175,14 +175,14 @@ def load_names(path: str) -> list[str]:
     names: list[str] = []
     seen: set[str] = set()
     # utf-8-sig, not utf-8: a file saved from Notepad carries a byte-order mark, which would
-    # otherwise become part of the first name and make that one application unfindable.
+    # otherwise become part of the first name and make that one project unfindable.
     with open(path, "r", encoding="utf-8-sig") as handle:
         for line in handle:
             cleaned = line.strip()
             if not cleaned or cleaned.startswith("#"):
                 continue
             # Names match case-insensitively on the platform, so two spellings of one name are
-            # one application -- de-duplicated here so the summary counts it once.
+            # one project -- de-duplicated here so the summary counts it once.
             key = cleaned.lower()
             if key in seen:
                 continue
@@ -193,17 +193,16 @@ def load_names(path: str) -> list[str]:
 
 # --- the work --------------------------------------------------------------
 
-def find_application(name: str) -> dict[str, Any] | None:
+def find_project(name: str) -> dict[str, Any] | None:
     """
-    One application by exact name, or None if the estate has no such application.
+    One project by exact name, or None if the estate has no such project.
 
     Raises on a failed request rather than returning None -- see the note at the top of the
     file. No `status` filter is sent: the default already covers active and unconfirmed
-    applications, and naming statuses explicitly is how the whole estate gets hidden.
+    projects, and naming statuses explicitly is how the whole estate gets hidden.
     """
-    page = request("GET", "/applications", params={
+    page = request("GET", f"/environments/{urllib.parse.quote(ENVIRONMENT, safe='')}/projects", params={
         "search": name,
-        "environment": ENVIRONMENT,
         "pageSize": PAGE_SIZE,
     })
 
@@ -211,10 +210,10 @@ def find_application(name: str) -> dict[str, Any] | None:
     total = int(page.get("total", len(items)))
     if total > len(items):
         # `search` is a substring match, so a short name can match more than one page. Said
-        # out loud, because the alternative is reporting an application as absent when it was
+        # out loud, because the alternative is reporting a project as absent when it was
         # merely on page two.
         print(
-            f"  [WARN] '{name}' matched {total} applications; only the first {len(items)} "
+            f"  [WARN] '{name}' matched {total} projects; only the first {len(items)} "
             "were examined. Use a more specific name.",
             file=sys.stderr,
         )
@@ -228,9 +227,9 @@ def find_application(name: str) -> dict[str, Any] | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Set one attribute to one value across a list of applications.",
+        description="Set one attribute to one value across a list of projects.",
     )
-    parser.add_argument("--file", default="projects.txt", help="one application name per line")
+    parser.add_argument("--file", default="projects.txt", help="one project name per line")
     parser.add_argument("--attribute", required=True, help="the attribute key, e.g. team_owner")
     parser.add_argument("--value", required=True, help="the value to set")
     parser.add_argument(
@@ -247,7 +246,7 @@ def main() -> int:
     check_attribute(args.attribute, args.value)
     names = load_names(args.file)
     if not names:
-        print(f"No application names in '{args.file}'. Nothing to do.")
+        print(f"No project names in '{args.file}'. Nothing to do.")
         return 0
 
     mode = "APPLYING" if args.apply else "DRY RUN -- nothing will be written"
@@ -255,7 +254,7 @@ def main() -> int:
     print(f"  platform    {BASE_URL}  (estate: {ENVIRONMENT})")
     print(f"  as          {me['email']}")
     print(f"  setting     {args.attribute} = {args.value!r}")
-    print(f"  across      {len(names)} application(s) from {args.file}\n")
+    print(f"  across      {len(names)} project(s) from {args.file}\n")
 
     changed: list[str] = []
     already: list[str] = []
@@ -264,13 +263,13 @@ def main() -> int:
 
     for name in names:
         try:
-            app = find_application(name)
+            app = find_project(name)
         except ApiError as exc:
-            # A transport or credential failure is not a per-application problem, and
+            # A transport or credential failure is not a per-project problem, and
             # continuing would turn one broken token into a report of an empty estate.
             print(f"\nStopped: {exc}", file=sys.stderr)
             print(
-                "This is a request failure, not a missing application. "
+                "This is a request failure, not a missing project. "
                 "Nothing further was attempted.",
                 file=sys.stderr,
             )
@@ -296,8 +295,8 @@ def main() -> int:
             continue
 
         try:
-            # Attributes merge, so this leaves every other attribute on the application alone.
-            request("PATCH", f"/admin/applications/{app['id']}",
+            # Attributes merge, so this leaves every other attribute on the project alone.
+            request("PATCH", f"/admin/projects/{app['id']}/environments/{app['environment']['id']}",
                     body={"attributes": {args.attribute: args.value}})
             changed.append(name)
             print(f"  [SET]       {name}  ({was} -> {args.value!r})")

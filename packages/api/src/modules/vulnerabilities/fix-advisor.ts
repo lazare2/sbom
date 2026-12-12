@@ -13,8 +13,8 @@ import {
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { NotFoundError } from "../../lib/errors.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
-import { applicationReadableBy, type ReadAccess } from "../environments/environment.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
+import { instanceReadableBy, type ReadAccess } from "../environments/environment.service.js";
 import type { ScannablePackage, VulnerabilityScanner } from "../../services/scanner/index.js";
 import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR, scopePredicate } from "./scope.js";
 
@@ -206,6 +206,7 @@ export interface FindingInput {
   purl: string | null;
   origin: "app" | "os";
   vulnerabilityId: string;
+  aliases?: string[];
   severity: VulnSeverity;
   knownExploited: boolean;
   fixState: string;
@@ -271,6 +272,7 @@ export function planPackages(findings: readonly FindingInput[]): PackagePlan[] {
       seen.add(id);
       advisories.push({
         vulnerabilityId: row.vulnerabilityId,
+        aliases: row.aliases ?? [],
         severity: row.severity,
         knownExploited: row.knownExploited,
         installedVersion: row.version,
@@ -315,9 +317,15 @@ export function planPackages(findings: readonly FindingInput[]): PackagePlan[] {
 /** What the scanner said about one candidate version. */
 export interface CandidateFinding {
   vulnerabilityId: string;
+  aliases: string[];
   severity: VulnSeverity;
   fixState: FixState;
   fixVersions: string[];
+}
+
+/** A stored answer. Those recorded before aliases were kept have none until the next check. */
+function storedFindings(findings: CandidateFinding[] | null): CandidateFinding[] {
+  return (findings ?? []).map((f) => ({ ...f, aliases: f.aliases ?? [] }));
 }
 
 /**
@@ -344,6 +352,7 @@ export function walkCandidate(
     }
     const advisories: CandidateAdvisory[] = found.map((f) => ({
       vulnerabilityId: f.vulnerabilityId,
+      aliases: f.aliases,
       severity: f.severity,
       fixedIn: chooseFix(f.fixVersions, target),
     }));
@@ -362,6 +371,21 @@ export function walkCandidate(
 // ---------------------------------------------------------------------------
 // The service
 // ---------------------------------------------------------------------------
+
+/** How long an answer waits for its scanner check before it is sent without it. */
+const CHECK_GRACE_MS = 400;
+
+/** How long a finished check is not repeated for the same packages, whatever it found. */
+const CHECK_REPEAT_MS = 5 * 60 * 1000;
+
+/** A package to walk forward from the version that clears what is reported today. */
+export interface WalkStart {
+  key: string;
+  name: string;
+  ecosystem: string;
+  purl: string;
+  start: string;
+}
 
 /** How many versions one package is walked through before the answer is called unverified. */
 const MAX_ROUNDS = 5;
@@ -383,6 +407,7 @@ interface ReportFindingRow {
   purl: string | null;
   origin: string;
   vulnerability_id: string;
+  aliases: string[] | null;
   severity: VulnSeverity;
   known_exploited: boolean;
   fix_state: string;
@@ -404,6 +429,11 @@ export class FixAdvisorService {
    * re-asked later, never trusted wrongly.
    */
   private watermarkCache: { value: Date | null; until: number } | null = null;
+  /** The last watermark seen, however long ago: what stored answers are compared to without asking. */
+  private lastWatermark: Date | null = null;
+  /** Checks started by `walkSoon`, per set of packages. */
+  private readonly running = new Map<string, Promise<void>>();
+  private readonly finished = new Map<string, number>();
 
   constructor(
     private readonly deps: {
@@ -423,19 +453,19 @@ export class FixAdvisorService {
   }
 
   async report(
-    applicationId: string,
+    instanceId: string,
     query: FixRecommendationQuery,
     access: ReadAccess,
   ): Promise<FixRecommendationReport> {
     const apps = await this.deps.db.execute<Row<{ latest_scan_id: string | null }>>(sql`
-      SELECT latest_scan_id FROM application a
-       WHERE a.id = ${applicationId}::uuid AND ${applicationReadableBy("a", access)}
+      SELECT latest_scan_id FROM project_instance a
+       WHERE a.id = ${instanceId}::uuid AND ${instanceReadableBy("a", access)}
     `);
     const app = rowsOf(apps)[0];
-    if (!app) throw new NotFoundError("Application");
+    if (!app) throw new NotFoundError("Project");
 
     const empty: FixRecommendationReport = {
-      applicationId,
+      instanceId,
       scanId: app.latest_scan_id,
       scope: query.scope,
       verification: { status: "skipped", message: null, databaseBuiltAt: null },
@@ -448,13 +478,13 @@ export class FixAdvisorService {
     const rows = await this.deps.db.execute<Row<ReportFindingRow>>(sql`
       SELECT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
              ${SCOPE_GROUP_EXPR} AS origin,
-             v.id AS vulnerability_id, v.severity, v.known_exploited,
+             v.id AS vulnerability_id, v.aliases, v.severity, v.known_exploited,
              cv.fix_state, cv.fix_versions
         FROM scan_component sc
         JOIN component c ON c.id = sc.component_id
         JOIN component_vulnerability cv ON cv.component_id = c.id
         JOIN vulnerability v ON v.id = cv.vulnerability_id
-        JOIN application a ON a.id = sc.application_id
+        JOIN project_instance a ON a.id = sc.instance_id
        WHERE sc.scan_id = ${app.latest_scan_id}::uuid
          AND ${scopePredicate(query.scope)}
          AND ${NOT_SUPPRESSED}
@@ -469,6 +499,7 @@ export class FixAdvisorService {
         purl: r.purl,
         origin: r.origin === "os" ? "os" : "app",
         vulnerabilityId: r.vulnerability_id,
+        aliases: r.aliases ?? [],
         severity: r.severity,
         knownExploited: r.known_exploited === true,
         fixState: r.fix_state,
@@ -483,7 +514,7 @@ export class FixAdvisorService {
     };
     let walks = new Map<string, ReturnType<typeof walkCandidate>>();
     if (query.verify) {
-      const verified = await this.verify(applicationId, plans);
+      const verified = await this.verify(instanceId, plans);
       verification = verified.verification;
       walks = verified.walks;
     }
@@ -547,7 +578,7 @@ export class FixAdvisorService {
    * what one does.
    */
   private async verify(
-    applicationId: string,
+    instanceId: string,
     plans: readonly PackagePlan[],
   ): Promise<{
     verification: FixRecommendationReport["verification"];
@@ -569,7 +600,7 @@ export class FixAdvisorService {
 
     const candidates = plans.filter((p) => p.minimumVersion !== null && p.purl !== null);
     const checked = candidates.slice(0, MAX_VERIFIED_PACKAGES);
-    const suppressed = await this.suppressedAdvisories(applicationId);
+    const suppressed = await this.suppressedAdvisories(instanceId);
     const answers = new Map<string, CandidateFinding[]>();
     let failure: string | null = null;
 
@@ -676,17 +707,56 @@ export class FixAdvisorService {
   }
 
   /**
+   * The same walk, without waiting for the scanner: a run takes seconds and a walk is up to
+   * `MAX_ROUNDS` of them, which kept the action plan blank for a minute after every database
+   * update. Answers from what is stored, checks the rest behind the response, and says so in
+   * `checking`, so a page can ask again for the final versions.
+   */
+  async walkSoon(
+    packages: readonly WalkStart[],
+  ): Promise<{ versions: Map<string, { version: string; checked: boolean }>; checking: boolean }> {
+    if (packages.length === 0) return { versions: new Map(), checking: false };
+    const key = packages.map((p) => `${p.purl} ${p.start}`).sort().join("\n");
+    if (!this.running.has(key) && (this.finished.get(key) ?? 0) <= Date.now()) {
+      const check = this.walkMany(packages)
+        .then(
+          () => undefined,
+          (err: unknown) => this.deps.logger.warn({ err, packages: packages.length }, "could not check recommended versions"),
+        )
+        .finally(() => {
+          this.running.delete(key);
+          for (const [k, until] of this.finished) if (until <= Date.now()) this.finished.delete(k);
+          this.finished.set(key, Date.now() + CHECK_REPEAT_MS);
+        });
+      this.running.set(key, check);
+    }
+    const check = this.running.get(key);
+    if (check) {
+      // When everything is stored the check is a few queries, and one complete answer beats two.
+      await Promise.race([check, new Promise((resolve) => setTimeout(resolve, CHECK_GRACE_MS).unref())]);
+    }
+    const { versions, current } = await this.walkStored(packages);
+    return { versions, checking: this.running.has(key) && !current };
+  }
+
+  /**
    * The same walk as `walkMany`, from stored answers only: no scanner run and no database
    * watermark check (which is itself a subprocess). For summaries over many projects that must
    * answer at once; the answers may predate the latest database, and a package with nothing
    * stored stays at its minimum, unchecked, exactly as a failed scanner run would leave it.
    */
-  async walkCached(
-    packages: ReadonlyArray<{ key: string; name: string; ecosystem: string; purl: string; start: string }>,
-  ): Promise<Map<string, { version: string; checked: boolean }>> {
+  async walkCached(packages: readonly WalkStart[]): Promise<Map<string, { version: string; checked: boolean }>> {
+    return (await this.walkStored(packages)).versions;
+  }
+
+  /** `current`: every package was checked, against the database last seen in use. */
+  private async walkStored(
+    packages: readonly WalkStart[],
+  ): Promise<{ versions: Map<string, { version: string; checked: boolean }>; current: boolean }> {
     const out = new Map<string, { version: string; checked: boolean }>();
     for (const p of packages) out.set(p.key, { version: p.start, checked: false });
-    if (packages.length === 0) return out;
+    if (packages.length === 0) return { versions: out, current: true };
+    let sameDatabase = this.lastWatermark !== null;
     const provider = await this.deps.provider();
     const answers = new Map<string, CandidateFinding[]>();
     let targets = new Map(packages.map((p) => [p.key, p.start]));
@@ -697,12 +767,15 @@ export class FixAdvisorService {
         return purl && !answers.has(purl) ? [purl] : [];
       }))];
       if (purls.length === 0) break;
-      const rows = await this.deps.db.execute<Row<{ purl: string; findings: CandidateFinding[] }>>(sql`
-        SELECT purl, findings FROM fix_candidate_check
+      const rows = await this.deps.db.execute<Row<{ purl: string; findings: CandidateFinding[]; watermark: Date | string }>>(sql`
+        SELECT purl, findings, watermark FROM fix_candidate_check
          WHERE purl = ANY(${sql.param(purls)}::text[]) AND provider = ${provider}
       `);
       const known = answers.size;
-      for (const row of rowsOf(rows)) answers.set(row.purl, row.findings ?? []);
+      for (const row of rowsOf(rows)) {
+        answers.set(row.purl, storedFindings(row.findings));
+        if (new Date(row.watermark).getTime() !== this.lastWatermark?.getTime()) sameDatabase = false;
+      }
       if (answers.size === known) break;
       const next = new Map<string, string>();
       for (const p of packages) {
@@ -719,7 +792,7 @@ export class FixAdvisorService {
       }
       targets = next;
     }
-    return out;
+    return { versions: out, current: sameDatabase && [...out.values()].every((v) => v.checked) };
   }
 
   /**
@@ -765,15 +838,32 @@ export class FixAdvisorService {
     const provider = await this.deps.provider();
     const purls = [...new Set(wanted.map((w) => w.purl))];
 
-    const cached = await this.deps.db.execute<Row<{ purl: string; findings: CandidateFinding[] }>>(sql`
-      SELECT purl, findings FROM fix_candidate_check
-       WHERE purl = ANY(${sql.param(purls)}::text[])
-         AND provider = ${provider}
-         AND watermark = ${watermark.toISOString()}::timestamptz
-    `);
-    for (const row of rowsOf(cached)) answers.set(row.purl, row.findings ?? []);
+    const readStored = async (): Promise<void> => {
+      const cached = await this.deps.db.execute<Row<{ purl: string; findings: CandidateFinding[] }>>(sql`
+        SELECT purl, findings FROM fix_candidate_check
+         WHERE purl = ANY(${sql.param(purls)}::text[])
+           AND provider = ${provider}
+           AND watermark = ${watermark.toISOString()}::timestamptz
+      `);
+      for (const row of rowsOf(cached)) answers.set(row.purl, storedFindings(row.findings));
+    };
+    const unanswered = () =>
+      wanted.filter((w, i) => !answers.has(w.purl) && wanted.findIndex((o) => o.purl === w.purl) === i);
+    await readStored();
+    if (unanswered().length === 0) return { answers, failure: null };
+    return this.exclusive(async () => {
+      // Whoever was ahead in the queue may have asked about the same versions.
+      await readStored();
+      return this.askScanner(unanswered(), answers, provider, watermark);
+    });
+  }
 
-    const missing = wanted.filter((w, i) => !answers.has(w.purl) && wanted.findIndex((o) => o.purl === w.purl) === i);
+  private async askScanner(
+    missing: ReadonlyArray<{ plan: PackagePlan; version: string; purl: string }>,
+    answers: Map<string, CandidateFinding[]>,
+    provider: string,
+    watermark: Date,
+  ): Promise<{ answers: Map<string, CandidateFinding[]>; failure: string | null }> {
     if (missing.length === 0) return { answers, failure: null };
 
     if (this.deps.dbReplacing()) {
@@ -794,12 +884,13 @@ export class FixAdvisorService {
     }));
 
     try {
-      const result = await this.exclusive(() => this.deps.scanner.match(packages));
+      const result = await this.deps.scanner.match(packages);
       const byId = new Map<number, CandidateFinding[]>();
       for (const finding of result.findings) {
         const list = byId.get(finding.componentId) ?? [];
         list.push({
           vulnerabilityId: finding.vulnerabilityId,
+          aliases: finding.aliases,
           severity: finding.severity,
           fixState: finding.fixState,
           fixVersions: finding.fixVersions,
@@ -845,15 +936,20 @@ export class FixAdvisorService {
     const value = await this.deps.scanner.watermark().catch(() => null);
     // A missing database is not remembered: it is the state an administrator is about to fix.
     this.watermarkCache = value === null ? null : { value, until: Date.now() + 5 * 60 * 1000 };
+    if (value !== null) {
+      // Checks made against the previous database are worth repeating at once.
+      if (this.lastWatermark !== null && this.lastWatermark.getTime() !== value.getTime()) this.finished.clear();
+      this.lastWatermark = value;
+    }
     return value;
   }
 
-  /** Advisories accepted for this application regardless of package version. */
-  private async suppressedAdvisories(applicationId: string): Promise<Set<string>> {
+  /** Advisories accepted for this project regardless of package version. */
+  private async suppressedAdvisories(instanceId: string): Promise<Set<string>> {
     const rows = await this.deps.db.execute<Row<{ vulnerability_id: string }>>(sql`
       SELECT DISTINCT vulnerability_id FROM vulnerability_suppression
        WHERE component_id IS NULL
-         AND (application_id IS NULL OR application_id = ${applicationId}::uuid)
+         AND (project_id IS NULL OR project_id = (SELECT project_id FROM project_instance WHERE id = ${instanceId}::uuid))
          AND (expires_at IS NULL OR expires_at > now())
     `);
     return new Set(rowsOf(rows).map((r) => r.vulnerability_id));

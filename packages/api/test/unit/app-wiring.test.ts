@@ -114,7 +114,7 @@ describe("app wiring", () => {
 
     const post = await app.inject({
       method: "POST",
-      url: "/api/v1/admin/applications",
+      url: "/api/v1/admin/environments/test/projects",
       payload: { name: "should-not-be-created" },
     });
     expect(post.statusCode).toBe(401);
@@ -166,26 +166,26 @@ describe("app wiring", () => {
   it("guards the manual SBOM upload behind a session, not the ingest token", async () => {
     /*
      * The single most important guard added by the manual upload feature. This
-     * endpoint writes scan history and moves an application's current-build
+     * endpoint writes scan history and moves a project's current-build
      * pointer, so it must be unreachable without a session.
      *
      * The second assertion is the one that would catch a real mistake: a CI ingest
      * token must NOT open this route. The two auth mechanisms live in separate
      * plugin scopes precisely so they cannot cross over, and a token that could
-     * post to an arbitrary application id - bypassing app_name resolution, aliases
+     * post to an arbitrary project id - bypassing app_name resolution, aliases
      * and auto-creation - would defeat that separation.
      */
     const appId = "00000000-0000-4000-8000-000000000000";
 
     const anonymous = await app.inject({
       method: "POST",
-      url: `/api/v1/applications/${appId}/scans`,
+      url: `/api/v1/projects/${appId}/environments/test/scans`,
     });
     expect(anonymous.statusCode).toBe(401);
 
     const withIngestToken = await app.inject({
       method: "POST",
-      url: `/api/v1/applications/${appId}/scans`,
+      url: `/api/v1/projects/${appId}/environments/test/scans`,
       headers: { authorization: "Bearer super-secret-ci-token" },
     });
     expect(withIngestToken.statusCode).toBe(401);
@@ -301,7 +301,7 @@ describe("app wiring", () => {
       "/api/v1/vulnerabilities",
       "/api/v1/vulnerabilities/CVE-2021-44228",
       "/api/v1/vuln-status",
-      "/api/v1/applications/00000000-0000-4000-8000-000000000000/vulnerabilities",
+      "/api/v1/projects/00000000-0000-4000-8000-000000000000/environments/test/vulnerabilities",
       "/api/v1/scans/00000000-0000-4000-8000-000000000000/vulnerabilities",
     ]) {
       const res = await app.inject({ method: "GET", url });

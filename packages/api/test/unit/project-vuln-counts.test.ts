@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { toVulnCounts } from "../../src/modules/applications/applications.service.js";
+import { toVulnCounts } from "../../src/modules/projects/project-instances.service.js";
 
 /**
- * The applications list reports findings per application, and the only failure that matters
- * here is silent: an unassessed application rendered as `0`.
+ * The projects list reports findings per project, and the only failure that matters
+ * here is silent: an unassessed project rendered as `0`.
  *
  * Zero means "matched against the database and nothing was found" - a clean bill of health. An
- * application whose scan predates the feature being switched on, or which is waiting for the
+ * project whose scan predates the feature being switched on, or which is waiting for the
  * next sweep, has no summary row at all, and every path that turns that absence into a number
  * makes a claim the platform never checked. There is no error, no empty state, and nothing on
  * screen to suggest the figure is not real, which is why it is pinned here rather than left to
@@ -36,7 +36,7 @@ const NO_SUMMARY = {
   os_high: null,
 };
 
-describe("application vulnerability counts", () => {
+describe("project vulnerability counts", () => {
   it("totals both halves and keeps each one separately", () => {
     const counts = toVulnCounts(summaryRow(), true);
 

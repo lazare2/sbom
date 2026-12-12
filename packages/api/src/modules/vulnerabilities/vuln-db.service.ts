@@ -8,8 +8,8 @@ import type {
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { vulnDbUpdate } from "../../db/schema.js";
-import type { VulnerabilityScanner } from "../../services/scanner/index.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import type { ScannerDbStatus, VulnerabilityScanner } from "../../services/scanner/index.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { Actor } from "../admin/audit.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 
@@ -33,6 +33,14 @@ import type { SettingsService } from "../settings/settings.service.js";
  * within one scheduled interval.
  */
 const IN_PROGRESS_CUTOFF = sql`interval '1 hour'`;
+
+/** How old the remembered scanner state may be before a page load starts a refresh of it. */
+const SCANNER_STATE_FRESH_MS = 60_000;
+
+interface ScannerState {
+  available: boolean;
+  database: ScannerDbStatus;
+}
 
 interface UpdateRow {
   id: string;
@@ -81,6 +89,10 @@ export class VulnDbService {
    * updates; this is the other half of the exclusion, against scans.
    */
   private replacing = false;
+
+  /** The last answer the scanner programs gave about themselves. @see summary */
+  private remembered: { state: ScannerState; at: number } | null = null;
+  private reading: Promise<ScannerState> | null = null;
 
   constructor(
     private readonly deps: {
@@ -168,11 +180,6 @@ export class VulnDbService {
       this.deps.scanner.memberStatuses?.() ?? Promise.resolve([]),
     ]);
 
-    const ageHours =
-      dbStatus.builtAt === null
-        ? null
-        : Math.max(0, (Date.now() - dbStatus.builtAt.getTime()) / (60 * 60 * 1000));
-
     /*
      * The next check is derived from the last attempt rather than tracked, so it
      * cannot drift from reality after a restart. Null when scanning is off, because
@@ -195,15 +202,7 @@ export class VulnDbService {
         resolvedBy: availability.resolvedBy,
         attempts: availability.attempts,
       },
-      database: {
-        present: dbStatus.present,
-        builtAt: dbStatus.builtAt?.toISOString() ?? null,
-        schemaVersion: dbStatus.schemaVersion,
-        valid: dbStatus.valid,
-        error: dbStatus.error,
-        ageHours: ageHours === null ? null : Math.round(ageHours * 10) / 10,
-        path: dbStatus.path,
-      },
+      database: this.describeDatabase(dbStatus),
       updates: {
         intervalHours: settings.intervalHours,
         listingUrl,
@@ -213,6 +212,80 @@ export class VulnDbService {
         inProgress,
       },
       coverage,
+    };
+  }
+
+  /**
+   * The part of the status every page needs: is there a scanner, how old is its database, how
+   * far has the sweep got.
+   *
+   * Separate from `status()` because of what that costs. Asking the scanners starts their
+   * programs, which takes well under a second on an idle server and ten on one that is in the
+   * middle of a sweep - and every page waits for this answer before it draws a vulnerability
+   * figure. So the programs' answer is remembered: a page load is served the last one and, when
+   * that is over a minute old, starts a refresh without waiting for it. Sweep progress is read
+   * from the database each time.
+   *
+   * The admin panel keeps asking for real, since its job is to show the state as it is now.
+   */
+  async summary(): Promise<{
+    scannerAvailable: boolean;
+    database: VulnScanStatus["database"];
+    coverage: VulnScanStatus["coverage"];
+  }> {
+    const known = this.remembered;
+    let state: ScannerState;
+    if (known === null) {
+      state = await this.readScannerState();
+    } else {
+      state = known.state;
+      if (Date.now() - known.at > SCANNER_STATE_FRESH_MS) {
+        // Nobody waits for this one, so a failure must not surface as an unhandled rejection.
+        // The last good answer stays, and the next page load tries again.
+        this.readScannerState().catch(() => {});
+      }
+    }
+    return {
+      scannerAvailable: state.available,
+      database: this.describeDatabase(state.database),
+      coverage: await this.coverage(state.database.builtAt),
+    };
+  }
+
+  /** Drops the remembered answer, after anything that changes the database or the scanners. */
+  forgetScannerState(): void {
+    this.remembered = null;
+    // A read already under way may have looked before the change, so it must not be kept.
+    this.reading = null;
+  }
+
+  /** Asks the scanner programs, once however many callers are waiting. */
+  private readScannerState(): Promise<ScannerState> {
+    if (this.reading) return this.reading;
+    const read = Promise.all([this.deps.scanner.availability(), this.deps.scanner.dbStatus()])
+      .then(([availability, database]) => {
+        const state = { available: availability.available, database };
+        if (this.reading === read) this.remembered = { state, at: Date.now() };
+        return state;
+      })
+      .finally(() => {
+        if (this.reading === read) this.reading = null;
+      });
+    this.reading = read;
+    return read;
+  }
+
+  private describeDatabase(db: ScannerDbStatus): VulnScanStatus["database"] {
+    const ageHours =
+      db.builtAt === null ? null : Math.max(0, (Date.now() - db.builtAt.getTime()) / (60 * 60 * 1000));
+    return {
+      present: db.present,
+      builtAt: db.builtAt?.toISOString() ?? null,
+      schemaVersion: db.schemaVersion,
+      valid: db.valid,
+      error: db.error,
+      ageHours: ageHours === null ? null : Math.round(ageHours * 10) / 10,
+      path: db.path,
     };
   }
 
@@ -366,6 +439,7 @@ export class VulnDbService {
       sourceUrl: string | null;
     },
   ): Promise<VulnDbUpdateAttempt | null> {
+    this.forgetScannerState();
     const rows = await this.deps.db.execute<Row<UpdateRow>>(sql`
       UPDATE vuln_db_update
       SET finished_at = now(),

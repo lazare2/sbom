@@ -48,7 +48,7 @@ export function renderSpdx(doc: ExportDocument): Record<string, unknown> {
     name: doc.subject.name,
     /*
       Must be unique per document, per the spec, which is why it carries a fresh uuid rather
-      than being derived from the subject. Two exports of one application are two documents;
+      than being derived from the subject. Two exports of one project are two documents;
       a namespace that collided would make them indistinguishable to a consumer storing both.
     */
     documentNamespace: `https://sbom.invalid/spdx/${doc.subject.kind}/${doc.subject.id}/${randomUUID()}`,
@@ -83,7 +83,7 @@ function creationComment(doc: ExportDocument): string {
   }
   const listed = builds
     .slice(0, 20)
-    .map((b) => `${b.applicationName} (scan ${b.scanId}, ${b.createdAt})`)
+    .map((b) => `${b.projectName} (scan ${b.scanId}, ${b.createdAt})`)
     .join("; ");
   const more = builds.length > 20 ? ` and ${builds.length - 20} more` : "";
   return `Export of ${doc.subject.kind} "${doc.subject.name}", assembled from ${builds.length} build(s): ${listed}${more}.`;

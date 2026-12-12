@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import type { DuplicateSbomDetails, ManualUploadResponse } from "@sbom/shared";
+import type { DuplicateSbomDetails, InProjectTerms, ManualUploadResponse } from "@sbom/shared";
 import { ApiError } from "../lib/api.ts";
 import { useUploadSbom } from "../lib/mutations.ts";
 import { formatBytes, formatDateTime, formatNumber } from "../lib/format.ts";
 import { Button, FormError, FormRow, Modal, Mono, TextInput, Textarea } from "../components/ui.tsx";
 
 /**
- * Manual SBOM upload for one application.
+ * Manual SBOM upload for one project.
  *
  * The modal has three states, and separating them is the point: the form, the
  * duplicate warning, and the receipt. Collapsing the last two into a toast would
@@ -18,13 +18,13 @@ import { Button, FormError, FormRow, Modal, Mono, TextInput, Textarea } from "..
 export function UploadSbomModal({
   open,
   onClose,
-  applicationId,
-  applicationName,
+  projectId,
+  projectName,
 }: {
   open: boolean;
   onClose: () => void;
-  applicationId: string;
-  applicationName: string;
+  projectId: string;
+  projectName: string;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [buildNumber, setBuildNumber] = useState("");
@@ -32,12 +32,12 @@ export function UploadSbomModal({
   const [branch, setBranch] = useState("");
   const [imageRef, setImageRef] = useState("");
   const [note, setNote] = useState("");
-  const [result, setResult] = useState<ManualUploadResponse | null>(null);
+  const [result, setResult] = useState<InProjectTerms<ManualUploadResponse> | null>(null);
 
   const upload = useUploadSbom();
 
   /**
-   * The 409 the server returns when this application already holds these exact
+   * The 409 the server returns when this project already holds these exact
    * bytes, pulled out of the error so the duplicate can be rendered as a decision
    * rather than as a failure.
    */
@@ -47,7 +47,7 @@ export function UploadSbomModal({
     if (!file) return;
     upload.mutate(
       {
-        applicationId,
+        projectId,
         file,
         buildNumber: buildNumber.trim(),
         commitSha: commitSha.trim(),
@@ -87,7 +87,7 @@ export function UploadSbomModal({
     <Modal
       open={open}
       onClose={close}
-      title={`Upload an SBOM for ${applicationName}`}
+      title={`Upload an SBOM for ${projectName}`}
       wide
       footer={
         <>
@@ -109,9 +109,9 @@ export function UploadSbomModal({
       <div className="space-y-4">
         <p className="text-xs text-text-muted">
           The file is stored and processed exactly as one posted by a CI pipeline: its packages become
-          searchable across the estate, it appears in this application's build history and diffs, and{" "}
+          searchable across the estate, it appears in this project's build history and diffs, and{" "}
           <strong className="font-semibold text-text-base">it becomes the current build</strong> - the
-          state every other view reports for {applicationName}.
+          state every other view reports for {projectName}.
         </p>
 
         <FormRow
@@ -203,7 +203,7 @@ export function UploadSbomModal({
 function DuplicateWarning({ duplicate }: { duplicate: DuplicateSbomDetails }) {
   return (
     <div role="alert" className="rounded-md border border-warn bg-warn-subtle px-3 py-2.5 text-xs text-warn">
-      <p className="font-semibold">This application already has this exact SBOM.</p>
+      <p className="font-semibold">This project already has this exact SBOM.</p>
       <p className="mt-1">
         Byte-for-byte identical to{" "}
         <Link to={`/scans/${duplicate.existingScanId}`} className="underline">
@@ -218,12 +218,12 @@ function DuplicateWarning({ duplicate }: { duplicate: DuplicateSbomDetails }) {
 }
 
 /** What was actually stored. The scan link is the part that matters. */
-function UploadReceipt({ result, onClose }: { result: ManualUploadResponse; onClose: () => void }) {
+function UploadReceipt({ result, onClose }: { result: InProjectTerms<ManualUploadResponse>; onClose: () => void }) {
   return (
     <div className="space-y-3 text-sm">
       <p className="text-text-muted">
         Stored as a scan of{" "}
-        <span className="font-medium text-text-base">{result.applicationName}</span> with{" "}
+        <span className="font-medium text-text-base">{result.projectName}</span> with{" "}
         <span className="font-medium text-text-base">{formatNumber(result.componentCount)}</span>{" "}
         component{result.componentCount === 1 ? "" : "s"}.
       </p>

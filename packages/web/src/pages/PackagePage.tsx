@@ -1,3 +1,4 @@
+import { AdvisoryId } from "../components/AdvisoryId.tsx";
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { PackageDetailPanel } from "../components/PackageResults.tsx";
@@ -31,7 +32,7 @@ export function PackagePage() {
 
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Recommended version" subtitle="The same version every project's action plan names." />
+          <CardHeader title="Recommended Version" subtitle="The same version every project's action plan names." />
           <div className="p-4 text-sm">
             {rec.isLoading ? (
               <LoadingBlock />
@@ -48,7 +49,9 @@ export function PackagePage() {
                 <p className="mt-1 text-xs text-text-muted">
                   {rec.data.checked
                     ? "Checked against the vulnerability database: nothing with a fix remains against this version."
-                    : "Not checked against the vulnerability database yet: it clears what is reported today, but may itself be affected."}
+                    : rec.data.checking
+                      ? "Being checked against the vulnerability database now. The version may still change; this updates by itself."
+                      : "Not checked against the vulnerability database yet: it clears what is reported today, but may itself be affected."}
                 </p>
               </>
             ) : (
@@ -62,7 +65,7 @@ export function PackagePage() {
         <VersionCheckCard ecosystem={ecosystem} name={name} />
       </div>
 
-      <PackageDetailPanel name={name} ecosystem={ecosystem} environmentId={current.id} environmentName={current.name} includeInactive={false} />
+      <PackageDetailPanel name={name} ecosystem={ecosystem} environmentId={current.id} environmentName={current.name} includeInactive={false} showVersions />
     </>
   );
 }
@@ -81,7 +84,7 @@ export function VersionCheckCard({ ecosystem, name }: { ecosystem: string; name:
   const r = check.data;
   return (
     <Card>
-      <CardHeader title="Is this version safe to add?" subtitle="Checked against the vulnerability database, as a build would be." />
+      <CardHeader title="Is This Version Safe To Add?" subtitle="Checked against the vulnerability database, as a build would be." />
       <form onSubmit={submit} className="flex items-center gap-2 p-4">
         <TextInput value={draft} onChange={setDraft} placeholder="Version, e.g. 4.17.21" ariaLabel="Version to check" />
         <Button type="submit" variant="primary" disabled={!draft.trim() || check.isFetching}>
@@ -112,9 +115,7 @@ export function VersionCheckCard({ ecosystem, name }: { ecosystem: string; name:
                 {r.advisories.slice(0, 10).map((a) => (
                   <li key={a.vulnerabilityId} className="flex items-center gap-2">
                     <SeverityBadge severity={a.severity} />
-                    <Link to={`/vulnerabilities/${encodeURIComponent(a.vulnerabilityId)}`} className="font-mono text-xs text-accent hover:underline">
-                      {a.vulnerabilityId}
-                    </Link>
+                    <AdvisoryId id={a.vulnerabilityId} aliases={a.aliases} />
                     <span className="text-xs text-text-muted">{a.fixedIn ? `fixed in ${a.fixedIn}` : "no fix yet"}</span>
                   </li>
                 ))}

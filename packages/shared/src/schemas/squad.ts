@@ -1,23 +1,24 @@
 import { z } from "zod";
 import { uuidSchema } from "./common.js";
-import { USER_APPLICATION_GRANT_LIMIT, USER_GROUP_GRANT_LIMIT } from "./application-access.js";
+import { USER_PROJECT_GRANT_LIMIT, USER_GROUP_GRANT_LIMIT } from "./project-access.js";
+import type { ProjectRef } from "./project.js";
 
 /**
- * Squads: teams of people, granted applications together.
+ * Squads: teams of people, granted projects together.
  *
  * The problem they solve is bookkeeping, not policy. Every rule about what an account may read
  * already existed; what did not exist was a way to say it once for a team. Granting a squad a
- * group means each member reaches the group's applications, now and as the group changes, and
- * adding or removing a member is a single change rather than a review of every application the
+ * group means each member reaches the group's projects, now and as the group changes, and
+ * adding or removing a member is a single change rather than a review of every project the
  * team owns.
  *
  * ## How a squad grant composes with the account's own
  *
- * It adds. Whatever an account reaches through its own environment and application grants it
- * still reaches, and each squad it is on contributes its applications on top - including the
- * estates those applications live in, so an administrator does not have to remember to grant
+ * It adds. Whatever an account reaches through its own environment and project grants it
+ * still reaches, and each squad it is on contributes its projects on top - including the
+ * estates those projects live in, so an administrator does not have to remember to grant
  * production separately for a squad that owns a production service. The estate comes along for
- * the squad's applications only; it does not open the rest of that estate to the member.
+ * the squad's projects only; it does not open the rest of that estate to the member.
  *
  * Administrators are unaffected either way: they reach everything by role.
  */
@@ -25,7 +26,7 @@ import { USER_APPLICATION_GRANT_LIMIT, USER_GROUP_GRANT_LIMIT } from "./applicat
 /**
  * Squad and tribe names follow group names: short, human, unique without regard to case.
  *
- * No commas: an application's "squad" and "tribe" attributes hold several names separated by
+ * No commas: a project's "squad" and "tribe" attributes hold several names separated by
  * commas, so a name containing one would read back as two.
  */
 export const teamNameSchema = z
@@ -102,11 +103,11 @@ export type SetSquadMembers = z.infer<typeof setSquadMembersSchema>;
 export const setSquadAccessSchema = z
   .object({
     groupIds: z.array(uuidSchema).max(USER_GROUP_GRANT_LIMIT).default([]),
-    applicationIds: z.array(uuidSchema).max(USER_APPLICATION_GRANT_LIMIT).default([]),
+    projectIds: z.array(uuidSchema).max(USER_PROJECT_GRANT_LIMIT).default([]),
   })
   .transform((v) => ({
     groupIds: [...new Set(v.groupIds)],
-    applicationIds: [...new Set(v.applicationIds)],
+    projectIds: [...new Set(v.projectIds)],
   }));
 export type SetSquadAccess = z.infer<typeof setSquadAccessSchema>;
 
@@ -138,16 +139,16 @@ export interface SquadSummary {
   tribes: TeamRef[];
   memberCount: number;
   groupCount: number;
-  /** Directly granted applications, not the applications reached through groups. */
-  applicationCount: number;
+  /** Directly granted projects, not the projects reached through groups. */
+  projectCount: number;
   /**
-   * Distinct applications the squad reaches: through groups, directly, and through the
-   * applications assigned to its tribes.
+   * Distinct projects the squad reaches: through groups, directly, and through the
+   * projects assigned to its tribes. Each covers every environment it is deployed to.
    *
    * The figure an administrator actually wants from the list. Groups overlap with each other
    * and with direct grants, so the two counts beside it do not add up to this.
    */
-  reachableApplicationCount: number;
+  reachableProjectCount: number;
   /**
    * The directory group this squad's members come from, or null when they are set by hand.
    * Linked, the member list is the directory's: changing it here is refused.
@@ -172,18 +173,16 @@ export interface SquadMember {
 export const setSquadLeadSchema = z.object({ isLead: z.boolean() });
 export type SetSquadLead = z.infer<typeof setSquadLeadSchema>;
 
-/** A granted group or application, named, with the estate it lives in. */
+/** A granted group, named. Groups are platform-wide, like the projects in them. */
 export interface SquadGrant {
   id: string;
   name: string;
-  environmentId: string;
-  environmentName: string;
 }
 
 export interface SquadDetail extends SquadSummary {
   members: SquadMember[];
   groups: SquadGrant[];
-  applications: SquadGrant[];
+  projects: ProjectRef[];
 }
 
 /** A squad's directory group, as last seen: `groupId` is followed, the name and DN are for show. */

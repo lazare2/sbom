@@ -1,5 +1,5 @@
 import type { EnvironmentAccess } from "@sbom/shared";
-import { applicationReadableBy, type ReadAccess } from "../environments/environment.service.js";
+import { instanceReadableBy, type ReadAccess } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
 import type {
   ComponentRef,
@@ -13,7 +13,7 @@ import type { Database } from "../../db/client.js";
 import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 
 /**
  * Sort clause for the removed-components table.
@@ -63,13 +63,13 @@ export class DiffService {
   constructor(private readonly deps: { db: Database }) {}
 
   /**
-   * Compare two scans of the same application.
+   * Compare two scans of the same project.
    *
    * Defaults are chosen so the common case needs no parameters: `toScanId`
    * alone diffs a build against the one immediately before it.
    */
   async diff(
-    applicationId: string,
+    instanceId: string,
     opts: { fromScanId?: string; toScanId?: string },
     access: ReadAccess,
   ): Promise<ScanDiff> {
@@ -77,24 +77,53 @@ export class DiffService {
 
     /*
       Checked once, here, rather than on each scan lookup below. requireScan already
-      confines a scan to this application, so establishing that the caller may read the
-      application settles every scan reachable from it -- including the explicitly named
+      confines a scan to this project, so establishing that the caller may read the
+      project settles every scan reachable from it -- including the explicitly named
       ones, which otherwise arrive as ids with nothing tying them to an estate.
     */
-    await this.requireReadableApplication(applicationId, access);
+    await this.requireReadableInstance(instanceId, access);
 
     const toScan = opts.toScanId
-      ? await this.requireScan(opts.toScanId, applicationId)
-      : await this.requireLatestScan(applicationId, access);
+      ? await this.requireScan(opts.toScanId, instanceId)
+      : await this.requireLatestScan(instanceId, access);
 
     const fromScan = opts.fromScanId
-      ? await this.requireScan(opts.fromScanId, applicationId)
-      : await this.requirePreviousScan(applicationId, toScan);
+      ? await this.requireScan(opts.fromScanId, instanceId)
+      : await this.requirePreviousScan(instanceId, toScan);
 
     if (fromScan.id === toScan.id) {
       throw new BadRequestError("A scan cannot be compared with itself.");
     }
 
+    const { added, removed, changed, unchangedCount, truncated } = await this.componentDelta(fromScan.id, toScan.id);
+
+    const removedWithProvenance = await this.attachLastSeen(instanceId, removed, toScan.createdAt);
+
+    return {
+      instanceId,
+      fromScan: summarise(fromScan),
+      toScan: summarise(toScan),
+      added,
+      removed: removedWithProvenance,
+      changed,
+      unchangedCount,
+      truncated,
+    };
+  }
+
+  /**
+   * The package-level difference between any two scans: added, removed, version changes and
+   * the unchanged count. No access check: callers establish that both scans are readable.
+   * Shared by the build-to-build diff and the promotion diff between environments.
+   */
+  async componentDelta(fromScanId: string, toScanId: string): Promise<{
+    added: ComponentRef[];
+    removed: ComponentRef[];
+    changed: ScanDiff["changed"];
+    unchangedCount: number;
+    truncated: boolean;
+  }> {
+    const { db } = this.deps;
     /**
      * The unchanged count is its own statement, not a scalar rendered onto the
      * change rows.
@@ -113,8 +142,8 @@ export class DiffService {
       SELECT count(*)::int AS unchanged_count
       FROM scan_component f
       JOIN scan_component t
-        ON t.component_id = f.component_id AND t.scan_id = ${toScan.id}::uuid
-      WHERE f.scan_id = ${fromScan.id}::uuid
+        ON t.component_id = f.component_id AND t.scan_id = ${toScanId}::uuid
+      WHERE f.scan_id = ${fromScanId}::uuid
     `);
     const unchangedCount = Number(rowsOf(countRows)[0]?.unchanged_count ?? 0);
 
@@ -122,8 +151,8 @@ export class DiffService {
     // a single pass, rather than two anti-join queries that could disagree if a
     // scan were ingested between them.
     const rows = await db.execute<Row<DiffRow>>(sql`
-      WITH f AS (SELECT component_id FROM scan_component WHERE scan_id = ${fromScan.id}::uuid),
-           t AS (SELECT component_id FROM scan_component WHERE scan_id = ${toScan.id}::uuid),
+      WITH f AS (SELECT component_id FROM scan_component WHERE scan_id = ${fromScanId}::uuid),
+           t AS (SELECT component_id FROM scan_component WHERE scan_id = ${toScanId}::uuid),
            paired AS (
              SELECT f.component_id AS from_id, t.component_id AS to_id
              FROM f FULL OUTER JOIN t ON f.component_id = t.component_id
@@ -151,45 +180,33 @@ export class DiffService {
     // diff and a wall of noise: on a typical build almost every row is an
     // upgrade, and the handful of genuine adds and drops are what matter.
     const { added, removed, changed } = pairVersionChanges(addedRaw, removedRaw);
-
-    const removedWithProvenance = await this.attachLastSeen(applicationId, removed, toScan.createdAt);
-
-    return {
-      applicationId,
-      fromScan: summarise(fromScan),
-      toScan: summarise(toScan),
-      added,
-      removed: removedWithProvenance,
-      changed,
-      unchangedCount,
-      truncated,
-    };
+    return { added, removed, changed, unchangedCount, truncated };
   }
 
   /**
-   * Everything this application has ever shipped that its current build does
+   * Everything this project has ever shipped that its current build does
    * not contain.
    *
    * This is the section-6 requirement in one query: "package X was used before
    * (last seen in build #N, on date D) but is not present in the current build."
    */
   async listRemoved(
-    applicationId: string,
+    instanceId: string,
     query: ListRemovedComponentsQuery,
     access: ReadAccess,
   ): Promise<Paginated<RemovedComponent> & { latestScanId: string | null }> {
     const { db } = this.deps;
 
     const appRows = await db.execute<Row<{ latest_scan_id: string | null }>>(sql`
-      SELECT latest_scan_id FROM application a WHERE a.id = ${applicationId}::uuid
-        AND ${applicationReadableBy("a", access)}
+      SELECT latest_scan_id FROM project_instance a WHERE a.id = ${instanceId}::uuid
+        AND ${instanceReadableBy("a", access)}
     `);
     const app = rowsOf(appRows)[0];
-    if (!app) throw new NotFoundError("Application");
+    if (!app) throw new NotFoundError("Project");
 
     if (!app.latest_scan_id) {
       // Never scanned: nothing has been shipped, so nothing can have been
-      // dropped. An empty page, not a 404 - the application does exist.
+      // dropped. An empty page, not a 404 - the project does exist.
       return { ...paginate<RemovedComponent>([], 0, query), latestScanId: null };
     }
 
@@ -226,7 +243,7 @@ export class DiffService {
                sc.scan_id  AS last_seen_scan_id,
                sc.created_at AS last_seen_at
         FROM scan_component sc
-        WHERE sc.application_id = ${applicationId}::uuid
+        WHERE sc.instance_id = ${instanceId}::uuid
         ORDER BY sc.component_id, sc.created_at DESC, sc.scan_id DESC
       )
       SELECT
@@ -261,7 +278,7 @@ export class DiffService {
    * build number a reader needs is the last one that actually had it.
    */
   private async attachLastSeen(
-    applicationId: string,
+    instanceId: string,
     removed: ComponentRef[],
     asOf: Date,
   ): Promise<RemovedComponent[]> {
@@ -280,7 +297,7 @@ export class DiffService {
              s.build_number AS last_seen_build_number
       FROM scan_component sc
       JOIN scan s ON s.id = sc.scan_id
-      WHERE sc.application_id = ${applicationId}::uuid
+      WHERE sc.instance_id = ${instanceId}::uuid
         AND sc.component_id IN (${ids})
         AND sc.created_at <= ${asOf.toISOString()}::timestamptz
       ORDER BY sc.component_id, sc.created_at DESC, sc.scan_id DESC
@@ -302,51 +319,51 @@ export class DiffService {
     });
   }
 
-  private async requireScan(scanId: string, applicationId: string): Promise<ScanRef> {
+  private async requireScan(scanId: string, instanceId: string): Promise<ScanRef> {
     const rows = await this.deps.db.execute<Row<ScanRefRow>>(sql`
-      SELECT id, application_id, created_at, commit_sha, build_number
+      SELECT id, instance_id, created_at, commit_sha, build_number
       FROM scan WHERE id = ${scanId}::uuid
     `);
     const row = rowsOf(rows)[0];
     if (!row) throw new NotFoundError("Scan");
-    if (row.application_id !== applicationId) {
-      // Comparing builds of two different applications is not a diff, it is a
+    if (row.instance_id !== instanceId) {
+      // Comparing builds of two different projects is not a diff, it is a
       // coincidence. Rejecting keeps the result interpretable.
-      throw new BadRequestError("Both scans must belong to the same application.");
+      throw new BadRequestError("Both scans must belong to the same project.");
     }
     return toScanRef(row);
   }
 
-  private async requireReadableApplication(
-    applicationId: string,
+  private async requireReadableInstance(
+    instanceId: string,
     access: ReadAccess,
   ): Promise<void> {
     const rows = await this.deps.db.execute<Row<{ id: string }>>(sql`
-      SELECT a.id FROM application a
-      WHERE a.id = ${applicationId}::uuid AND ${applicationReadableBy("a", access)}
+      SELECT a.id FROM project_instance a
+      WHERE a.id = ${instanceId}::uuid AND ${instanceReadableBy("a", access)}
     `);
-    if (rowsOf(rows).length === 0) throw new NotFoundError("Application");
+    if (rowsOf(rows).length === 0) throw new NotFoundError("Project");
   }
 
   private async requireLatestScan(
-    applicationId: string,
+    instanceId: string,
     access: ReadAccess,
   ): Promise<ScanRef> {
     const rows = await this.deps.db.execute<Row<ScanRefRow>>(sql`
-      SELECT s.id, s.application_id, s.created_at, s.commit_sha, s.build_number
-      FROM application a JOIN scan s ON s.id = a.latest_scan_id
-      WHERE a.id = ${applicationId}::uuid AND ${applicationReadableBy("a", access)}
+      SELECT s.id, s.instance_id, s.created_at, s.commit_sha, s.build_number
+      FROM project_instance a JOIN scan s ON s.id = a.latest_scan_id
+      WHERE a.id = ${instanceId}::uuid AND ${instanceReadableBy("a", access)}
     `);
     const row = rowsOf(rows)[0];
-    if (!row) throw new BadRequestError("This application has no scans yet, so there is nothing to compare.");
+    if (!row) throw new BadRequestError("This project has no scans yet, so there is nothing to compare.");
     return toScanRef(row);
   }
 
-  private async requirePreviousScan(applicationId: string, to: ScanRef): Promise<ScanRef> {
+  private async requirePreviousScan(instanceId: string, to: ScanRef): Promise<ScanRef> {
     const rows = await this.deps.db.execute<Row<ScanRefRow>>(sql`
-      SELECT id, application_id, created_at, commit_sha, build_number
+      SELECT id, instance_id, created_at, commit_sha, build_number
       FROM scan
-      WHERE application_id = ${applicationId}::uuid
+      WHERE instance_id = ${instanceId}::uuid
         AND (created_at, id) < (${to.createdAt.toISOString()}::timestamptz, ${to.id}::uuid)
       ORDER BY created_at DESC, id DESC
       LIMIT 1
@@ -354,7 +371,7 @@ export class DiffService {
     const row = rowsOf(rows)[0];
     if (!row) {
       throw new BadRequestError(
-        "This is the first scan for this application, so there is no earlier build to compare it with.",
+        "This is the first scan for this project, so there is no earlier build to compare it with.",
       );
     }
     return toScanRef(row);
@@ -452,7 +469,7 @@ interface LastSeenRow {
 
 interface ScanRefRow {
   id: string;
-  application_id: string;
+  instance_id: string;
   created_at: Date | string;
   commit_sha: string | null;
   build_number: string | null;

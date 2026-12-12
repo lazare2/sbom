@@ -44,7 +44,7 @@ export interface ApiErrorBody {
  * Ceiling on entries carried inside one table row for an expandable count.
  *
  * Applies to every "count that opens to show what it counted" in the product: affected
- * packages, affected applications, applications shipping a package, applications on an OS.
+ * packages, affected projects, projects shipping a package, projects on an OS.
  * One constant because the reader learns the rule once - a list that stops has a note
  * saying so - and because a per-table cap is a per-table surprise.
  *

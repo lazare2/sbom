@@ -1,22 +1,24 @@
 import { sql } from "drizzle-orm";
 
 /**
- * Every application a squad is given by name, as (squad_id, application_id) rows: the ones
- * granted to the squad itself, and the ones assigned to any tribe the squad sits under.
+ * Every project a squad is given by name, as (squad_id, project_id) rows: the ones granted to
+ * the squad itself, and the ones assigned to any tribe the squad sits under.
  *
- * Used in place of a bare squad_application wherever access is decided, so a tribe assignment
- * reaches people through exactly the same paths as a squad's own grant: the application axis,
- * the estates a squad brings with it, the "has any access" test and the reach counts. Groups
- * are separate (squad_group) and are not part of this set.
+ * Used in place of a bare squad_project wherever access is decided, so a tribe assignment
+ * reaches people through exactly the same paths as a squad's own grant. Groups are separate
+ * (squad_group) and are not part of this set.
  *
- * Interpolate it in a FROM clause and give it an alias: ${SQUAD_APPLICATIONS} sa.
+ * A project covers every environment it is deployed to. To reach its projects, join
+ * `project a ON a.project_id = sp.project_id`.
+ *
+ * Interpolate it in a FROM clause and give it an alias: ${SQUAD_PROJECTS} sp.
  */
-export const SQUAD_APPLICATIONS = sql`(
-  SELECT squad_id, application_id FROM squad_application
+export const SQUAD_PROJECTS = sql`(
+  SELECT squad_id, project_id FROM squad_project
   UNION
-  SELECT st.squad_id, ta.application_id
+  SELECT st.squad_id, tp.project_id
     FROM squad_tribe st
-    JOIN tribe_application ta ON ta.tribe_id = st.tribe_id
+    JOIN tribe_project tp ON tp.tribe_id = st.tribe_id
 )`;
 
 /**
@@ -38,11 +40,11 @@ export const SQUAD_PEOPLE = sql`(
 )`;
 
 /**
- * Applications assigned straight to a tribe its managers manage, as (user_id, application_id):
+ * Projects assigned straight to a tribe its managers manage, as (user_id, project_id):
  * a manager reaches these even when the tribe has no squad yet.
  */
-export const MANAGED_TRIBE_APPLICATIONS = sql`(
-  SELECT tm.user_id, ta.application_id
+export const MANAGED_TRIBE_PROJECTS = sql`(
+  SELECT tm.user_id, tp.project_id
     FROM tribe_manager tm
-    JOIN tribe_application ta ON ta.tribe_id = tm.tribe_id
+    JOIN tribe_project tp ON tp.tribe_id = tm.tribe_id
 )`;

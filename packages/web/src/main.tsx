@@ -1,3 +1,4 @@
+import { InstanceRoute, ProjectEnvironmentRoute } from "./pages/ProjectEnvironmentRoute.tsx";
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,13 +18,16 @@ import "./index.css";
 
 // Each page is its own file in the build, downloaded the first time it is opened.
 const ApiAccessPage = lazy(() => import("./pages/ApiAccessPage.tsx").then((m) => ({ default: m.ApiAccessPage })));
-const ApplicationDetailPage = lazy(() => import("./pages/ApplicationDetailPage.tsx").then((m) => ({ default: m.ApplicationDetailPage })));
-const ApplicationsPage = lazy(() => import("./pages/ApplicationsPage.tsx").then((m) => ({ default: m.ApplicationsPage })));
+const ProjectDetailPage = lazy(() => import("./pages/ProjectDetailPage.tsx").then((m) => ({ default: m.ProjectDetailPage })));
+const AllEnvironmentsPage = lazy(() => import("./pages/AllEnvironmentsPage.tsx").then((m) => ({ default: m.AllEnvironmentsPage })));
+const ProjectPage = lazy(() => import("./pages/ProjectPage.tsx").then((m) => ({ default: m.ProjectPage })));
+const PromotionPage = lazy(() => import("./pages/PromotionPage.tsx").then((m) => ({ default: m.PromotionPage })));
+const ProjectsPage = lazy(() => import("./pages/ProjectsPage.tsx").then((m) => ({ default: m.ProjectsPage })));
 const ComponentSearchPage = lazy(() => import("./pages/ComponentSearchPage.tsx").then((m) => ({ default: m.ComponentSearchPage })));
 const DashboardPage = lazy(() => import("./pages/DashboardPage.tsx").then((m) => ({ default: m.DashboardPage })));
 const ScanDetailPage = lazy(() => import("./pages/ScanDetailPage.tsx").then((m) => ({ default: m.ScanDetailPage })));
 const ScanDiffPage = lazy(() => import("./pages/ScanDiffPage.tsx").then((m) => ({ default: m.ScanDiffPage })));
-const AdminApplicationsPage = lazy(() => import("./pages/admin/AdminApplicationsPage.tsx").then((m) => ({ default: m.AdminApplicationsPage })));
+const AdminProjectsPage = lazy(() => import("./pages/admin/AdminProjectsPage.tsx").then((m) => ({ default: m.AdminProjectsPage })));
 const AdminGroupsPage = lazy(() => import("./pages/admin/AdminGroupsPage.tsx").then((m) => ({ default: m.AdminGroupsPage })));
 const AdminAttributesPage = lazy(() => import("./pages/admin/AdminAttributesPage.tsx").then((m) => ({ default: m.AdminAttributesPage })));
 const AdminAuditPage = lazy(() => import("./pages/admin/AdminAuditPage.tsx").then((m) => ({ default: m.AdminAuditPage })));
@@ -82,7 +86,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/login" element={<LoginPage />} />
 
             {/*
-              Changing your own password, signed in but outside the application shell.
+              Changing your own password, signed in but outside the project shell.
 
               Deliberately NOT inside the Layout route below, and this is the whole point of
               the screen working at all. An account whose password was issued by an
@@ -123,9 +127,26 @@ createRoot(document.getElementById("root")!).render(
               }
             >
               <Route path="/" element={<DashboardPage />} />
-              <Route path="/applications" element={<ApplicationsPage />} />
-              <Route path="/applications/:id" element={<ApplicationDetailPage />} />
-              <Route path="/applications/:id/diff" element={<ScanDiffPage />} />
+              <Route path="/environments-overview" element={<AllEnvironmentsPage />} />
+              {/* The page's first address, kept so an early link still lands. */}
+              <Route path="/all-environments" element={<Navigate to="/environments-overview" replace />} />
+              <Route path="/projects/:id" element={<ProjectPage />} />
+              <Route path="/projects/:id/deploy" element={<PromotionPage />} />
+              <Route path="/projects" element={<ProjectsPage />} />
+              <Route
+                path="/projects/:id/environments/:environment"
+                element={<ProjectEnvironmentRoute><ProjectDetailPage /></ProjectEnvironmentRoute>}
+              />
+              <Route
+                path="/projects/:id/environments/:environment/diff"
+                element={<ProjectEnvironmentRoute><ScanDiffPage /></ProjectEnvironmentRoute>}
+              />
+              {/* Addresses from before projects had ids. Bookmarks and old emails keep working. */}
+              <Route path="/applications" element={<MovedTo to="/projects" />} />
+              <Route path="/project-instances/:id" element={<InstanceRoute />} />
+              {/* Page addresses up to 0.7.6, still in bookmarks and old report emails. */}
+              <Route path="/applications/:id" element={<InstanceRoute />} />
+              <Route path="/applications/:id/diff" element={<InstanceRoute suffix="/diff" />} />
               <Route path="/scans/:id" element={<ScanDetailPage />} />
               <Route path="/search" element={<ComponentSearchPage />} />
               {/*
@@ -164,7 +185,8 @@ createRoot(document.getElementById("root")!).render(
                 }
               >
                 <Route index element={<AdminHomePage />} />
-                <Route path="applications" element={<AdminApplicationsPage />} />
+                <Route path="projects" element={<AdminProjectsPage />} />
+                <Route path="applications" element={<MovedTo to="/admin/projects" />} />
                 <Route path="pending" element={<AdminPendingPage />} />
                 <Route path="access" element={<AdminAccessLayout />}>
                   <Route index element={<Navigate to="/admin/access/users" replace />} />

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { manualUploadFieldsSchema } from "@sbom/shared";
 
 /**
- * The metadata contract for `POST /api/v1/applications/:id/scans`.
+ * The metadata contract for `POST /api/v1/projects/:id/scans`.
  *
  * Small surface, but two of these behaviours are load-bearing and silently
  * reversible: the duplicate guard defaults to on, and a CI-style empty form field
@@ -63,10 +63,10 @@ describe("manualUploadFieldsSchema", () => {
 
   it("does not accept an app_name", () => {
     /*
-     * The target application comes from the URL. A stray `app_name` field must not
+     * The target project comes from the URL. A stray `app_name` field must not
      * become a second, competing way to choose it - that would reintroduce the CI
      * path's name resolution (aliases, auto-creation) on a route whose whole point
-     * is that the user already picked the application.
+     * is that the user already picked the project.
      *
      * Zod strips unknown keys by default, so this asserts the absence of a
      * passthrough rather than a rejection.

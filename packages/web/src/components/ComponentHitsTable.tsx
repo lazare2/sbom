@@ -1,3 +1,4 @@
+import { projectHref } from "../lib/projectPaths.ts";
 import { Link } from "react-router";
 import type { ComponentSearchHit, componentSearchSort } from "@sbom/shared";
 import { formatDateTime, formatRelative } from "../lib/format.ts";
@@ -9,11 +10,11 @@ type HitSortField = (typeof componentSearchSort)["fields"][number];
 
 /** The export columns for a page of hits; shared by both searches, like the table. */
 export const COMPONENT_HIT_EXPORT_COLUMNS: ExportColumn<ComponentSearchHit>[] = [
-  { header: "Application", value: (h) => h.applicationName, width: 36 },
+  { header: "Project", value: (h) => h.projectName, width: 36 },
   {
-    header: "Application status",
+    header: "Project Status",
     value: (h) =>
-      h.applicationStatus === "pending_confirmation" ? "Unconfirmed" : h.applicationStatus === "active" ? "Active" : "Inactive",
+      h.projectStatus === "pending_confirmation" ? "Unconfirmed" : h.projectStatus === "active" ? "Active" : "Inactive",
     width: 16,
   },
   { header: "Environment", value: (h) => h.environmentName, width: 14 },
@@ -21,13 +22,13 @@ export const COMPONENT_HIT_EXPORT_COLUMNS: ExportColumn<ComponentSearchHit>[] = 
   { header: "Version", value: (h) => h.componentVersion, width: 16 },
   { header: "Ecosystem", value: (h) => h.ecosystem, width: 12 },
   { header: "Usage", value: (h) => (h.usage === "current" ? "Current build" : "Earlier build only"), width: 16 },
-  { header: "Last seen", value: (h) => exportDate(h.lastSeenAt), width: 18 },
-  { header: "Last seen in build", value: (h) => h.lastSeenBuildNumber, width: 16 },
+  { header: "Last Seen", value: (h) => exportDate(h.lastSeenAt), width: 18 },
+  { header: "Last Seen In Build", value: (h) => h.lastSeenBuildNumber, width: 16 },
   { header: "Package URL", value: (h) => h.purl, width: 50 },
 ];
 
 /**
- * The package × application result table.
+ * The package × project result table.
  *
  * Shared by the single search and the bulk list search. Both produce the same
  * `ComponentSearchHit`, and rendering them through one component is what stops the
@@ -56,10 +57,10 @@ export function ComponentHitsTable({
       <Table>
         <thead>
           <tr>
-            <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={on("applicationName")} sorted={at("applicationName")}>
-              Application
+            <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={on("projectName")} sorted={at("projectName")}>
+              Project
             </Th>
-            <Th onSort={on("applicationStatus")} sorted={at("applicationStatus")} width="120px">
+            <Th onSort={on("projectStatus")} sorted={at("projectStatus")} width="120px">
               Status
             </Th>
             <Th onSort={on("componentName")} sorted={at("componentName")}>
@@ -75,23 +76,23 @@ export function ComponentHitsTable({
               Usage
             </Th>
             <Th onSort={on("lastSeenAt")} sorted={at("lastSeenAt")} width="200px">
-              Last seen in
+              Last Seen In
             </Th>
           </tr>
         </thead>
         <tbody>
           {hits.map((hit) => (
-            <Tr key={`${hit.applicationId}:${hit.componentId}`}>
+            <Tr key={`${hit.instanceId}:${hit.componentId}`}>
               <Td>
                 <Link
-                  to={`/applications/${hit.applicationId}`}
+                  to={projectHref(hit)}
                   className="font-medium text-accent hover:underline"
                 >
-                  {hit.applicationName}
+                  {hit.projectName}
                 </Link>
               </Td>
               <Td>
-                <StatusBadge status={hit.applicationStatus} />
+                <StatusBadge status={hit.projectStatus} />
               </Td>
               <Td className="font-medium">{hit.componentName}</Td>
               <Td className="nums font-mono text-xs text-text-muted">
@@ -102,7 +103,7 @@ export function ComponentHitsTable({
               </Td>
               <Td>
                 {hit.usage === "current" ? (
-                  <Badge tone="ok" title="Present in this application's latest scan.">
+                  <Badge tone="ok" title="Present in this project's latest scan.">
                     current
                   </Badge>
                 ) : (

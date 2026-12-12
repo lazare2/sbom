@@ -20,7 +20,7 @@ export type SortDirection = (typeof sortDirections)[number];
  * What a column holds, which is all that is needed to pick a sensible first click.
  *
  * Names read naturally A→Z, while counts and timestamps are almost always asked about
- * from the top - "which application has the most findings", "what came in most recently".
+ * from the top - "which project has the most findings", "what came in most recently".
  * Making the first click land on the useful end means the common question takes one click
  * rather than two.
  */

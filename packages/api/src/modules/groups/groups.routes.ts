@@ -6,10 +6,10 @@ import { parseOrThrow } from "../../lib/validate.js";
 /**
  * Read-only group endpoints.
  *
- * Behind `requireAuth` but not `requireAdmin`, matching the applications module: any signed-in
+ * Behind `requireAuth` but not `requireAdmin`, matching the projects module: any signed-in
  * user can read every group and its membership. There is deliberately no per-group visibility
  * - groups describe the estate rather than partition access to it, and a group nobody outside
- * its members can see would make "which of our applications are public facing" unanswerable
+ * its members can see would make "which of our projects are public facing" unanswerable
  * by the person most likely to ask.
  */
 export async function groupRoutes(fastify: FastifyInstance): Promise<void> {
@@ -24,7 +24,9 @@ export async function groupRoutes(fastify: FastifyInstance): Promise<void> {
 
   fastify.get("/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    return reply.send({ group: await groups.getById(id, await readAccess(request)) });
+    // Members and figures are the group's instances in the selected estate.
+    const scope = await requireScope(request);
+    return reply.send({ group: await groups.getById(id, await readAccess(request), scope.id) });
   });
 
   /**
@@ -37,7 +39,7 @@ export async function groupRoutes(fastify: FastifyInstance): Promise<void> {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const query = parseOrThrow(listGroupAdvisoriesQuerySchema, request.query, "Query");
     return reply.send(
-      await groups.listAdvisories(id, query, await readAccess(request)),
+      await groups.listAdvisories(id, query, await readAccess(request), (await requireScope(request)).id),
     );
   });
 }

@@ -86,6 +86,6 @@ describe("the findings query contract", () => {
      * would put a well-attested package nobody ships above a single-source one sitting in
      * production right now.
      */
-    expect(maliciousFindingSort.defaultField).toBe("currentApplications");
+    expect(maliciousFindingSort.defaultField).toBe("currentProjects");
   });
 });

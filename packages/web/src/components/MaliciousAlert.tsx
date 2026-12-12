@@ -24,7 +24,7 @@ import { formatNumber, formatRelative } from "../lib/format.ts";
  *   anything outstanding                 -> this.
  *
  * The historical case gets its own wording rather than a smaller number in the same sentence.
- * "Nothing in your current builds, but four applications shipped this" is the state most
+ * "Nothing in your current builds, but four projects shipped this" is the state most
  * likely to be misread as safe, and it is the one where the remaining work - rotating the
  * credentials those builds exposed - has not been done.
  */
@@ -129,16 +129,16 @@ export function MaliciousAlert() {
           <p className="mt-1 text-xs text-text-muted">
             {inCurrent ? (
               <>
-                Affecting {formatNumber(summary.currentApplications)}{" "}
-                {summary.currentApplications === 1 ? "application" : "applications"} now, and{" "}
-                {formatNumber(summary.everApplications)} across all retained builds. Remove the
+                Affecting {formatNumber(summary.currentProjects)}{" "}
+                {summary.currentProjects === 1 ? "project" : "projects"} now, and{" "}
+                {formatNumber(summary.everProjects)} across all retained builds. Remove the
                 packages, then rotate the credentials their build machines could read.
               </>
             ) : (
               <>
                 Already gone from every current build, but{" "}
-                {formatNumber(summary.everApplications)}{" "}
-                {summary.everApplications === 1 ? "application" : "applications"} shipped them.
+                {formatNumber(summary.everProjects)}{" "}
+                {summary.everProjects === 1 ? "project" : "projects"} shipped them.
                 The payload ran at install time, so those pipelines&rsquo; credentials still
                 need rotating.
               </>

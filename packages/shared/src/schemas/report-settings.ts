@@ -138,7 +138,8 @@ export interface ReportSettings {
  */
 export const REPORT_TEMPLATE_PLACEHOLDERS = [
   "{{period}}",
-  "{{applications}}",
+  /** Projects scanned. `{{applications}}` is the same figure, still filled in for older templates. */
+  "{{projects}}",
   /** Open findings in current builds, every severity. */
   "{{findings}}",
   "{{critical}}",
@@ -165,7 +166,7 @@ export const DEFAULT_REPORT_BODY = `Dear all,
 Attached is the vulnerability report for {{period}}.
 
 Summary
-  Projects scanned: {{applications}} ({{newProjects}} new this period)
+  Projects scanned: {{projects}} ({{newProjects}} new this period)
   Open vulnerabilities: {{findings}} ({{critical}} critical, {{high}} high)
   Known to be exploited: {{exploited}}
   Fixed in existing projects: {{fixed}}
