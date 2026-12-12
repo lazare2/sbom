@@ -164,7 +164,7 @@ export class AuthService {
    * An identity the provider vouches for is a person who works at the organisation; it is not a
    * person who should see this platform's data, and that difference is the whole access model.
    * So when provisioning is on and nobody has an account for them, one is created that *reaches
-   * nothing*: a read-only role, narrowed to no applications, in no environment. They are in, and
+   * nothing*: a read-only role, narrowed to no projects, in no environment. They are in, and
    * can see that they are; what they may read is still decided by an administrator granting
    * something or adding them to a squad. With provisioning off, the refusal is queued instead.
    *
@@ -343,7 +343,7 @@ export class AuthService {
           here it would hand every colleague who finds the URL the whole of every estate they
           were later given -- the exact outcome the old refusal existed to prevent.
         */
-        applicationAccessRestricted: true,
+        projectAccessRestricted: true,
       })
       .onConflictDoNothing()
       .returning();

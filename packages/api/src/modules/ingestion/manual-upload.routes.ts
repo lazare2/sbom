@@ -4,13 +4,14 @@ import { BadRequestError, ValidationError } from "../../lib/errors.js";
 import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import { readAccess } from "../environments/scope.js";
+import { projectRoute } from "../projects/project-address.js";
 
 /**
- * `POST /api/v1/applications/:id/scans` - manual SBOM upload.
+ * `POST /api/v1/projects/:id/environments/:environment/scans` - manual SBOM upload.
  *
  * The same ingestion as `POST /api/v1/scans`, reached by a signed-in person from
- * an application's scan history instead of by a pipeline with a bearer token. The
- * resulting scan is a normal scan in every respect: it becomes the application's
+ * a project's scan history instead of by a pipeline with a bearer token. The
+ * resulting scan is a normal scan in every respect: it becomes the project's
  * current build, its components are searchable, and it appears in diffs, the
  * dashboard and the analytics report. That equivalence is the requirement, and it
  * is enforced structurally - this route builds no scan rows of its own, it calls
@@ -19,7 +20,7 @@ import { readAccess } from "../environments/scope.js";
  * Four deliberate differences from the CI endpoint, each because a human is on the
  * other end rather than a `curl -f`:
  *
- *  1. The application comes from the URL, never from `app_name`. Nothing is
+ *  1. The project comes from the URL, never from `app_name`. Nothing is
  *     auto-created; an unknown id is a 404. Someone uploading from a page they
  *     navigated to has already chosen the target, and letting the SBOM's own
  *     contents redirect it elsewhere would be a surprise, not a convenience.
@@ -31,12 +32,12 @@ import { readAccess } from "../environments/scope.js";
  *  4. A much lower rate limit. No person needs to upload SBOMs at CI speed, and
  *     the ceiling bounds an accidental script.
  *
- * Registered as its own plugin scope rather than added to `applications.routes.ts`
+ * Registered as its own plugin scope rather than added to `projects.routes.ts`
  * so that file stays honestly read-only, and so this route's `requireAuth` hook is
  * scope-wide in the same way every other guard in this codebase is.
  */
 export async function manualUploadRoutes(fastify: FastifyInstance): Promise<void> {
-  const { ingestion, applications, audit, config, vulnWorker, maliciousWorker } = fastify.ctx;
+  const { ingestion, projects, audit, config, vulnWorker, maliciousWorker } = fastify.ctx;
 
   /*
    * `requireAuth`, not `requireAdmin`.
@@ -44,11 +45,11 @@ export async function manualUploadRoutes(fastify: FastifyInstance): Promise<void
    * Any authenticated user may upload, matching the access model of the rest of
    * the platform and the trust level of the path this mirrors: CI ingest is
    * authenticated by a token shared across pipelines, it auto-creates
-   * applications with no human approval, and any pipeline author can use it.
+   * projects with no human approval, and any pipeline author can use it.
    * Restricting the *named, audited* equivalent to admins while leaving the
    * anonymous-by-design one open to every pipeline would be backwards, and it
    * would block the case the feature exists for - an engineer holding an SBOM for
-   * an application whose pipeline is not wired up yet.
+   * a project whose pipeline is not wired up yet.
    *
    * The write is also append-only: history is never overwritten, a wrong upload
    * is corrected by uploading the right one, and every upload names its uploader.
@@ -57,35 +58,37 @@ export async function manualUploadRoutes(fastify: FastifyInstance): Promise<void
    */
   fastify.addHook("preHandler", fastify.requireAuth);
 
-  fastify.post(
-    "/:id/scans",
+  projectRoute(
+    fastify,
     {
-      config: {
+      method: "POST",
+      project: "/projects/:id/environments/:environment/scans",
+      options: { config: {
         // Two orders of magnitude below the CI endpoint's 600/min. An SBOM upload
         // costs a parse plus thousands of inserts, and nobody drives that by hand.
         rateLimit: { max: 20, timeWindow: "1 minute" },
-      },
+      } },
     },
     async (request, reply) => {
       const { id } = parseOrThrow(idParamSchema, request.params, "Params");
       const user = getUser(request);
 
       /*
-        The target has to be an application this caller may read, checked before a byte of
+        The target has to be a project this caller may read, checked before a byte of
         the body is consumed.
 
-        Nothing downstream does this. `ingestManual` takes an application id and trusts it,
+        Nothing downstream does this. `ingestManual` takes a project id and trusts it,
         because the CI path reaches it through a token that was already bound to an estate.
-        On this path the only thing between a user and any application in the deployment is
+        On this path the only thing between a user and any project in the deployment is
         this line -- without it, an account granted `test` alone could post a build into a
-        production application by pasting its id, and the scan would be indistinguishable
+        production project by pasting its id, and the scan would be indistinguishable
         from a real one.
 
         A 404 rather than a 403, for the same reason as everywhere else: refusing by
-        confirming the application exists tells the caller about an estate they were not
+        confirming the project exists tells the caller about an estate they were not
         granted.
       */
-      await applications.getById(id, await readAccess(request));
+      await projects.getById(id, await readAccess(request));
 
       if (!request.isMultipart()) {
         return reply.status(415).send({
@@ -137,7 +140,7 @@ export async function manualUploadRoutes(fastify: FastifyInstance): Promise<void
       }
 
       const result: ManualUploadResponse = await ingestion.ingestManual({
-        applicationId: id,
+        instanceId: id,
         fields: parsedFields.data,
         rawSbom: sbomBuffer,
         uploader: { id: user.id, email: user.email },
@@ -158,8 +161,8 @@ export async function manualUploadRoutes(fastify: FastifyInstance): Promise<void
         targetType: "scan",
         targetId: result.scanId,
         metadata: {
-          applicationId: result.applicationId,
-          applicationName: result.applicationName,
+          instanceId: result.instanceId,
+          projectName: result.projectName,
           filename: sbomFilename ?? null,
           sbomBytes: sbomBuffer.length,
           componentCount: result.componentCount,
@@ -173,7 +176,7 @@ export async function manualUploadRoutes(fastify: FastifyInstance): Promise<void
       request.log.info(
         {
           scanId: result.scanId,
-          applicationId: result.applicationId,
+          instanceId: result.instanceId,
           sbomFilename,
           sbomBytes: sbomBuffer.length,
           maxBytes: config.INGEST_MAX_SBOM_BYTES,

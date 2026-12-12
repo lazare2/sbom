@@ -44,7 +44,7 @@ function statement(over: Partial<VexStatement> = {}): VexStatement {
 function harness(over: Partial<VexDocument> = {}): VexDocument {
   return {
     subject: {
-      kind: "application",
+      kind: "project",
       id: "11111111-1111-1111-1111-111111111111",
       name: "payments-api",
       sources: [],

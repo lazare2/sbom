@@ -45,7 +45,7 @@ function report(vulnScanningEnabled: boolean): AnalyticsReport {
   const builds = { inWindow: 1, lastBuildAt: null, daysSinceLastBuild: null, cadenceBuilds: 1, averageDaysBetweenBuilds: null };
   return {
     meta: { vulnScanningEnabled },
-    totals: { applications: 12 },
+    totals: { projects: 12 },
     progress: {
       projects: [
         { vulnerabilities: vulnScanningEnabled ? v(10, 3) : null, builds },
@@ -64,7 +64,7 @@ describe("filed totals and email placeholders", () => {
   it("sums the window's movement across projects", () => {
     const totals = totalsOf(report(true), { findings: 900, critical: 4, high: 40 });
     expect(totals).toEqual({
-      applications: 12,
+      projects: 12,
       fixed: 11,
       introduced: 10,
       openFindings: 900,
@@ -78,7 +78,7 @@ describe("filed totals and email placeholders", () => {
     const values = placeholdersFor(run, totalsOf(report(true), { findings: 1234, critical: 4, high: 40 }));
     expect(values).toMatchObject({
       period: "2026-11",
-      applications: "12",
+      projects: "12",
       findings: "1,234",
       fixed: "11",
       resolved: "11",
@@ -92,7 +92,7 @@ describe("filed totals and email placeholders", () => {
 
   it("says n/a, never 0, for figures not measured with scanning off", () => {
     const values = placeholdersFor(run, totalsOf(report(false), { findings: 0, critical: 0, high: 0 }));
-    expect(values).toMatchObject({ fixed: "n/a", introduced: "n/a", net: "n/a", findings: "n/a", applications: "12" });
+    expect(values).toMatchObject({ fixed: "n/a", introduced: "n/a", net: "n/a", findings: "n/a", projects: "12" });
   });
 
   it("signs a rise", () => {

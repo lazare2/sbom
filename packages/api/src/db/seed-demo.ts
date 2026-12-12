@@ -20,7 +20,7 @@ import { closeDb, getDb } from "./client.js";
  */
 
 // --- package pools ---------------------------------------------------------
-// Deliberately overlapping across applications: cross-application search is only
+// Deliberately overlapping across projects: cross-project search is only
 // interesting when the same package genuinely appears in many places.
 
 interface Pkg {
@@ -86,7 +86,7 @@ function purlFor(pkg: Pkg, qualifiers?: string): string {
   return `pkg:${pkg.ecosystem}/${ns}${pkg.name}@${encodedVersion}${qualifiers ? `?${qualifiers}` : ""}`;
 }
 
-/** The base OS an application's image is built on. */
+/** The base OS a project's image is built on. */
 export interface Distro {
   id: string;
   version: string;
@@ -202,7 +202,7 @@ function platformComponents(distro: Distro | null, runtimes: Pkg[]): unknown[] {
       ],
     });
     // The packages the base image actually contributes. Emitted alongside the marker so
-    // every application with a distro gets realistic base-image content, and older
+    // every project with a distro gets realistic base-image content, and older
     // images genuinely carry more findings than newer ones.
     out.push(...distroPackageComponents(distro));
   }
@@ -269,7 +269,7 @@ function syftTypeFor(ecosystem: string): string {
   }
 }
 
-// --- application definitions -----------------------------------------------
+// --- project definitions -----------------------------------------------
 
 interface DemoApp {
   name: string;
@@ -285,10 +285,10 @@ interface DemoApp {
   /**
    * Base OS and runtimes, for the early half and the late half of the history.
    *
-   * Two entries rather than one so several applications visibly change base
+   * Two entries rather than one so several projects visibly change base
    * image and runtime version partway through - a Debian 11 to 12 bump, or Node
    * 20 to 22. Without that the platform data would be static and the "which
-   * apps are behind" view would have nothing to distinguish.
+   * projects are behind" view would have nothing to distinguish.
    */
   platformEarly: { distro: Distro | null; runtimes: Pkg[] };
   platformLate: { distro: Distro | null; runtimes: Pkg[] };
@@ -298,17 +298,17 @@ const rt = (name: string, version: string): Pkg => ({ name, version, ecosystem: 
 
 /**
  * How far back each build sits, in days, indexed by how many builds back it is
- * from the application's newest one.
+ * from the project's newest one.
  *
  * Graded rather than evenly spaced, for two reasons. It is what a retained
  * history actually looks like - recent builds are dense, older ones are whatever
  * survived - and, more practically, evenly spaced daily builds gave every
- * application a history only a few days deep, which left the analytics report's
+ * project a history only a few days deep, which left the analytics report's
  * churn section with nothing before its window to compare against and printed
  * four zeros as though they were measurements.
  *
- * The spread covers every reporting window the UI offers: with 8 builds an
- * application has a baseline before the 7, 30, 90 and 365-day marks.
+ * The spread covers every reporting window the UI offers: with 8 builds a
+ * project has a baseline before the 7, 30, 90 and 365-day marks.
  */
 const BUILD_AGE_OFFSETS = [0, 4, 11, 26, 58, 121, 250, 480];
 
@@ -443,7 +443,7 @@ async function main(): Promise<void> {
   */
   const seedScope = await new EnvironmentService({ db }).requireDefault(UNRESTRICTED_READ);
 
-  console.log("[seed:demo] generating demo applications and scan history...");
+  console.log("[seed:demo] generating demo projects and scan history...");
 
   for (const app of DEMO_APPS) {
     const scanIds: string[] = [];
@@ -520,22 +520,22 @@ async function main(): Promise<void> {
     // actions (Checkpoint C); set directly here because the write API does not
     // exist yet.
     await db.execute(sql`
-      UPDATE application
+      UPDATE project_instance
       SET status = ${app.status},
           attributes = ${JSON.stringify(app.attributes)}::jsonb,
           updated_at = now()
       WHERE name = ${app.name}
     `);
 
-    // Re-point the application at its genuinely-newest scan. The backdating above
+    // Re-point the project at its genuinely-newest scan. The backdating above
     // invalidated both denormalised pointers, since ingestion set them in insert
     // order and the newest scan by timestamp is now a different row.
     await db.execute(sql`
-      UPDATE application a
-      SET last_scan_at   = (SELECT max(created_at) FROM scan WHERE application_id = a.id),
-          latest_scan_id = (SELECT id FROM scan WHERE application_id = a.id
+      UPDATE project_instance a
+      SET last_scan_at   = (SELECT max(created_at) FROM scan WHERE instance_id = a.id),
+          latest_scan_id = (SELECT id FROM scan WHERE instance_id = a.id
                             ORDER BY created_at DESC, id DESC LIMIT 1),
-          created_at     = (SELECT min(created_at) FROM scan WHERE application_id = a.id),
+          created_at     = (SELECT min(created_at) FROM scan WHERE instance_id = a.id),
           updated_at     = now()
       WHERE a.name = ${app.name}
     `);
@@ -552,7 +552,7 @@ async function main(): Promise<void> {
   // --- summary -------------------------------------------------------------
   const summary = await db.execute<Record<string, unknown>>(sql`
     SELECT
-      (SELECT count(*) FROM application) AS applications,
+      (SELECT count(*) FROM project_instance) AS projects,
       (SELECT count(*) FROM scan) AS scans,
       (SELECT count(*) FROM component) AS components,
       (SELECT count(*) FROM scan_component) AS links
@@ -560,17 +560,17 @@ async function main(): Promise<void> {
   const row = (Array.isArray(summary) ? summary[0] : summary.rows[0]) as Record<string, unknown>;
 
   console.log("");
-  console.log(`[seed:demo] applications: ${row.applications}`);
+  console.log(`[seed:demo] projects: ${row.projects}`);
   console.log(`[seed:demo] scans:        ${row.scans}`);
   console.log(`[seed:demo] components:   ${row.components}`);
   console.log(`[seed:demo] links:        ${row.links}`);
   console.log("");
   console.log("[seed:demo] things worth looking at:");
-  console.log("  - search log4j-core with scope=historical -> apps that dropped 2.14.1");
+  console.log("  - search commons-collections with scope=historical -> projects that dropped 3.2.2");
   console.log("  - notification-relay and legacy-reporting are stale");
   console.log("  - risk-scoring-svc is pending_confirmation");
   console.log("  - Overview -> Operating systems / Language runtimes: node 18 and Debian 11 stragglers");
-  console.log("  - Applications -> filter Runtime = Node.js 18 to find what is behind");
+  console.log("  - Projects -> filter Runtime = Node.js 18 to find what is behind");
   console.log("[seed:demo] done");
 }
 

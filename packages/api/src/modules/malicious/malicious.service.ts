@@ -1,4 +1,4 @@
-import { applicationInScope, type ReadScope } from "../environments/environment.service.js";
+import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
 import { COMPONENT_DEPENDANT_CAP, COMPONENT_LOCATION_PATH_CAP, corroborationOf } from "@sbom/shared";
 import type {
@@ -6,7 +6,7 @@ import type {
   MaliciousCorroboration,
   MaliciousCorroborationBreakdown,
   MaliciousAckSummary,
-  MaliciousApplicationImpact,
+  MaliciousProjectImpact,
   MaliciousFinding,
   MaliciousFindingDetail,
   MaliciousMatchMode,
@@ -19,9 +19,9 @@ import type { Database } from "../../db/client.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { toComponentLocation } from "../ingestion/location-row.js";
-import { applicationScopePredicate } from "../vulnerabilities/scope.js";
+import { instanceScopePredicate } from "../vulnerabilities/scope.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import type { MaliciousFeedService } from "./malicious-feed.service.js";
 import type { MaliciousMatchService } from "./malicious-match.service.js";
@@ -37,9 +37,9 @@ import type { MaliciousMatchService } from "./malicious-match.service.js";
  * credentials that were readable there are still compromised whether or not the package is
  * still in the tree.
  *
- * So `currentApplications` is what can be removed today, and `affectedApplications` is the set
+ * So `currentProjects` is what can be removed today, and `affectedProjects` is the set
  * whose pipeline secrets need rotating. A finding with zero current and four historical
- * applications is not a clean result -- it is four pipelines nobody has cleaned up. Reporting
+ * projects is not a clean result -- it is four pipelines nobody has cleaned up. Reporting
  * only the first number would let this platform tell somebody they were fine when they were
  * comprehensively not.
  *
@@ -73,8 +73,8 @@ function corroborationPredicate(tier: MaliciousCorroboration): SQL {
 function findingOrderBy(sortBy: ListMaliciousQuery["sortBy"], dir: SortDirection): SQL {
   const d = direction(dir);
   switch (sortBy) {
-    case "affectedApplications":
-      return orderBy([sql`affected_applications ${d}`], sql`mp.id`);
+    case "affectedProjects":
+      return orderBy([sql`affected_projects ${d}`], sql`mp.id`);
     case "corroboration":
       /*
        * Ordered by the reporter count, with the estate reach as the tiebreak.
@@ -85,7 +85,7 @@ function findingOrderBy(sortBy: ListMaliciousQuery["sortBy"], dir: SortDirection
        * cluster at whichever end of the table the reader was not looking at.
        */
       return orderBy(
-        [sql`coalesce(array_length(mp.sources, 1), 0) ${d}`, sql`current_applications ${d}`],
+        [sql`coalesce(array_length(mp.sources, 1), 0) ${d}`, sql`current_projects ${d}`],
         sql`mp.id`,
       );
     case "packageName":
@@ -94,11 +94,11 @@ function findingOrderBy(sortBy: ListMaliciousQuery["sortBy"], dir: SortDirection
       return orderBy([sql`mp.published_at ${d} NULLS LAST`], sql`mp.id`);
     case "firstShippedAt":
       return orderBy([sql`first_shipped_at ${d} NULLS LAST`], sql`mp.id`);
-    case "currentApplications":
+    case "currentProjects":
     default:
       // Ties break on total reach, so among the packages you no longer ship the widest
       // historical spread still floats to the top.
-      return orderBy([sql`current_applications ${d}`, sql`affected_applications ${d}`], sql`mp.id`);
+      return orderBy([sql`current_projects ${d}`, sql`affected_projects ${d}`], sql`mp.id`);
   }
 }
 
@@ -195,10 +195,10 @@ export class MaliciousService {
      * The alert is different in kind: it exists to interrupt, and something a human has
      * already looked at and written a note about has done its interrupting.
      *
-     * The filter is per (package, application) PAIR, not per package. An acknowledgement can
-     * be estate-wide (`application_id IS NULL`) or scoped to one application, and remediation
-     * is genuinely per-application because the credentials to rotate belong to a particular
-     * pipeline. A package cleaned up in one application and untouched in another must keep
+     * The filter is per (package, project) PAIR, not per package. An acknowledgement can
+     * be estate-wide (`instance_id IS NULL`) or scoped to one project, and remediation
+     * is genuinely per-project because the credentials to rotate belong to a particular
+     * pipeline. A package cleaned up in one project and untouched in another must keep
      * alerting for the second, and counting per package would silence it for both.
      *
      * `signature` is an md5 over the ids that survive the filter. It is what lets the alert be
@@ -213,13 +213,13 @@ export class MaliciousService {
         count(DISTINCT mp.id) FILTER (WHERE ack.id IS NULL AND sc.scan_id = a.latest_scan_id)::int
           AS current_packages,
         count(DISTINCT a.id)  FILTER (WHERE ack.id IS NULL AND sc.scan_id = a.latest_scan_id)::int
-          AS current_applications,
+          AS current_projects,
         count(DISTINCT mp.id) FILTER (WHERE ack.id IS NULL)::int AS ever_packages,
-        count(DISTINCT a.id)  FILTER (WHERE ack.id IS NULL)::int AS ever_applications,
+        count(DISTINCT a.id)  FILTER (WHERE ack.id IS NULL)::int AS ever_projects,
         /*
          * Fully acknowledged packages: everything matched, minus everything still unhandled.
          * Not "packages carrying an acknowledgement", which would double-count a package that
-         * is handled in one application and outstanding in another -- it would appear in this
+         * is handled in one project and outstanding in another -- it would appear in this
          * figure and in ever_packages at once, and the two are shown side by side.
          */
         (count(DISTINCT mp.id) - count(DISTINCT mp.id) FILTER (WHERE ack.id IS NULL))::int
@@ -229,11 +229,11 @@ export class MaliciousService {
       FROM component_malicious cm
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND ${LIVE_REPORT}
       JOIN scan_component sc ON sc.component_id = cm.component_id
-      JOIN application a ON a.id = sc.application_id
+      JOIN project_instance a ON a.id = sc.instance_id
       LEFT JOIN malicious_acknowledgement ack
         ON ack.malicious_package_id = mp.id
-       AND (ack.application_id IS NULL OR ack.application_id = a.id)
-      WHERE ${applicationInScope("a", scope)}
+       AND (ack.project_id IS NULL OR ack.project_id = a.project_id)
+      WHERE ${instanceInScope("a", scope)}
     `);
 
     const row = rowsOf(rows)[0];
@@ -241,9 +241,9 @@ export class MaliciousService {
 
     return {
       currentPackages: Number(row?.current_packages ?? 0),
-      currentApplications: Number(row?.current_applications ?? 0),
+      currentProjects: Number(row?.current_projects ?? 0),
       everPackages: Number(row?.ever_packages ?? 0),
-      everApplications: Number(row?.ever_applications ?? 0),
+      everProjects: Number(row?.ever_projects ?? 0),
       acknowledgedPackages: Number(row?.acknowledged_packages ?? 0),
       feedBuiltAt: snapshot.builtAt.toISOString(),
       matchedComponents: coverage.matched,
@@ -266,14 +266,14 @@ export class MaliciousService {
     }
     if (query.ecosystem) conditions.push(sql`mp.ecosystem = ${query.ecosystem}`);
     if (query.corroboration) conditions.push(corroborationPredicate(query.corroboration));
-    if (query.application) conditions.push(sql`a.id = ${query.application}::uuid`);
+    if (query.project) conditions.push(sql`a.project_id = ${query.project}::uuid`);
     /*
       Unconditional, unlike the filters around it. This used to be added only when a group
       was chosen, because with no group there was nothing to narrow -- but the predicate now
       also carries the estate, and a findings list that skipped it when no group was selected
       would show another environment's malicious packages on the default view.
     */
-    conditions.push(applicationScopePredicate(query.group ?? null, scope));
+    conditions.push(instanceScopePredicate(query.group ?? null, scope));
 
     const where = sql.join([sql`WHERE `, sql.join(conditions, sql` AND `)]);
 
@@ -281,9 +281,9 @@ export class MaliciousService {
      * Presence is applied AFTER aggregation, not as a row filter.
      *
      * Filtering the joined rows instead would silently corrupt the other column: asking for
-     * "current" while counting `affected_applications` over only current rows makes the
+     * "current" while counting `affected_projects` over only current rows makes the
      * historical figure equal the current one, and the page would then claim a package that
-     * spread through eight applications only ever touched one.
+     * spread through eight projects only ever touched one.
      */
     const presence =
       query.presence === "current"
@@ -303,8 +303,8 @@ export class MaliciousService {
       SELECT
         mp.id, mp.ecosystem, mp.package_name, mp.summary, mp.match_mode,
         mp.aliases, mp.sources, mp.reference_url, mp.published_at,
-        count(DISTINCT a.id) FILTER (WHERE sc.scan_id = a.latest_scan_id)::int AS current_applications,
-        count(DISTINCT a.id)::int AS affected_applications,
+        count(DISTINCT a.id) FILTER (WHERE sc.scan_id = a.latest_scan_id)::int AS current_projects,
+        count(DISTINCT a.id)::int AS affected_projects,
         min(s.created_at) AS first_shipped_at,
         max(s.created_at) AS last_shipped_at,
         array_remove(array_agg(DISTINCT c.version), NULL) AS observed_versions,
@@ -313,7 +313,7 @@ export class MaliciousService {
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id
       JOIN component c ON c.id = cm.component_id
       JOIN scan_component sc ON sc.component_id = cm.component_id
-      JOIN application a ON a.id = sc.application_id
+      JOIN project_instance a ON a.id = sc.instance_id
       JOIN scan s ON s.id = sc.scan_id
       ${where} ${unacknowledged}
       GROUP BY mp.id
@@ -349,7 +349,7 @@ export class MaliciousService {
         FROM component_malicious cm
         JOIN malicious_package mp ON mp.id = cm.malicious_package_id
         JOIN scan_component sc ON sc.component_id = cm.component_id
-        JOIN application a ON a.id = sc.application_id
+        JOIN project_instance a ON a.id = sc.instance_id
         ${where} ${unacknowledged}
         GROUP BY mp.id
         ${presence}
@@ -359,7 +359,7 @@ export class MaliciousService {
   }
 
   /**
-   * One report in full, with every application it ever reached.
+   * One report in full, with every project it ever reached.
    *
    * 404 rather than an empty detail when the report exists in the feed but matches nothing
    * here: the page is about a finding, and rendering a report nobody is affected by as though
@@ -371,8 +371,8 @@ export class MaliciousService {
         mp.id, mp.ecosystem, mp.package_name, mp.summary, mp.details, mp.match_mode,
         mp.affected_versions, mp.aliases, mp.sources, mp.reference_url,
         mp.published_at, mp.modified_at, mp.withdrawn_at,
-        count(DISTINCT a.id) FILTER (WHERE sc.scan_id = a.latest_scan_id)::int AS current_applications,
-        count(DISTINCT a.id)::int AS affected_applications,
+        count(DISTINCT a.id) FILTER (WHERE sc.scan_id = a.latest_scan_id)::int AS current_projects,
+        count(DISTINCT a.id)::int AS affected_projects,
         min(s.created_at) AS first_shipped_at,
         max(s.created_at) AS last_shipped_at,
         array_remove(array_agg(DISTINCT c.version), NULL) AS observed_versions
@@ -380,7 +380,7 @@ export class MaliciousService {
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id
       JOIN component c ON c.id = cm.component_id
       JOIN scan_component sc ON sc.component_id = cm.component_id
-      JOIN application a ON a.id = sc.application_id
+      JOIN project_instance a ON a.id = sc.instance_id
       JOIN scan s ON s.id = sc.scan_id
       WHERE mp.id = ${id}
       GROUP BY mp.id
@@ -403,11 +403,11 @@ export class MaliciousService {
     };
   }
 
-  /** Per-application detail: what was affected, when, and whether it is still shipping. */
+  /** Per-project detail: what was affected, when, and whether it is still shipping. */
   private async impacts(
     id: string,
     scope: ReadScope,
-  ): Promise<MaliciousApplicationImpact[]> {
+  ): Promise<MaliciousProjectImpact[]> {
     /*
      * Locations are unioned across every build that carried the package, not taken from the
      * latest one. A package that moved between builds was in both places, and the reader is
@@ -415,33 +415,33 @@ export class MaliciousService {
      * only the newest scan's row) would hide a second install directory precisely when a
      * partially-completed cleanup makes it most dangerous to miss.
      *
-     * `unnest` of a NULL array yields no rows, so an application whose components carry no
+     * `unnest` of a NULL array yields no rows, so a project whose components carry no
      * paths simply does not appear in the CTE and comes back NULL through the LEFT JOIN. That
      * is the "no location recorded" case, and it stays distinguishable from an empty list.
      */
     const rows = await this.deps.db.execute<Row<ImpactRow>>(sql`
       WITH hit AS (
-        SELECT sc.scan_id, sc.application_id, sc.paths, sc.layer_id, sc.pulled_in_by,
+        SELECT sc.scan_id, sc.instance_id, sc.paths, sc.layer_id, sc.pulled_in_by,
                c.version, c.ecosystem, c.kind, s.created_at, a.latest_scan_id
         FROM component_malicious cm
         JOIN component c ON c.id = cm.component_id
         JOIN scan_component sc ON sc.component_id = cm.component_id
-        JOIN application a ON a.id = sc.application_id
+        JOIN project_instance a ON a.id = sc.instance_id
         JOIN scan s ON s.id = sc.scan_id
-        WHERE cm.malicious_package_id = ${id} AND ${applicationInScope("a", scope)}
+        WHERE cm.malicious_package_id = ${id} AND ${instanceInScope("a", scope)}
       ),
       located AS (
-        SELECT h.application_id,
+        SELECT h.instance_id,
                (array_agg(DISTINCT p ORDER BY p))[1:${sql.raw(String(COMPONENT_LOCATION_PATH_CAP))}] AS paths,
                count(DISTINCT p)::int AS path_count
         FROM hit h, unnest(h.paths) AS p
-        GROUP BY h.application_id
+        GROUP BY h.instance_id
       ),
       /*
         The same shape again for dependants, and a separate CTE rather than a second aggregate
         inside located. The two lists are independently absent: an image scan records paths for
         its npm packages and no edges at all, while an OS package is the reverse. Folding them
-        together would make an application drop out of both the moment it had neither, because
+        together would make a project drop out of both the moment it had neither, because
         unnest over an empty array produces no rows -- so a package with a dependant but no
         recorded path would silently lose the dependant as well.
 
@@ -449,14 +449,14 @@ export class MaliciousService {
         the string and surfaces as a TS1005 pointing at a line that looks fine.
       */
       depended AS (
-        SELECT h.application_id,
+        SELECT h.instance_id,
                (array_agg(DISTINCT d ORDER BY d))[1:${sql.raw(String(COMPONENT_DEPENDANT_CAP))}] AS pulled_in_by,
                count(DISTINCT d)::int AS pulled_in_by_count
         FROM hit h, unnest(h.pulled_in_by) AS d
-        GROUP BY h.application_id
+        GROUP BY h.instance_id
       )
       SELECT
-        a.id AS application_id, a.name AS application_name, a.status AS application_status,
+        a.id AS instance_id, a.project_id, a.name AS project_name, a.status AS project_status,
         bool_or(h.scan_id = a.latest_scan_id) AS in_current_build,
         array_remove(array_agg(DISTINCT h.version), NULL) AS versions,
         count(DISTINCT h.scan_id)::int AS builds,
@@ -471,20 +471,20 @@ export class MaliciousService {
         max(d.pulled_in_by) AS pulled_in_by,
         max(d.pulled_in_by_count)::int AS pulled_in_by_count
       FROM hit h
-      JOIN application a ON a.id = h.application_id
-      LEFT JOIN located l ON l.application_id = h.application_id
-      LEFT JOIN depended d ON d.application_id = h.application_id
+      JOIN project_instance a ON a.id = h.instance_id
+      LEFT JOIN located l ON l.instance_id = h.instance_id
+      LEFT JOIN depended d ON d.instance_id = h.instance_id
       GROUP BY a.id, a.name, a.status
-      -- Still-shipping applications first; they are the ones with work to do today.
+      -- Still-shipping projects first; they are the ones with work to do today.
       ORDER BY bool_or(h.scan_id = a.latest_scan_id) DESC, lower(a.name)
     `);
 
-    const perApp = await this.acknowledgementsByApplication(id);
+    const perApp = await this.acknowledgementsByProject(id);
 
     return rowsOf(rows).map((row) => ({
-      applicationId: row.application_id,
-      applicationName: row.application_name,
-      applicationStatus: row.application_status,
+      instanceId: row.instance_id,
+      projectName: row.project_name,
+      projectStatus: row.project_status,
       inCurrentBuild: row.in_current_build === true,
       versions: row.versions ?? [],
       builds: Number(row.builds),
@@ -492,52 +492,52 @@ export class MaliciousService {
       lastSeenAt: toIso(row.last_seen_at)!,
       lastScanId: row.last_scan_id,
       location: toComponentLocation(row),
-      acknowledgement: perApp.get(row.application_id) ?? perApp.get(GLOBAL_ACK) ?? null,
+      acknowledgement: perApp.get(row.project_id) ?? perApp.get(GLOBAL_ACK) ?? null,
     }));
   }
 
   /**
    * The single acknowledgement to show against each report in a list.
    *
-   * An estate-wide acknowledgement wins over a per-application one, because in a list the row
-   * describes the whole report rather than any one application.
+   * An estate-wide acknowledgement wins over a per-project one, because in a list the row
+   * describes the whole report rather than any one project.
    */
   private async acknowledgementsFor(ids: string[]): Promise<Map<string, MaliciousAckSummary>> {
     if (ids.length === 0) return new Map();
     const rows = await this.deps.db.execute<Row<AckRow>>(sql`
       SELECT DISTINCT ON (ack.malicious_package_id)
-        ack.id, ack.malicious_package_id, ack.application_id, ack.state, ack.note,
-        ack.acknowledged_by_email, ack.created_at, app.name AS application_name
+        ack.id, ack.malicious_package_id, ack.project_id, ack.state, ack.note,
+        ack.acknowledged_by_email, ack.created_at, p.name AS project_name
       FROM malicious_acknowledgement ack
-      LEFT JOIN application app ON app.id = ack.application_id
+      LEFT JOIN project p ON p.id = ack.project_id
       WHERE ack.malicious_package_id = ANY(${sql.param(ids)}::text[])
-      ORDER BY ack.malicious_package_id, (ack.application_id IS NULL) DESC, ack.created_at DESC
+      ORDER BY ack.malicious_package_id, (ack.project_id IS NULL) DESC, ack.created_at DESC
     `);
     return new Map(rowsOf(rows).map((row) => [row.malicious_package_id, toAck(row)]));
   }
 
   private async allAcknowledgements(id: string): Promise<MaliciousAckSummary[]> {
     const rows = await this.deps.db.execute<Row<AckRow>>(sql`
-      SELECT ack.id, ack.malicious_package_id, ack.application_id, ack.state, ack.note,
-             ack.acknowledged_by_email, ack.created_at, app.name AS application_name
+      SELECT ack.id, ack.malicious_package_id, ack.project_id, ack.state, ack.note,
+             ack.acknowledged_by_email, ack.created_at, p.name AS project_name
       FROM malicious_acknowledgement ack
-      LEFT JOIN application app ON app.id = ack.application_id
+      LEFT JOIN project p ON p.id = ack.project_id
       WHERE ack.malicious_package_id = ${id}
-      ORDER BY (ack.application_id IS NULL) DESC, lower(app.name) NULLS FIRST
+      ORDER BY (ack.project_id IS NULL) DESC, lower(p.name) NULLS FIRST
     `);
     return rowsOf(rows).map(toAck);
   }
 
-  private async acknowledgementsByApplication(id: string): Promise<Map<string, MaliciousAckSummary>> {
+  private async acknowledgementsByProject(id: string): Promise<Map<string, MaliciousAckSummary>> {
     const map = new Map<string, MaliciousAckSummary>();
     for (const ack of await this.allAcknowledgements(id)) {
-      map.set(ack.applicationId ?? GLOBAL_ACK, ack);
+      map.set(ack.projectId ?? GLOBAL_ACK, ack);
     }
     return map;
   }
 }
 
-/** Sentinel key for the estate-wide acknowledgement, which has no application id. */
+/** Sentinel key for the acknowledgement covering every project, which has no project id. */
 const GLOBAL_ACK = "\u0000global";
 
 interface FindingRow {
@@ -550,8 +550,8 @@ interface FindingRow {
   sources: string[] | null;
   reference_url: string | null;
   published_at: Date | string | null;
-  current_applications: number;
-  affected_applications: number;
+  current_projects: number;
+  affected_projects: number;
   first_shipped_at: Date | string | null;
   last_shipped_at: Date | string | null;
   observed_versions: string[] | null;
@@ -566,9 +566,10 @@ interface DetailRow {
 }
 
 interface ImpactRow {
-  application_id: string;
-  application_name: string;
-  application_status: string;
+  instance_id: string;
+  project_id: string;
+  project_name: string;
+  project_status: string;
   in_current_build: boolean;
   versions: string[] | null;
   builds: number;
@@ -587,8 +588,8 @@ interface ImpactRow {
 interface AckRow {
   id: string;
   malicious_package_id: string;
-  application_id: string | null;
-  application_name: string | null;
+  project_id: string | null;
+  project_name: string | null;
   state: string;
   note: string;
   acknowledged_by_email: string | null;
@@ -600,8 +601,8 @@ function toAck(row: AckRow): MaliciousAckSummary {
     id: row.id,
     state: row.state as MaliciousAckSummary["state"],
     note: row.note,
-    applicationId: row.application_id,
-    applicationName: row.application_name,
+    projectId: row.project_id,
+    projectName: row.project_name,
     acknowledgedByEmail: row.acknowledged_by_email,
     createdAt: toIso(row.created_at)!,
   };
@@ -623,8 +624,8 @@ function toFinding(row: FindingRow, ack: MaliciousAckSummary | null): MaliciousF
     corroboration: corroborationOf(row.sources),
     referenceUrl: row.reference_url,
     publishedAt: toIso(row.published_at),
-    currentApplications: Number(row.current_applications),
-    affectedApplications: Number(row.affected_applications),
+    currentProjects: Number(row.current_projects),
+    affectedProjects: Number(row.affected_projects),
     firstShippedAt: toIso(row.first_shipped_at),
     lastShippedAt: toIso(row.last_shipped_at),
     acknowledgement: ack,

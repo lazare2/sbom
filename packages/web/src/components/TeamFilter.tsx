@@ -94,7 +94,7 @@ export function TeamFilterBanner({ label }: { label: string | null }) {
   if (!label) return null;
   return (
     <div role="note" className="mb-4 rounded-lg border border-accent bg-accent-subtle px-4 py-2 text-xs text-accent">
-      Showing only applications in {label}. Every figure on this page describes that subset of what you can see.
+      Showing only projects in {label}. Every figure on this page describes that subset of what you can see.
     </div>
   );
 }

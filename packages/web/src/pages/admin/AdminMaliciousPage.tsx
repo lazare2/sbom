@@ -99,7 +99,7 @@ export function AdminMaliciousPage() {
     <div className="space-y-4">
       <Card>
         <CardHeader
-          title="Malicious package detection"
+          title="Malicious Package Detection"
           subtitle="Matches the estate against the OpenSSF malicious-packages feed - typosquats, dependency-confusion stubs, and legitimate packages whose maintainer accounts were compromised. Apache-2.0, no account or key required."
           actions={
             <Button
@@ -250,8 +250,8 @@ export function AdminMaliciousPage() {
 
       <Card>
         <CardHeader
-          title="Email alerts"
-          subtitle="Sent once per package per application, as soon as a finding appears. Uses the SMTP relay configured on the Monthly report tab."
+          title="Email Alerts"
+          subtitle="Sent once per package per project, as soon as a finding appears. Uses the SMTP relay configured on the Monthly report tab."
         />
         <div className="space-y-3 p-4">
           <Checkbox
@@ -288,7 +288,7 @@ export function AdminMaliciousPage() {
 
       <Card>
         <CardHeader
-          title="Refresh history"
+          title="Refresh History"
           subtitle="Every attempt, successful or not - so a stale feed can be explained rather than guessed at."
           actions={
             <ExportTableButton
@@ -303,7 +303,7 @@ export function AdminMaliciousPage() {
                 { header: "Reports", value: (a) => a.reportsTotal, width: 10 },
                 { header: "Changed", value: (a) => a.reportsChanged, width: 10 },
                 { header: "Withdrawn", value: (a) => a.reportsWithdrawn, width: 10 },
-                { header: "Feed built", value: (a) => exportDate(a.feedBuiltAt), width: 18 },
+                { header: "Feed Built", value: (a) => exportDate(a.feedBuiltAt), width: 18 },
                 { header: "Message", value: (a) => a.message, width: 50 },
                 { header: "Source", value: (a) => a.sourceUrl, width: 50 },
                 { header: "Who", value: (a) => a.actorEmail, width: 24 },

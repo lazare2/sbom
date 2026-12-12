@@ -23,15 +23,15 @@ const PEOPLE_MODULES = new Set(["directory"]);
 const INTEGRATION_MODULES = new Set(["reports"]);
 
 /**
- * The admin menu: daily work first (the home page's queue, then applications and people), the
+ * The admin menu: daily work first (the home page's queue, then projects and people), the
  * set-once settings after. Every page keeps the address it had, so old links still land.
  */
 const SECTIONS: AdminSection[] = [
   { title: "Home", links: [{ to: "/admin", label: "Admin home", end: true }] },
   {
-    title: "Applications",
+    title: "Projects",
     links: [
-      { to: "/admin/applications", label: "Applications" },
+      { to: "/admin/projects", label: "Projects" },
       { to: "/admin/pending", label: "Awaiting confirmation", badge: "pending" },
       { to: "/admin/attributes", label: "Attributes" },
       { to: "/admin/environments", label: "Environments" },
@@ -73,7 +73,7 @@ const SECTIONS: AdminSection[] = [
 
 export function AdminLayout() {
   const stats = useDashboardStats();
-  const pending = stats.data?.applications.pendingConfirmation ?? 0;
+  const pending = stats.data?.projects.pendingConfirmation ?? 0;
   // People the directory signed in who have no account yet: a colleague locked out, waiting on
   // an administrator noticing, so the count shows from every admin page.
   const accessRequests = useAccessRequests("pending");

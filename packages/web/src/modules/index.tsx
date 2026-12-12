@@ -44,8 +44,8 @@ export const WEB_MODULES: readonly WebModule[] = [
     // Always on: the server has no switch for it, so it is always in the enabled list.
     id: "developer",
     nav: [
-      { to: "/my-teams", label: "My teams", section: "you", visibleTo: (u) => u.isTeamLead === true || u.role === "admin" },
-      { to: "/my-projects", label: "My projects", section: "you" },
+      { to: "/my-teams", label: "My Teams", section: "you", visibleTo: (u) => u.isTeamLead === true || u.role === "admin" },
+      { to: "/my-projects", label: "My Projects", section: "you" },
     ],
     routes: [
       { path: "/my-projects", element: <MyProjectsPage /> },
@@ -78,11 +78,11 @@ export const WEB_MODULES: readonly WebModule[] = [
   },
   {
     id: "malicious",
-    nav: [{ to: "/malicious", label: "Malicious packages", section: "estate" }],
+    nav: [{ to: "/malicious", label: "Malicious Packages", section: "estate" }],
     routes: [{ path: "/malicious", element: <MaliciousPage /> }],
     pagesExplainDisabled: true,
     adminPages: [
-      { path: "malicious", label: "Malicious packages", element: <AdminMaliciousPage />, section: "scanners" },
+      { path: "malicious", label: "Malicious Packages", element: <AdminMaliciousPage />, section: "scanners" },
     ],
     adminRedirects: [{ from: "malicious", to: "/admin/scanners/malicious" }],
   },
@@ -97,7 +97,7 @@ export const WEB_MODULES: readonly WebModule[] = [
       { path: "/analytics", element: <AnalyticsPage /> },
     ],
     // The monthly report's settings and past reports stay reachable while the module is off.
-    adminPages: [{ path: "reports", label: "Monthly report", element: <AdminReportsPage /> }],
+    adminPages: [{ path: "reports", label: "Monthly Report", element: <AdminReportsPage /> }],
   },
   {
     id: "directory",

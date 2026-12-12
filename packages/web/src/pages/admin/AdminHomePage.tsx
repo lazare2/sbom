@@ -36,23 +36,23 @@ export function AdminHomePage() {
   const malicious = useMaliciousStatus();
 
   const items: Item[] = [];
-  const apps = stats.data?.applications;
+  const apps = stats.data?.projects;
   if (apps) {
     items.push({
       key: "pending",
-      label: "Applications awaiting confirmation",
+      label: "Projects awaiting confirmation",
       value: formatNumber(apps.pendingConfirmation),
-      detail: "New names CI sent in: confirm them, or merge them into an existing application.",
+      detail: "New names CI sent in: confirm them, or merge them into an existing project.",
       tone: apps.pendingConfirmation > 0 ? "act" : "ok",
       to: "/admin/pending",
     });
     items.push({
       key: "stale",
-      label: "Stale applications",
+      label: "Stale projects",
       value: formatNumber(apps.stale),
       detail: `Active, but no build received in ${stats.data!.staleThresholdDays} days: still deployed, or retired?`,
       tone: apps.stale > 0 ? "warn" : "ok",
-      to: "/applications?staleOnly=true",
+      to: "/projects?staleOnly=true",
     });
     items.push({
       key: "never",
@@ -60,7 +60,7 @@ export function AdminHomePage() {
       value: formatNumber(apps.neverScanned),
       detail: "Registered, but CI has not sent a first SBOM yet.",
       tone: apps.neverScanned > 0 ? "warn" : "ok",
-      to: "/admin/applications",
+      to: "/admin/projects",
     });
   }
   if (access.data) {

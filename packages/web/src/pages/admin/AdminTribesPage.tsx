@@ -2,8 +2,8 @@ import { ExportTableButton, exportDate } from "../../components/ExportTable.tsx"
 import { useState } from "react";
 import type { TribeDetail, TribeSummary } from "@sbom/shared";
 import { formatNumber } from "../../lib/format.ts";
-import { useDeleteTribe, useSetTribeApplications, useSetTribeManagers, useSetTribeSquads } from "../../lib/mutations.ts";
-import { useEnvironments, useGrantableScope, useRoleName, useSquads, useTribe, useTribes, useUsers } from "../../lib/queries.ts";
+import { useDeleteTribe, useSetTribeProjects, useSetTribeManagers, useSetTribeSquads } from "../../lib/mutations.ts";
+import { useGrantableScope, useRoleName, useSquads, useTribe, useTribes, useUsers } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
 import { TribeFormModal } from "../../components/TeamForms.tsx";
 import { ManageDialog, TwoPane, TypeTag, changeWords, diffCount } from "../../components/ManageDialog.tsx";
@@ -67,7 +67,7 @@ export function AdminTribesPage() {
                   { header: "Description", value: (t) => t.description, width: 36 },
                   { header: "Email", value: (t) => t.email, width: 28 },
                   { header: "Squads", value: (t) => t.squadCount, width: 8 },
-                  { header: "Projects", value: (t) => t.applicationCount, width: 10 },
+                  { header: "Projects", value: (t) => t.projectCount, width: 10 },
                   { header: "Members", value: (t) => t.memberCount, width: 10 },
                   { header: "Created", value: (t) => exportDate(t.createdAt), width: 18 },
                 ]}
@@ -150,7 +150,7 @@ export function AdminTribesPage() {
                       {formatNumber(tribe.memberCount)}
                     </Td>
                     <Td align="right" className="nums">
-                      {formatNumber(tribe.applicationCount)}
+                      {formatNumber(tribe.projectCount)}
                     </Td>
                     <Td align="right">
                       <div className="flex flex-wrap justify-end gap-1.5">
@@ -206,7 +206,7 @@ export function AdminTribesPage() {
         <p>
           Deletes <strong className="text-text-base">{deleteTarget?.name}</strong>. Its{" "}
           {deleteTarget?.squadCount ?? 0} squads stay as they are. Their members lose only the{" "}
-          {deleteTarget?.applicationCount ?? 0} projects assigned to this tribe, and those projects
+          {deleteTarget?.projectCount ?? 0} projects assigned to this tribe, and those projects
           lose it from their Tribe attribute.
         </p>
       </ConfirmDeleteModal>
@@ -240,33 +240,30 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
  */
 function TribeEditor({ tribe, initialTab, onClose }: { tribe: TribeDetail; initialTab: TribeTab; onClose: () => void }) {
   const saveSquads = useSetTribeSquads();
-  const saveApps = useSetTribeApplications();
+  const saveApps = useSetTribeProjects();
   const saveManagers = useSetTribeManagers();
   const roleName = useRoleName();
   const allSquads = useSquads();
-  const environments = useEnvironments();
-  const environmentIds = (environments.data?.environments ?? []).map((e) => e.id);
-  const envName = (id: string) => environments.data?.environments.find((e) => e.id === id)?.name ?? "";
   const [tab, setTab] = useState<TribeTab>(initialTab);
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search, 250);
   const lower = debounced.trim().toLowerCase();
 
   const [squads, setSquads] = useState(tribe.squads);
-  const [apps, setApps] = useState(tribe.applications);
+  const [apps, setApps] = useState(tribe.projects);
   const [managers, setManagers] = useState(tribe.managers);
   const users = useUsers({ search: tab === "managers" ? debounced || undefined : undefined, pageSize: 50, isActive: "true" });
-  const grantable = useGrantableScope(environmentIds, tab === "projects" ? debounced : "");
+  const grantable = useGrantableScope(tab === "projects" ? debounced : "");
 
   const d1 = diffCount(tribe.squads.map((x) => x.id), squads.map((x) => x.id));
-  const d2 = diffCount(tribe.applications.map((x) => x.id), apps.map((x) => x.id));
+  const d2 = diffCount(tribe.projects.map((x) => x.id), apps.map((x) => x.id));
   const d3 = diffCount(tribe.managers.map((x) => x.id), managers.map((x) => x.id));
   const changes = changeWords(d1.added + d2.added + d3.added, d1.removed + d2.removed + d3.removed);
   const saving = saveSquads.isPending || saveApps.isPending || saveManagers.isPending;
 
   async function save() {
     if (!sameSet(tribe.squads.map((x) => x.id), squads.map((x) => x.id))) await saveSquads.mutateAsync({ id: tribe.id, squadIds: squads.map((x) => x.id) });
-    if (!sameSet(tribe.applications.map((x) => x.id), apps.map((x) => x.id))) await saveApps.mutateAsync({ id: tribe.id, applicationIds: apps.map((x) => x.id) });
+    if (!sameSet(tribe.projects.map((x) => x.id), apps.map((x) => x.id))) await saveApps.mutateAsync({ id: tribe.id, projectIds: apps.map((x) => x.id) });
     if (!sameSet(tribe.managers.map((x) => x.id), managers.map((x) => x.id))) await saveManagers.mutateAsync({ id: tribe.id, userIds: managers.map((x) => x.id) });
     onClose();
   }
@@ -326,33 +323,32 @@ function TribeEditor({ tribe, initialTab, onClose }: { tribe: TribeDetail; initi
       ) : tab === "projects" ? (
         <TwoPane
           leftTitle="Projects assigned to this tribe"
-          headers={["Project", "Type", "Environment"]}
+          headers={["Project", "Type", "Environments"]}
           leftPlaceholder="Search projects…"
           emptyLeft="No projects assigned to this tribe directly."
           rows={apps.map((a) => ({
             id: a.id,
             name: a.name,
-            middle: <TypeTag kind="application" />,
-            third: a.environmentName,
-            isNew: !tribe.applications.some((x) => x.id === a.id),
+            middle: <TypeTag kind="project" />,
+            third: a.environmentNames.join(" · "),
+            isNew: !tribe.projects.some((x) => x.id === a.id),
             onRemove: () => setApps((l) => l.filter((x) => x.id !== a.id)),
           }))}
           rightTitle="Add projects"
           search={search}
           onSearch={setSearch}
-          rightPlaceholder="Search applications…"
+          rightPlaceholder="Search projects…"
           addLoading={grantable.isLoading}
-          rightNote={grantable.truncated ? <p className="text-[11px] text-warn">More applications exist than are listed: search by name.</p> : null}
-          addRows={grantable.applications
+          rightNote={grantable.truncated ? <p className="text-[11px] text-warn">More projects exist than are listed: search by name.</p> : null}
+          addRows={grantable.projects
             .filter((a) => !apps.some((x) => x.id === a.id))
-            .sort((a, b) => a.name.localeCompare(b.name))
             .map((a) => ({
               id: a.id,
               name: a.name,
-              sub: envName(a.environmentId),
-              onAdd: () => setApps((l) => [...l, { id: a.id, name: a.name, environmentId: a.environmentId, environmentName: envName(a.environmentId) }]),
+              sub: a.environmentNames.join(" · ") || "no builds yet",
+              onAdd: () => setApps((l) => [...l, a]),
             }))}
-          rightHint="The project's Tribe attribute shows this tribe."
+          rightHint="Covers the project in every environment. Its Tribe attribute shows this tribe."
         />
       ) : (
         <TwoPane

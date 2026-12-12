@@ -25,7 +25,7 @@ const DAY_MS = 86_400_000;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 export interface BuildFact {
-  applicationId: string;
+  instanceId: string;
   scanId: string;
   createdAt: Date;
   sha: string;
@@ -37,7 +37,7 @@ export interface BuildFact {
 }
 
 export interface BuildPair {
-  applicationId: string;
+  instanceId: string;
   from: BuildFact;
   to: BuildFact;
   /** The later build arrived inside the reporting window. */
@@ -80,7 +80,7 @@ export function buildPairs(builds: readonly BuildFact[], periodStart: Date): {
     const from = distinct[i - 1]!;
     const to = distinct[i]!;
     pairs.push({
-      applicationId: to.applicationId,
+      instanceId: to.instanceId,
       from,
       to,
       inWindow: to.createdAt >= periodStart,
@@ -245,11 +245,11 @@ export function attentionProjects(
   };
   return projects
     .map((p) => ({
-      applicationId: p.applicationId,
+      instanceId: p.instanceId,
       name: p.name,
       squads: p.squads,
       tribes: p.tribes,
-      flags: attentionFlags(p, risk.get(p.applicationId), settings),
+      flags: attentionFlags(p, risk.get(p.instanceId), settings),
     }))
     .filter((p) => p.flags.length > 0)
     .sort(
@@ -284,7 +284,7 @@ const mean = (values: number[]) => (values.length === 0 ? 0 : round1(values.redu
 
 /** Averages per build pair for one project, plus its latest pair. */
 export function projectBuildDeltas(
-  applicationId: string,
+  instanceId: string,
   name: string,
   pairs: readonly BuildPair[],
   deltas: ReadonlyMap<string, BuildDeltaPair>,
@@ -293,7 +293,7 @@ export function projectBuildDeltas(
   const windowDeltas = inWindow.map((p) => deltas.get(p.to.scanId) ?? zeroPair());
   const last = pairs.find((p) => p.isLast && p.comparable);
   return {
-    applicationId,
+    instanceId,
     name,
     comparedBuilds: inWindow.length,
     average: windowDeltas.length > 0 ? mapPair(windowDeltas, mean) : null,
@@ -384,10 +384,10 @@ export function rollup(
     const changes = withVulns.flatMap((v) => (v.criticalHighChange === null ? [] : [v.criticalHighChange]));
     rows.push({
       name,
-      applications: members.length,
+      projects: members.length,
       buildsInWindow: members.reduce((n, m) => n + m.builds.inWindow, 0),
       averageDaysBetweenBuilds: cadences.length > 0 ? mean(cadences) : null,
-      flaggedApplications: members.filter((m) => flagged.has(m.applicationId)).length,
+      flaggedProjects: members.filter((m) => flagged.has(m.instanceId)).length,
       vulnerabilities:
         members.length > 0 && members.every((m) => m.vulnerabilities === null)
           ? null

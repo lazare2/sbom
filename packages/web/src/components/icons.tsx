@@ -24,6 +24,13 @@ function Outline({ children, className = "size-[18px]" }: { children: ReactNode;
 }
 
 const PATHS: Record<string, ReactNode> = {
+  "/environments-overview": (
+    <>
+      <rect x="3" y="4" width="5" height="16" rx="1" />
+      <rect x="9.5" y="4" width="5" height="16" rx="1" />
+      <rect x="16" y="4" width="5" height="16" rx="1" />
+    </>
+  ),
   "/my-teams": (
     <>
       <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -47,7 +54,7 @@ const PATHS: Record<string, ReactNode> = {
       <rect width="7" height="5" x="3" y="16" rx="1" />
     </>
   ),
-  "/applications": (
+  "/projects": (
     <>
       <rect x="2" y="4" width="20" height="16" rx="2" />
       <path d="M2 8h20" />

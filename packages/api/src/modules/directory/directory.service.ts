@@ -6,7 +6,7 @@ import { setting } from "../../db/schema.js";
 import { BadRequestError } from "../../lib/errors.js";
 import { openSecret, sealSecret } from "../../lib/secret-box.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { DirectoryError, type DirectoryConnector } from "./connector.js";
 import { LdapConnector } from "./ldap-connector.js";
 

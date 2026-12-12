@@ -1,3 +1,4 @@
+import { projectHref, type ProjectRow } from "../lib/projectPaths.ts";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
@@ -11,9 +12,12 @@ import {
   type TeamFilter,
 } from "@sbom/shared";
 import { StatTile } from "../components/StatTile.tsx";
+import { useShownSeverities } from "../components/Severity.tsx";
 import { TeamFilterBanner, TeamFilterBar, teamFilterQuery } from "../components/TeamFilter.tsx";
 import { formatDate, formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
 import { managementReportPdfUrl, useManagementReport } from "../lib/queries.ts";
+import { useEnvironment } from "../environments/EnvironmentProvider.tsx";
+import { EnvironmentMultiPicker } from "../components/EnvironmentMultiPicker.tsx";
 import {
   Badge,
   Button,
@@ -46,6 +50,8 @@ export interface ReportSettings {
   from: string;
   to: string;
   history: number;
+  /** Environment id; empty means the header's selection. */
+  environment: string;
 }
 
 const PRESETS: Array<{ value: ReportPeriodPreset; label: string }> = [
@@ -84,7 +90,11 @@ export function ManagementReportView({
     onSettings(next);
   };
   const customReady = settings.period !== "custom" || (settings.from !== "" && settings.to !== "");
+  const { environments, current } = useEnvironment();
+  // Named explicitly, so the report (and its PDF, a plain link) is for this environment.
+  const environmentId = environments.some((e) => e.id === settings.environment) ? settings.environment : current.id;
   const params = {
+    environment: environmentId,
     period: settings.period,
     history: settings.history,
     ...(settings.period === "custom" ? { from: settings.from, to: settings.to } : {}),
@@ -95,6 +105,20 @@ export function ManagementReportView({
 
   return (
     <>
+      {/* Which environment the report describes: its own row, as on Inventory, apart from the settings. */}
+      {environments.length >= 2 ? (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="w-[100px] text-sm font-medium text-text-base">Environment</span>
+          <EnvironmentMultiPicker
+            multiple={false}
+            environments={environments}
+            selected={[environmentId]}
+            onChange={([id]) => onSettings({ environment: id! })}
+          />
+          <span className="text-xs text-text-faint">The report and its PDF describe this environment only.</span>
+        </div>
+      ) : null}
+
       <Card className="mb-4">
         <div className="flex flex-col gap-3 p-3">
           <div className="flex flex-wrap items-center gap-3">
@@ -209,6 +233,8 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
   const p = report.period;
   const label = periodLabel(p.period);
   const [projectList, setProjectList] = useState<"new" | "removed" | null>(null);
+  // Medium and low columns follow the admin's severity display setting, as every other table does.
+  const showMediumLow = useShownSeverities().includes("medium");
 
   if (!report.meta.vulnScanningEnabled && !report.meta.historyFrom) {
     return (
@@ -235,9 +261,9 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
 
       {/* ---------------- overview ---------------- */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1fr_1fr_2fr_1.2fr]">
-        <StatTile label="Projects scanned" value={p.projectsAtEnd} hint={`was ${formatNumber(p.projectsAtStart)} at the start`} />
+        <StatTile label="Projects Scanned" value={p.projectsAtEnd} hint={`was ${formatNumber(p.projectsAtStart)} at the start`} />
         <StatTile
-          label="New projects"
+          label="New Projects"
           value={report.newProjects.length}
           hint={report.newProjects.length > 0 ? `first scanned in ${label} · click to list` : `first scanned in ${label}`}
           onClick={report.newProjects.length > 0 ? () => setProjectList("new") : undefined}
@@ -265,7 +291,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
         </div>
         <div className="col-span-2 lg:col-span-1">
           <StatTile
-            label="Known to be exploited"
+            label="Known To Be Exploited"
             value={report.exploited.findings}
             hint={`${formatNumber(report.exploited.vulnerabilities)} CVEs in ${formatNumber(report.exploited.projects)} projects`}
             tone={report.exploited.findings > 0 ? "danger" : "ok"}
@@ -308,7 +334,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
 
       {/* ---------------- projects ---------------- */}
       <Card>
-        <CardHeader title="Top 10 projects by critical + high" subtitle={`Open findings at the end of ${label}.`} />
+        <CardHeader title="Top 10 Projects By Critical + High" subtitle={`Open findings at the end of ${label}.`} />
         {report.topProjects.length === 0 ? (
           <EmptyState title="No critical or high findings" />
         ) : (
@@ -322,22 +348,32 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Th>Tribe</Th>
                   <Th align="right">Critical</Th>
                   <Th align="right">High</Th>
-                  <Th align="right">Crit. + high</Th>
+                  {showMediumLow ? (
+                    <>
+                      <Th align="right">Medium</Th>
+                      <Th align="right">Low</Th>
+                    </>
+                  ) : null}
                   <Th align="right">Exploited</Th>
                 </tr>
               </thead>
               <tbody>
                 {report.topProjects.map((r, i) => (
-                  <Tr key={r.applicationId}>
+                  <Tr key={r.instanceId}>
                     <Td className="text-text-faint">{i + 1}</Td>
                     <Td>
-                      <ProjectLink id={r.applicationId} name={r.name} />
+                      <ProjectLink project={r} />
                     </Td>
                     <Td>{names(r.squads)}</Td>
                     <Td className="text-text-muted">{names(r.tribes)}</Td>
                     <Td align="right" className="nums font-semibold text-danger">{num(r.critical)}</Td>
                     <Td align="right" className="nums">{num(r.high)}</Td>
-                    <Td align="right" className="nums font-semibold">{formatNumber(r.critical + r.high)}</Td>
+                    {showMediumLow ? (
+                      <>
+                        <Td align="right" className="nums text-text-muted">{num(r.medium)}</Td>
+                        <Td align="right" className="nums text-text-muted">{num(r.low)}</Td>
+                      </>
+                    ) : null}
                     <Td align="right" className="nums">{num(r.exploited)}</Td>
                   </Tr>
                 ))}
@@ -349,7 +385,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
 
       <Card>
         <CardHeader
-          title="Projects with exploited vulnerabilities"
+          title="Top 10 Projects With Exploited Vulns"
           subtitle="Findings the scanners mark as known to be exploited in real attacks, most first."
         />
         {report.exploitedProjects.length === 0 ? (
@@ -364,26 +400,18 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Th>Squad</Th>
                   <Th>Tribe</Th>
                   <Th align="right">Exploited</Th>
-                  <Th>CVEs</Th>
                 </tr>
               </thead>
               <tbody>
                 {report.exploitedProjects.map((r, i) => (
-                  <Tr key={r.applicationId}>
+                  <Tr key={r.instanceId}>
                     <Td className="text-text-faint">{i + 1}</Td>
                     <Td>
-                      <ProjectLink id={r.applicationId} name={r.name} />
+                      <ProjectLink project={r} />
                     </Td>
                     <Td>{names(r.squads)}</Td>
                     <Td className="text-text-muted">{names(r.tribes)}</Td>
                     <Td align="right" className="nums font-semibold">{formatNumber(r.exploited)}</Td>
-                    <Td>
-                      <span className="flex flex-wrap gap-x-2">
-                        {r.vulnerabilities.map((v) => (
-                          <Mono key={v}>{v}</Mono>
-                        ))}
-                      </span>
-                    </Td>
                   </Tr>
                 ))}
               </tbody>
@@ -392,10 +420,10 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
         )}
       </Card>
 
-      {/* ---------------- packages and CVEs ---------------- */}
+      {/* ---------------- packages, then CVEs ---------------- */}
       <Card>
         <CardHeader
-          title="Top 10 vulnerable packages"
+          title="Top 10 Vulnerable Packages"
           subtitle="By critical and high CVEs on the versions in use. System packages built from one source (libssl3 and libcrypto3 from openssl) are one row."
         />
         {report.topPackages.length === 0 ? (
@@ -411,8 +439,13 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Th align="right">Versions</Th>
                   <Th align="right">Critical</Th>
                   <Th align="right">High</Th>
+                  {showMediumLow ? (
+                    <>
+                      <Th align="right">Medium</Th>
+                      <Th align="right">Low</Th>
+                    </>
+                  ) : null}
                   <Th align="right">Projects</Th>
-                  <Th>Fixed in</Th>
                 </tr>
               </thead>
               <tbody>
@@ -421,16 +454,18 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     <Td className="text-text-faint">{i + 1}</Td>
                     <Td>
                       <Mono>{r.name}</Mono>
-                      {r.packages.length > 1 || r.packages[0] !== r.name ? (
-                        <p className="mt-0.5 text-[11px] text-text-muted">as {r.packages.join(", ")}</p>
-                      ) : null}
                     </Td>
                     <Td className="text-text-muted">{r.ecosystem}</Td>
                     <Td align="right" className="nums">{formatNumber(r.versions)}</Td>
                     <Td align="right" className="nums font-semibold text-danger">{num(r.critical)}</Td>
                     <Td align="right" className="nums">{num(r.high)}</Td>
+                    {showMediumLow ? (
+                      <>
+                        <Td align="right" className="nums text-text-muted">{num(r.medium)}</Td>
+                        <Td align="right" className="nums text-text-muted">{num(r.low)}</Td>
+                      </>
+                    ) : null}
                     <Td align="right" className="nums font-semibold">{formatNumber(r.projects)}</Td>
-                    <Td>{r.fixVersions.length > 0 ? <Mono>{r.fixVersions[0]}</Mono> : <span className="text-text-faint">no fix yet</span>}</Td>
                   </Tr>
                 ))}
               </tbody>
@@ -454,7 +489,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Th>Exploited</Th>
                   <Th>Package</Th>
                   <Th align="right">Projects</Th>
-                  <Th>Fix available</Th>
+                  <Th width="3.5rem">Fix</Th>
                 </tr>
               </thead>
               <tbody>
@@ -462,7 +497,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Tr key={r.vulnerabilityId}>
                     <Td className="text-text-faint">{i + 1}</Td>
                     <Td>
-                      <Link to={`/vulnerabilities/${encodeURIComponent(r.vulnerabilityId)}`} className="font-mono text-xs text-accent hover:underline">
+                      <Link to={`/vulnerabilities/${encodeURIComponent(r.vulnerabilityId)}`} className="font-mono text-xs whitespace-nowrap text-accent hover:underline">
                         {r.id}
                       </Link>
                     </Td>
@@ -474,7 +509,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                       <Mono>{r.packages.join(", ")}</Mono>
                     </Td>
                     <Td align="right" className="nums font-semibold">{formatNumber(r.projects)}</Td>
-                    <Td>{r.fixAvailable ? "Yes" : <span className="text-text-faint">Not yet</span>}</Td>
+                    <Td className="whitespace-nowrap">{r.fixAvailable ? "Yes" : <span className="text-text-faint">No</span>}</Td>
                   </Tr>
                 ))}
               </tbody>
@@ -486,7 +521,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
       {/* ---------------- teams ---------------- */}
       <Card>
         <CardHeader
-          title="Top 10 squads by critical + high"
+          title="Top 10 Squads By Critical + High"
           subtitle="With how many of each squad's projects have at least one critical or high finding. A project on two squads counts in both."
         />
         {report.topSquads.length === 0 ? (
@@ -500,10 +535,15 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Th>Squad</Th>
                   <Th>Tribe</Th>
                   <Th align="right">Projects</Th>
-                  <Th align="right">With crit. / high</Th>
+                  <Th align="right">With Crit. / High</Th>
                   <Th align="right">Critical</Th>
                   <Th align="right">High</Th>
-                  <Th align="right">Crit. + high</Th>
+                  {showMediumLow ? (
+                    <>
+                      <Th align="right">Medium</Th>
+                      <Th align="right">Low</Th>
+                    </>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
@@ -518,7 +558,12 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     </Td>
                     <Td align="right" className="nums font-semibold text-danger">{num(r.critical)}</Td>
                     <Td align="right" className="nums">{num(r.high)}</Td>
-                    <Td align="right" className="nums font-semibold">{formatNumber(r.critical + r.high)}</Td>
+                    {showMediumLow ? (
+                      <>
+                        <Td align="right" className="nums text-text-muted">{num(r.medium)}</Td>
+                        <Td align="right" className="nums text-text-muted">{num(r.low)}</Td>
+                      </>
+                    ) : null}
                   </Tr>
                 ))}
               </tbody>
@@ -541,7 +586,12 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Th align="right">Projects</Th>
                   <Th align="right">Critical</Th>
                   <Th align="right">High</Th>
-                  <Th align="right">Crit. + high</Th>
+                  {showMediumLow ? (
+                    <>
+                      <Th align="right">Medium</Th>
+                      <Th align="right">Low</Th>
+                    </>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
@@ -552,7 +602,12 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     <Td align="right" className="nums">{formatNumber(r.projects)}</Td>
                     <Td align="right" className="nums font-semibold text-danger">{num(r.critical)}</Td>
                     <Td align="right" className="nums">{num(r.high)}</Td>
-                    <Td align="right" className="nums font-semibold">{formatNumber(r.critical + r.high)}</Td>
+                    {showMediumLow ? (
+                      <>
+                        <Td align="right" className="nums text-text-muted">{num(r.medium)}</Td>
+                        <Td align="right" className="nums text-text-muted">{num(r.low)}</Td>
+                      </>
+                    ) : null}
                   </Tr>
                 ))}
               </tbody>
@@ -807,7 +862,7 @@ function FixTable({ title, rows, empty }: { title: string; rows: ReportSquadFixe
                 <Th width="2.5rem">#</Th>
                 <Th>Squad</Th>
                 <Th align="right">Fixed</Th>
-                <Th align="right">Of open</Th>
+                <Th align="right">Of Open</Th>
               </tr>
             </thead>
             <tbody>
@@ -833,10 +888,10 @@ function FixTable({ title, rows, empty }: { title: string; rows: ReportSquadFixe
 // small helpers
 // ---------------------------------------------------------------------------
 
-function ProjectLink({ id, name }: { id: string; name: string }) {
+function ProjectLink({ project }: { project: ProjectRow & { name: string } }) {
   return (
-    <Link to={`/applications/${id}`} className="font-medium text-accent hover:underline">
-      {name}
+    <Link to={projectHref(project)} className="font-medium text-accent hover:underline">
+      {project.name}
     </Link>
   );
 }
@@ -933,12 +988,12 @@ function ProjectListModal({
               </thead>
               <tbody>
                 {shown.map((r) => (
-                  <Tr key={r.applicationId}>
+                  <Tr key={r.instanceId}>
                     <Td>
                       {r.exists === false ? (
                         <span title="Deleted from the platform">{r.name}</span>
                       ) : (
-                        <Link to={`/applications/${r.applicationId}`} className="font-medium text-accent hover:underline">
+                        <Link to={projectHref(r)} className="font-medium text-accent hover:underline">
                           {r.name}
                         </Link>
                       )}

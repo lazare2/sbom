@@ -5,7 +5,7 @@ import { idParamSchema, listScanComponentsQuerySchema } from "@sbom/shared";
 import { parseOrThrow } from "../../lib/validate.js";
 
 /**
- * Read-only scan endpoints. Same access rule as applications: any authenticated
+ * Read-only scan endpoints. Same access rule as projects: any authenticated
  * user, no write access.
  *
  * Note the route prefix is `/scans` for GETs while ingestion POSTs to the same
@@ -13,11 +13,11 @@ import { parseOrThrow } from "../../lib/validate.js";
  * session-auth hook here cannot ever apply to the CI upload, and vice versa.
  */
 export async function scanRoutes(fastify: FastifyInstance): Promise<void> {
-  const { scans, applications } = fastify.ctx;
+  const { scans, projects } = fastify.ctx;
 
   fastify.addHook("preHandler", fastify.requireAuth);
 
-  /** Recent activity across all applications, for the dashboard. */
+  /** Recent activity across all projects, for the dashboard. */
   fastify.get("/recent", async (request, reply) => {
     const { limit } = parseOrThrow(
       z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }),
@@ -43,14 +43,14 @@ export async function scanRoutes(fastify: FastifyInstance): Promise<void> {
     // its components, which would otherwise return a misleading empty page.
     const access = await readAccess(request);
     await scans.getById(id, access);
-    return reply.send(await applications.listComponentsOfScan(id, query, access));
+    return reply.send(await projects.listComponentsOfScan(id, query, access));
   });
 
   fastify.get("/:id/ecosystems", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const access = await readAccess(request);
     await scans.getById(id, access);
-    return reply.send({ ecosystems: await applications.listEcosystemsOfScan(id, access) });
+    return reply.send({ ecosystems: await projects.listEcosystemsOfScan(id, access) });
   });
 
   /**

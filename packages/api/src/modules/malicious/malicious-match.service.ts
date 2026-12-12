@@ -3,7 +3,7 @@ import type { MaliciousMatchMode } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import type { MaliciousVersionRange } from "../../db/schema.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { normalizePackageName, reportCoversVersion, type MatchableReport } from "./matching.js";
 
 /**

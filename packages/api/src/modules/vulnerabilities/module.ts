@@ -60,8 +60,8 @@ export const vulnerabilitiesModule: PlatformModule = {
         "no_known means the scanner knows nothing against it in its current database - not a " +
         "guarantee. not_assessed when the scanner cannot judge that kind of package. Rate limited.",
     },
-    "POST /api/v1/applications/:id/accepted-risks": {
-      summary: "Accept a risk on one project: for its squad leads, its tribe managers and administrators.",
+    "POST /api/v1/projects/:id/accepted-risks": {
+      summary: "Accept a risk on one project, in every environment: for its squad leads, its tribe managers and administrators.",
       tag: "Vulnerabilities",
       auth: "user",
       body: acceptRiskSchema,
@@ -95,11 +95,16 @@ export const vulnerabilitiesModule: PlatformModule = {
   /** One line per package to upgrade, one for the base image, one for what has no fix yet. */
   actionPlan: {
     async actions(ctx, request) {
-      const { findings, context, environmentId } = await planInputFor(ctx.db, request.applicationId);
+      const { findings, context, environmentId } = await planInputFor(ctx.db, request.instanceId);
       const targets = await ctx.settings.getTargetDates();
+      const soon: typeof ctx.fixAdvisor.walkMany = async (p) => {
+        const { versions, checking } = await ctx.fixAdvisor.walkSoon(p);
+        if (checking) request.onChecking?.();
+        return versions;
+      };
       const recommended = environmentId
         ? await recommendedVersions(ctx.db, environmentId, findings.filter((f) => f.origin === "app"), (p) =>
-            request.cachedOnly ? ctx.fixAdvisor.walkCached(p) : ctx.fixAdvisor.walkMany(p),
+            request.cachedOnly ? ctx.fixAdvisor.walkCached(p) : soon(p),
           )
         : new Map();
       return buildActionPlan(findings, { ...context, recommended }, { targets, since: request.since, now: new Date() });
@@ -107,8 +112,8 @@ export const vulnerabilitiesModule: PlatformModule = {
   },
 
   projectUrgency: {
-    counts: async (ctx, applicationIds, visits) =>
-      urgencyCountsFor(ctx.db, applicationIds, await ctx.settings.getTargetDates(), visits),
+    counts: async (ctx, instanceIds, visits) =>
+      urgencyCountsFor(ctx.db, instanceIds, await ctx.settings.getTargetDates(), visits),
   },
 
   async startupCheck(ctx) {

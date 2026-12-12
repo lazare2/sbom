@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { uuidSchema } from "./common.js";
-import { USER_APPLICATION_GRANT_LIMIT } from "./application-access.js";
+import { USER_PROJECT_GRANT_LIMIT } from "./project-access.js";
+import type { ProjectRef } from "./project.js";
 import { teamDescriptionSchema, teamEmailSchema, teamNameSchema, type TeamRef } from "./squad.js";
 
 /**
@@ -8,10 +9,10 @@ import { teamDescriptionSchema, teamEmailSchema, teamNameSchema, type TeamRef } 
  *
  * Tribe -> squad -> user. A tribe has no members of its own; its people are the members of its
  * squads, and a squad can sit under more than one tribe. What a tribe adds is a home for
- * applications that belong to the tribe as a whole: every member of every squad in the tribe can
- * see an application assigned to it, in addition to whatever their squads reach.
+ * projects that belong to the tribe as a whole: every member of every squad in the tribe can
+ * see a project assigned to it, in addition to whatever their squads reach.
  *
- * An application's "tribe" attribute lists the tribes it is assigned to directly, and editing the
+ * A project's "tribe" attribute lists the tribes it is assigned to directly, and editing the
  * attribute assigns and unassigns, the same way the "squad" attribute works for squads.
  */
 
@@ -39,11 +40,11 @@ export const setTribeSquadsSchema = z
   .transform((v) => ({ squadIds: [...new Set(v.squadIds)] }));
 export type SetTribeSquads = z.infer<typeof setTribeSquadsSchema>;
 
-/** The complete list of applications assigned to a tribe directly. */
-export const setTribeApplicationsSchema = z
-  .object({ applicationIds: z.array(uuidSchema).max(USER_APPLICATION_GRANT_LIMIT) })
-  .transform((v) => ({ applicationIds: [...new Set(v.applicationIds)] }));
-export type SetTribeApplications = z.infer<typeof setTribeApplicationsSchema>;
+/** The complete list of projects assigned to a tribe directly. */
+export const setTribeProjectsSchema = z
+  .object({ projectIds: z.array(uuidSchema).max(USER_PROJECT_GRANT_LIMIT) })
+  .transform((v) => ({ projectIds: [...new Set(v.projectIds)] }));
+export type SetTribeProjects = z.infer<typeof setTribeProjectsSchema>;
 
 export interface TribeSummary {
   id: string;
@@ -51,8 +52,8 @@ export interface TribeSummary {
   email: string | null;
   description: string | null;
   squadCount: number;
-  /** Applications assigned to the tribe directly. */
-  applicationCount: number;
+  /** Projects assigned to the tribe directly. */
+  projectCount: number;
   /** Distinct people across all of the tribe's squads. */
   memberCount: number;
   /** The people managing this tribe (Tribe manager). */
@@ -66,15 +67,7 @@ export interface TribeSquad extends TeamRef {
   memberCount: number;
 }
 
-/** An application assigned to a tribe, with the estate it lives in. */
-export interface TribeApplication {
-  id: string;
-  name: string;
-  environmentId: string;
-  environmentName: string;
-}
-
 export interface TribeDetail extends TribeSummary {
   squads: TribeSquad[];
-  applications: TribeApplication[];
+  projects: ProjectRef[];
 }

@@ -64,7 +64,7 @@ function delta(over: (d: BuildDeltaPair) => void): BuildDeltaPair {
 
 function project(name: string, over: Partial<ProjectProgress> = {}): ProjectProgress {
   return {
-    applicationId: name,
+    instanceId: name,
     name,
     status: "active",
     squads: ["Payments"],
@@ -105,10 +105,10 @@ function fullReport(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
       attentionSettings: DEFAULT_ATTENTION_SETTINGS,
     },
     totals: {
-      applications: 412,
-      activeApplications: 400,
-      inactiveApplications: 12,
-      pendingApplications: 3,
+      projects: 412,
+      activeProjects: 400,
+      inactiveProjects: 12,
+      pendingProjects: 3,
       scans: 8421,
       scansInPeriod: 977,
       distinctPackages: 50000,
@@ -122,17 +122,17 @@ function fullReport(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
       stale: 36,
       neverScanned: 12,
       pendingConfirmation: 3,
-      worstOffenders: [{ applicationId: "x", name: "forgotten-service", lastScanAt: null, daysSinceScan: null }],
+      worstOffenders: [{ instanceId: "x", name: "forgotten-service", lastScanAt: null, daysSinceScan: null }],
     },
     progress: {
       projects,
       squads: [
         {
           name: "Payments",
-          applications: 1,
+          projects: 1,
           buildsInWindow: 6,
           averageDaysBetweenBuilds: 4.5,
-          flaggedApplications: 1,
+          flaggedProjects: 1,
           vulnerabilities: {
             comparedBuilds: 5,
             fixed: 7421,
@@ -146,10 +146,10 @@ function fullReport(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
         },
         {
           name: null,
-          applications: 1,
+          projects: 1,
           buildsInWindow: 6,
           averageDaysBetweenBuilds: 4.5,
-          flaggedApplications: 0,
+          flaggedProjects: 0,
           vulnerabilities: null,
         },
       ],
@@ -158,7 +158,7 @@ function fullReport(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
     attention: {
       projects: [
         {
-          applicationId: "payments-api",
+          instanceId: "payments-api",
           name: "payments-api",
           squads: ["Payments"],
           tribes: [],
@@ -176,8 +176,8 @@ function fullReport(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
         {
           name: "jackson-databind",
           ecosystem: "maven",
-          applications: 14,
-          applicationList: [],
+          projects: 14,
+          projectList: [],
           critical: 8,
           knownExploited: 1,
           versionsInUse: 3,
@@ -185,12 +185,12 @@ function fullReport(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
           reason: "",
         },
       ],
-      fragmentationRising: [{ name: "lodash", ecosystem: "npm", versionsAtStart: 2, versionsNow: 5, applications: 9 }],
+      fragmentationRising: [{ name: "lodash", ecosystem: "npm", versionsAtStart: 2, versionsNow: 5, projects: 9 }],
     },
     buildDeltas: {
       projects: [
         {
-          applicationId: "payments-api",
+          instanceId: "payments-api",
           name: "payments-api",
           comparedBuilds: 5,
           average: delta((d) => {
@@ -214,21 +214,21 @@ function fullReport(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
       identicalRebuildsSkipped: 3,
     },
     newPackages: [
-      { componentId: "1", name: "left-pad", version: "1.3.0", ecosystem: "npm", firstSeenAt: "2026-10-20T00:00:00.000Z", applications: 2 },
+      { componentId: "1", name: "left-pad", version: "1.3.0", ecosystem: "npm", firstSeenAt: "2026-10-20T00:00:00.000Z", projects: 2 },
     ],
     velocity: {
       scans: 977,
-      applicationsScanned: 288,
-      applicationsCompared: 240,
-      applicationsWithoutBaseline: 12,
-      applicationsUnchanged: 36,
+      projectsScanned: 288,
+      projectsCompared: 240,
+      projectsWithoutBaseline: 12,
+      projectsUnchanged: 36,
       packagesAdded: 120,
       packagesRemoved: 80,
       packagesUpgraded: 600,
     },
     activity: [
-      { bucketStart: "2026-10-12T00:00:00.000Z", scans: 30, applications: 10 },
-      { bucketStart: "2026-10-13T00:00:00.000Z", scans: 45, applications: 12 },
+      { bucketStart: "2026-10-12T00:00:00.000Z", scans: 30, projects: 10 },
+      { bucketStart: "2026-10-13T00:00:00.000Z", scans: 45, projects: 12 },
     ],
     ...overrides,
   };
@@ -358,7 +358,7 @@ describe("renderReportPdf edge cases", () => {
       meta: { ...fullReport().meta, filter: { squad: ["Payments"], tribe: [], group: [] }, filterLabel: "squad Payments" },
     });
     const pages = await extract(await renderReportPdf(report));
-    expect(pages[0]!.text).toContain("Only applications in squad Payments.");
+    expect(pages[0]!.text).toContain("Only projects in squad Payments.");
   });
 
   it("reports full coverage differently from partial coverage", async () => {
@@ -387,7 +387,7 @@ describe("renderReportPdf edge cases", () => {
           progress: { projects: many, squads: [], tribes: [] },
           attention: {
             ...fullReport().attention,
-            projects: many.map((p) => ({ ...fullReport().attention.projects[0]!, applicationId: p.applicationId, name: p.name })),
+            projects: many.map((p) => ({ ...fullReport().attention.projects[0]!, instanceId: p.instanceId, name: p.name })),
           },
         }),
       ),

@@ -123,7 +123,7 @@ function ConnectionCard() {
   return (
     <Card>
       <CardHeader
-        title="Active Directory connection"
+        title="Active Directory Connection"
         subtitle="LDAPS only (encrypted). A read-only service account is enough: the platform never changes anything in the directory."
       />
       <div className="space-y-4 p-4 pt-0">
@@ -237,7 +237,7 @@ function SwitchCard() {
   return (
     <Card>
       <CardHeader
-        title="Use the directory"
+        title="Use The Directory"
         subtitle="Off until you switch it on. Off, nothing reads the directory and squads stay exactly as they are."
       />
       <div className="space-y-2 p-4 pt-0">
@@ -261,7 +261,7 @@ function GroupSearchCard() {
   const groups = useDirectoryGroups(term);
   return (
     <Card>
-      <CardHeader title="Find a group" subtitle="Search the directory's groups by name, to check what the platform can see." />
+      <CardHeader title="Find A Group" subtitle="Search the directory's groups by name, to check what the platform can see." />
       <div className="space-y-3 p-4 pt-0">
         <TextInput value={q} onChange={setQ} placeholder="At least two letters, e.g. Squad" ariaLabel="Search directory groups" />
         {term.trim().length < 2 ? null : groups.isLoading ? (
@@ -312,7 +312,7 @@ function SquadLinksCard({ enabled }: { enabled: boolean }) {
         {squads.isLoading ? (
           <LoadingBlock />
         ) : list.length === 0 ? (
-          <p className="text-sm text-text-muted">No squads yet. Create them under Administration → Access → Squads.</p>
+          <p className="text-sm text-text-muted">No squads yet. Create them under Administration → People & access → Squads.</p>
         ) : (
           <ul className="divide-y divide-border-base rounded-md border border-border-base">
             {list.map((squad) => (

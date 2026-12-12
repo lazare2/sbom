@@ -150,7 +150,7 @@ describe("the module registry", () => {
   function fakeCtx(overrides: Partial<AppContext> = {}) {
     return {
       config: { NODE_ENV: "test" },
-      applications: { getById: vi.fn(async () => ({})) },
+      projects: { getById: vi.fn(async () => ({})) },
       ...overrides,
     } as unknown as AppContext;
   }
@@ -196,11 +196,11 @@ describe("the module registry", () => {
       const t = testModule();
       const actions = vi.spyOn(t.module.actionPlan!, "actions");
       const ctx = fakeCtx({
-        applications: {
+        projects: {
           getById: vi.fn(async () => {
-            throw new NotFoundError("Application not found");
+            throw new NotFoundError("Project not found");
           }),
-        } as unknown as AppContext["applications"],
+        } as unknown as AppContext["projects"],
       });
       const registry = new ModuleRegistry([t.module]);
       await expect(registry.actionPlan(ctx, "app-1", access)).rejects.toBeInstanceOf(NotFoundError);
@@ -270,6 +270,7 @@ describe("the vulnerabilities and malicious-packages switches", () => {
       },
       audit: { record: vi.fn(async () => {}) },
       vulnWorker: { requestBackfillAfterEnable: vi.fn() },
+      vulnDb: { forgetScannerState: vi.fn() },
     } as unknown as AppContext;
   }
 

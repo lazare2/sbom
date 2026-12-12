@@ -1,11 +1,12 @@
+import { environmentApi, projectPath } from "../lib/projectPaths.ts";
 import { api } from "../lib/api.ts";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import type { ApplicationStatus, AttributeDefinition, ApplicationSummary, PlatformBreakdown } from "@sbom/shared";
-import { applicationSort, sortDirections } from "@sbom/shared";
+import type { ProjectInstanceStatus, AttributeDefinition, ProjectInEnvironment, PlatformBreakdown } from "@sbom/shared";
+import { projectSort, sortDirections } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
 import {
-  useApplications,
+  useProjects,
   useAttributeDefinitions,
   useGroups,
   useAttributeValues,
@@ -41,19 +42,19 @@ import {
 const ALL_STATUSES = ["active", "inactive", "pending_confirmation"] as const;
 // From the shared declaration, so the headers and the API's validation cannot disagree
 // about which columns are sortable.
-const SORT_FIELDS = applicationSort.fields;
+const SORT_FIELDS = projectSort.fields;
 const DIRECTIONS = sortDirections;
 
 
 /**
  * Default status filter mirrors the API's own default: active plus unconfirmed.
- * Inactive applications are excluded until asked for, but unconfirmed ones are
+ * Inactive projects are excluded until asked for, but unconfirmed ones are
  * visible to everyone - a scan from an unrecognised repo should be discoverable
  * immediately rather than waiting on an admin.
  */
 const DEFAULTS = {
   search: "",
-  status: ["active", "pending_confirmation"] as ApplicationStatus[],
+  status: ["active", "pending_confirmation"] as ProjectInstanceStatus[],
   tribe: [] as string[],
   squad: [] as string[],
   owner: [] as string[],
@@ -63,15 +64,15 @@ const DEFAULTS = {
   /** Admin-defined attributes, as `key:value`; values of one key are alternatives. */
   attr: [] as string[],
   /**
-   * Platform filters, matched against each application's CURRENT build. Held as
+   * Platform filters, matched against each project's CURRENT build. Held as
    * one combined string per axis (`alpine|3.20`) so a single select can offer
    * both "any Alpine" and "Alpine 3.20" without needing two controls.
    */
   os: [] as string[],
   runtime: [] as string[],
   staleOnly: false,
-  sortBy: applicationSort.defaultField,
-  sortDir: applicationSort.defaultDirection,
+  sortBy: projectSort.defaultField,
+  sortDir: projectSort.defaultDirection,
   /** Which attribute `sortBy=attribute` refers to. */
   sortAttribute: "",
   page: 1,
@@ -93,8 +94,8 @@ const urlSpec = {
     os: withVersion(readStringList(params, "os"), params.get("osVersion")),
     runtime: withVersion(readStringList(params, "runtime"), params.get("runtimeVersion")),
     staleOnly: readBool(params, "staleOnly"),
-    sortBy: readEnum(params, "sortBy", SORT_FIELDS, applicationSort.defaultField),
-    sortDir: readEnum(params, "sortDir", DIRECTIONS, applicationSort.defaultDirection),
+    sortBy: readEnum(params, "sortBy", SORT_FIELDS, projectSort.defaultField),
+    sortDir: readEnum(params, "sortDir", DIRECTIONS, projectSort.defaultDirection),
     sortAttribute: readString(params, "sortAttribute"),
     page: readNumber(params, "page", 1),
   }),
@@ -105,7 +106,7 @@ function withVersion(values: string[], version: string | null): string[] {
   return version && values.length === 1 && !values[0]!.includes("|") ? [`${values[0]}|${version}`] : values;
 }
 
-export function ApplicationsPage() {
+export function ProjectsPage() {
   const { state, setState, reset } = useUrlState(urlSpec);
 
   // Local mirror so typing stays instant while the request is debounced.
@@ -142,7 +143,7 @@ export function ApplicationsPage() {
     [state],
   );
 
-  const { data, isLoading, isFetching, error, refetch } = useApplications(queryParams);
+  const { data, isLoading, isFetching, error, refetch } = useProjects(queryParams);
   const { data: definitions } = useAttributeDefinitions();
   const tribes = useAttributeValues("tribe");
   const squads = useAttributeValues("squad");
@@ -158,7 +159,7 @@ export function ApplicationsPage() {
   const groups = useGroups({ pageSize: 200 });
 
 
-  function toggleStatus(status: ApplicationStatus) {
+  function toggleStatus(status: ProjectInstanceStatus) {
     const next = state.status.includes(status)
       ? state.status.filter((s) => s !== status)
       : [...state.status, status];
@@ -166,7 +167,7 @@ export function ApplicationsPage() {
     setState({ status: next.length > 0 ? next : DEFAULTS.status });
   }
 
-  const sort = useServerSort(applicationSort, state, setState);
+  const sort = useServerSort(projectSort, state, setState);
 
   /*
     Attribute columns share one sort field and are distinguished by `sortAttribute`, so
@@ -200,7 +201,7 @@ export function ApplicationsPage() {
     statusChanged;
 
   /*
-    Hosting (where the application runs: Kubernetes, a cloud, a server) sits on the bar. It is
+    Hosting (where the project runs: Kubernetes, a cloud, a server) sits on the bar. It is
     an admin-defined attribute, found by its label so renaming its key cannot hide it.
   */
   const hosting = definitions?.find((d) => d.isActive && /^(hosting|platform)$/i.test(d.label.trim()));
@@ -251,33 +252,27 @@ export function ApplicationsPage() {
     <FullListsProvider fetchFull={() => api.getFull("/dashboard/platforms")}>
     <>
       <PageHeader
-        title="Applications"
+        title="Projects"
         subtitle={
           data
-            ? `${formatNumber(data.total)} application${data.total === 1 ? "" : "s"}`
+            ? `${formatNumber(data.total)} project${data.total === 1 ? "" : "s"}`
             : "Loading inventory…"
         }
         actions={
           <ExportTableButton
-            title="Applications"
-            filename="applications"
-            fetchRows={(progress) => fetchAllPages<ApplicationSummary>("/applications", queryParams, progress)}
+            title="Projects"
+            filename="projects"
+            fetchRows={(progress) => fetchAllPages<ProjectInEnvironment>(environmentApi("/projects"), queryParams, progress)}
             columns={[
-              { header: "Application", value: (a) => a.name, width: 36 },
+              { header: "Project", value: (a) => a.name, width: 36 },
               { header: "Groups", value: (a) => exportList(a.groups.map((g) => g.name)), width: 24 },
-              {
-                header: "Status",
-                value: (a) =>
-                  a.status === "pending_confirmation" ? "Unconfirmed" : a.status === "active" ? "Active" : "Inactive",
-              },
               { header: "Stale", value: (a) => (a.isStale ? "yes" : "no"), width: 8 },
-              { header: labelFor("tribe"), value: (a) => attributeText(a.attributes.tribe) },
               { header: labelFor("squad"), value: (a) => attributeText(a.attributes.squad) },
-              { header: labelFor("owner"), value: (a) => attributeText(a.attributes.owner) },
+              { header: labelFor("tribe"), value: (a) => attributeText(a.attributes.tribe) },
               { header: labelFor("severity"), value: (a) => attributeText(a.attributes.severity) },
-              { header: "Runs on", value: (a) => a.platform?.summary ?? null, width: 32 },
+              { header: "Runs On", value: (a) => a.platform?.summary ?? null, width: 32 },
               { header: "Components", value: (a) => a.latestComponentCount, width: 12 },
-              { header: "Last scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
+              { header: "Last Scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
             ]}
           />
         }
@@ -286,7 +281,7 @@ export function ApplicationsPage() {
       <FilterBar
         search={
           <FilterField label="Search by name">
-            <TextInput id="app-search" value={searchInput} onChange={setSearchInput} placeholder="payments-api" />
+            <TextInput id="app-search" ariaLabel="Search by name" value={searchInput} onChange={setSearchInput} placeholder="payments-api" />
           </FilterField>
         }
         quick={
@@ -310,7 +305,7 @@ export function ApplicationsPage() {
           reset();
         }}
         panelCount={panelCount}
-        resultLabel={data ? `${formatNumber(data.total)} application${data.total === 1 ? "" : "s"} match` : undefined}
+        resultLabel={data ? `${formatNumber(data.total)} project${data.total === 1 ? "" : "s"} match` : undefined}
         panel={
           <>
             <PanelSection title="Ownership">
@@ -326,7 +321,7 @@ export function ApplicationsPage() {
                   options={(groups.data?.items ?? []).map((g) => g.id)}
                   renderOption={(id) => {
                     const g = groups.data?.items.find((x) => x.id === id);
-                    return g ? `${g.name} (${g.applicationCount})` : id;
+                    return g ? `${g.name} (${g.projectCount})` : id;
                   }}
                   selected={state.group}
                   onChange={(group) => set({ group })}
@@ -381,14 +376,14 @@ export function ApplicationsPage() {
 
       <Card>
         {isLoading ? (
-          <LoadingBlock label="Loading applications" />
+          <LoadingBlock label="Loading projects" />
         ) : !data || data.items.length === 0 ? (
           <EmptyState
-            title="No applications match these filters"
+            title="No projects match these filters"
             hint={
               hasFilters
-                ? "Try clearing the filters. Applications appear here automatically the first time CI posts a scan for them."
-                : "Applications appear here automatically the first time CI posts a scan for them."
+                ? "Try clearing the filters. Projects appear here automatically the first time CI posts a scan for them."
+                : "Projects appear here automatically the first time CI posts a scan for them."
             }
           />
         ) : (
@@ -398,19 +393,13 @@ export function ApplicationsPage() {
                 <thead>
                   <tr>
                     <Th minWidth="190px" onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
-                      Application
-                    </Th>
-                    <Th onSort={() => sort.toggle("status")} sorted={sort.stateOf("status")} width="130px" minWidth="112px">
-                      Status
-                    </Th>
-                    <Th onSort={() => sortByAttribute("tribe")} sorted={attributeSortState("tribe")} width="150px">
-                      {labelFor("tribe")}
+                      Project
                     </Th>
                     <Th onSort={() => sortByAttribute("squad")} sorted={attributeSortState("squad")} width="150px">
                       {labelFor("squad")}
                     </Th>
-                    <Th onSort={() => sortByAttribute("owner")} sorted={attributeSortState("owner")} width="140px">
-                      {labelFor("owner")}
+                    <Th onSort={() => sortByAttribute("tribe")} sorted={attributeSortState("tribe")} width="150px">
+                      {labelFor("tribe")}
                     </Th>
                     <Th
                       onSort={() => sortByAttribute("severity")}
@@ -420,7 +409,7 @@ export function ApplicationsPage() {
                       {labelFor("severity")}
                     </Th>
                     <Th onSort={() => sort.toggle("platform")} sorted={sort.stateOf("platform")} width="240px" minWidth="180px">
-                      Runs on
+                      Runs On
                     </Th>
                     <Th
                       onSort={() => sort.toggle("componentCount")}
@@ -431,7 +420,7 @@ export function ApplicationsPage() {
                       Components
                     </Th>
                     <Th onSort={() => sort.toggle("lastScanAt")} sorted={sort.stateOf("lastScanAt")} width="150px">
-                      Last scan
+                      Last Scan
                     </Th>
                   </tr>
                 </thead>
@@ -440,11 +429,27 @@ export function ApplicationsPage() {
                     <Tr key={app.id}>
                       <Td>
                         <Link
-                          to={`/applications/${app.id}`}
+                          to={projectPath(app.id, app.environment.id)}
                           className="font-medium text-accent hover:underline"
                         >
                           {app.name}
                         </Link>
+                        {/* Active is the norm and goes unsaid; anything else is flagged beside the name. */}
+                        {app.status !== "active" ? (
+                          <span className="ml-1.5 inline-block align-middle">
+                            <StatusBadge status={app.status} />
+                          </span>
+                        ) : null}
+                        {app.isStale ? (
+                          <span className="ml-1.5 inline-block align-middle">
+                            <Badge
+                              tone="warn"
+                              title="No scan received recently. The dependency list may not reflect what is deployed."
+                            >
+                              Stale
+                            </Badge>
+                          </span>
+                        ) : null}
                         {/* One line per row: the groups are listed only in the row's details popup. */}
                         {app.groups.length > 0 ? (
                           <div data-detail-only="" data-detail-label="Groups" hidden>
@@ -454,7 +459,7 @@ export function ApplicationsPage() {
                                 key={g.id}
                                 type="button"
                                 onClick={() => setState({ group: [g.id], page: 1 })}
-                                title={`Show only applications in ${g.name}`}
+                                title={`Show only projects in ${g.name}`}
                                 className="rounded bg-neutral-subtle px-1.5 py-0.5 text-xs text-text-base hover:text-accent"
                               >
                                 {g.name}
@@ -463,22 +468,8 @@ export function ApplicationsPage() {
                           </div>
                         ) : null}
                       </Td>
-                      <Td>
-                        <div data-chips="" className="flex flex-wrap items-center gap-1">
-                          <StatusBadge status={app.status} />
-                          {app.isStale ? (
-                            <Badge
-                              tone="warn"
-                              title="No scan received recently. The dependency list may not reflect what is deployed."
-                            >
-                              Stale
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </Td>
-                      <ShortCell value={attributeText(app.attributes.tribe)} />
                       <ShortCell value={attributeText(app.attributes.squad)} />
-                      <ShortCell value={attributeText(app.attributes.owner)} />
+                      <ShortCell value={attributeText(app.attributes.tribe)} />
                       <Td>
                         <SeverityCell value={app.attributes.severity} />
                       </Td>
@@ -532,13 +523,13 @@ function ShortCell({ value }: { value: string | null | undefined }) {
   );
 }
 
-function statusLabel(status: ApplicationStatus): string {
+function statusLabel(status: ProjectInstanceStatus): string {
   return status === "pending_confirmation" ? "Unconfirmed" : status === "active" ? "Active" : "Inactive";
 }
 
 /**
  * A filter on one attribute: its fixed options when it has them (select, yes/no), otherwise
- * the values applications actually carry.
+ * the values projects actually carry.
  */
 function AttributeMultiSelect({
   definition,
@@ -578,8 +569,8 @@ function osFilterOptions(
   for (const entry of data.operatingSystems) {
     if (!entry.name) continue;
     const existing = byName.get(entry.name) ?? { total: 0, versions: [] };
-    existing.total += entry.applications;
-    if (entry.version) existing.versions.push({ version: entry.version, count: entry.applications });
+    existing.total += entry.projects;
+    if (entry.version) existing.versions.push({ version: entry.version, count: entry.projects });
     byName.set(entry.name, existing);
   }
 
@@ -601,8 +592,8 @@ function runtimeFilterOptions(
   const byName = new Map<string, { total: number; versions: Array<{ version: string | null; count: number }> }>();
   for (const entry of data.runtimes) {
     const existing = byName.get(entry.name) ?? { total: 0, versions: [] };
-    existing.total += entry.applications;
-    if (entry.version) existing.versions.push({ version: entry.version, count: entry.applications });
+    existing.total += entry.projects;
+    if (entry.version) existing.versions.push({ version: entry.version, count: entry.projects });
     byName.set(entry.name, existing);
   }
 

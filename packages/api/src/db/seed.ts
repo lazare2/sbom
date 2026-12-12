@@ -16,7 +16,7 @@ import { attributeDefinition, user } from "./schema.js";
 
 /**
  * The attributes the spec starts with. They live in `attribute_definition`
- * rather than as columns on `application`, so adding a fourth later is an admin
+ * rather than as columns on `project_instance`, so adding a fourth later is an admin
  * action instead of a migration.
  */
 const DEFAULT_ATTRIBUTES = [

@@ -321,12 +321,11 @@ function projects(ctx: Layout, report: ManagementReport, label: string): void {
       ctx,
       [
         { header: "#", width: 0.05, value: (_r, i) => String(i + 1) },
-        { header: "Project", width: 0.22, value: (r) => r.name },
-        { header: "Squad", width: 0.16, value: (r) => list(r.squads) },
+        { header: "Project", width: 0.29, value: (r) => r.name },
+        { header: "Squad", width: 0.22, value: (r) => list(r.squads) },
         { header: "Tribe", width: 0.13, value: (r) => list(r.tribes) },
         { header: "Critical", width: 0.09, align: "right", value: (r) => fmt(r.critical) },
         { header: "High", width: 0.08, align: "right", value: (r) => fmt(r.high) },
-        { header: "Crit. + high", width: 0.13, align: "right", value: (r) => fmt(r.critical + r.high) },
         { header: "Exploited", width: 0.14, align: "right", value: (r) => fmt(r.exploited) },
       ],
       report.topProjects,
@@ -421,13 +420,12 @@ function teams(ctx: Layout, report: ManagementReport, label: string): void {
       ctx,
       [
         { header: "#", width: 0.05, value: (_r, i) => String(i + 1) },
-        { header: "Squad", width: 0.22, value: (r) => r.name },
-        { header: "Tribe", width: 0.17, value: (r) => list(r.tribes) },
+        { header: "Squad", width: 0.28, value: (r) => r.name },
+        { header: "Tribe", width: 0.23, value: (r) => list(r.tribes) },
         { header: "Projects", width: 0.1, align: "right", value: (r) => fmt(r.projects) },
         { header: "With crit. / high", width: 0.15, align: "right", value: (r) => `${fmt(r.projectsWithCriticalHigh)} of ${fmt(r.projects)}` },
         { header: "Critical", width: 0.1, align: "right", value: (r) => fmt(r.critical) },
         { header: "High", width: 0.09, align: "right", value: (r) => fmt(r.high) },
-        { header: "Crit. + high", width: 0.12, align: "right", value: (r) => fmt(r.critical + r.high) },
       ],
       report.topSquads,
     );
@@ -445,12 +443,11 @@ function teams(ctx: Layout, report: ManagementReport, label: string): void {
     table(
       ctx,
       [
-        { header: "Tribe", width: 0.32, value: (r) => r.name },
+        { header: "Tribe", width: 0.48, value: (r) => r.name },
         { header: "Squads", width: 0.13, align: "right", value: (r) => fmt(r.squads) },
         { header: "Projects", width: 0.13, align: "right", value: (r) => fmt(r.projects) },
         { header: "Critical", width: 0.13, align: "right", value: (r) => fmt(r.critical) },
         { header: "High", width: 0.13, align: "right", value: (r) => fmt(r.high) },
-        { header: "Crit. + high", width: 0.16, align: "right", value: (r) => fmt(r.critical + r.high) },
       ],
       [...report.tribes, sum],
     );

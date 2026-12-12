@@ -11,11 +11,11 @@ import type {
 } from "@sbom/shared";
 import { BULK_MATCH_CAP_PER_ENTRY } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { applicationInScope, type ReadScope } from "../environments/environment.service.js";
+import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
 import { sha256Hex } from "../../lib/crypto.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { matchKeyOf, parseBulkInput } from "./bulk-parse.js";
 import { NotFoundError } from "../../lib/errors.js";
 
@@ -35,7 +35,7 @@ function bulkMatchesOrderBy(sortBy: BulkSearchQuery["sortBy"], dir: SortDirectio
   const unique = sql`m.id, a.id`;
 
   switch (sortBy) {
-    case "applicationStatus":
+    case "projectStatus":
       return orderBy([sql`a.status ${dir_}`, byApp, byPackage], unique);
     case "componentName":
       return orderBy([sql`lower(m.name) ${dir_}`, sql`m.version ASC NULLS LAST`, byApp], unique);
@@ -47,7 +47,7 @@ function bulkMatchesOrderBy(sortBy: BulkSearchQuery["sortBy"], dir: SortDirectio
       return orderBy([sql`(u.last_seen_scan_id = a.latest_scan_id) ${dir_}`, byApp, byPackage], unique);
     case "lastSeenAt":
       return orderBy([sql`u.last_seen_at ${nulls}`, byApp, byPackage], unique);
-    case "applicationName":
+    case "projectName":
     default:
       return orderBy([sql`lower(a.name) ${dir_}`, byPackage], unique);
   }
@@ -167,7 +167,7 @@ export class BulkSearchService {
   /**
    * Re-run a saved list.
    *
-   * Results are recomputed, never cached. "Which applications ship this package"
+   * Results are recomputed, never cached. "Which projects ship this package"
    * changes with every scan, and a stored answer behind a permanent link would be
    * a stale result wearing a current URL.
    */
@@ -291,7 +291,7 @@ export class BulkSearchService {
         queryId,
         scope: query.scope,
         parse,
-        summary: { found: 0, notFound: 0, inCurrentUse: 0, applicationsAffected: 0 },
+        summary: { found: 0, notFound: 0, inCurrentUse: 0, projectsAffected: 0 },
         rollup: [],
         ...(query.view === "matches"
           ? { matches: { items: [], page: query.page, pageSize: query.pageSize, total: 0, totalPages: 0 } }
@@ -299,8 +299,8 @@ export class BulkSearchService {
       };
     }
 
-    const { rows: rollup, applicationsAffected } = await this.rollup(entries, query, args.scope);
-    const summary = summarise(rollup, applicationsAffected);
+    const { rows: rollup, projectsAffected } = await this.rollup(entries, query, args.scope);
+    const summary = summarise(rollup, projectsAffected);
 
     const matches =
       query.view === "matches" ? await this.matches(entries, query, args.scope) : undefined;
@@ -318,7 +318,7 @@ export class BulkSearchService {
   /**
    * One row per input entry.
    *
-   * `currentApplications` and `historicalApplications` are both computed
+   * `currentProjects` and `historicalProjects` are both computed
    * regardless of the requested scope, and that is deliberate: without the
    * historical count, "not found" conflates *never been here* with *we removed it
    * last month*, and those are very different answers to a security question.
@@ -328,7 +328,7 @@ export class BulkSearchService {
     entries: readonly BulkEntry[],
     query: BulkSearchQuery,
     scope: ReadScope,
-  ): Promise<{ rows: BulkRollupRow[]; applicationsAffected: number }> {
+  ): Promise<{ rows: BulkRollupRow[]; projectsAffected: number }> {
     const lines = entries.map((e) => e.line);
     const names = this.nameKeys(entries, query);
     // Only an `exact` entry constrains the version. A dropped specifier matches
@@ -368,7 +368,7 @@ export class BulkSearchService {
      *
      * The per-line current/historical counts below are deliberately *not* scoped -
      * a reader needs both to tell "never here" from "removed last month". This
-     * filter exists because the headline "N applications affected" should mean what
+     * filter exists because the headline "N projects affected" should mean what
      * the chosen scope says it means.
      */
     const affectedScope =
@@ -431,16 +431,16 @@ export class BulkSearchService {
       matched AS (SELECT * FROM ranked ${rankFilter}),
       capped AS (SELECT * FROM matched ${capFilter}),
       /*
-       * Most recent occurrence of each component in each application. Mirrors the
+       * Most recent occurrence of each component in each project. Mirrors the
        * single search's shape so both agree about what "currently used" means, and
        * reads straight down scan_component_search_idx.
        */
       usage AS (
-        SELECT DISTINCT ON (sc.component_id, sc.application_id)
-               sc.component_id, sc.application_id, sc.scan_id AS last_seen_scan_id
+        SELECT DISTINCT ON (sc.component_id, sc.instance_id)
+               sc.component_id, sc.instance_id, sc.scan_id AS last_seen_scan_id
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT component_id FROM capped WHERE component_id IS NOT NULL)
-        ORDER BY sc.component_id, sc.application_id, sc.created_at DESC, sc.scan_id DESC
+        ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
       ),
       hits AS (
         SELECT
@@ -450,12 +450,12 @@ export class BulkSearchService {
           m.version,
           m.ecosystem,
           m.version_matches,
-          u.application_id,
+          u.instance_id,
           (u.last_seen_scan_id = a.latest_scan_id) AS in_latest
         FROM capped m
         LEFT JOIN usage u      ON u.component_id = m.component_id
-        LEFT JOIN application a ON a.id = u.application_id
-          AND ${applicationInScope("a", scope)} ${statusCondition}
+        LEFT JOIN project_instance a ON a.id = u.instance_id
+          AND ${instanceInScope("a", scope)} ${statusCondition}
       ),
       /* Overflow is a property of the match, so it is read off matched, before the cap. */
       overflow AS (
@@ -464,19 +464,19 @@ export class BulkSearchService {
         GROUP BY m.line
       ),
       /*
-       * Distinct applications across the whole list. Cannot be summed from the
-       * per-line counts: one application shipping three of the listed packages
+       * Distinct projects across the whole list. Cannot be summed from the
+       * per-line counts: one project shipping three of the listed packages
        * would be counted three times, which overstates the very figure someone
        * uses to size the work.
        */
       affected AS (
-        SELECT count(DISTINCT application_id)::int AS applications_affected
+        SELECT count(DISTINCT instance_id)::int AS projects_affected
         FROM hits
-        WHERE application_id IS NOT NULL AND version_matches ${affectedScope}
+        WHERE instance_id IS NOT NULL AND version_matches ${affectedScope}
       )
       SELECT
         h.line,
-        (SELECT applications_affected FROM affected) AS applications_affected,
+        (SELECT projects_affected FROM affected) AS projects_affected,
         -- The name exists in the inventory, at any version.
         bool_or(h.component_id IS NOT NULL) AS name_found,
         -- The query as asked matched, pinned version included.
@@ -487,10 +487,10 @@ export class BulkSearchService {
         -- Distinct packages the line matched. Always one name in exact mode.
         array_remove(array_agg(DISTINCT h.component_name), NULL) AS matched_names,
         (SELECT o.truncated FROM overflow o WHERE o.line = h.line) AS matched_names_truncated,
-        count(DISTINCT h.application_id)
-          FILTER (WHERE h.in_latest IS TRUE AND h.version_matches)::int AS current_applications,
-        count(DISTINCT h.application_id)
-          FILTER (WHERE h.in_latest IS FALSE AND h.version_matches)::int AS historical_applications
+        count(DISTINCT h.instance_id)
+          FILTER (WHERE h.in_latest IS TRUE AND h.version_matches)::int AS current_projects,
+        count(DISTINCT h.instance_id)
+          FILTER (WHERE h.in_latest IS FALSE AND h.version_matches)::int AS historical_projects
       FROM hits h
       GROUP BY h.line
     `);
@@ -501,7 +501,7 @@ export class BulkSearchService {
 
     // The same scalar on every row; zero when the list matched nothing at all and
     // there are no rows to read it from.
-    const applicationsAffected = Number(resultRows[0]?.applications_affected ?? 0);
+    const projectsAffected = Number(resultRows[0]?.projects_affected ?? 0);
 
     // Driven off `entries`, not the query result, so the output order matches the
     // order the list was pasted in. A reader checking their own list against the
@@ -521,19 +521,19 @@ export class BulkSearchService {
         ecosystems: toStringArray(row?.ecosystems).sort(),
         versionsFound: versions.slice(0, VERSIONS_PER_ROW),
         versionsTruncated: versions.length > VERSIONS_PER_ROW,
-        currentApplications: Number(row?.current_applications ?? 0),
-        historicalApplications: Number(row?.historical_applications ?? 0),
+        currentProjects: Number(row?.current_projects ?? 0),
+        historicalProjects: Number(row?.historical_projects ?? 0),
         matchedNames,
         matchedNameCount: matchedNames.length,
         matchedNamesTruncated: row?.matched_names_truncated === true,
       };
     });
 
-    return { rows: mapped, applicationsAffected };
+    return { rows: mapped, projectsAffected };
   }
 
   /**
-   * The flat package × application table, paginated.
+   * The flat package × project table, paginated.
    *
    * Returns the single search's `ComponentSearchHit` shape so the web UI renders
    * both with one component and the two views cannot drift apart in how they
@@ -600,16 +600,16 @@ export class BulkSearchService {
         FROM ranked ${capFilter}
       ),
       usage AS (
-        SELECT DISTINCT ON (sc.component_id, sc.application_id)
-               sc.component_id, sc.application_id,
+        SELECT DISTINCT ON (sc.component_id, sc.instance_id)
+               sc.component_id, sc.instance_id,
                sc.scan_id AS last_seen_scan_id, sc.created_at AS last_seen_at
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT id FROM matched)
-        ORDER BY sc.component_id, sc.application_id, sc.created_at DESC, sc.scan_id DESC
+        ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
       )
       SELECT
         a.environment_id, e.name AS environment_name,
-        a.id AS application_id, a.name AS application_name, a.status AS application_status,
+        a.id AS instance_id, a.name AS project_name, a.status AS project_status,
         m.id AS component_id, m.name AS component_name, m.version AS component_version,
         m.ecosystem, m.purl,
         (u.last_seen_scan_id = a.latest_scan_id) AS in_latest,
@@ -618,7 +618,7 @@ export class BulkSearchService {
         count(*) OVER () AS total
       FROM usage u
       JOIN matched m      ON m.id = u.component_id
-      JOIN application a  ON a.id = u.application_id AND ${applicationInScope("a", scope)}
+      JOIN project_instance a  ON a.id = u.instance_id AND ${instanceInScope("a", scope)}
       JOIN environment e  ON e.id = a.environment_id
       JOIN scan s         ON s.id = u.last_seen_scan_id
       WHERE true ${scopeCondition} ${statusCondition}
@@ -658,35 +658,35 @@ export class BulkSearchService {
 
 function summarise(
   rollup: readonly BulkRollupRow[],
-  applicationsAffected: number,
+  projectsAffected: number,
 ): BulkSearchSummary {
   let found = 0;
   let inCurrentUse = 0;
   for (const row of rollup) {
     if (row.found) found++;
-    if (row.currentApplications > 0) inCurrentUse++;
+    if (row.currentProjects > 0) inCurrentUse++;
   }
   return {
     found,
     notFound: rollup.length - found,
     inCurrentUse,
-    // Comes from the query, not from summing the rows: one application shipping
+    // Comes from the query, not from summing the rows: one project shipping
     // several of the listed packages must count once.
-    applicationsAffected,
+    projectsAffected,
   };
 }
 
 interface RollupRow {
   line: number | string;
-  applications_affected: number | string;
+  projects_affected: number | string;
   found: boolean | null;
   name_found: boolean | null;
   ecosystems: unknown;
   versions: unknown;
   matched_names: unknown;
   matched_names_truncated: boolean | null;
-  current_applications: number | string;
-  historical_applications: number | string;
+  current_projects: number | string;
+  historical_projects: number | string;
 }
 
 interface RecentListRow {
@@ -701,9 +701,9 @@ interface RecentListRow {
 interface MatchRow {
   environment_id: string;
   environment_name: string;
-  application_id: string;
-  application_name: string;
-  application_status: "active" | "inactive" | "pending_confirmation";
+  instance_id: string;
+  project_name: string;
+  project_status: "active" | "inactive" | "pending_confirmation";
   component_id: number | string;
   component_name: string;
   component_version: string | null;
@@ -725,9 +725,9 @@ function toSearchHit(row: MatchRow): ComponentSearchHit {
   return {
     environmentId: row.environment_id,
     environmentName: row.environment_name,
-    applicationId: row.application_id,
-    applicationName: row.application_name,
-    applicationStatus: row.application_status,
+    instanceId: row.instance_id,
+    projectName: row.project_name,
+    projectStatus: row.project_status,
     componentId: String(row.component_id),
     componentName: row.component_name,
     componentVersion: row.component_version,

@@ -3,7 +3,7 @@ import type { Database } from "../../db/client.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
 import type { Mailer } from "../reports/mailer.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 
 /**
  * Telling somebody a malicious package is in their estate.
@@ -14,10 +14,10 @@ import { rowsOf, type Row } from "../applications/applications.service.js";
  * usually pulled from its registry within a day, and everything it touched keeps its stolen
  * credentials afterwards.
  *
- * ## Sent once per package per application
+ * ## Sent once per package per project
  *
  * `malicious_alert_sent` records what has already gone out, keyed on the pair rather than on
- * the report alone. A report reaching a SECOND application is news -- the blast radius grew --
+ * the report alone. A report reaching a SECOND project is news -- the blast radius grew --
  * while the same pair re-detected on every sweep is not, and would train people to filter
  * these into a folder they never open.
  *
@@ -39,8 +39,8 @@ const MAX_LISTED = 20;
 
 interface PendingRow {
   malicious_package_id: string;
-  application_id: string;
-  application_name: string;
+  instance_id: string;
+  project_name: string;
   package_name: string;
   ecosystem: string;
   version: string | null;
@@ -109,13 +109,13 @@ export class MaliciousAlertService {
     }
   }
 
-  /** Findings whose (report, application) pair has never been announced. */
+  /** Findings whose (report, project) pair has never been announced. */
   private async pending(): Promise<PendingRow[]> {
     const rows = await this.deps.db.execute<Row<PendingRow>>(sql`
       SELECT DISTINCT ON (mp.id, a.id)
         mp.id AS malicious_package_id,
-        a.id AS application_id,
-        a.name AS application_name,
+        a.id AS instance_id,
+        a.name AS project_name,
         mp.package_name, mp.ecosystem, mp.reference_url,
         c.version,
         bool_or(sc.scan_id = a.latest_scan_id) OVER (PARTITION BY mp.id, a.id) AS in_current_build
@@ -123,10 +123,10 @@ export class MaliciousAlertService {
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND mp.withdrawn_at IS NULL
       JOIN component c ON c.id = cm.component_id
       JOIN scan_component sc ON sc.component_id = cm.component_id
-      JOIN application a ON a.id = sc.application_id
+      JOIN project_instance a ON a.id = sc.instance_id
       WHERE NOT EXISTS (
         SELECT 1 FROM malicious_alert_sent sent
-        WHERE sent.malicious_package_id = mp.id AND sent.application_id = a.id
+        WHERE sent.malicious_package_id = mp.id AND sent.instance_id = a.id
       )
       ORDER BY mp.id, a.id
     `);
@@ -135,9 +135,9 @@ export class MaliciousAlertService {
 
   private subject(pending: PendingRow[]): string {
     const packages = new Set(pending.map((p) => p.malicious_package_id)).size;
-    const apps = new Set(pending.map((p) => p.application_id)).size;
+    const apps = new Set(pending.map((p) => p.instance_id)).size;
     const noun = packages === 1 ? "malicious package" : "malicious packages";
-    return `[SBOM] ${packages} ${noun} detected across ${apps} application${apps === 1 ? "" : "s"}`;
+    return `[SBOM] ${packages} ${noun} detected across ${apps} project${apps === 1 ? "" : "s"}`;
   }
 
   /**
@@ -170,7 +170,7 @@ export class MaliciousAlertService {
       if (rows.length === 0) return;
       lines.push(heading, note, "");
       for (const row of rows.slice(0, MAX_LISTED)) {
-        lines.push(`  ${row.application_name}`);
+        lines.push(`  ${row.project_name}`);
         lines.push(
           `    ${row.ecosystem}/${row.package_name}${row.version ? `@${row.version}` : ""}  (${row.malicious_package_id})`,
         );
@@ -201,12 +201,12 @@ export class MaliciousAlertService {
   /** Marked only after the relay accepted, so a failed send is retried rather than lost. */
   private async markSent(pending: PendingRow[]): Promise<void> {
     const values = pending.map(
-      (p) => sql`(${p.malicious_package_id}, ${p.application_id}::uuid)`,
+      (p) => sql`(${p.malicious_package_id}, ${p.instance_id}::uuid)`,
     );
     await this.deps.db.execute(sql`
-      INSERT INTO malicious_alert_sent (malicious_package_id, application_id)
+      INSERT INTO malicious_alert_sent (malicious_package_id, instance_id)
       VALUES ${sql.join(values, sql`, `)}
-      ON CONFLICT (malicious_package_id, application_id) DO NOTHING
+      ON CONFLICT (malicious_package_id, instance_id) DO NOTHING
     `);
   }
 }

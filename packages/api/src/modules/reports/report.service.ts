@@ -1,3 +1,4 @@
+import { currentFieldNames } from "./stored-report.js";
 import { sql } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import {
@@ -13,7 +14,7 @@ import type { Database } from "../../db/client.js";
 import type { ReadScope } from "../environments/environment.service.js";
 import type { BlobStore } from "../../services/blob-store/index.js";
 import { ConflictError, isPgError, NotFoundError, PG_UNIQUE_VIOLATION } from "../../lib/errors.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { AnalyticsService } from "../analytics/analytics.service.js";
 import type { ManagementReportService } from "../analytics/management-report.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
@@ -52,7 +53,7 @@ export interface GenerateResult extends ReportDetail {
 
 /** What the history list and the email need, without loading the payload. */
 interface StoredTotals {
-  applications?: number;
+  projects?: number;
   fixed?: number;
   introduced?: number;
   needAttention?: number;
@@ -107,7 +108,7 @@ export function totalsOf(report: AnalyticsReport, open: { findings: number; crit
     introduced += p.vulnerabilities.introduced;
   }
   return {
-    applications: report.totals.applications,
+    projects: report.totals.projects,
     ...(report.meta.vulnScanningEnabled
       ? { fixed, introduced, openFindings: open.findings, openCritical: open.critical, openHigh: open.high }
       : {}),
@@ -120,7 +121,7 @@ export function managementTotalsOf(report: ManagementReport): StoredTotals {
   const sum = (s: { critical: number; high: number; medium: number; low: number }) => s.critical + s.high + s.medium + s.low;
   const p = report.period;
   return {
-    applications: p.projectsAtEnd,
+    projects: p.projectsAtEnd,
     ...(report.meta.vulnScanningEnabled || report.meta.historyFrom
       ? {
           fixed: sum(p.fixed),
@@ -170,7 +171,9 @@ export function placeholdersFor(run: ReportRunSummary, totals: StoredTotals): Re
         })();
   return {
     period: run.periodLabel,
-    applications: n(totals.applications),
+    projects: n(totals.projects),
+    // The placeholder's name up to 0.7.6. Saved templates still use it.
+    applications: n(totals.projects),
     findings: n(totals.openFindings),
     critical: n(totals.openCritical),
     high: n(totals.openHigh),
@@ -366,7 +369,7 @@ export class ReportService {
   // -- internals -------------------------------------------------------------
 
   private summaryOf(row: RunRow): ReportRunSummary {
-    const t = row.totals ?? {};
+    const t = currentFieldNames(row.totals ?? {});
     return {
       id: row.id,
       kind: row.kind === "monthly" ? "monthly" : "adhoc",
@@ -382,7 +385,7 @@ export class ReportService {
       recipients: Array.isArray(row.recipients) ? (row.recipients as string[]) : null,
       deliveryError: row.delivery_error,
       totals: {
-        applications: num(t.applications) ?? 0,
+        projects: num(t.projects) ?? 0,
         fixed: num(t.fixed),
         introduced: num(t.introduced),
         needAttention: num(t.needAttention),
@@ -395,7 +398,8 @@ export class ReportService {
     const rows = await this.deps.db.execute<Row<{ report: AnalyticsReport | ManagementReport | null }>>(sql`
       SELECT report FROM report_run WHERE id = ${id}::uuid
     `);
-    return rowsOf(rows)[0]?.report ?? null;
+    const report = rowsOf(rows)[0]?.report ?? null;
+    return report && currentFieldNames(report);
   }
 
   /** Build date of the vulnerability database behind the figures, so a stale report is explainable. */

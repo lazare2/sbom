@@ -2,7 +2,7 @@ import { ExportTableButton, exportList } from "./ExportTable.tsx";
 import { Link } from "react-router";
 import type { ScanPlatform } from "@sbom/shared";
 import { useClientSort } from "../lib/useSort.ts";
-import { ApplicationsCell } from "./ExpandableCounts.tsx";
+import { ProjectsCell } from "./ExpandableCounts.tsx";
 import {
   Card,
   CardHeader,
@@ -22,7 +22,7 @@ import {
  * Three empty states, kept distinct because they mean different things and a
  * single " - " would conflate them:
  *
- *   platform === null      the application has never been scanned
+ *   platform === null      the project has never been scanned
  *   summary === null       it was scanned and nothing was found (scratch,
  *                          distroless, or an SBOM from a tool that does not
  *                          catalogue an OS)
@@ -106,7 +106,7 @@ function Chip({
   to?: string;
 }) {
   const className = `inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${tone}`;
-  // Linked chips filter the applications list, which is what turns a label into
+  // Linked chips filter the projects list, which is what turns a label into
   // an answer: "Debian 11" becomes "show me everything still on Debian 11".
   if (to) {
     return (
@@ -128,7 +128,7 @@ export function PlatformChips({
   emptyLabel,
 }: {
   platform: ScanPlatform | null;
-  /** Make each chip a link into the filtered applications list. */
+  /** Make each chip a link into the filtered projects list. */
   linkFilters?: boolean;
   emptyLabel?: string;
 }) {
@@ -158,7 +158,7 @@ export function PlatformChips({
           title={platform.osPretty ?? undefined}
           to={
             linkFilters && platform.osName
-              ? `/applications?os=${encodeURIComponent(platform.osName)}`
+              ? `/projects?os=${encodeURIComponent(platform.osName)}`
               : undefined
           }
         >
@@ -171,7 +171,7 @@ export function PlatformChips({
         <Chip
           key={runtime.name}
           tone="bg-accent-subtle text-accent"
-          to={linkFilters ? `/applications?runtime=${encodeURIComponent(runtime.name)}` : undefined}
+          to={linkFilters ? `/projects?runtime=${encodeURIComponent(runtime.name)}` : undefined}
         >
           {runtimeLabel(runtime.name)}
           {runtime.version ? <span className="nums font-normal">{runtime.version}</span> : null}
@@ -224,23 +224,23 @@ export function PlatformTable({
     key: string;
     label: string;
     version: string | null;
-    applications: number;
-    applicationList: string[];
+    projects: number;
+    projectList: string[];
     href: string;
   }>;
   loading?: boolean;
   note?: string;
-  /** Completes "the applications that ..." in the expand tooltip. */
+  /** Completes "the projects that ..." in the expand tooltip. */
   what: string;
 }) {
   // Reduced over every row rather than read off the first, so the bars stay correct under
   // any sort order.
-  const max = rows.reduce((m, r) => Math.max(m, r.applications), 0);
+  const max = rows.reduce((m, r) => Math.max(m, r.projects), 0);
   const sort = useClientSort(
     rows,
-    { name: "text", version: "text", applications: "number" } as const,
-    { sortBy: "applications" },
-    (r, f) => (f === "name" ? r.label : f === "version" ? r.version : r.applications),
+    { name: "text", version: "text", projects: "number" } as const,
+    { sortBy: "projects" },
+    (r, f) => (f === "name" ? r.label : f === "version" ? r.version : r.projects),
     (r) => r.key,
   );
 
@@ -257,8 +257,8 @@ export function PlatformTable({
             columns={[
               { header: "Name", value: (r) => r.label, width: 24 },
               { header: "Version", value: (r) => r.version, width: 16 },
-              { header: "Applications", value: (r) => r.applications, width: 12 },
-              { header: "Application names", value: (r) => exportList(r.applicationList), width: 40 },
+              { header: "Projects", value: (r) => r.projects, width: 12 },
+              { header: "Project Names", value: (r) => exportList(r.projectList), width: 40 },
             ]}
           />
         }
@@ -286,12 +286,12 @@ export function PlatformTable({
                   Version
                 </Th>
                 <Th
-                  onSort={() => sort.toggle("applications")}
-                  sorted={sort.stateOf("applications")}
+                  onSort={() => sort.toggle("projects")}
+                  sorted={sort.stateOf("projects")}
                   align="right"
                   width="80px"
                 >
-                  Apps
+                  Projects
                 </Th>
                 {/* A rendering of the Apps column, so sorting it would duplicate that header. */}
                 <Th width="140px">Share</Th>
@@ -308,9 +308,9 @@ export function PlatformTable({
                   <Td>
                     <Mono>{row.version ?? " - "}</Mono>
                   </Td>
-                  <ApplicationsCell
-                    count={row.applications}
-                    names={row.applicationList}
+                  <ProjectsCell
+                    count={row.projects}
+                    names={row.projectList}
                     className="text-text-base"
                     what={what}
                   />
@@ -320,12 +320,12 @@ export function PlatformTable({
                         <span
                           className="block h-full rounded-full bg-accent"
                           style={{
-                            width: `${max > 0 ? Math.max(1, Math.round((row.applications / max) * 100)) : 0}%`,
+                            width: `${max > 0 ? Math.max(1, Math.round((row.projects / max) * 100)) : 0}%`,
                           }}
                         />
                       </span>
                       <span className="nums w-9 text-right text-xs text-text-muted">
-                        {max > 0 ? Math.max(1, Math.round((row.applications / max) * 100)) : 0}%
+                        {max > 0 ? Math.max(1, Math.round((row.projects / max) * 100)) : 0}%
                       </span>
                     </span>
                   </Td>

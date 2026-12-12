@@ -16,7 +16,6 @@ import {
 } from "../../lib/mutations.ts";
 import {
   useAccessRequests,
-  useEnvironments,
   useOidcEnabled,
   useRoleName,
   useSquads,
@@ -196,8 +195,8 @@ export function AdminUsersPage() {
                 fetchRows={(progress) => fetchAllPages<UserSummary>("/admin/users", query, progress)}
                 columns={[
                   { header: "Username", value: (u) => u.email, width: 30 },
-                  { header: "First name", value: (u) => u.firstName, width: 16 },
-                  { header: "Last name", value: (u) => u.lastName, width: 16 },
+                  { header: "First Name", value: (u) => u.firstName, width: 16 },
+                  { header: "Last Name", value: (u) => u.lastName, width: 16 },
                   { header: "Role", value: (u) => u.role, width: 8 },
                   { header: "Sign-in", value: (u) => u.authProvider, width: 10 },
                   { header: "Active", value: (u) => (u.isActive ? "yes" : "no"), width: 8 },
@@ -208,15 +207,15 @@ export function AdminUsersPage() {
                         ? "Everything (administrator)"
                         : !u.hasAccess
                           ? "No access"
-                          : u.applicationAccessRestricted
+                          : u.projectAccessRestricted
                             ? "Restricted"
                             : "Everything in granted environments",
                     width: 30,
                   },
                   { header: "Squads", value: (u) => exportList(u.squads.map((s) => s.name)), width: 40 },
-                  { header: "Must change password", value: (u) => (u.mustChangePassword ? "yes" : "no"), width: 20 },
-                  { header: "Last sign-in", value: (u) => exportDate(u.lastLoginAt), width: 18 },
-                  { header: "Active sessions", value: (u) => u.activeSessions, width: 14 },
+                  { header: "Must Change Password", value: (u) => (u.mustChangePassword ? "yes" : "no"), width: 20 },
+                  { header: "Last Sign-in", value: (u) => exportDate(u.lastLoginAt), width: 18 },
+                  { header: "Active Sessions", value: (u) => u.activeSessions, width: 14 },
                   { header: "Created", value: (u) => exportDate(u.createdAt), width: 18 },
                 ]}
               />
@@ -324,7 +323,7 @@ export function AdminUsersPage() {
                       Status
                     </Th>
                     <Th onSort={() => sort.toggle("lastLoginAt")} sorted={sort.stateOf("lastLoginAt")}>
-                      Last sign-in
+                      Last Sign-in
                     </Th>
                     <Th
                       onSort={() => sort.toggle("activeSessions")}
@@ -338,7 +337,8 @@ export function AdminUsersPage() {
                     </Th>
                     {/* Not sortable: the grants are per user and not part of the list query. */}
                     <Th minWidth="200px">Access</Th>
-                    <Th className="sticky right-0 z-10" />
+                    {/* Sized to its buttons: unsized, automatic layout squeezes it to nothing and they spill off the edge. */}
+                    <Th width="150px" className="sticky right-0 z-10" />
                   </tr>
                 </thead>
                 <tbody>
@@ -638,16 +638,6 @@ function CreateUserModal({
   const [useOwnPassword, setUseOwnPassword] = useState(false);
   const [directory, setDirectory] = useState(prefill !== null);
   const sso = useOidcEnabled();
-  const environments = useEnvironments();
-  const allEnvironments = environments.data?.environments ?? [];
-  /*
-    Null means "leave it to the platform", which grants every environment that exists at the
-    moment of creation. Kept distinct from an array holding those same ids so the request
-    omits the field entirely unless the admin actually narrowed it -- the server default is
-    then the one behaviour, rather than something this form re-implements and can drift from.
-  */
-  const [environmentIds, setEnvironmentIds] = useState<string[] | null>(null);
-  const chosenEnvironments = environmentIds ?? allEnvironments.map((e) => e.id);
 
   function reset() {
     // Back to where this instance started, which is the prefilled state when it was opened
@@ -659,7 +649,6 @@ function CreateUserModal({
     setPassword("");
     setUseOwnPassword(false);
     setDirectory(prefill !== null);
-    setEnvironmentIds(null);
     createUser.reset();
   }
 
@@ -676,7 +665,6 @@ function CreateUserModal({
         // forces it off regardless; sending false keeps the request honest about intent.
         mustChangePassword: !directory,
         ...(!directory && useOwnPassword && password ? { password } : {}),
-        ...(environmentIds === null ? {} : { environmentIds }),
       });
       /*
         Two outcomes, and the modal used to handle only one.
@@ -783,7 +771,19 @@ function CreateUserModal({
             </FormRow>
           </div>
 
-          <FormRow label="Role" htmlFor="new-user-role">
+          {/*
+            Says where access is narrowed, because it is not here: it is granted per project,
+            across every environment the project is in, from Edit Access on the finished account.
+          */}
+          <FormRow
+            label="Role"
+            htmlFor="new-user-role"
+            hint={
+              role === "user"
+                ? "Sees every project to begin with. To limit that, create the account, then use Edit Access."
+                : undefined
+            }
+          >
             <Select
               id="new-user-role"
               value={role}
@@ -794,40 +794,6 @@ function CreateUserModal({
               ]}
             />
           </FormRow>
-
-          {/*
-            Hidden for administrators, who reach every environment by role. Offering a
-            checklist that the role overrides would be a control that does nothing, and the
-            reasonable reading of an unticked box would be that access was withheld.
-          */}
-          {role === "user" ? (
-            <FormRow
-              label="Environments"
-              hint="Which estates this account can see. All of them by default."
-            >
-              <div className="flex flex-col gap-1.5">
-                {allEnvironments.map((environment) => (
-                  <Checkbox
-                    key={environment.id}
-                    checked={chosenEnvironments.includes(environment.id)}
-                    onChange={(checked) =>
-                      setEnvironmentIds(
-                        checked
-                          ? [...chosenEnvironments, environment.id]
-                          : chosenEnvironments.filter((id) => id !== environment.id),
-                      )
-                    }
-                    label={environment.name}
-                  />
-                ))}
-                {chosenEnvironments.length === 0 ? (
-                  <span className="text-[11px] text-warn">
-                    With none ticked the account will be able to sign in and see nothing.
-                  </span>
-                ) : null}
-              </div>
-            </FormRow>
-          ) : null}
 
           {/*
             Offered only where single sign-on is actually configured. A choice that cannot
@@ -1136,6 +1102,14 @@ function AccessCell({ user, onEdit }: { user: UserSummary; onEdit: () => void })
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {/*
+        The button comes first, so it sits in the same place on every row whatever the badges
+        after it say. One label for both states: what the control needs to say is what pressing
+        it does; the badges already describe the grants.
+      */}
+      <Button size="sm" onClick={onEdit}>
+        Edit Access
+      </Button>
+      {/*
         Administrators get the badge and the button, not the badge alone.
 
         The badge is the honest summary -- the role reaches everything, whatever is stored --
@@ -1146,7 +1120,7 @@ function AccessCell({ user, onEdit }: { user: UserSummary; onEdit: () => void })
       {user.role === "admin" ? (
         <Badge
           tone="accent"
-          title="Administrators reach every environment, group and application, including ones created later."
+          title="Administrators reach every environment, group and project, including ones created later."
         >
           Everything
         </Badge>
@@ -1156,30 +1130,22 @@ function AccessCell({ user, onEdit }: { user: UserSummary; onEdit: () => void })
         because it cannot be rendered honestly here. The grants are not in the list payload
         and fetching them per row would mean twenty-five requests to draw one column - and a
         count of groups would be the misleading half of the answer anyway, since groups
-        overlap and say nothing about how many applications they reach.
+        overlap and say nothing about how many projects they reach.
       */}
       {/*
         "No access" outranks "Restricted": it is the state of every account directory sign-in
         has just created, and the one an administrator scanning this column is looking for.
       */}
       {user.role !== "admin" && !user.hasAccess ? (
-        <Badge tone="danger" title="This account can sign in but reaches no application yet.">
+        <Badge tone="danger" title="This account can sign in but reaches no project yet.">
           No access
         </Badge>
-      ) : user.role !== "admin" && user.applicationAccessRestricted ? (
-        <Badge tone="warn" title="This account sees only the groups and applications granted to it.">
+      ) : user.role !== "admin" && user.projectAccessRestricted ? (
+        <Badge tone="warn" title="This account sees only the groups and projects granted to it.">
           Restricted
         </Badge>
       ) : null}
       <SquadBadges squads={user.squads} />
-      {/*
-        One label for both states, in the default boxed style rather than the borderless one.
-        "Review…" and "Choose…" described the state of the grants, which the badge beside it
-        already does; what the control needs to say is what pressing it does.
-      */}
-      <Button size="sm" onClick={onEdit}>
-        Edit Access
-      </Button>
     </div>
   );
 }
@@ -1255,7 +1221,7 @@ function EditNameModal({ target, onClose }: { target: UserSummary | null; onClos
  * Pre-provisioning is the security posture and stays that way: an identity the directory
  * vouches for is still refused until somebody creates an account. What this fixes is the other
  * half of that -- the refusal used to leave no trace, so whether an administrator ever heard
- * about it depended on the refused person speaking up. Modelled on applications awaiting
+ * about it depended on the refused person speaking up. Modelled on projects awaiting
  * confirmation, for the same reason: an event the platform cannot act on by itself should
  * become a row somebody drains, not a dead end.
  *
@@ -1285,7 +1251,7 @@ function AccessRequestsCard({
   if (requests.error) {
     return (
       <Card>
-        <CardHeader title="Access requests" />
+        <CardHeader title="Access Requests" />
         <div className="p-4 pt-0">
           <ErrorBanner error={requests.error} onRetry={() => void requests.refetch()} />
         </div>
@@ -1325,8 +1291,8 @@ function AccessRequestsCard({
                 { header: "Provider", value: (r) => r.provider, width: 12 },
                 { header: "Reason", value: (r) => r.reason, width: 20 },
                 { header: "Attempts", value: (r) => r.attempts, width: 10 },
-                { header: "First tried", value: (r) => exportDate(r.firstSeenAt), width: 18 },
-                { header: "Last tried", value: (r) => exportDate(r.lastSeenAt), width: 18 },
+                { header: "First Tried", value: (r) => exportDate(r.firstSeenAt), width: 18 },
+                { header: "Last Tried", value: (r) => exportDate(r.lastSeenAt), width: 18 },
               ]}
             />
           ) : undefined
@@ -1364,8 +1330,8 @@ function AccessRequestsCard({
               <Tr>
                 <Th>Person</Th>
                 <Th align="right">Attempts</Th>
-                <Th>First tried</Th>
-                <Th>Last tried</Th>
+                <Th>First Tried</Th>
+                <Th>Last Tried</Th>
                 <Th />
               </Tr>
             </thead>

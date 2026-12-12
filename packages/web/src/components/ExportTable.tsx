@@ -54,7 +54,7 @@ export function exportList(values: readonly (string | null | undefined)[] | null
   return (values ?? []).filter(Boolean).join(", ");
 }
 
-/** An application attribute as text. Absent stays empty rather than becoming the screen's " - ". */
+/** A project attribute as text. Absent stays empty rather than becoming the screen's " - ". */
 export function attributeText(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
   return Array.isArray(value) ? value.join(", ") : String(value);
@@ -65,7 +65,7 @@ export function locationColumns<T>(locationOf: (row: T) => ComponentLocation): E
   return [
     { header: "Origin", value: (r) => locationOf(r).origin, width: 12 },
     { header: "Paths", value: (r) => exportList(locationOf(r).paths), width: 50 },
-    { header: "Pulled in by", value: (r) => exportList(locationOf(r).pulledInBy), width: 32 },
+    { header: "Pulled In By", value: (r) => exportList(locationOf(r).pulledInBy), width: 32 },
   ];
 }
 
@@ -236,7 +236,7 @@ export function ExportTableButton<T>({
   size = "sm",
   label = "Export table",
 }: {
-  /** What the table is, for the workbook's info sheet: "Applications", "Audit log". */
+  /** What the table is, for the workbook's info sheet: "Projects", "Audit log". */
   title: string;
   /** File name stem; the date and `.xlsx` are appended. */
   filename: string;

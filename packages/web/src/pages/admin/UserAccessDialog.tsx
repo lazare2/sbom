@@ -4,17 +4,14 @@ import { Badge, Button, Checkbox, ErrorBanner, LoadingBlock, Select, TextInput }
 import { formatNumber } from "../../lib/format.ts";
 import {
   useSetSquadLead,
-  useSetUserApplicationAccess,
-  useSetUserEnvironments,
+  useSetUserProjectAccess,
   useSetUserSquads,
 } from "../../lib/mutations.ts";
 import {
-  useApplicationAccessPreview,
-  useEnvironments,
+  useProjectAccessPreview,
   useGrantableScope,
   useSquads,
-  useUserApplicationAccess,
-  useUserEnvironments,
+  useUserProjectAccess,
   useUserSquads,
   useRoleName,
 } from "../../lib/queries.ts";
@@ -30,29 +27,26 @@ const changes = (a: readonly string[], b: readonly string[]) =>
 /**
  * Giving one person access, in tabs.
  *
- * What decides the meaning of everything else - the environments, and "all projects" versus
- * "only what I grant" - stays at the top, always in view. Below, one tab per way of granting
+ * What decides the meaning of everything else - "all projects" versus "only what I grant" -
+ * stays at the top, always in view. Access is per project and covers every environment the
+ * project is deployed to, so there is no environment to pick. Below, one tab per way of granting
  * (squads, projects, groups), each with its own search and a count in its name, and a last tab
  * with the full list of what the person will reach, scored live from the boxes as they stand
  * and searchable, with how each project is reached and what saving would take away.
  *
- * Same rules and the same saves as before: environments first, then the grants, then squads,
- * then any team-lead changes - every one of them audited by the server as it was.
+ * Saved in order: the grants, then squads, then any team-lead changes - each audited by the
+ * server.
  */
 export function UserAccessDialog({ target, onClose }: { target: UserSummary | null; onClose: () => void }) {
-  const environments = useEnvironments();
-  const grantedEnvironments = useUserEnvironments(target?.id ?? null);
-  const access = useUserApplicationAccess(target?.id ?? null);
+  const access = useUserProjectAccess(target?.id ?? null);
   const squads = useSquads();
   const userSquads = useUserSquads(target?.id ?? null);
-  const saveEnvironments = useSetUserEnvironments();
-  const saveAccess = useSetUserApplicationAccess();
+  const saveAccess = useSetUserProjectAccess();
   const saveSquads = useSetUserSquads();
   const saveLead = useSetSquadLead();
   const roleName = useRoleName();
 
   const [tab, setTab] = useState<Tab>("squads");
-  const [envIds, setEnvIds] = useState<string[] | null>(null);
   const [restricted, setRestricted] = useState<boolean | null>(null);
   const [groupIds, setGroupIds] = useState<string[] | null>(null);
   const [appIds, setAppIds] = useState<string[] | null>(null);
@@ -63,13 +57,11 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
   const debouncedAppSearch = useDebounced(appSearch, 250);
 
   // Saved state, and the boxes as they stand (saved state until something is touched).
-  const savedEnvs = grantedEnvironments.data?.environmentIds ?? [];
   const savedRestricted = access.data?.restricted ?? false;
   const savedGroups = access.data?.groupIds ?? [];
-  const savedApps = access.data?.applicationIds ?? [];
+  const savedApps = access.data?.projectIds ?? [];
   const savedSquads = userSquads.data?.squads.map((s) => s.id) ?? [];
   const savedLeads = userSquads.data?.squads.filter((s) => s.isLead).map((s) => s.id) ?? [];
-  const currentEnvs = envIds ?? savedEnvs;
   const currentRestricted = restricted ?? savedRestricted;
   const currentGroups = groupIds ?? savedGroups;
   const currentApps = appIds ?? savedApps;
@@ -77,14 +69,12 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
   // A lead mark only means something on a squad the person is on.
   const currentLeads = (leadIds ?? savedLeads).filter((id) => currentSquads.includes(id));
 
-  const grantable = useGrantableScope(currentEnvs, debouncedAppSearch);
-  const allEnvironments = environments.data?.environments ?? [];
+  const grantable = useGrantableScope(debouncedAppSearch);
   const isAdmin = target?.role === "admin";
-  const loading = grantedEnvironments.isLoading || access.isLoading || userSquads.isLoading;
-  const saving = saveEnvironments.isPending || saveAccess.isPending || saveSquads.isPending || saveLead.isPending;
+  const loading = access.isLoading || userSquads.isLoading;
+  const saving = saveAccess.isPending || saveSquads.isPending || saveLead.isPending;
 
   const unsaved =
-    changes(currentEnvs, savedEnvs) +
     (currentRestricted !== savedRestricted ? 1 : 0) +
     changes(currentGroups, savedGroups) +
     changes(currentApps, savedApps) +
@@ -92,42 +82,36 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
     changes(currentLeads, savedLeads.filter((id) => currentSquads.includes(id)));
 
   // What the boxes reach now, and what the saved grants reach: the difference is what saving takes away.
-  const preview = useApplicationAccessPreview(
+  const preview = useProjectAccessPreview(
     target?.id ?? null,
     {
       restricted: currentRestricted,
       groupIds: currentGroups,
-      applicationIds: currentApps,
-      environmentIds: currentEnvs,
+      projectIds: currentApps,
       squadIds: currentSquads,
     },
     !loading,
   );
-  const savedPreview = useApplicationAccessPreview(
+  const savedPreview = useProjectAccessPreview(
     target?.id ?? null,
     {
       restricted: savedRestricted,
       groupIds: savedGroups,
-      applicationIds: savedApps,
-      environmentIds: savedEnvs,
+      projectIds: savedApps,
       squadIds: savedSquads,
     },
     !loading && unsaved > 0,
   );
-  const reachNow = preview.data?.reachableApplicationCount ?? 0;
+  const reachNow = preview.data?.reachableProjectCount ?? 0;
   const lost = useMemo(() => {
     if (unsaved === 0 || !preview.data || !savedPreview.data) return [];
     const now = new Set(preview.data.reachable.map((r) => r.id));
     return savedPreview.data.reachable.filter((r) => !now.has(r.id)).map((r) => r.name);
   }, [unsaved, preview.data, savedPreview.data]);
 
-  const blocked = preview.data?.blockedByEnvironment ?? [];
-  const blockedTotal = blocked.reduce((sum, gap) => sum + gap.applicationCount, 0);
-
   const toggle = (list: string[], id: string, on: boolean) => (on ? [...list, id] : list.filter((x) => x !== id));
 
   function reset() {
-    setEnvIds(null);
     setRestricted(null);
     setGroupIds(null);
     setAppIds(null);
@@ -136,24 +120,18 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
     setAppSearch("");
     setGroupSearch("");
     setTab("squads");
-    saveEnvironments.reset();
     saveAccess.reset();
     saveSquads.reset();
     saveLead.reset();
   }
 
-  /*
-    Saved in this order, as before: environments first, so a group grant landing next is checked
-    against the estates the account will have; then the grants; then squads; then lead marks,
-    which need the memberships to exist.
-  */
+  // The grants, then squads, then lead marks, which need the memberships to exist.
   async function save() {
     if (!target) return;
-    if (!sameSet(currentEnvs, savedEnvs)) await saveEnvironments.mutateAsync({ id: target.id, environmentIds: currentEnvs });
     if (currentRestricted !== savedRestricted || !sameSet(currentGroups, savedGroups) || !sameSet(currentApps, savedApps)) {
       await saveAccess.mutateAsync({
         id: target.id,
-        body: { restricted: currentRestricted, groupIds: currentGroups, applicationIds: currentApps },
+        body: { restricted: currentRestricted, groupIds: currentGroups, projectIds: currentApps },
       });
     }
     if (!sameSet(currentSquads, savedSquads)) await saveSquads.mutateAsync({ id: target.id, squadIds: currentSquads });
@@ -173,21 +151,18 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
     { id: "reach", label: isAdmin ? "Has access to (everything)" : `Has access to (${preview.data ? formatNumber(reachNow) : "…"})` },
   ];
 
-  // Names for what is granted: the grantable lists, else the live preview (an application
-  // beyond the first page of the grantable list is still named).
-  const appName = (id: string) =>
-    grantable.applications.find((a) => a.id === id)?.name ?? preview.data?.reachable.find((r) => r.id === id)?.name ?? "…";
-  const appEnv = (id: string) => {
-    const envId = grantable.applications.find((a) => a.id === id)?.environmentId;
-    return (envId && allEnvironments.find((e) => e.id === envId)?.name) || preview.data?.reachable.find((r) => r.id === id)?.environmentName || "";
-  };
+  // Names for what is granted: the grantable list, else the live preview (a project beyond
+  // the first page of the grantable list is still named).
+  const projectOf = (id: string) =>
+    grantable.projects.find((p) => p.id === id) ?? preview.data?.reachable.find((r) => r.id === id);
+  const appName = (id: string) => projectOf(id)?.name ?? "…";
+  const appEnv = (id: string) => projectOf(id)?.environmentNames.join(", ") ?? "";
   const lower = (tab === "groups" ? groupSearch : "").trim().toLowerCase();
   const squadList = squads.data?.squads ?? [];
   const [squadSearch, setSquadSearch] = useState("");
   const squadLower = squadSearch.trim().toLowerCase();
   const word = (a: readonly string[], b: readonly string[]) => a.filter((x) => !b.includes(x)).length;
   const changeList = [
-    ...(changes(currentEnvs, savedEnvs) ? [`${changes(currentEnvs, savedEnvs)} environment ${changes(currentEnvs, savedEnvs) === 1 ? "change" : "changes"}`] : []),
     ...(currentRestricted !== savedRestricted ? ["scope changed"] : []),
     ...changeWords(
       word(currentSquads, savedSquads) + word(currentApps, savedApps) + word(currentGroups, savedGroups),
@@ -198,7 +173,7 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
 
   const allProjectsNote = (
     <div className="m-5 rounded-md border border-dashed border-border-base bg-bg-subtle p-4 text-sm text-text-muted">
-      This person sees <strong className="text-text-base">all projects</strong> in the ticked environments, so there is nothing
+      This person sees <strong className="text-text-base">all projects</strong> in every environment, so there is nothing
       to pick here. Choose "Only the projects and groups I grant" above to give access project by project.
     </div>
   );
@@ -218,7 +193,7 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
       onTab={(t) => setTab(t as Tab)}
       changes={unsaved > 0 ? changeList : []}
       saving={saving}
-      error={saveEnvironments.error ?? saveAccess.error ?? saveSquads.error ?? saveLead.error}
+      error={saveAccess.error ?? saveSquads.error ?? saveLead.error}
       onSave={() => void save()}
       saveLabel="Save access"
       loading={loading}
@@ -227,22 +202,11 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
           <div className="mb-2 space-y-1.5">
             {/* Always in view: these decide what every tab means. */}
             <section className="flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-md border border-border-base bg-bg-subtle px-3 py-2">
-              <span className="text-xs font-medium text-text-muted">Environments</span>
-              {allEnvironments.map((environment) => (
-                <Checkbox
-                  key={environment.id}
-                  checked={currentEnvs.includes(environment.id)}
-                  onChange={(on) => setEnvIds(toggle(currentEnvs, environment.id, on))}
-                  label={environment.name}
-                />
-              ))}
-              <span className="text-border-strong" aria-hidden="true">
-                |
-              </span>
-              <Checkbox checked={!currentRestricted} onChange={() => setRestricted(false)} label="All projects there" />
+              <span className="text-xs font-medium text-text-muted">Sees</span>
+              <Checkbox checked={!currentRestricted} onChange={() => setRestricted(false)} label="All projects" />
               <Checkbox checked={currentRestricted} onChange={() => setRestricted(true)} label="Only what I grant" />
+              <span className="text-[11px] text-text-faint">A project grant covers every environment the project is in.</span>
             </section>
-            {currentEnvs.length === 0 ? <p className="text-[11px] text-warn">With no environments this person sees only what their squads grant.</p> : null}
             {currentRestricted && currentGroups.length === 0 && currentApps.length === 0 && currentSquads.length === 0 ? (
               <p className="text-[11px] text-warn">Nothing is granted, so this person will see no projects at all.</p>
             ) : null}
@@ -251,17 +215,6 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
                 {preview.data.emptyGroups.map((g) => g.name).join(", ")} {preview.data.emptyGroups.length === 1 ? "contains" : "contain"} no
                 projects, so granting {preview.data.emptyGroups.length === 1 ? "it" : "them"} reaches nothing.
               </p>
-            ) : null}
-            {blocked.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-danger">
-                <span>
-                  {blockedTotal} granted {blockedTotal === 1 ? "project sits" : "projects sit"} in {blocked.map((gap) => gap.environmentName).join(", ")}, which
-                  this person cannot reach.
-                </span>
-                <Button size="sm" onClick={() => setEnvIds([...new Set([...currentEnvs, ...blocked.map((gap) => gap.environmentId)])])}>
-                  {blocked.length === 1 ? "Also grant that environment" : "Also grant those environments"}
-                </Button>
-              </div>
             ) : null}
           </div>
         )
@@ -324,13 +277,13 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
         ) : tab === "projects" ? (
           <TwoPane
             leftTitle="Projects granted"
-            headers={["Project", "Type", "Environment"]}
+            headers={["Project", "Type", "Environments"]}
             leftPlaceholder="Search granted projects…"
             emptyLeft="No projects granted one by one."
             rows={currentApps.map((id) => ({
               id,
               name: appName(id),
-              middle: <TypeTag kind="application" />,
+              middle: <TypeTag kind="project" />,
               third: appEnv(id),
               isNew: !savedApps.includes(id),
               onRemove: () => setAppIds(currentApps.filter((x) => x !== id)),
@@ -338,16 +291,15 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
             rightTitle="Grant a project"
             search={appSearch}
             onSearch={setAppSearch}
-            rightPlaceholder="Search applications…"
+            rightPlaceholder="Search projects…"
             addLoading={grantable.isLoading}
-            rightNote={grantable.truncated ? <p className="text-[11px] text-warn">More applications exist than are listed: search by name.</p> : null}
-            addRows={grantable.applications
+            rightNote={grantable.truncated ? <p className="text-[11px] text-warn">More projects exist than are listed: search by name.</p> : null}
+            addRows={grantable.projects
               .filter((a) => !currentApps.includes(a.id))
-              .sort((a, b) => a.name.localeCompare(b.name))
               .map((a) => ({
                 id: a.id,
                 name: a.name,
-                sub: allEnvironments.find((e) => e.id === a.environmentId)?.name,
+                sub: a.environmentNames.join(" · ") || "no builds yet",
                 onAdd: () => setAppIds([...currentApps, a.id]),
               }))}
             rightHint="For a service that is in no group yet."
@@ -364,7 +316,7 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
                 id,
                 name: g?.name ?? "…",
                 middle: <TypeTag kind="group" />,
-                third: g ? `${g.applicationCount} application${g.applicationCount === 1 ? "" : "s"}` : "",
+                third: g ? `${g.projectCount} project${g.projectCount === 1 ? "" : "s"}` : "",
                 isNew: !savedGroups.includes(id),
                 onRemove: () => setGroupIds(currentGroups.filter((x) => x !== id)),
               };
@@ -380,10 +332,10 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
               .map((g) => ({
                 id: g.id,
                 name: g.name,
-                sub: `${g.applicationCount} application${g.applicationCount === 1 ? "" : "s"}`,
+                sub: `${g.projectCount} project${g.projectCount === 1 ? "" : "s"}`,
                 onAdd: () => setGroupIds([...currentGroups, g.id]),
               }))}
-            rightHint="A group grant follows the group: applications added to it later are included."
+            rightHint="A group grant follows the group: projects added to it later are included."
           />
         )
       ) : (
@@ -406,7 +358,7 @@ function ReachTab({
   isAdmin,
   lost,
 }: {
-  preview: import("@sbom/shared").ApplicationAccessPreview | null;
+  preview: import("@sbom/shared").ProjectAccessPreview | null;
   loading: boolean;
   error: unknown;
   isAdmin: boolean;
@@ -425,7 +377,7 @@ function ReachTab({
   if (loading && !preview) return <LoadingBlock label="Working out what this person will see" />;
 
   const rows = preview?.reachable ?? [];
-  const total = preview?.reachableApplicationCount ?? 0;
+  const total = preview?.reachableProjectCount ?? 0;
   const needle = search.trim().toLowerCase();
   const visible = needle === "" ? rows : rows.filter((r) => r.name.toLowerCase().includes(needle));
 
@@ -457,7 +409,12 @@ function ReachTab({
           <ul className="divide-y divide-border-base">
             {visible.map((row) => (
               <li key={row.id} className="flex items-start justify-between gap-2 px-2.5 py-1.5">
-                <span className="text-xs text-text-base">{row.name}</span>
+                <span className="text-xs text-text-base">
+                  {row.name}
+                  {row.environmentNames.length > 0 ? (
+                    <span className="ml-1.5 text-[10px] text-text-faint">{row.environmentNames.join(" · ")}</span>
+                  ) : null}
+                </span>
                 <span className="flex shrink-0 flex-wrap justify-end gap-1">
                   {row.direct ? <Badge tone="accent">granted directly</Badge> : null}
                   {row.viaGroups.map((group) => (
@@ -476,8 +433,8 @@ function ReachTab({
                     </Badge>
                   ))}
                   {!row.direct && row.viaGroups.length === 0 && row.viaSquads.length === 0 && row.viaTribes.length === 0 ? (
-                    <Badge tone="neutral" title="All projects in the ticked environments">
-                      environment
+                    <Badge tone="neutral" title="Sees all projects">
+                      all projects
                     </Badge>
                   ) : null}
                 </span>

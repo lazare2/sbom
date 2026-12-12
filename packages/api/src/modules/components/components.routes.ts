@@ -25,7 +25,7 @@ import { renderBulkXlsx } from "./bulk-xlsx.js";
  */
 const XLSX_MATCH_CAP = 20_000;
 
-/** Global cross-application component search. Read-only, any authenticated user. */
+/** Global cross-project component search. Read-only, any authenticated user. */
 export async function componentRoutes(fastify: FastifyInstance): Promise<void> {
   const { components, bulkSearch, packageSearch } = fastify.ctx;
 
@@ -52,7 +52,7 @@ export async function componentRoutes(fastify: FastifyInstance): Promise<void> {
     return reply.send(await packageSearch.search(query, scopes, vulnEnabled));
   });
 
-  /** One package in one estate: its versions and every application that uses or used it. */
+  /** One package in one estate: its versions and every project that uses or used it. */
   fastify.get("/packages/detail", async (request, reply) => {
     const query = parseOrThrow(packageDetailQuerySchema, request.query, "Query");
     const [scope] = await selectedScopes(request, [query.environment]);
@@ -80,7 +80,7 @@ export async function componentRoutes(fastify: FastifyInstance): Promise<void> {
     return reply.send({ ecosystems: await components.listEcosystems(scopes) });
   });
 
-  /** Every known version of a package, with how many applications ship each. */
+  /** Every known version of a package, with how many projects ship each. */
   fastify.get("/versions", async (request, reply) => {
     const { name } = parseOrThrow(
       z.object({ name: z.string().trim().min(1).max(255) }),
@@ -117,7 +117,7 @@ export async function componentRoutes(fastify: FastifyInstance): Promise<void> {
   /**
    * Re-run a saved list.
    *
-   * Recomputed on every open rather than served from a cache: which applications
+   * Recomputed on every open rather than served from a cache: which projects
    * ship a package changes with every scan, and a stored answer behind a permanent
    * link would be stale data wearing a current URL.
    */

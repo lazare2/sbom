@@ -9,7 +9,8 @@ import {
   type SortDirection,
 } from "@sbom/shared";
 import { useAuth } from "../auth/AuthProvider.tsx";
-import { useMaliciousFindings, useMaliciousStatus } from "../lib/queries.ts";
+import { useMaliciousFindings, useMaliciousStatus } from "../lib/queries.ts";
+
 import { ExportTableButton, exportDate, exportList, fetchAllPages } from "../components/ExportTable.tsx";
 import { useServerSort } from "../lib/useSort.ts";
 import { readEnum, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
@@ -123,7 +124,7 @@ export function MaliciousPage() {
     return (
       <>
         <PageHeader
-          title="Malicious packages"
+          title="Malicious Packages"
           subtitle="Packages published to attack whoever installs them, matched against the OpenSSF malicious-packages feed."
         />
         <Card>
@@ -131,7 +132,7 @@ export function MaliciousPage() {
             title="Detection is switched off"
             hint={
               isAdmin
-                ? "Nothing has been checked, so this page cannot tell you whether the estate is affected. Enable it in Admin → Scanners → Malicious packages."
+                ? "Nothing has been checked, so this page cannot tell you whether the estate is affected. Enable it in Admin → Scanning → Malicious packages."
                 : "Nothing has been checked, so this page cannot tell you whether the estate is affected. An administrator can enable it."
             }
           />
@@ -144,7 +145,7 @@ export function MaliciousPage() {
   if (status.data?.feedBuiltAt === null) {
     return (
       <>
-        <PageHeader title="Malicious packages" subtitle="Awaiting the first feed download." />
+        <PageHeader title="Malicious Packages" subtitle="Awaiting the first feed download." />
         <Card>
           <EmptyState
             title="No feed installed yet"
@@ -160,7 +161,7 @@ export function MaliciousPage() {
   return (
     <>
       <PageHeader
-        title="Malicious packages"
+        title="Malicious Packages"
         subtitle={
           <>
             Matched against {formatNumber(status.data?.reportCount ?? 0)} reports from the OpenSSF
@@ -181,16 +182,16 @@ export function MaliciousPage() {
               { header: "Report", value: (f) => f.id, width: 18 },
               { header: "Package", value: (f) => f.packageName, width: 32 },
               { header: "Ecosystem", value: (f) => f.ecosystem, width: 12 },
-              { header: "Versions found", value: (f) => exportList(f.observedVersions), width: 20 },
+              { header: "Versions Found", value: (f) => exportList(f.observedVersions), width: 20 },
               { header: "Summary", value: (f) => f.summary, width: 50 },
               { header: "Reporters", value: (f) => exportList(f.sources), width: 24 },
               { header: "Corroboration", value: (f) => f.corroboration, width: 14 },
-              { header: "Apps now", value: (f) => f.currentApplications, width: 10 },
-              { header: "Apps ever", value: (f) => f.affectedApplications, width: 10 },
-              { header: "First shipped", value: (f) => exportDate(f.firstShippedAt), width: 18 },
-              { header: "Last shipped", value: (f) => exportDate(f.lastShippedAt), width: 18 },
+              { header: "Projects Now", value: (f) => f.currentProjects, width: 10 },
+              { header: "Projects Ever", value: (f) => f.affectedProjects, width: 10 },
+              { header: "First Shipped", value: (f) => exportDate(f.firstShippedAt), width: 18 },
+              { header: "Last Shipped", value: (f) => exportDate(f.lastShippedAt), width: 18 },
               { header: "Acknowledgement", value: (f) => f.acknowledgement?.state ?? null, width: 16 },
-              { header: "Acknowledgement note", value: (f) => f.acknowledgement?.note ?? null, width: 40 },
+              { header: "Acknowledgement Note", value: (f) => f.acknowledgement?.note ?? null, width: 40 },
               { header: "Published", value: (f) => exportDate(f.publishedAt), width: 18 },
               { header: "Reference", value: (f) => f.referenceUrl, width: 40 },
             ]}
@@ -284,27 +285,27 @@ export function MaliciousPage() {
                       Evidence
                     </Th>
                     <Th
-                      onSort={() => sort.toggle("currentApplications")}
-                      sorted={sort.stateOf("currentApplications")}
+                      onSort={() => sort.toggle("currentProjects")}
+                      sorted={sort.stateOf("currentProjects")}
                       align="right"
                       width="140px"
                     >
-                      In current builds
+                      In Current Builds
                     </Th>
                     <Th
-                      onSort={() => sort.toggle("affectedApplications")}
-                      sorted={sort.stateOf("affectedApplications")}
+                      onSort={() => sort.toggle("affectedProjects")}
+                      sorted={sort.stateOf("affectedProjects")}
                       align="right"
                       width="130px"
                     >
-                      Ever shipped
+                      Ever Shipped
                     </Th>
                     <Th
                       onSort={() => sort.toggle("firstShippedAt")}
                       sorted={sort.stateOf("firstShippedAt")}
                       width="150px"
                     >
-                      First shipped
+                      First Shipped
                     </Th>
                     <Th width="150px">Status</Th>
                     {isAdmin ? <Th width="120px" /> : null}
@@ -347,14 +348,14 @@ export function MaliciousPage() {
                           zero by a rebuild. Zero here is a real zero: the package was matched
                           and is genuinely not in any current build.
                         */}
-                        {finding.currentApplications > 0 ? (
-                          <Badge tone="danger">{formatNumber(finding.currentApplications)}</Badge>
+                        {finding.currentProjects > 0 ? (
+                          <Badge tone="danger">{formatNumber(finding.currentProjects)}</Badge>
                         ) : (
                           <span className="nums text-text-faint">0</span>
                         )}
                       </Td>
                       <Td align="right" className="nums text-text-base">
-                        {formatNumber(finding.affectedApplications)}
+                        {formatNumber(finding.affectedProjects)}
                       </Td>
                       <Td
                         className="text-text-muted"
@@ -365,7 +366,7 @@ export function MaliciousPage() {
                       <Td>
                         {finding.acknowledgement ? (
                           <AckBadge state={finding.acknowledgement.state} />
-                        ) : finding.currentApplications > 0 ? (
+                        ) : finding.currentProjects > 0 ? (
                           <Badge tone="danger">Remove now</Badge>
                         ) : (
                           <Badge tone="warn">Rotate credentials</Badge>

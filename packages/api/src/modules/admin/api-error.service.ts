@@ -10,7 +10,7 @@ import type { Database } from "../../db/client.js";
 import { apiError } from "../../db/schema.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 
 /**
  * How long a failure stays readable.

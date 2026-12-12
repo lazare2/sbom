@@ -19,9 +19,10 @@ import {
   PG_UNIQUE_VIOLATION,
   ValidationError,
 } from "../../lib/errors.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { projectEnvironmentNames, toProjectRef, type ProjectRefRow } from "../projects/project-sql.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
-import { SQUAD_APPLICATIONS } from "./reach.js";
+import { SQUAD_PROJECTS } from "./reach.js";
 import type { TeamAttributes } from "./team-attributes.js";
 
 /**
@@ -29,10 +30,10 @@ import type { TeamAttributes } from "./team-attributes.js";
  *
  * Admin-only throughout, and every write audited, for the reason the access screens are: a
  * squad's membership is an access decision now, not an organisational note. Adding somebody to
- * a squad grants them every application it reaches, so "who added this person, and when" has to
+ * a squad grants them every project it reaches, so "who added this person, and when" has to
  * be answerable from the trail.
  *
- * What a squad grant *means* for a request is decided in `ApplicationAccessService` and
+ * What a squad grant *means* for a request is decided in `ProjectAccessService` and
  * `EnvironmentService.accessFor`, not here. This service only keeps the rows.
  */
 export class SquadsService {
@@ -64,7 +65,7 @@ export class SquadsService {
     const row = rowsOf(rows)[0];
     if (!row) throw new NotFoundError("Squad");
 
-    const [members, groups, applications] = await Promise.all([
+    const [members, groups, projects] = await Promise.all([
       this.deps.db.execute<
         Row<{
           id: string;
@@ -82,20 +83,18 @@ export class SquadsService {
          ORDER BY lower(coalesce(u.last_name, '')), lower(coalesce(u.first_name, '')), lower(u.email)
       `),
       this.deps.db.execute<Row<GrantRow>>(sql`
-        SELECT g.id, g.name, e.id AS environment_id, e.name AS environment_name
+        SELECT g.id, g.name
           FROM squad_group sg
-          JOIN application_group g ON g.id = sg.group_id
-          JOIN environment e ON e.id = g.environment_id
+          JOIN project_group g ON g.id = sg.group_id
          WHERE sg.squad_id = ${id}::uuid
-         ORDER BY lower(e.name), lower(g.name)
+         ORDER BY lower(g.name)
       `),
-      this.deps.db.execute<Row<GrantRow>>(sql`
-        SELECT a.id, a.name, e.id AS environment_id, e.name AS environment_name
-          FROM squad_application sa
-          JOIN application a ON a.id = sa.application_id
-          JOIN environment e ON e.id = a.environment_id
-         WHERE sa.squad_id = ${id}::uuid
-         ORDER BY lower(e.name), lower(a.name)
+      this.deps.db.execute<Row<ProjectRefRow>>(sql`
+        SELECT p.id, p.name, ${projectEnvironmentNames("p")} AS environment_names
+          FROM squad_project sp
+          JOIN project p ON p.id = sp.project_id
+         WHERE sp.squad_id = ${id}::uuid
+         ORDER BY lower(p.name)
       `),
     ]);
 
@@ -113,7 +112,7 @@ export class SquadsService {
         }),
       ),
       groups: rowsOf(groups).map(toGrant),
-      applications: rowsOf(applications).map(toGrant),
+      projects: rowsOf(projects).map(toProjectRef),
     };
   }
 
@@ -202,9 +201,9 @@ export class SquadsService {
       throw err;
     }
 
-    // A rename changes the name every assigned application's "squad" attribute shows.
+    // A rename changes the name every assigned project's "squad" attribute shows.
     if (updated.name !== existing.name) {
-      await this.deps.teams.refresh(await this.deps.teams.applicationsOf("squad", id));
+      await this.deps.teams.refresh(await this.deps.teams.projectsOf("squad", id));
     }
 
     await this.deps.audit.record({
@@ -242,11 +241,11 @@ export class SquadsService {
         name: existing.name,
         memberIds: existing.members.map((m) => m.id),
         groupIds: existing.groups.map((g) => g.id),
-        applicationIds: existing.applications.map((a) => a.id),
+        projectIds: existing.projects.map((p) => p.id),
       },
     });
 
-    const assigned = await this.deps.teams.applicationsOf("squad", id);
+    const assigned = await this.deps.teams.projectsOf("squad", id);
     await this.deps.db.delete(squad).where(eq(squad.id, id));
     // The cascade removed the assignments; the attributes that named this squad follow.
     await this.deps.teams.refresh(assigned);
@@ -324,8 +323,8 @@ export class SquadsService {
   /** Replaces what the squad is granted with exactly this set. Same rules as members. */
   async setAccess(id: string, input: SetSquadAccess, actor: Actor): Promise<SquadDetail> {
     const existing = await this.get(id);
-    await this.assertKnown("application_group", input.groupIds);
-    await this.assertKnown("application", input.applicationIds);
+    await this.assertKnown("project_group", input.groupIds);
+    await this.assertKnown("project", input.projectIds);
 
     await this.deps.db.transaction(async (tx) => {
       await tx.execute(sql`DELETE FROM squad_group WHERE squad_id = ${id}::uuid`);
@@ -335,22 +334,24 @@ export class SquadsService {
           ON CONFLICT DO NOTHING
         `);
       }
-      await tx.execute(sql`DELETE FROM squad_application WHERE squad_id = ${id}::uuid`);
-      for (const applicationId of input.applicationIds) {
+      await tx.execute(sql`DELETE FROM squad_project WHERE squad_id = ${id}::uuid`);
+      for (const projectId of input.projectIds) {
         await tx.execute(sql`
-          INSERT INTO squad_application (squad_id, application_id)
-          VALUES (${id}::uuid, ${applicationId}::uuid)
+          INSERT INTO squad_project (squad_id, project_id)
+          VALUES (${id}::uuid, ${projectId}::uuid)
           ON CONFLICT DO NOTHING
         `);
       }
     });
 
-    // Direct grants are what an application's "squad" attribute lists, so every application
-    // that gained or lost one is rewritten.
-    await this.deps.teams.refresh([
-      ...existing.applications.map((a) => a.id),
-      ...input.applicationIds,
-    ]);
+    // Direct grants are what a project's "squad" attribute lists, so every instance of a
+    // project that gained or lost one is rewritten.
+    await this.deps.teams.refresh(
+      await this.deps.teams.projectsOfProjects([
+        ...existing.projects.map((p) => p.id),
+        ...input.projectIds,
+      ]),
+    );
 
     const after = await this.get(id);
     await this.deps.audit.record({
@@ -361,13 +362,13 @@ export class SquadsService {
       // Ids, not names -- a group can be renamed and the trail must still say which one.
       metadata: {
         groupIds: { from: existing.groups.map((g) => g.id), to: input.groupIds },
-        applicationIds: {
-          from: existing.applications.map((a) => a.id),
-          to: input.applicationIds,
+        projectIds: {
+          from: existing.projects.map((p) => p.id),
+          to: input.projectIds,
         },
         reachable: {
-          from: existing.reachableApplicationCount,
-          to: after.reachableApplicationCount,
+          from: existing.reachableProjectCount,
+          to: after.reachableProjectCount,
         },
       },
     });
@@ -448,7 +449,7 @@ export class SquadsService {
     if (tribeIds.length > 0) return;
     if (!(await this.deps.settings.getSquadSettings()).requireTribe) return;
     throw new ValidationError("Every squad must belong to a tribe", {
-      tribeIds: ["Choose at least one tribe. This is required under Admin → Access → Squads."],
+      tribeIds: ["Choose at least one tribe. This is required under Admin → People & access → Squads."],
     });
   }
 
@@ -501,7 +502,7 @@ export class SquadsService {
    * which is the same reason the account-access routes only count.
    */
   private async assertKnown(
-    table: "user" | "squad" | "tribe" | "application" | "application_group",
+    table: "user" | "squad" | "tribe" | "project" | "project_group",
     ids: readonly string[],
   ): Promise<void> {
     if (ids.length === 0) return;
@@ -517,8 +518,8 @@ export class SquadsService {
             ? "Squad"
             : table === "tribe"
               ? "Tribe"
-              : table === "application"
-              ? "Application"
+              : table === "project"
+              ? "Project"
               : "Group",
       );
     }
@@ -530,9 +531,9 @@ export class SquadsService {
 /**
  * The summary columns, reachable count included.
  *
- * Reachable is counted rather than summed: a squad granted a group and, directly, an application
- * already in it reaches one application, not two. Applications assigned to the squad's tribes
- * count too, since every member sees them.
+ * Reachable is counted rather than summed: a squad granted a group and, directly, a project
+ * already in it reaches one project, not two. Projects assigned to the squad's tribes count too,
+ * since every member sees them.
  */
 const SUMMARY_COLUMNS = sql`
   s.id, s.name, s.email, s.description, s.created_at, s.updated_at,
@@ -543,16 +544,16 @@ const SUMMARY_COLUMNS = sql`
   ), '[]'::json) AS tribes,
   (SELECT count(*) FROM squad_member sm WHERE sm.squad_id = s.id)::int AS member_count,
   (SELECT count(*) FROM squad_group sg WHERE sg.squad_id = s.id)::int AS group_count,
-  (SELECT count(*) FROM squad_application sa WHERE sa.squad_id = s.id)::int AS application_count,
+  (SELECT count(*) FROM squad_project sp WHERE sp.squad_id = s.id)::int AS project_count,
   (
-    SELECT count(DISTINCT x.application_id) FROM (
-      SELECT sa.application_id FROM ${SQUAD_APPLICATIONS} sa WHERE sa.squad_id = s.id
+    SELECT count(DISTINCT x.project_id) FROM (
+      SELECT sp.project_id FROM ${SQUAD_PROJECTS} sp WHERE sp.squad_id = s.id
       UNION
-      SELECT gm.application_id
-        FROM squad_group sg JOIN application_group_member gm ON gm.group_id = sg.group_id
+      SELECT gm.project_id
+        FROM squad_group sg JOIN project_group_member gm ON gm.group_id = sg.group_id
        WHERE sg.squad_id = s.id
     ) x
-  )::int AS reachable_application_count,
+  )::int AS reachable_project_count,
   (
     SELECT json_build_object('groupId', l.group_id, 'groupName', l.group_name, 'groupDn', l.group_dn,
                              'linkedAt', l.linked_at)
@@ -569,16 +570,14 @@ interface SquadRowQuery {
   updated_at: Date | string;
   member_count: number | string;
   group_count: number | string;
-  application_count: number | string;
-  reachable_application_count: number | string;
+  project_count: number | string;
+  reachable_project_count: number | string;
   directory_link: { groupId: string; groupName: string; groupDn: string; linkedAt: string } | null;
 }
 
 interface GrantRow {
   id: string;
   name: string;
-  environment_id: string;
-  environment_name: string;
 }
 
 function toSummary(row: SquadRowQuery): SquadSummary {
@@ -590,8 +589,8 @@ function toSummary(row: SquadRowQuery): SquadSummary {
     tribes: row.tribes ?? [],
     memberCount: Number(row.member_count),
     groupCount: Number(row.group_count),
-    applicationCount: Number(row.application_count),
-    reachableApplicationCount: Number(row.reachable_application_count),
+    projectCount: Number(row.project_count),
+    reachableProjectCount: Number(row.reachable_project_count),
     directoryLink: row.directory_link
       ? { ...row.directory_link, linkedAt: toIso(row.directory_link.linkedAt)! }
       : null,
@@ -601,10 +600,5 @@ function toSummary(row: SquadRowQuery): SquadSummary {
 }
 
 function toGrant(row: GrantRow): SquadGrant {
-  return {
-    id: row.id,
-    name: row.name,
-    environmentId: row.environment_id,
-    environmentName: row.environment_name,
-  };
+  return { id: row.id, name: row.name };
 }

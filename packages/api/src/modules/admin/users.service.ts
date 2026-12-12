@@ -20,9 +20,9 @@ import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import { hashPassword } from "../auth/password.js";
 import type { SessionService } from "../auth/session.service.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { Actor, AuditService } from "./audit.service.js";
-import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
+import { SQUAD_PROJECTS, SQUAD_PEOPLE } from "../squads/reach.js";
 
 /**
  * Sort clause for the admin users table.
@@ -148,18 +148,6 @@ export class AdminUsersService {
    * the fix is another reset - which is cheap, and far better than a system that
    * can show you a password it should not still know.
    */
-  /**
-   * Create an account.
-   *
-   * `environmentIds` is optional and omitting it grants every environment that exists today.
-   * That is the documented default, and it is also the only behaviour that keeps a new
-   * account usable: a user with no grants is refused every data route, which reads as the
-   * platform being broken rather than as a permission that was never set.
-   *
-   * Rows are written for administrators too, even though the role already grants everything.
-   * They cost nothing while the account is an admin and they are what stops a later demotion
-   * to a read-only role from silently handing somebody the whole deployment.
-   */
   async create(input: CreateUserRequest, actor: Actor): Promise<UserCredentialResponse> {
     /*
       A directory account is created with no password and no hash.
@@ -206,19 +194,6 @@ export class AdminUsersService {
       targetId: created.id,
       // Never the password, and never its hash.
       metadata: { email: created.email, role: created.role, mustChangePassword: created.mustChangePassword },
-    });
-
-    const granted = input.environmentIds ?? (await this.deps.environments.allIds());
-    await this.deps.environments.setEnvironmentsForUser(created.id, granted);
-
-    await this.deps.audit.record({
-      actor,
-      action: "user.environments_set",
-      targetType: "user",
-      targetId: created.id,
-      // Counts and ids, not names: an environment can be renamed and the trail must still
-      // say which one was granted.
-      metadata: { environmentIds: granted, count: granted.length, atCreation: true },
     });
 
     /*
@@ -522,32 +497,26 @@ export class AdminUsersService {
  * Whether an account can reach anything, as one SQL expression over `u`.
  *
  * Coarse by design, and the comment on `UserSummary.hasAccess` says why: it finds accounts that
- * plainly reach nothing -- no estate, or narrowed to no grants, and on no squad that grants
- * anything -- rather than computing the exact intersection for every row of a list.
+ * plainly reach nothing -- narrowed to no grants, and on no squad that grants anything -- rather than computing the exact intersection for every row of a list.
  */
 const HAS_ACCESS: SQL = sql`(
   u.role = 'admin'
-  OR EXISTS (SELECT 1 FROM tribe_manager tm JOIN tribe_application ta ON ta.tribe_id = tm.tribe_id WHERE tm.user_id = u.id)
+  OR NOT u.project_access_restricted
+  OR EXISTS (SELECT 1 FROM user_group ug WHERE ug.user_id = u.id)
+  OR EXISTS (SELECT 1 FROM user_project up WHERE up.user_id = u.id)
+  OR EXISTS (SELECT 1 FROM tribe_manager tm JOIN tribe_project tp ON tp.tribe_id = tm.tribe_id WHERE tm.user_id = u.id)
   OR EXISTS (
     SELECT 1 FROM ${SQUAD_PEOPLE} sm
      WHERE sm.user_id = u.id
        AND (EXISTS (SELECT 1 FROM squad_group sg WHERE sg.squad_id = sm.squad_id)
-            OR EXISTS (SELECT 1 FROM ${SQUAD_APPLICATIONS} sa WHERE sa.squad_id = sm.squad_id))
-  )
-  OR (
-    EXISTS (SELECT 1 FROM user_environment ue WHERE ue.user_id = u.id)
-    AND (
-      NOT u.application_access_restricted
-      OR EXISTS (SELECT 1 FROM user_group ug WHERE ug.user_id = u.id)
-      OR EXISTS (SELECT 1 FROM user_application ua WHERE ua.user_id = u.id)
-    )
+            OR EXISTS (SELECT 1 FROM ${SQUAD_PROJECTS} sp WHERE sp.squad_id = sm.squad_id))
   )
 )`;
 
 /** The columns every summary query selects, so the list and the single read cannot drift. */
 const USER_COLUMNS: SQL = sql`
   u.id, u.email, u.first_name, u.last_name, u.role, u.auth_provider, u.is_active,
-  u.must_change_password, u.application_access_restricted,
+  u.must_change_password, u.project_access_restricted,
   u.last_login_at, u.created_at,
   (SELECT count(*) FROM session s WHERE s.user_id = u.id AND s.expires_at > now())::int
     AS active_sessions,
@@ -577,7 +546,7 @@ interface UserQueryRow {
   auth_provider: AuthProviderName;
   is_active: boolean;
   must_change_password: boolean;
-  application_access_restricted: boolean;
+  project_access_restricted: boolean;
   last_login_at: Date | string | null;
   created_at: Date | string;
   active_sessions: number | string;
@@ -597,7 +566,7 @@ function toUserSummary(row: UserQueryRow): UserSummary {
     authProvider: row.auth_provider,
     isActive: row.is_active,
     mustChangePassword: row.must_change_password,
-    applicationAccessRestricted: row.application_access_restricted,
+    projectAccessRestricted: row.project_access_restricted,
     squads: row.squads ?? [],
     managedTribes: row.managed_tribes ?? [],
     hasAccess: row.has_access === true,

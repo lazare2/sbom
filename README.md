@@ -2,7 +2,7 @@
 
 An SBOM inventory, search, and analytics platform. CI/CD runs Syft against a built
 image, posts the CycloneDX JSON here, and the platform keeps a permanent,
-searchable history of every application's dependencies.
+searchable history of every project's dependencies.
 
 Vulnerability scanning is built in, backed by **Grype**, and **off by default**. With
 it switched off the platform is exactly the dependency inventory described above. With
@@ -18,7 +18,7 @@ appear on the dashboards, in the report, and in a "who is affected by CVE-X" sea
 | 1 | Data model + migrations | ✅ done |
 | 2 | Auth (local password, RBAC) | ✅ done |
 | 3 | Ingestion API + CycloneDX parsing | ✅ done |
-| 4 | Application list + detail pages | ✅ done |
+| 4 | Project list + detail pages | ✅ done |
 | 5 | Global component search | ✅ done |
 | 6 | Admin panel | ✅ done |
 | 7 | History / diff view | ✅ done |
@@ -27,7 +27,7 @@ appear on the dashboards, in the report, and in a "who is affected by CVE-X" sea
 | 10 | Monthly management report | ✅ done |
 
 All ten phases are implemented. The two roles are `admin` (writes) and `user` (reads);
-a `user` is further narrowed by environment, by group and application grants, and by
+a `user` is further narrowed by environment, by group and project grants, and by
 the squads they are on and the tribes above them - see [Squads](#squads) and
 [Tribes](#tribes).
 
@@ -60,13 +60,12 @@ packages/
       modules/
         auth/             AuthProvider interface + local provider, sessions
         ingestion/        CycloneDX parser, purl handling, ingest service + route
-        applications/     Application read API (list, detail, components)
         scans/            Scan history, scan detail, raw SBOM download
-        components/       Global cross-application package search
+        components/       Global cross-project package search
         attributes/       Attribute definitions (read side)
         diff/             Build-to-build comparison + "no longer used" history
         dashboard/        Estate-wide aggregates
-        admin/            Every write: users, applications, attributes, audit
+        admin/            Every write: users, projects, attributes, audit
         vulnerabilities/  Grype sweep, findings, advisory search, suppressions,
                           estate posture (vuln-report.service.ts) and the
                           app/base-image split (scope.ts)
@@ -83,8 +82,8 @@ packages/
       auth/               Session context and the route guard
       components/         Layout, UI primitives, severity and findings blocks,
                           the shared vulnerability filter (VulnFilter.tsx)
-      pages/              Dashboard, applications, detail, scan, diff, search
-      pages/admin/        Admin panel: applications, pending, users, attributes,
+      pages/              Dashboard, projects, detail, scan, diff, search
+      pages/admin/        Admin panel: projects, pending, users, attributes,
                           CI tokens, vulnerability scanning, audit log
     nginx.conf            Serves the SPA and proxies /api in production
 ci-templates/
@@ -199,13 +198,13 @@ properties, and language runtimes from Syft's binary classifier. It surfaces as
 
 | Where | What |
 |---|---|
-| **Overview → Operating systems / Language runtimes** | Application counts per OS and per runtime; every row links to the filtered list |
-| **Applications list → "Runs on"** | Per-application chips, plus **Operating system** and **Runtime** filters |
-| **Application detail → Runs on** | The current build's platform; chips link to "what else runs this" |
+| **Overview → Operating systems / Language runtimes** | Project counts per OS and per runtime; every row links to the filtered list |
+| **Projects list → "Runs on"** | Per-project chips, plus **Operating system** and **Runtime** filters |
+| **Project detail → Runs on** | The current build's platform; chips link to "what else runs this" |
 | **Scan detail → Build provenance** | That build's platform, so a base-image bump is visible between two scans |
 
 The filters are the point: `?runtime=node&runtimeVersion=18.20.5` answers "which
-applications are still on Node 18".
+projects are still on Node 18".
 
 Two things this deliberately does not claim:
 
@@ -259,7 +258,7 @@ return a different answer.
 
 ### Counts that open
 
-Any table cell showing an application count expands to name the applications: widely deployed
+Any table cell showing a project count expands to name the projects: widely deployed
 packages, ecosystem mix, operating systems, language runtimes, vulnerable packages, and both
 counts on an advisory row. One cell component, so "click the number to see who" is learned
 once instead of per table.
@@ -295,11 +294,11 @@ carry their meaning in their order, and reordering one destroys the thing it is 
 Free-text and composite cells - an audit entry's jsonb detail, a list of versions, a
 `name + version` tool cell - have no single value to order by.
 
-The **Vulnerable Applications** and **Vulnerable Packages** rankings sort, but they are a
+The **Vulnerable Projects** and **Vulnerable Packages** rankings sort, but they are a
 case worth stating plainly, because the obvious implementation is wrong. The server sends
 only its worst N rows, so sorting reorders those N and nothing else: ascending shows the
-least vulnerable **of the worst N**, which reads as "our safest applications" and is the
-opposite of the truth. Both titles therefore carry the row count - `Vulnerable Applications
+least vulnerable **of the worst N**, which reads as "our safest projects" and is the
+opposite of the truth. Both titles therefore carry the row count - `Vulnerable Projects
 · top 10` - and both subtitles say outright that the sort does not rank the estate. The cap
 is part of the answer rather than decoration; without it on screen, one click turns a
 ranking into a claim it cannot support. Sorting the merged `38 / 28` findings column orders
@@ -318,7 +317,7 @@ pages through several sorted lists with a page size of 3 and asserts the collect
 exactly the total, with no duplicates.
 
 Sort columns are never interpolated from the request: each service maps its validated
-`sortBy` through a `switch` over literals. The one exception is sorting the applications
+`sortBy` through a `switch` over literals. The one exception is sorting the projects
 list by a custom attribute, where the target is administrator-defined and cannot be a fixed
 enum - safe because a jsonb key is a *value* (`attributes->>$1`) and binds as an ordinary
 parameter.
@@ -327,8 +326,8 @@ parameter.
 
 Every table's columns can be resized by dragging the right edge of a heading; double-clicking
 an edge puts the table back to its default layout. Widths are remembered in the browser,
-keyed by the table's column headings, so the same list keeps its layout across applications.
-Columns that name an application start at a 280px minimum (`NAME_COLUMN_MIN_WIDTH`) so the
+keyed by the table's column headings, so the same list keeps its layout across projects.
+Columns that name a project start at a 280px minimum (`NAME_COLUMN_MIN_WIDTH`) so the
 name does not wrap beside fixed-width neighbours.
 
 The first drag measures every column and switches the table to fixed layout. Under automatic
@@ -348,19 +347,19 @@ cut it short.
   environment, so an export never holds anything its reader could not already see.
 - **Columns are declared per table, not scraped from the screen.** A severity breakdown
   becomes four sortable columns, dates are real Excel dates, and lists that open on screen
-  (application names behind a count) are written out in full.
+  (project names behind a count) are written out in full.
 - **Built in the browser.** The workbook is written by `packages/shared/src/xlsx.ts`, a small
   dependency-free writer. Every string is an inline-string cell, so a value such as
   `=HYPERLINK(...)` in a branch name stays text and is never evaluated.
 
-The SBOM download on application, build and group pages is now labelled **Export SBOM…** so
+The SBOM download on project, build and group pages is now labelled **Export SBOM…** so
 the two are not confused. Package-list search keeps its own multi-sheet **Download Excel**.
 
 ### Searching a list of packages
 
 **Package search → A list** takes a pasted list and checks all of it against the
 estate at once. A different question from the single search, and the difference
-shapes the output: "who ships log4j" wants applications, but "of these 40 packages
+shapes the output: "who ships log4j" wants projects, but "of these 40 packages
 from an advisory, which are we exposed to" wants a verdict on all 40 -
 **including the misses**, because if three are present the answer is mostly about
 the other thirty-seven.
@@ -390,13 +389,13 @@ Four verdicts per package, not two:
 
 | Verdict | Meaning |
 |---|---|
-| **in use** | in at least one application's current build |
+| **in use** | in at least one project's current build |
 | **removed** | shipped once, no current build has it |
 | **other version** | the package is deployed, but not at the version you asked for - the versions that *are* present are listed |
 | not found | never seen in any scan |
 
 "Other version" has to be its own answer. `express@4.0.0` being absent while
-express runs at 4.19.2 in four applications is a different and far more useful
+express runs at 4.19.2 in four projects is a different and far more useful
 result than a bare "not found", and collapsing them would answer a security
 question wrongly.
 
@@ -411,10 +410,10 @@ Three properties worth knowing:
   wearing a current URL.
 - **Excel, not CSV.** `GET /components/bulk-search/:id/export.xlsx` returns a real
   `.xlsx` - which earns its place by carrying four sheets in one file: provenance
-  and totals, the per-package verdict, the flat package × application matrix, and
+  and totals, the per-package verdict, the flat package × project matrix, and
   the lines that could not be parsed. Headers are frozen and filtered, because the
   first thing anyone does with a 200-row audit is filter it to the misses.
-- **Scope narrows the applications, not the verdict.** Whether a package exists at
+- **Scope narrows the projects, not the verdict.** Whether a package exists at
   all is always answered against full retained history, so "not found" means never
   seen - not merely absent today.
 
@@ -497,7 +496,7 @@ tool, and the only reliable prevention is for them to be two renderings of one p
 than two query paths that happen to be written similarly.
 
 Team detail is about movement per project - what the inventory looks like is the Inventory
-page. Every section describes the applications the reader can see in
+page. Every section describes the projects the reader can see in
 the selected environment, never inactive ones, and can be narrowed to squads, tribes or
 groups (`?squad=...&tribe=...&group=...`); the narrowing reaches every section. Its PDF is
 `GET /api/v1/analytics/report.pdf?periodDays=30`.
@@ -507,9 +506,9 @@ groups (`?squad=...&tribe=...&group=...`); the narrowing reaches every section. 
 | **Projects that need attention** | Projects with at least one flag, each with the sentence that explains it: an open known-exploited advisory; a critical finding with a fix open longer than the configured days; a build overdue against the project's own pace (or a fixed limit); builds in the window that introduced more findings than they fixed |
 | **Progress** | Per project, squad or tribe (a toggle): findings fixed and introduced by builds in the window, the net, open critical / high now and the change since the start of the window, builds in the window, the average days between builds, and the mean days a critical or high finding stayed before a build removed it |
 | **Build to build** | What each build did to the findings of the build before it - fixed, introduced and unchanged, with critical and high apart - averaged per build over the window and for the latest build, application dependencies and base image separately |
-| **Packages to upgrade first** | Application dependencies with critical or known-exploited advisories that have a fix, by how many applications one upgrade clears |
+| **Packages to upgrade first** | Application dependencies with critical or known-exploited advisories that have a fix, by how many projects one upgrade clears |
 | **Fragmentation getting worse** | Dependencies now run in more versions than at the start of the window |
-| **Dependency churn**, **New to the estate**, **Coverage gaps** | As before: package churn against each application's last build before the window, the supply-chain review queue, and the longest-silent applications |
+| **Dependency churn**, **New to the estate**, **Coverage gaps** | As before: package churn against each project's last build before the window, the supply-chain review queue, and the longest-silent projects |
 
 Three rules decide what the vulnerability figures mean:
 
@@ -553,7 +552,7 @@ attachment and a later download are the same bytes.
 Reports filed with the earlier analytics report keep rendering in that layout. Reports filed
 before that format (which compared monthly snapshots and attributed each change to a cause)
 keep their stored PDFs and remain downloadable from the history. Their
-snapshots were dropped by migration `0027`; the application count they were filed with is
+snapshots were dropped by migration `0027`; the project count they were filed with is
 kept, and the figures they did not measure show as blank rather than zero.
 
 **Generate now** produces the report for the month so far, up to yesterday (on the first of
@@ -599,9 +598,9 @@ Four properties are load-bearing, each pinned by a test:
 - **It narrows the vulnerability section only.** Severity means nothing for coverage,
   churn, fragmentation or platform mix, so those always describe the whole estate. The
   control sits inside the section rather than in the page toolbar for that reason.
-- **It recounts rather than filtering rows.** Under `severity=critical`, an application's
+- **It recounts rather than filtering rows.** Under `severity=critical`, a project's
   findings count *is* its critical count, and the rankings reorder accordingly - so "worst
-  on criticals" is answerable, not just "which applications have a critical".
+  on criticals" is answerable, not just "which projects have a critical".
 - **An excluded scope reads as excluded, never as zero.** `app` and `baseImage` come back
   `null`, the base-image exposure section is dropped rather than shown empty, and the page
   says "nothing here was counted, so this is not a statement that there are none". Same
@@ -625,11 +624,11 @@ quietly wrong:
   upgrade, not one addition plus one removal. Counting identities would render a
   routine dependency-update round as thousands added and thousands removed -
   true, and useless.
-- **Applications with no build before the window are excluded from churn** and
+- **Projects with no build before the window are excluded from churn** and
   reported separately, because every package in a first build would otherwise
   register as an addition and swamp the real churn. A third count covers
-  applications that did not build inside the window at all, so the three buckets
-  account for every scanned application.
+  projects that did not build inside the window at all, so the three buckets
+  account for every scanned project.
 - **The activity chart reconciles with the scans-in-window figure.** Buckets are
   day- or week-aligned, so the first one starts earlier than the window; its lower
   bound is clamped, or the bars would total more than the number printed beside
@@ -642,7 +641,7 @@ time and a cached copy would misreport its freshness.
 
 ### Seeing the drift tracking work
 
-`npm run db:seed:drift` creates a single application, `drift-demo-service`, with
+`npm run db:seed:drift` creates a single project, `drift-demo-service`, with
 five hand-written builds covering every category of change exactly once, and
 prints the expected result so the UI can be checked against it:
 
@@ -740,8 +739,8 @@ Full details, backups, and upgrades: [deploy/README.md](deploy/README.md).
 | `npm run db:seed` | yes | no | Attribute definitions + bootstrap admin |
 | `npm run db:generate` | no | no | Generate a migration after editing `db/schema.ts` |
 | `npm run db:studio` | yes | **no** | Browse the database in a web UI |
-| `npm run db:seed:demo` | yes | no | Generate demo applications and scan history |
-| `npm run db:seed:drift` | yes | no | One application with a hand-designed drift history (see below) |
+| `npm run db:seed:demo` | yes | no | Generate demo projects and scan history |
+| `npm run db:seed:drift` | yes | no | One project with a hand-designed drift history (see below) |
 | `npm run db:backfill:platform` | yes | no | Fill in OS/runtime for scans ingested before that existed |
 | `npm run dev` | yes | - | Start the API with watch-reload |
 | `npm run dev:web` | yes | yes | Start the frontend on :5173 |
@@ -787,14 +786,14 @@ deliberate - it makes the app same-origin in development exactly as it is behind
 nginx in production, so the session cookie behaviour being tested locally is the
 real one. A CORS-relaxed dev setup can hide a cookie problem until deploy.
 
-**Applications** lists the inventory with filters for name, squad, owner, severity,
-status, and staleness, plus sortable columns. Unconfirmed applications are shown to
+**Projects** lists the inventory with filters for name, squad, owner, severity,
+status, and staleness, plus sortable columns. Unconfirmed projects are shown to
 everyone with a badge; inactive ones are hidden until asked for.
 
 **Overview** is the landing page, and it answers one question: *does anything need
-me today?* Application counts by status, scan volume, the severity split, the
-applications carrying the most findings in their own dependencies, and **Needs
-attention** - the applications that have gone quiet, plus any registered by a build
+me today?* Project counts by status, scan volume, the severity split, the
+projects carrying the most findings in their own dependencies, and **Needs
+attention** - the projects that have gone quiet, plus any registered by a build
 under a name nobody has matched yet. Every counter that can be filtered for links
 into the filtered list.
 
@@ -809,14 +808,14 @@ once and reports a verdict per package - see
 [Searching a list of packages](#searching-a-list-of-packages).
 
 **Inventory** answers *what is the estate made of?* The application dependencies in
-the most applications and the ones with the most critical and high advisories against
+the most projects and the ones with the most critical and high advisories against
 the versions in use (distinct advisories, accepted risks left out), the base images by
-how many applications run them with those applications' base-image findings and the
-average per application, language runtimes, the ecosystem mix, version fragmentation,
-and the largest applications by package count (a size ranking, not a risk one).
+how many projects run them with those projects' base-image findings and the
+average per project, language runtimes, the ecosystem mix, version fragmentation,
+and the largest projects by package count (a size ranking, not a risk one).
 Base-image packages appear only in the base-image table: ranked beside
 dependencies they would take every row. Everything describes current builds of the
-applications the reader can see in the selected environment, and can be narrowed to
+projects the reader can see in the selected environment, and can be narrowed to
 some squads, tribes or groups (`?squad=…&tribe=…&group=…`, by name).
 
 **Analytics** answers *how is it moving?* Its **Report** tab is the management report:
@@ -829,11 +828,11 @@ before it, and which packages to upgrade first. See
 [Analytics and the PDF report](#analytics-and-the-pdf-report).
 
 The split between the two pages runs along *who acts on it*. The overview ranks
-**applications**, because that is who gets chased; analytics ranks **packages and
+**projects**, because that is who gets chased; analytics ranks **packages and
 advisories**, because that is what gets fixed - usually once, centrally, clearing
-several applications at a stroke.
+several projects at a stroke.
 
-**Application detail** has these tabs:
+**Project detail** has these tabs:
 
 | Tab | What it shows |
 |---|---|
@@ -859,7 +858,7 @@ this was recorded show `Replaced: -`; deleting the current build makes the one b
 current again and clears its replaced figure.
 
 **Upload SBOM** on the Scan history tab takes a CycloneDX file and processes it
-exactly as a pipeline's - it becomes the application's current build. The dialog
+exactly as a pipeline's - it becomes the project's current build. The dialog
 says so before you submit, because that is the consequence someone needs to know
 about rather than discover. Rows uploaded this way carry a `manual` badge whose
 tooltip names the uploader, and the build page shows *Uploaded by* where a CI scan
@@ -875,14 +874,14 @@ deletion destroys a record that diffs, the *No longer used* view and past report
 point at, and nothing brings it back.
 
 Deleting the **current build is allowed**, and is the case the feature mostly
-exists for: an SBOM uploaded against the wrong application becomes its current
+exists for: an SBOM uploaded against the wrong project becomes its current
 state immediately, and the fix has to be able to reach it. The build before it is
-promoted, and the application's component list, findings and its contribution to
+promoted, and the project's component list, findings and its contribution to
 every dashboard and analytics figure revert with it. The confirmation says which
 of those is about to happen - it reads differently for a current build, an older
-one, and an application's only build - because the history table cannot show it.
+one, and a project's only build - because the history table cannot show it.
 Full contract in
-[`POST /api/v1/applications/:id/scans`](#post-apiv1applicationsidscans).
+[`POST /api/v1/projects/:id/environments/:environment/scans`](#post-apiv1projectsidenvironmentsenvironmentscans).
 
 *Latest build changes* folds a version bump into a single `changed` row rather
 than reporting it as one removal plus one addition. On a typical build almost
@@ -890,26 +889,26 @@ every difference is an upgrade, and without that folding the genuine adds and
 drops are buried. Where the pairing is ambiguous - two versions added, one removed
 - the rows stay unpaired rather than being matched arbitrarily.
 
-**Package search** answers the cross-application question, package first. Each
+**Package search** answers the cross-project question, package first. Each
 row is one package (its name within an ecosystem, once per environment - a total summed
-across estates would mix them) with the applications that use it now, the applications
+across estates would mix them) with the projects that use it now, the projects
 that dropped it, how many versions are in use, and - with scanning on - the distinct
-advisories against the versions in current builds and how many of those applications
+advisories against the versions in current builds and how many of those projects
 are affected. Accepted risks are left out, as everywhere else. Opening a row lists every
-version with its own counts and every application that uses or used the package,
+version with its own counts and every project that uses or used the package,
 vulnerable or not, each linked to the build it was last seen in.
 
-An upgrade is not a removal: an application that moved from 1.0 to 1.1 still uses the
+An upgrade is not a removal: a project that moved from 1.0 to 1.1 still uses the
 package. The usage selector decides which packages are listed:
 
 | Scope | Question it answers |
 |---|---|
-| Currently used | Which packages does some application ship today, in any version? |
-| Previously used, not now | Which packages did some application *drop* entirely - and in which build was it last seen? |
+| Currently used | Which packages does some project ship today, in any version? |
+| Previously used, not now | Which packages did some project *drop* entirely - and in which build was it last seen? |
 | Both | Everything, with both counts on every row |
 
-The second scope is why full scan history is retained. *Export every application*
-still produces the flat application × version list for a spreadsheet.
+The second scope is why full scan history is retained. *Export every project*
+still produces the flat project × version list for a spreadsheet.
 
 All filter and pagination state lives in the URL, so a filtered view can be pasted
 into a ticket and opens the same way for the next person.
@@ -918,11 +917,11 @@ into a ticket and opens the same way for the next person.
 
 Visible only to admins, at `/admin`.
 
-- **Applications** - register one before its first scan so CI lands on a confirmed
+- **Projects** - register one before its first scan so CI lands on a confirmed
   record with its attributes already set, edit name / status / attributes, or
   delete. Deleting destroys the scan history; *inactive* exists so "we don't build
   this any more" does not require that.
-- **Awaiting confirmation** - the triage queue for applications the ingest endpoint
+- **Awaiting confirmation** - the triage queue for projects the ingest endpoint
   auto-created because `app_name` matched nothing. Four resolutions: confirm,
   merge once, merge and record a permanent alias, or delete. *Merge always* is the
   one that fixes the cause rather than the occurrence: the alias redirects every
@@ -934,13 +933,13 @@ Visible only to admins, at `/admin`.
     The *No access yet* filter lists accounts that can sign in but reach nothing -
     typically the ones single sign-on just created.
   - **Tribes** - groups of squads, with projects of their own; see [Tribes](#tribes).
-  - **Squads** - teams of people granted groups and applications together, searchable
+  - **Squads** - teams of people granted groups and projects together, searchable
     by name; see [Squads](#squads).
-  - **Groups** - named sets of applications in one environment.
+  - **Groups** - named sets of projects in one environment.
 
   The old `/admin/users`, `/admin/squads` and `/admin/groups` addresses redirect here.
 - **Attributes** - add, edit, hide, or delete the attribute definitions, and mark any
-  of them **Required**. Deleting one that applications still carry values for is
+  of them **Required**. Deleting one that projects still carry values for is
   refused with the count, and offers to purge those values as a separate, deliberate
   step. *Tribe* and *Squad* are linked to Access and cannot be deleted; see
   [Squad and tribe attributes](#squad-and-tribe-attributes).
@@ -960,7 +959,7 @@ Visible only to admins, at `/admin`.
   and email template for the monthly report. See
   [The Configuration tab](#the-configuration-tab).
 - **Audit log** - every administrative write, kept indefinitely. This exists mainly
-  for merges: a merge moves scan history between applications and then deletes the
+  for merges: a merge moves scan history between projects and then deletes the
   source, so without it "why does this app have someone else's builds" is
   unanswerable.
 
@@ -1011,7 +1010,7 @@ With **Create an account the first time somebody signs in** ticked on the
 Authentication tab (the default), a person your identity provider authenticates who
 has no account here gets one on the spot: a read-only `user`, narrowed to nothing, in
 no environment. They can sign in and are told they have no access yet; nothing is
-visible until an admin grants applications or adds them to a squad. First and last
+visible until an admin grants projects or adds them to a squad. First and last
 name come from the `given_name`/`family_name` claims, or are split from `name` when
 the provider sends only that (Entra's default), and are filled only while empty, so a
 correction typed by an admin is never overwritten. The creation is audited as
@@ -1026,28 +1025,28 @@ pre-provisioning behaviour applies unchanged.
 ### Squads
 
 A squad is a team of people with a name, an optional team email and a set of granted
-groups and applications. Every member reaches what the squad is granted **in addition
-to** their own grants, and the environments those applications live in come along
+groups and projects. Every member reaches what the squad is granted **in addition
+to** their own grants, and the environments those projects live in come along
 with them - a squad owning one production service opens that service, not the rest of
-production. Adding or removing a member is the whole change; no application has to be
-re-ticked. Group grants follow the group, so an application added to it later is
+production. Adding or removing a member is the whole change; no project has to be
+re-ticked. Group grants follow the group, so a project added to it later is
 visible to every member.
 
-Squads are managed under **Admin → Access → Squads**, or from the person's side in
-their *Edit Access* dialog, whose preview names the squad (and tribe) each application
+Squads are managed under **Admin → People & access → Squads**, or from the person's side in
+their *Edit Access* dialog, whose preview names the squad (and tribe) each project
 is reached through. The team email is stored for reporting about the squad's
-applications; nothing is sent to it yet. A squad can sit under several tribes; the
+projects; nothing is sent to it yet. A squad can sit under several tribes; the
 *Every squad must belong to a tribe* switch on the Squads tab (off by default) makes
 choosing at least one mandatory when a squad is created or its tribes are edited.
 
-On **Admin → Access → Users** an account's squads take at most one line: the first two
+On **Admin → People & access → Users** an account's squads take at most one line: the first two
 alphabetically, then a **+N more** badge that opens the full list (searchable from ten
 squads up). The **Squad** filter beside the role and access filters lists the members of
 one squad, or the accounts on no squad at all (`GET /admin/users?squad=<id>|none`).
 
 In *Edit Access*, squads are picked from a searchable list rather than a block of
 checkboxes. The search matches squad **and tribe** names, so "commerce" lists every squad
-in that tribe. Each row shows the squad's tribes, how many applications it reaches and
+in that tribe. Each row shows the squad's tribes, how many projects it reaches and
 how many members it has. The current squads sit above the list as chips with a remove
 button, so they stay visible while the list is filtered. **Selected only** and
 **Select shown** cover the bulk cases.
@@ -1059,7 +1058,7 @@ squads under it, and projects assigned to it directly. It has no members of its 
 its people are the members of its squads. Every member of every squad in a tribe sees
 the tribe's projects, on top of what their own squads reach, and the environments
 those projects live in come along exactly as they do for a squad grant. Managed under
-**Admin → Access → Tribes**.
+**Admin → People & access → Tribes**.
 
 ### Squad and tribe attributes
 
@@ -1077,7 +1076,7 @@ to directly, kept in step with those assignments in both directions:
 - Only direct assignments are listed. A squad that reaches a project through a group
   grant still has access but does not appear in the attribute.
 
-Filtering the Applications list by squad or tribe matches on the assignments, so a
+Filtering the Projects list by squad or tribe matches on the assignments, so a
 project on two squads appears under both. On upgrade, migration `0023` turns every
 value already in a `squad` (or `tribe`) attribute into a squad (or tribe) with no
 members and assigns the project to it - nobody gains access from that until members
@@ -1097,7 +1096,7 @@ thing that cannot be recovered later.
 ## Vulnerability scanning
 
 Built in, backed by [Grype](https://github.com/anchore/grype), and **off by default**.
-Enable it under **Admin → Scanners → Vulnerabilities**; the update interval is under
+Enable it under **Admin → Scanning → Vulnerabilities**; the update interval is under
 **Admin → Configuration**.
 
 Grype ships inside the container image (`COPY --from=anchore/grype:v0.115.0`), pinned so
@@ -1115,7 +1114,7 @@ administrator asks for it. A fresh `docker compose up` downloads nothing.
 
 Every package is matched against **Grype, Trivy and OSV.dev**, and their findings are
 merged. **JFrog Xray** can be added from the same screen, and is off until an administrator
-ticks it. The switches are under **Admin → Scanners → Vulnerabilities**.
+ticks it. The switches are under **Admin → Scanning → Vulnerabilities**.
 
 No single database is complete. CVE-2026-47892 against spring-webflux 6.2.0 shows why:
 
@@ -1132,9 +1131,11 @@ How it works:
   share a name: Grype's GHSA with a CVE alias, Trivy's CVE with the GHSA as a vendor id,
   OSV's GHSA or distro id with the CVE upstream. A CVE links findings only when it is the
   one CVE a finding is about, so a Debian bulletin that covers eight CVEs cannot chain eight
-  findings into one. Two ids from the *same* scanner are never merged.
-- **Stable ids.** The merged finding keeps the id the platform already stores for it, so
-  accepted risks, history and links carry over. Otherwise it takes Grype's id, then a GHSA,
+  findings into one. Two ids from the *same* scanner stay two findings, except when Grype
+  reports one flaw under both its CVE and its GitHub advisory: those merge when that
+  advisory is the only one for the CVE on the package and neither names another CVE.
+- **Stable ids.** The merged finding keeps an id whose risk was accepted, else the id the
+  platform already stores for it, so accepted risks, history and links carry over. Otherwise it takes Grype's id, then a GHSA,
   then a CVE.
 - **What it says.** Severity is the highest any scanner gave. Fix versions are every fix any
   of them named that is newer than the installed version, lowest first. Descriptions,
@@ -1189,14 +1190,14 @@ Findings are keyed on the **component**, not the scan - `component_vulnerability
 package version to an advisory. Three things follow:
 
 - **Re-evaluating the whole estate after a database update is one pass over distinct
-  packages.** Measured: 50,000 components in ~1m41s, against ~9s *per application* if each
+  packages.** Measured: 50,000 components in ~1m41s, against ~9s *per project* if each
   build were scanned separately. That is what makes "rescan everything when the database
   changes" cheap enough to do on every update.
 - **Every retained build is re-evaluated for free.** Opening a release from six months ago
   shows what is known *today*, so a CVE published this morning immediately lists the
-  applications that have been shipping the affected version for months.
-- **Unconfirmed applications are covered with no special handling.** An SBOM whose
-  `app_name` matched nothing still auto-creates a `pending_confirmation` application, its
+  projects that have been shipping the affected version for months.
+- **Unconfirmed projects are covered with no special handling.** An SBOM whose
+  `app_name` matched nothing still auto-creates a `pending_confirmation` project, its
   components are matched like any others, and its vulnerabilities are visible immediately.
 
 There is no job queue. The work list is derived from two columns:
@@ -1220,9 +1221,9 @@ findings, 2,817 of them (99%) from base-image OS packages.**
 The dashboards show a combined total *and* the split, with the split given the visual
 weight - the combined figure is the one that gets quoted in a meeting, and on a typical
 estate it is mostly a statement about base-image age. **No ranking is ever computed on the
-combined figure**: **Vulnerable Applications** ranks on application dependencies (or on
+combined figure**: **Vulnerable Projects** ranks on application dependencies (or on
 base image alone, if the filter excludes dependencies), because ranking on the sum would
-order applications by base-image age and bury the handful of findings a team actually chose
+order projects by base-image age and bury the handful of findings a team actually chose
 and can act on. Each row shows both halves in one column - `38 / 28` - so the pair reads as
 a pair rather than as two numbers to add up.
 
@@ -1238,7 +1239,7 @@ those properties only for the package type and discarded the rest. Nothing about
 scans had to change.
 
 **Paths live on the scan, not on the package.** `component` is a global, content-addressed
-row shared by every application that ships that exact package - one `lodash@4.17.21` row
+row shared by every project that ships that exact package - one `lodash@4.17.21` row
 that a hundred scans point at - and the path is different in each of them. So the columns
 hang off `scan_component`, the per-scan join row.
 
@@ -1315,8 +1316,8 @@ reported as unreadable and left unmarked rather than being stamped as looked-at.
 ### One row per advisory
 
 The estate advisory table on the vulnerabilities tab answers the other direction: not "how
-bad is this application" but "how far does this CVE reach". One row per advisory, with the
-packages it affects, the applications running them now, and the applications that dropped it.
+bad is this project" but "how far does this CVE reach". One row per advisory, with the
+packages it affects, the projects running them now, and the projects that dropped it.
 
 The package cell is a **count that expands to the packages behind it**, and the reason it is
 a count at all is that one advisory affects many packages - there is no single name to put in
@@ -1329,11 +1330,11 @@ possible. Entries are keyed on name **and** version to match what the count coun
 vulnerable versions of `openssl` is one name and eight rows, and the difference is the whole
 finding.
 
-The application counts open the same way, and the two are not complements of each other.
-An application shipping one affected version in an older build and a different affected
+The project counts open the same way, and the two are not complements of each other.
+A project shipping one affected version in an older build and a different affected
 version in its current one appears under *both*, so the historical list means "has history
 with this advisory" rather than "is clean now" - the second reading would turn a
-still-vulnerable application into a resolved one. Note also that the historical count is
+still-vulnerable project into a resolved one. Note also that the historical count is
 structurally zero in the default view, because restricting to current builds makes its own
 filter unsatisfiable; tick **include historical** to populate it.
 
@@ -1341,9 +1342,9 @@ A count of zero renders as a plain number rather than an expandable one. A contr
 opens onto an empty box is worse than the number it replaced.
 
 A **top ten by blast radius** sits on the overview and analytics tabs. It defaults to
-applications-reached descending, where the full table defaults to severity: a glance surface
+projects-reached descending, where the full table defaults to severity: a glance surface
 answers "where are we most exposed", while a triage list must not bury a critical in one
-application under a low-severity advisory in eight.
+project under a low-severity advisory in eight.
 
 Both halves report the same figures, including fix availability and known-exploited counts.
 That symmetry is why `scan_vuln_summary` carries `os_fixable` and `os_known_exploited`: "is
@@ -1363,18 +1364,18 @@ One definition lives in `modules/vulnerabilities/scope.ts` and every query uses 
 
 | Group | Filters |
 |---|---|
-| Where it ships | application, squad, tribe, group (each several at once), owner |
+| Where it ships | project, squad, tribe, group (each several at once), owner |
 | What it is | severity, package type, minimum CVSS, weakness (CWE), known exploited |
 | Fix and risk | fix state (available / no fix / unknown / won't fix), minimum EPSS, scanners that found it, first seen between two dates |
 | Also | CVE / GHSA / package search, package scope, current or also older builds, findings only one scanner reported, accepted risks |
 
 Every filter narrows the rows the counts are taken from rather than hiding advisories
-afterwards. An advisory in nine applications, filtered to squad Payments, shows the two
-Payments applications and their packages. **Export table** downloads exactly that, with
-the affected applications' squads and tribes as columns. CVSS and EPSS are sortable. The
+afterwards. An advisory in nine projects, filtered to squad Payments, shows the two
+Payments projects and their packages. **Export table** downloads exactly that, with
+the affected projects' squads and tribes as columns. CVSS and EPSS are sortable. The
 filters live in the URL (`?squad=payments&cvssMin=7&fixState=fixed`), and the API takes
 the same parameters on `GET /vulnerabilities`. Squads and tribes mean direct assignment,
-as on the Applications list.
+as on the Projects list.
 
 ### What an advisory says
 
@@ -1441,7 +1442,7 @@ next tick. See `packages/api/test/unit/vuln-db-exclusion.test.ts`.
 
 Installing by hand, for a host with no route to the listing at all: fetch
 `latest.json`, take its **`path`** field - a filename, not a link - prepend the base URL,
-and upload the `.tar.zst` under **Admin → Scanners → Vulnerabilities**. The upload ceiling is
+and upload the `.tar.zst` under **Admin → Scanning → Vulnerabilities**. The upload ceiling is
 `GRYPE_DB_MAX_UPLOAD_BYTES` (1 GiB), deliberately separate from `INGEST_MAX_SBOM_BYTES`:
 they differ by more than an order of magnitude, and sharing one limit meant tightening the
 ingest limit silently broke the only install path an air-gapped deployment has.
@@ -1466,7 +1467,7 @@ published; a default-on field like that becomes every deployer's vulnerability. 
 ### Accepted risks
 
 An admin can accept a finding as a risk, with a required reason, scoped to one package
-version, one application, or the whole estate. Accepted findings are **excluded from every
+version, one project, or the whole estate. Accepted findings are **excluded from every
 count and ranking but never deleted** - a dashboard that only grows is one people stop
 reading, and a silently dropped finding is one nobody can audit later. They stay listed
 under Accepted risks with who accepted them and why.
@@ -1474,7 +1475,7 @@ under Accepted risks with who accepted them and why.
 ### Fix recommendations
 
 Each finding carries its own *fixed in*, so a package with five advisories offers five
-versions. The **Recommendations** view on an application's Vulnerabilities tab turns
+versions. The **Recommendations** view on a project's Vulnerabilities tab turns
 those into one target per package (grouped by ecosystem and name, across every version
 the build ships):
 
@@ -1511,7 +1512,7 @@ The one invariant worth stating on its own. With scanning off:
 - Read endpoints answer **409 `vuln_scanning_disabled`**, not an empty list.
 - `analytics/report` and `dashboard/vulnerabilities` return `vulnerabilities: null`, not a
   zero-filled object.
-- The nav item, the application tab and the dashboard cards are **absent**.
+- The nav item, the project tab and the dashboard cards are **absent**.
 - The PDF prints "Not assessed … the absence of findings below is not a clean result -
   nothing was checked", and its methodology note tracks the flag.
 
@@ -1581,7 +1582,7 @@ surviving record**, and this feature is built around that.
 Every finding therefore carries two counts that are never collapsed:
 
 - **In current builds** - what can be removed today by rebuilding.
-- **Ever shipped** - every application that has ever contained it, in any retained build. This
+- **Ever shipped** - every project that has ever contained it, in any retained build. This
   number does not fall when the package is removed, because the payload already ran. It is the set
   of pipelines whose secrets must be rotated.
 
@@ -1625,7 +1626,7 @@ credentials.
 ### Alerts
 
 Off by default. When enabled, an email goes to a configured list as soon as a finding appears, once
-per package per application - a package reaching a *second* application is news; the same pair
+per package per project - a package reaching a *second* project is news; the same pair
 re-detected every sweep is not. It reuses the SMTP relay configured for the monthly report, with its
 own recipient list, because the people who want a management summary monthly are rarely the people
 who should be interrupted for this.
@@ -1655,7 +1656,7 @@ never as a clean bill of health.
 | Field | Required | Notes |
 |---|---|---|
 | `sbom` | yes | CycloneDX JSON file from `syft -o cyclonedx-json` |
-| `app_name` | yes | Matched case-insensitively against application names, then aliases |
+| `app_name` | yes | Matched case-insensitively against project names, then aliases |
 | `commit_sha` | no | |
 | `build_number` | no | |
 | `pipeline_id` | no | |
@@ -1685,22 +1686,22 @@ Status codes are the contract, because pipelines call this with `curl -f`:
 | 422 | File is not a CycloneDX SBOM |
 | 5xx | Transient - safe to retry |
 
-**An unknown `app_name` is not an error.** It auto-creates an application with
+**An unknown `app_name` is not an error.** It auto-creates a project with
 status `pending_confirmation` and ingests the scan against it. Losing a build's
 SBOM because nobody pre-registered the repo would be worse than giving an admin a
 queue to resolve.
 
-### `POST /api/v1/applications/:id/scans`
+### `POST /api/v1/projects/:id/environments/:environment/scans`
 
 The same ingestion, reached by a signed-in person instead of a pipeline. Used by
-the **Upload SBOM** button on an application's Scan history tab, for the case
+the **Upload SBOM** button on a project's Scan history tab, for the case
 where a pipeline is not wired up yet - or not wired up at all - and someone has a
 CycloneDX file in hand.
 
 `multipart/form-data`, authenticated with the **session cookie**. An ingest token
 does *not* work here, and that is deliberate: the two auth mechanisms live in
 separate plugin scopes so they cannot cross over, and a CI token able to post
-against an arbitrary application id would bypass `app_name` resolution, aliasing
+against an arbitrary project id would bypass `app_name` resolution, aliasing
 and pending auto-creation entirely.
 
 | Field | Required | Notes |
@@ -1711,9 +1712,9 @@ and pending auto-creation entirely.
 | `image_ref` | no | Falls back to the SBOM's `metadata.component` name |
 | `branch` | no | |
 | `note` | no | Why this was uploaded by hand; shown on the scan detail page |
-| `allow_duplicate` | no | `true` to store an SBOM this application already holds |
+| `allow_duplicate` | no | `true` to store an SBOM this project already holds |
 
-**The resulting scan is a normal scan.** It becomes the application's current
+**The resulting scan is a normal scan.** It becomes the project's current
 build, its packages are searchable across the estate, and it appears in diffs, the
 dashboard and the analytics report. This is enforced structurally rather than by
 convention: the route calls `IngestionService.ingestManual()`, which shares one
@@ -1722,13 +1723,13 @@ private `store()` with the CI path, so the two cannot drift.
 Four differences from the CI endpoint, each because a human is on the other end
 rather than a `curl -f`:
 
-1. **The application comes from the URL.** Nothing is auto-created; an unknown id
+1. **The project comes from the URL.** Nothing is auto-created; an unknown id
    is a 404. Someone uploading from a page they navigated to has already chosen
    the target, and letting the SBOM's contents redirect it elsewhere would be a
    surprise, not a convenience.
 2. **A byte-identical re-upload is a 409**, whose `error.details` names the
    existing scan so the UI can link to it. A double-clicked button is far more
-   likely than a genuine need for the duplicate. Serialised by a per-application
+   likely than a genuine need for the duplicate. Serialised by a per-project
    advisory lock, so the check is a guarantee rather than a race. The CI endpoint
    keeps the old behaviour - a pipeline re-scanning an unchanged artifact produces
    identical bytes legitimately, and failing that would break builds over a
@@ -1744,12 +1745,12 @@ curl -f -b cookies.txt \
   -F build_number=402 \
   -F branch=main \
   -F 'note=pipeline not wired up yet' \
-  https://sbom.internal.example.com/api/v1/applications/$APP_ID/scans
+  https://sbom.internal.example.com/api/v1/projects/$PROJECT_ID/environments/$ENVIRONMENT/scans
 ```
 
 **Any authenticated user may upload, not only admins.** This matches the trust
 level of the path it mirrors: CI ingest is authenticated by a token shared across
-pipelines, auto-creates applications with no human approval, and is usable by any
+pipelines, auto-creates projects with no human approval, and is usable by any
 pipeline author. Restricting the *named, audited* equivalent to admins while
 leaving the anonymous-by-design one open would be backwards, and it would block
 the case the feature exists for. The write is also append-only - history is never
@@ -1759,8 +1760,8 @@ it admin-only, change the single `fastify.requireAuth` hook in
 
 ### Ingest tokens
 
-Tokens attest "a trusted CI system is calling", not which application is
-reporting - application identity comes entirely from `app_name`. Configure them
+Tokens attest "a trusted CI system is calling", not which project is
+reporting - project identity comes entirely from `app_name`. Configure them
 two ways:
 
 - `INGEST_TOKENS=jenkins:<token>,gitlab:<token>` in the environment (also the
@@ -1769,14 +1770,14 @@ two ways:
   revocable
 
 Only SHA-256 hashes are stored. A leaked token can write a scan under any
-application name; named tokens exist so the blast radius can be scoped and
+project name; named tokens exist so the blast radius can be scoped and
 rotated per environment.
 
 ### `scripts/scan_images.py` - scanning images without a pipeline
 
 For images that no pipeline builds: a vendor appliance, a base image tracked on
-its own, an application whose CI is not wired up yet. It holds a dictionary of
-application name to image reference, and for each entry runs `docker pull`, then
+its own, a project whose CI is not wired up yet. It holds a dictionary of
+project name to image reference, and for each entry runs `docker pull`, then
 `syft`, then posts the SBOM to `POST /api/v1/scans`.
 
 ```python
@@ -1816,11 +1817,11 @@ in the dashboard and reports. Re-running is the intended usage - each run adds a
 build, and the CI endpoint accepts an unchanged SBOM without complaint, so an image
 that has not moved records another build rather than failing.
 
-**A key that names no existing application creates one**, as `pending_confirmation`
+**A key that names no existing project creates one**, as `pending_confirmation`
 in Admin → Pending. That is how onboarding is meant to work, but it also means a
-typo makes a second application instead of an error - worth checking that queue
+typo makes a second project instead of an error - worth checking that queue
 after a first run. Names match case-insensitively, so `Checkout-Web` and
-`checkout-web` are one application.
+`checkout-web` are one project.
 
 One image failing does not stop the rest; the run reports what failed and exits
 non-zero, so a scheduled invocation is visibly broken rather than quietly
@@ -1848,27 +1849,40 @@ signed-in user; everything under `/admin` needs `role = admin`.
 
 ### Read
 
+A project in one environment is addressed as `/projects/:id/environments/:environment`, where the
+environment is its id or its name. Rows about one project in one environment also carry an
+`instanceId`; `GET /project-instances/:id` says which project and environment that is.
+
+Up to 0.7.6 this was called an *application*, at `/applications/:id`, with `applicationId` and
+`applicationName` in the answers. **Those addresses and fields are gone.** The one exception is the CI
+upload, `POST /scans`: it takes `app_name` and answers with `applicationId`, `applicationName`,
+`applicationStatus` and `applicationCreated` as before, so no pipeline has to change. In the web
+app, bookmarks to the old pages still lead to the project.
+
+Access is given by project and covers every environment it runs in, so there is no longer a
+per-user list of environments.
+
 | Route | Purpose |
 |---|---|
-| `GET /applications` | List with search, attribute filters (`squad` and `tribe` match assignments), staleness, sorting |
-| `GET /applications/:id` | Detail, including CI aliases |
-| `GET /applications/:id/components` | Current build's packages |
-| `GET /applications/:id/scans` | Scan history, each row carrying `source`, `uploadedByEmail` and `vulnerabilities` (`today`, `whenReplaced`, `replacedAt`) |
-| `POST /applications/:id/scans` | Manual SBOM upload - see the ingestion section above |
-| `GET /applications/:id/removed-components` | Ever shipped, not in the current build, with last-seen build |
-| `GET /applications/:id/diff` | Compare two builds; defaults to latest vs. previous |
+| `GET /environments/:environment/projects` | List with search, attribute filters (`squad` and `tribe` match assignments), staleness, sorting |
+| `GET /projects/:id/environments/:environment` | Detail, including CI aliases |
+| `GET /projects/:id/environments/:environment/components` | Current build's packages |
+| `GET /projects/:id/environments/:environment/scans` | Scan history, each row carrying `source`, `uploadedByEmail` and `vulnerabilities` (`today`, `whenReplaced`, `replacedAt`) |
+| `POST /projects/:id/environments/:environment/scans` | Manual SBOM upload - see the ingestion section above |
+| `GET /projects/:id/environments/:environment/removed-components` | Ever shipped, not in the current build, with last-seen build |
+| `GET /projects/:id/environments/:environment/diff` | Compare two builds; defaults to latest vs. previous |
 | `GET /scans/:id` | Build provenance, with previous/next ids |
 | `GET /scans/:id/components` | That build's packages |
 | `GET /scans/:id/raw` | The original CycloneDX bytes, as uploaded |
 | `GET /components/packages` | Package-first search: one row per package per environment, with usage and advisory counts |
-| `GET /components/packages/detail` | One package in one environment: its versions and every application that uses or used it |
-| `GET /components/search` | Cross-application package search, one row per application and version (`scope=current\|historical\|all`) |
+| `GET /components/packages/detail` | One package in one environment: its versions and every project that uses or used it |
+| `GET /components/search` | Cross-project package search, one row per project and version (`scope=current\|historical\|all`) |
 | `POST /components/bulk-search` | Search a pasted package list; returns a verdict per line and a saved-list id |
 | `GET /components/bulk-search/:id` | Re-run a saved list, with its original text |
 | `GET /components/bulk-search/:id/export.xlsx` | The results as a four-sheet Excel workbook |
 | `GET /components/bulk-search` | Recently searched lists |
 | `GET /dashboard/stats` | Estate counters |
-| `GET /dashboard/top-components` | Packages by application count |
+| `GET /dashboard/top-components` | Packages by project count |
 | `GET /dashboard/platforms` | OS and runtime counts; also the filter options |
 | `GET /inventory/report` | Most-used and most-vulnerable packages, base images, runtimes, ecosystems, fragmentation (`?squad=&tribe=&group=&limit=`) |
 | `GET /analytics/management` | The management report as JSON (`?period=last_month\|last_2_weeks\|last_90_days\|custom&from=&to=&history=`, plus `squad`, `tribe`, `group`) |
@@ -1877,12 +1891,12 @@ signed-in user; everything under `/admin` needs `role = admin`.
 | `GET /analytics/report.pdf` | The same report as a PDF, curl-able and date-stamped. Accepts the same filter, and prints it |
 | `GET /vuln-status` | Whether scanning is enabled, database age, sweep coverage. Readable when disabled |
 | `GET /vulnerabilities` | Estate-wide advisory search - "who is affected by CVE-X". 409 when disabled |
-| `GET /vulnerabilities/:id` | One advisory's blast radius: applications and the packages carrying it |
-| `GET /applications/:id/vulnerabilities` | Findings for an application's current build, with the app/base-image split |
-| `GET /applications/:id/vulnerabilities/recommendations` | One upgrade target per vulnerable package (`scope=all\|app\|os`, `verify=true\|false`) |
+| `GET /vulnerabilities/:id` | One advisory's blast radius: projects and the packages carrying it |
+| `GET /projects/:id/environments/:environment/vulnerabilities` | Findings for a project's current build, with the app/base-image split |
+| `GET /projects/:id/environments/:environment/vulnerabilities/recommendations` | One upgrade target per vulnerable package (`scope=all\|app\|os`, `verify=true\|false`) |
 | `GET /scans/:id/vulnerabilities` | Findings for one build, evaluated against today's database |
 | `GET /malicious` | Malicious-package findings. **409** `malicious_detection_disabled` when off |
-| `GET /malicious/:id` | One report, with every application it ever reached |
+| `GET /malicious/:id` | One report, with every project it ever reached |
 | `GET /malicious-status` | Feature state. Readable in every condition, including disabled |
 | `GET /dashboard/malicious` | Estate summary. `null` when off or no feed installed |
 | `GET /dashboard/vulnerabilities` | Estate posture for the overview. `null` when disabled. `?scope=app\|os\|all&severity=critical,high,…` |
@@ -1891,11 +1905,11 @@ signed-in user; everything under `/admin` needs `role = admin`.
 
 | Route | Purpose |
 |---|---|
-| `POST/PATCH/DELETE /admin/applications[/:id]` | Register, edit, delete |
-| `POST /admin/applications/:id/confirm` | Resolve a pending application |
-| `POST /admin/applications/:id/merge` | Merge into another, optionally aliasing |
-| `POST/DELETE /admin/applications/:id/aliases` | Manage CI name aliases |
-| `DELETE /admin/scans/:id` | Remove one build from an application's history |
+| `POST/PATCH/DELETE /admin/projects/:id/environments/:environment` (register: `POST /admin/environments/:environment/projects`) | Register, edit, delete |
+| `POST /admin/projects/:id/environments/:environment/confirm` | Resolve a pending project |
+| `POST /admin/projects/:id/environments/:environment/merge` | Merge into another, optionally aliasing |
+| `POST/DELETE /admin/projects/:id/environments/:environment/aliases` | Manage CI name aliases |
+| `DELETE /admin/scans/:id` | Remove one build from a project's history |
 | `GET/PATCH /admin/malicious/settings` | Enable detection, interval, feed URL, alert recipients |
 | `POST /admin/malicious/update` | Fetch the feed now. 200 with `unreachable` when offline |
 | `GET /admin/malicious/history` | Feed refresh attempts, successful or not |
@@ -1905,11 +1919,11 @@ signed-in user; everything under `/admin` needs `role = admin`.
 | `POST/PATCH/DELETE /admin/attribute-definitions[/:id]` | Attribute schema |
 | `GET/POST/DELETE /admin/ingest-tokens[/:id]` | CI credentials. DELETE revokes; `?permanent=true` deletes and frees the name |
 | `GET/POST/PATCH/DELETE /admin/squads[/:id]` | Squads |
-| `PUT /admin/squads/:id/members`, `PUT /admin/squads/:id/access` | A squad's members, and its granted groups and applications |
+| `PUT /admin/squads/:id/members`, `PUT /admin/squads/:id/access` | A squad's members, and its granted groups and projects |
 | `GET/PUT /admin/users/:id/squads` | One account's squads |
 | `GET/PUT /admin/squads/settings` | Whether every squad must belong to a tribe |
 | `GET/POST/PATCH/DELETE /admin/tribes[/:id]` | Tribes |
-| `PUT /admin/tribes/:id/squads`, `PUT /admin/tribes/:id/applications` | A tribe's squads, and the projects assigned to it |
+| `PUT /admin/tribes/:id/squads`, `PUT /admin/tribes/:id/projects` | A tribe's squads, and the projects assigned to it |
 | `GET /admin/vuln/status` | Scanner, database, schedule and coverage, reported separately |
 | `PATCH /admin/vuln/settings` | Enable/disable scanning; set the check interval |
 | `POST /admin/vuln/update` | Update the database now. 200 with `unreachable` when offline |
@@ -1923,19 +1937,19 @@ signed-in user; everything under `/admin` needs `role = admin`.
 
 ## Design decisions worth knowing
 
-**Attributes are JSONB, not columns.** `application.attributes` holds squad /
+**Attributes are JSONB, not columns.** `project_instance.attributes` holds squad /
 owner / severity, described by rows in `attribute_definition`. Adding a fourth
 attribute is an admin action, not a migration. GIN-indexed for filtering. The two
-linked ones, `squad` and `tribe`, are a projection of `squad_application` and
-`tribe_application`, rewritten whenever those change; the tables are the authority.
+linked ones, `squad` and `tribe`, are a projection of `squad_project` and
+`tribe_project`, rewritten whenever those change; the tables are the authority.
 
 **Vulnerability findings are keyed on the package, not the build.** The consequence
 worth knowing: re-evaluating the whole estate after a database update is one pass over
-distinct components (~1m41s for 50,000) instead of one Grype run per application (~9s
+distinct components (~1m41s for 50,000) instead of one Grype run per project (~9s
 each), and every historical build is re-evaluated for free. The trade is that a scan does
 not carry a frozen record of what was known on its own scan date - `scan_vuln_summary`
 keeps per-scan severity counts for that, which also serve as the pre-aggregation the
-rankings read so they touch one row per application rather than millions of
+rankings read so they touch one row per project rather than millions of
 `scan_component` rows.
 
 **Manual upload and CI ingest are one code path, not two.** `ingest()` and
@@ -1945,12 +1959,12 @@ a second write path for the UI - is how a platform ends up with hand-uploaded
 scans that are missing from search or that never became the current build, and
 those failures look fine on the page that created them and are invisible
 everywhere they matter. What differs between the two is pushed to the edges:
-`IngestTarget` decides whether the application is resolved from a name or looked
+`IngestTarget` decides whether the project is resolved from a name or looked
 up by id, and `Provenance` carries the token name or the uploader.
 
 **A failed statement aborts the whole Postgres transaction, so catching a unique
-violation and recovering inside it does not work.** `resolveApplication` used to
-insert the auto-created application, catch `23505` when a concurrent build won the
+violation and recovering inside it does not work.** `resolveProject` used to
+insert the auto-created project, catch `23505` when a concurrent build won the
 race, and re-read the winner's row. The recovering SELECT died with `25P02`
 ("current transaction is aborted") and the loser got a 500 - reproducibly, 9 times
 in 10. `ON CONFLICT DO NOTHING` never raises, so the transaction stays usable. This
@@ -1995,9 +2009,9 @@ author thought about it. A per-route `preHandler` is protected only if someone
 remembered. A wiring test asserts the whole scope rejects anonymous callers.
 
 **Merges run in one transaction, and reassign before deleting.**
-`scan.application_id` is `ON DELETE CASCADE`, so deleting the source application
+`scan.instance_id` is `ON DELETE CASCADE`, so deleting the source project
 first would destroy the history the merge exists to preserve. Scans and their
-denormalised `scan_component.application_id` move together, then the destination's
+denormalised `scan_component.instance_id` move together, then the destination's
 `latest_scan_id` and counters are fully recomputed rather than incremented -
 merged builds can interleave with the target's own history, so the newest scan
 overall may come from either side.
@@ -2008,7 +2022,7 @@ qualifiers capture and a bare triple silently collapses. Purls are normalised
 (qualifiers sorted) before hashing, so a Syft upgrade that reorders them cannot
 fork every OS package into a duplicate row.
 
-**`scan_component` carries a denormalised `application_id` and `created_at`.**
+**`scan_component` carries a denormalised `instance_id` and `created_at`.**
 Global historical search becomes a single index scan with no join back to `scan`,
 and `created_at` gives a range-partition key later without touching queries.
 
@@ -2025,7 +2039,7 @@ orphaned blob is just garbage for the retention sweep to collect.
 
 ## Capacity notes
 
-At roughly 1000 applications building a few times a day:
+At roughly 1000 projects building a few times a day:
 
 - **Raw SBOMs: ~1.5 GB/day gzipped, ~500 GB/year.** This is the real cost driver.
   Content-addressing removes the unchanged-rebuild fraction. `BLOB_RETENTION_DAYS`
@@ -2046,7 +2060,7 @@ At roughly 1000 applications building a few times a day:
   be carried into a meeting and acted on as though it meant something.
 - **General alerting.** No webhooks, and no messages about ordinary vulnerabilities. The
   platform is a place to look, not a thing that interrupts you. The one exception is a
-  malicious package: an email goes to the recipient list set under **Admin → Scanners →
+  malicious package: an email goes to the recipient list set under **Admin → Scanning →
   Malicious packages**, because that is the one finding that cannot wait for somebody to
   look.
 - **Elasticsearch or a search service.** Postgres with a trigram index is the

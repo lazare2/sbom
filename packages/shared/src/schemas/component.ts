@@ -17,21 +17,21 @@ export type NameMatchMode = (typeof nameMatchModes)[number];
 /** Sortable columns of the package search results table. */
 export const componentSearchSort = defineSortTable(
   {
-    applicationName: "text",
-    applicationStatus: "text",
+    projectName: "text",
+    projectStatus: "text",
     componentName: "text",
     componentVersion: "text",
     ecosystem: "text",
     usage: "text",
     lastSeenAt: "date",
   } as const,
-  "applicationName",
+  "projectName",
 );
 
 /**
- * Global cross-application package search.
+ * Global cross-project package search.
  *
- * `scope=current` searches only each application's latest scan (the common
+ * `scope=current` searches only each project's latest scan (the common
  * case: "who ships this today"). `scope=historical` searches all retained scan
  * history. `scope=all` returns both, tagging each row.
  */
@@ -44,7 +44,7 @@ export const componentSearchQuerySchema = paginationQuerySchema
     scope: z.enum(["current", "historical", "all"]).default("current"),
     /** @see nameMatchSchema */
     match: nameMatchSchema.default("contains"),
-    /** Include applications whose status is inactive. */
+    /** Include projects whose status is inactive. */
     includeInactive: z.coerce.boolean().default(false),
     /**
      * Which estates to search, by name or id. Omitted means every one the caller can reach,
@@ -73,16 +73,18 @@ export interface ComponentSearchHit {
   */
   environmentId: string;
   environmentName: string;
-  applicationId: string;
-  applicationName: string;
-  applicationStatus: "active" | "inactive" | "pending_confirmation";
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  projectName: string;
+  projectStatus: "active" | "inactive" | "pending_confirmation";
   componentId: string;
   componentName: string;
   componentVersion: string | null;
   ecosystem: string;
   purl: string | null;
   /**
-   * `current` = present in the application's latest scan.
+   * `current` = present in the project's latest scan.
    * `historical` = present in some earlier scan but not the latest.
    */
   usage: "current" | "historical";
@@ -99,29 +101,29 @@ export interface ComponentSearchHit {
  * Sortable columns of the package table.
  *
  * Most-used first by default: a package search is a question about where something is
- * deployed, and the package in the most applications is the one the reader came for.
+ * deployed, and the package in the most projects is the one the reader came for.
  */
 export const packageSearchSort = defineSortTable(
   {
     name: "text",
     ecosystem: "text",
     environment: "text",
-    currentApplications: "number",
-    historicalApplications: "number",
+    currentProjects: "number",
+    historicalProjects: "number",
     versionsInUse: "number",
     advisories: "number",
     critical: "number",
-    vulnerableApplications: "number",
+    vulnerableProjects: "number",
   } as const,
-  "currentApplications",
+  "currentProjects",
 );
 
 /**
- * One row per package, rather than one per package and application.
+ * One row per package, rather than one per package and project.
  *
- * The same filters as the per-application search, so a link can move between the two
+ * The same filters as the per-project search, so a link can move between the two
  * without changing what it asks. `scope` decides which packages are listed - currently used
- * by some application, dropped by some application, or either - and every row reports both
+ * by some project, dropped by some project, or either - and every row reports both
  * counts regardless, so a reader never has to switch scope to see the other half.
  */
 export const packageSearchQuerySchema = paginationQuerySchema
@@ -144,7 +146,7 @@ export type PackageSearchQuery = z.infer<typeof packageSearchQuerySchema>;
 /**
  * What the vulnerability database says about the versions of a package in current use.
  *
- * Counted over current builds only: a version an application dropped is not exposure. Every
+ * Counted over current builds only: a version a project dropped is not exposure. Every
  * count excludes accepted risks, exactly as everywhere else on the platform.
  */
 export interface PackageVulnSummary {
@@ -159,9 +161,26 @@ export interface PackageVulnSummary {
   advisories: number;
   critical: number;
   high: number;
+  medium: number;
+  low: number;
   knownExploited: number;
-  /** Applications currently shipping a version with at least one advisory. */
-  vulnerableApplications: number;
+  /** Projects currently shipping a version with at least one advisory. */
+  vulnerableProjects: number;
+  /** The projects behind that count, capped at EXPANDABLE_LIST_CAP. */
+  vulnerableProjectList: string[];
+  /** Every advisory, most severe first. */
+  advisoryList: PackageAdvisoryRef[];
+}
+
+/**
+ * One advisory in a list. `display` is the CVE it is about, else its own id; `id` is what the
+ * advisory page is found under.
+ */
+export interface PackageAdvisoryRef {
+  id: string;
+  display: string;
+  severity: string;
+  knownExploited: boolean;
 }
 
 export interface PackageSearchRow {
@@ -176,13 +195,13 @@ export interface PackageSearchRow {
   ecosystem: string;
   /** `library`, or `os` / `runtime` for the base distribution and interpreters. */
   kind: "library" | "os" | "runtime";
-  /** Applications whose current build ships some version of this package. */
-  currentApplications: number;
-  /** Applications that shipped it in an earlier build and ship no version of it now. */
-  historicalApplications: number;
+  /** Projects whose current build ships some version of this package. */
+  currentProjects: number;
+  /** Projects that shipped it in an earlier build and ship no version of it now. */
+  historicalProjects: number;
   /** Distinct versions in current builds. */
   versionsInUse: number;
-  /** Distinct versions ever shipped by applications the reader can see. */
+  /** Distinct versions ever shipped by projects the reader can see. */
   versionsEver: number;
   /** Up to six of the versions in current use, for reading the spread at a glance. */
   versionSample: string[];
@@ -197,7 +216,7 @@ export interface PackageSearchResult extends Paginated<PackageSearchRow> {
   vulnScanningEnabled: boolean;
 }
 
-/** One package in one estate, broken down by version and by application. */
+/** One package in one estate, broken down by version and by project. */
 export const packageDetailQuerySchema = z.object({
   name: z.string().trim().min(1).max(255),
   ecosystem: z.string().trim().min(1).max(64),
@@ -211,25 +230,30 @@ export interface PackageAdvisoryCounts {
   advisories: number;
   critical: number;
   high: number;
+  medium: number;
+  low: number;
   knownExploited: number;
 }
 
 export interface PackageVersionEntry {
   version: string | null;
-  currentApplications: number;
-  historicalApplications: number;
+  currentProjects: number;
+  historicalProjects: number;
   /**
-   * Over the applications currently shipping this version, accepted risks excluded. Null
-   * when no application currently ships it, or it has not been matched yet - see `assessed`.
+   * Over the projects currently shipping this version, accepted risks excluded. Null
+   * when no project currently ships it, or it has not been matched yet - see `assessed`.
    */
   vulnerabilities: PackageAdvisoryCounts | null;
   assessed: boolean;
 }
 
-export interface PackageApplicationEntry {
-  applicationId: string;
-  applicationName: string;
-  applicationStatus: "active" | "inactive" | "pending_confirmation";
+export interface PackageProjectEntry {
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
+  projectName: string;
+  projectStatus: "active" | "inactive" | "pending_confirmation";
   /** `current` when the latest build ships it, otherwise the last version it shipped. */
   usage: "current" | "historical";
   /** The versions shipped: every one in the current build, or the last one for a dropped package. */
@@ -239,6 +263,8 @@ export interface PackageApplicationEntry {
   lastSeenBuildNumber: string | null;
   /** Null for a dropped package, for an unassessed version, or with scanning switched off. */
   vulnerabilities: PackageAdvisoryCounts | null;
+  /** The advisories behind those counts, most severe first; empty when there are no counts. */
+  advisoryList: PackageAdvisoryRef[];
 }
 
 export interface PackageDetail {
@@ -248,7 +274,7 @@ export interface PackageDetail {
   environmentName: string;
   vulnScanningEnabled: boolean;
   versions: PackageVersionEntry[];
-  applications: PackageApplicationEntry[];
+  projects: PackageProjectEntry[];
 }
 
 /** Typeahead for the search box. Distinct package names only, no app join. */
@@ -287,6 +313,8 @@ export interface PackageRecommendation {
   recommendedVersion: string | null;
   /** Put to the scanner, and nothing with a fix remains against it. False: not checked. */
   checked: boolean;
+  /** True while that check is running: ask again for the final version. */
+  checking: boolean;
   clears: number;
   withoutFix: number;
 }
@@ -300,7 +328,7 @@ export interface VersionCheck {
    * `not_assessed`: the scanner cannot judge this kind of package. `unavailable`: no database.
    */
   status: "no_known" | "vulnerable" | "not_assessed" | "unavailable";
-  advisories: Array<{ vulnerabilityId: string; severity: VulnSeverityLike; fixedIn: string | null }>;
+  advisories: Array<{ vulnerabilityId: string; aliases: string[]; severity: VulnSeverityLike; fixedIn: string | null }>;
   message: string | null;
   databaseBuiltAt: string | null;
   /** The package page's recommended version, when the package is in use here. */

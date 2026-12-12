@@ -1,8 +1,8 @@
 /**
  * Result-shape helpers for raw `db.execute` queries.
  *
- * Lives here rather than in applications.service, which is where it grew, because
- * environment.service needs it too -- and applications.service needs environment.service for
+ * Lives here rather than in projects.service, which is where it grew, because
+ * environment.service needs it too -- and projects.service needs environment.service for
  * its scope filters. Importing across those two directly is a cycle, and a cycle between
  * modules that both run at startup is the kind of fault that shows up as an undefined
  * function long after the edit that caused it.

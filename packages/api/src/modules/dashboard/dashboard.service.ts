@@ -10,22 +10,22 @@ import type {
 } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
-import { applicationInScope, type ReadScope } from "../environments/environment.service.js";
+import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
-import { applicationScopePredicate } from "../vulnerabilities/scope.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { instanceScopePredicate } from "../vulnerabilities/scope.js";
 
 /**
  * Estate-wide aggregates for the landing page.
  *
- * Every figure is computed live. At ~1000 applications these run in
+ * Every figure is computed live. At ~1000 projects these run in
  * milliseconds off indexes that already exist for the list and search paths,
  * and a materialised view would introduce the one failure mode a dependency
  * inventory cannot afford: numbers that look authoritative and are quietly
  * hours out of date.
  *
  * "Current use" throughout means `scan_component` rows belonging to some
- * application's `latest_scan_id`. That join is the whole trick - it turns
+ * project's `latest_scan_id`. That join is the whole trick - it turns
  * "what is deployed right now" into an equality on an indexed column instead of
  * a correlated max() over the scan history.
  */
@@ -36,7 +36,7 @@ export class DashboardService {
 
   async stats(scope: ReadScope): Promise<DashboardStats> {
     const { db, settings } = this.deps;
-    // One definition of "stale", shared with the applications list and the analytics
+    // One definition of "stale", shared with the projects list and the analytics
     // report. Resolved once here so every aggregate in this query agrees.
     const staleInterval = await settings.staleInterval();
     const { staleThresholdDays } = await settings.getPlatformSettings();
@@ -46,40 +46,40 @@ export class DashboardService {
     // screen.
     //
     // Two spellings of the same filter because the subqueries differ in whether they
-    // alias the table: `env` for the bare `FROM application`, `scopedA` where it is joined
+    // alias the table: `env` for the bare `FROM project`, `scopedA` where it is joined
     // as `a`. Both are the estate filter and both must be present on every line.
-    const env = applicationInScope("application", scope);
-    const scopedA = applicationInScope("a", scope);
+    const env = instanceInScope("project_instance", scope);
+    const scopedA = instanceInScope("a", scope);
     const rows = await db.execute<Row<StatsRow>>(sql`
       SELECT
-        (SELECT count(*) FROM application WHERE ${env})::int AS app_total,
-        (SELECT count(*) FROM application WHERE status = 'active' AND ${env})::int AS app_active,
-        (SELECT count(*) FROM application WHERE status = 'inactive' AND ${env})::int AS app_inactive,
-        (SELECT count(*) FROM application
+        (SELECT count(*) FROM project_instance WHERE ${env})::int AS app_total,
+        (SELECT count(*) FROM project_instance WHERE status = 'active' AND ${env})::int AS app_active,
+        (SELECT count(*) FROM project_instance WHERE status = 'inactive' AND ${env})::int AS app_inactive,
+        (SELECT count(*) FROM project_instance
           WHERE status = 'pending_confirmation' AND ${env})::int AS app_pending,
-        (SELECT count(*) FROM application
+        (SELECT count(*) FROM project_instance
           WHERE status = 'active'
             AND last_scan_at IS NOT NULL
             AND last_scan_at < now() - ${staleInterval}
             AND ${env})::int AS app_stale,
-        (SELECT count(*) FROM application
+        (SELECT count(*) FROM project_instance
           WHERE latest_scan_id IS NULL AND ${env})::int AS app_never_scanned,
         /*
-          Builds reach their estate through their application. scan carries no environment of
-          its own -- an application cannot move between estates, so the join is the identity
+          Builds reach their estate through their project. scan carries no environment of
+          its own -- a project cannot move between estates, so the join is the identity
           rather than a lookup that could disagree.
         */
         (SELECT count(*) FROM scan s
-           JOIN application a ON a.id = s.application_id
+           JOIN project_instance a ON a.id = s.instance_id
            WHERE ${scopedA})::int AS scan_total,
         (SELECT count(*) FROM scan s
-           JOIN application a ON a.id = s.application_id
+           JOIN project_instance a ON a.id = s.instance_id
            WHERE s.created_at > now() - interval '24 hours' AND ${scopedA})::int AS scan_24h,
         (SELECT count(*) FROM scan s
-           JOIN application a ON a.id = s.application_id
+           JOIN project_instance a ON a.id = s.instance_id
            WHERE s.created_at > now() - interval '7 days' AND ${scopedA})::int AS scan_7d,
         (SELECT max(s.created_at) FROM scan s
-           JOIN application a ON a.id = s.application_id
+           JOIN project_instance a ON a.id = s.instance_id
            WHERE ${scopedA}) AS scan_latest_at,
         /*
           Packages this estate has ever shipped, not every package the platform knows about.
@@ -90,11 +90,11 @@ export class DashboardService {
         */
         (SELECT count(DISTINCT sc.component_id)
            FROM scan_component sc
-           JOIN application a ON a.id = sc.application_id
+           JOIN project_instance a ON a.id = sc.instance_id
            WHERE ${scopedA})::int AS component_total,
         (SELECT count(DISTINCT sc.component_id)
            FROM scan_component sc
-           JOIN application a ON a.latest_scan_id = sc.scan_id
+           JOIN project_instance a ON a.latest_scan_id = sc.scan_id
            WHERE ${scopedA})::int AS component_current
     `);
 
@@ -102,7 +102,7 @@ export class DashboardService {
     if (!r) throw new Error("dashboard stats query returned no row");
 
     return {
-      applications: {
+      projects: {
         total: Number(r.app_total),
         active: Number(r.app_active),
         inactive: Number(r.app_inactive),
@@ -125,16 +125,16 @@ export class DashboardService {
   }
 
   /**
-   * How many applications currently run each OS and each runtime.
+   * How many projects currently run each OS and each runtime.
    *
-   * Also the source for the applications list's platform filter dropdowns, so
+   * Also the source for the projects list's platform filter dropdowns, so
    * the options offered are exactly the values that exist - a filter that lists
    * `wolfi` when nothing runs it is noise, and one that omits it when something
    * does is a dead end.
    *
-   * Both halves count DISTINCT applications, not scans. An application appears
+   * Both halves count DISTINCT projects, not scans. A project appears
    * once per OS and once per runtime it currently ships, which means the runtime
-   * numbers legitimately sum to more than the application total for an image
+   * numbers legitimately sum to more than the project total for an image
    * carrying both Node and Python.
    */
   async platforms(
@@ -142,25 +142,25 @@ export class DashboardService {
     groupId: string | null = null,
   ): Promise<PlatformBreakdown> {
     const { db } = this.deps;
-    const inGroup = applicationScopePredicate(groupId, scope);
+    const inGroup = instanceScopePredicate(groupId, scope);
 
     const osRows = await db.execute<Row<OsRow>>(sql`
-      SELECT s.os_name AS name, s.os_version AS version, count(*)::int AS applications,
+      SELECT s.os_name AS name, s.os_version AS version, count(*)::int AS projects,
              -- Same FROM and WHERE as the count, so the list cannot contradict it. One row
-             -- per application here (the join is on latest_scan_id), which is why the count
+             -- per project here (the join is on latest_scan_id), which is why the count
              -- can be count(*) and the names still need no DISTINCT beyond the aggregate's.
-             (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS application_list
-      FROM application a
+             (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS project_list
+      FROM project_instance a
       JOIN scan s ON s.id = a.latest_scan_id
       WHERE a.status <> 'inactive' AND ${inGroup}
       GROUP BY s.os_name, s.os_version
-      ORDER BY applications DESC, s.os_name ASC NULLS LAST, s.os_version ASC NULLS LAST
+      ORDER BY projects DESC, s.os_name ASC NULLS LAST, s.os_version ASC NULLS LAST
     `);
 
     /**
      * `jsonb_array_elements` unnests the runtimes array so each entry becomes a
      * row to group by. The LEFT JOIN LATERAL rather than a plain one matters:
-     * an inner join would silently drop applications whose runtimes column is
+     * an inner join would silently drop projects whose runtimes column is
      * NULL or empty, and those are precisely the ones the `unknown` count below
      * needs to see.
      */
@@ -168,19 +168,19 @@ export class DashboardService {
       SELECT
         r.value ->> 'name'    AS name,
         r.value ->> 'version' AS version,
-        count(DISTINCT a.id)::int AS applications,
-        (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS application_list
-      FROM application a
+        count(DISTINCT a.id)::int AS projects,
+        (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS project_list
+      FROM project_instance a
       JOIN scan s ON s.id = a.latest_scan_id
       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.runtimes, '[]'::jsonb)) AS r(value)
       WHERE a.status <> 'inactive' AND ${inGroup}
       GROUP BY r.value ->> 'name', r.value ->> 'version'
-      ORDER BY applications DESC, name ASC, version ASC NULLS LAST
+      ORDER BY projects DESC, name ASC, version ASC NULLS LAST
     `);
 
     const unknownRows = await db.execute<Row<{ count: number | string }>>(sql`
       SELECT count(*)::int AS count
-      FROM application a
+      FROM project_instance a
       JOIN scan s ON s.id = a.latest_scan_id
       WHERE a.status <> 'inactive' AND ${inGroup}
         AND s.os_name IS NULL
@@ -195,8 +195,8 @@ export class DashboardService {
         .map((r) => ({
           name: r.name,
           version: r.version,
-          applications: Number(r.applications),
-          applicationList: r.application_list ?? [],
+          projects: Number(r.projects),
+          projectList: r.project_list ?? [],
         })),
       // A runtime entry with no name cannot happen - the parser only stores
       // named ones - but jsonb carries no guarantee, so it is filtered rather
@@ -207,8 +207,8 @@ export class DashboardService {
               {
                 name: r.name,
                 version: r.version,
-                applications: Number(r.applications),
-                applicationList: r.application_list ?? [],
+                projects: Number(r.projects),
+                projectList: r.project_list ?? [],
               },
             ]
           : [],
@@ -217,20 +217,20 @@ export class DashboardService {
     };
   }
 
-  /** Ecosystem mix across every application's current state. */
+  /** Ecosystem mix across every project's current state. */
   async ecosystems(
     scope: ReadScope,
     groupId: string | null = null,
   ): Promise<EcosystemBreakdownEntry[]> {
-    const inGroup = applicationScopePredicate(groupId, scope);
+    const inGroup = instanceScopePredicate(groupId, scope);
     const rows = await this.deps.db.execute<Row<EcosystemRow>>(sql`
       SELECT
         c.ecosystem,
         count(DISTINCT c.id)::int AS components,
-        (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS application_list,
-        count(DISTINCT sc.application_id)::int AS applications
+        (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS project_list,
+        count(DISTINCT sc.instance_id)::int AS projects
       FROM scan_component sc
-      JOIN application a ON a.latest_scan_id = sc.scan_id
+      JOIN project_instance a ON a.latest_scan_id = sc.scan_id
       -- Libraries only, matching the top-components list. The OS and runtimes
       -- would otherwise appear here as a phantom "generic" / "unknown"
       -- ecosystem that corresponds to no package manager anyone uses.
@@ -243,17 +243,17 @@ export class DashboardService {
     return rowsOf(rows).map((r) => ({
       ecosystem: r.ecosystem,
       components: Number(r.components),
-      applications: Number(r.applications),
-      applicationList: r.application_list ?? [],
+      projects: Number(r.projects),
+      projectList: r.project_list ?? [],
     }));
   }
 
   /**
-   * Packages present in the most applications right now.
+   * Packages present in the most projects right now.
    *
    * The blast-radius list: when a package turns out to be a problem, this is
    * the number that decides whether it is one team's afternoon or an
-   * organisation-wide exercise. Inactive applications are excluded - counting
+   * organisation-wide exercise. Inactive projects are excluded - counting
    * decommissioned services would inflate exactly the figure being used to
    * judge urgency.
    */
@@ -261,7 +261,7 @@ export class DashboardService {
     query: TopComponentsQuery & { groupId?: string | null },
     scope: ReadScope,
   ): Promise<TopComponentEntry[]> {
-    const inGroup = applicationScopePredicate(query.groupId ?? null, scope);
+    const inGroup = instanceScopePredicate(query.groupId ?? null, scope);
     const rows = query.groupByName
       ? await this.deps.db.execute<Row<TopRow>>(sql`
           SELECT
@@ -269,10 +269,10 @@ export class DashboardService {
             min(c.name) AS name,
             NULL::text AS version,
             c.ecosystem,
-            count(DISTINCT sc.application_id)::int AS applications,
-            (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS application_list
+            count(DISTINCT sc.instance_id)::int AS projects,
+            (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS project_list
           FROM scan_component sc
-          JOIN application a ON a.latest_scan_id = sc.scan_id AND a.status <> 'inactive'
+          JOIN project_instance a ON a.latest_scan_id = sc.scan_id AND a.status <> 'inactive'
           -- Libraries only. The base OS and the language runtime are in the
           -- inventory and are shown as the platform, but ranking "alpine"
           -- alongside "log4j-core" would make this list useless for the
@@ -280,16 +280,16 @@ export class DashboardService {
           JOIN component c ON c.id = sc.component_id AND c.kind = 'library'
           WHERE ${inGroup}
           GROUP BY lower(c.name), c.ecosystem
-          ORDER BY applications DESC, lower(min(c.name)) ASC
+          ORDER BY projects DESC, lower(min(c.name)) ASC
           LIMIT ${query.limit}
         `)
       : await this.deps.db.execute<Row<TopRow>>(sql`
           SELECT
             c.id, c.name, c.version, c.ecosystem,
-            count(DISTINCT sc.application_id)::int AS applications,
-            (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS application_list
+            count(DISTINCT sc.instance_id)::int AS projects,
+            (array_agg(DISTINCT a.name ORDER BY a.name))[1:${listCapSql()}] AS project_list
           FROM scan_component sc
-          JOIN application a ON a.latest_scan_id = sc.scan_id AND a.status <> 'inactive'
+          JOIN project_instance a ON a.latest_scan_id = sc.scan_id AND a.status <> 'inactive'
           -- Libraries only. The base OS and the language runtime are in the
           -- inventory and are shown as the platform, but ranking "alpine"
           -- alongside "log4j-core" would make this list useless for the
@@ -297,7 +297,7 @@ export class DashboardService {
           JOIN component c ON c.id = sc.component_id AND c.kind = 'library'
           WHERE ${inGroup}
           GROUP BY c.id, c.name, c.version, c.ecosystem
-          ORDER BY applications DESC, lower(c.name) ASC
+          ORDER BY projects DESC, lower(c.name) ASC
           LIMIT ${query.limit}
         `);
 
@@ -306,8 +306,8 @@ export class DashboardService {
       name: r.name,
       version: r.version,
       ecosystem: r.ecosystem,
-      applications: Number(r.applications),
-      applicationList: r.application_list ?? [],
+      projects: Number(r.projects),
+      projectList: r.project_list ?? [],
     }));
   }
 }
@@ -330,22 +330,22 @@ interface StatsRow {
 interface EcosystemRow {
   ecosystem: string;
   components: number | string;
-  applications: number | string;
-  application_list: string[] | null;
+  projects: number | string;
+  project_list: string[] | null;
 }
 
 interface OsRow {
   name: string | null;
   version: string | null;
-  applications: number | string;
-  application_list: string[] | null;
+  projects: number | string;
+  project_list: string[] | null;
 }
 
 interface RuntimeRow {
   name: string | null;
   version: string | null;
-  applications: number | string;
-  application_list: string[] | null;
+  projects: number | string;
+  project_list: string[] | null;
 }
 
 interface TopRow {
@@ -353,6 +353,6 @@ interface TopRow {
   name: string;
   version: string | null;
   ecosystem: string;
-  applications: number | string;
-  application_list: string[] | null;
+  projects: number | string;
+  project_list: string[] | null;
 }

@@ -2,7 +2,7 @@
 """
 Pull a set of container images, scan each with Syft, and upload the SBOMs.
 
-Edit the IMAGES dictionary below. Each entry maps an application name on the SBOM
+Edit the IMAGES dictionary below. Each entry maps a project name on the SBOM
 platform to the image reference to scan:
 
     IMAGES = {
@@ -22,21 +22,21 @@ Then:
     python scripts/scan_images.py
 
 Each entry is pulled with `docker pull`, scanned with `syft`, and posted to
-`POST /api/v1/scans` as the application named by the key -- the same endpoint a CI
+`POST /api/v1/scans` as the project named by the key -- the same endpoint a CI
 pipeline uses, so the results are ordinary scans: current-build components,
 diffs against the previous run, vulnerability findings, and the dashboard.
 
 Two things worth knowing before the first run:
 
-  * A key that matches no existing application does not fail. The platform
+  * A key that matches no existing project does not fail. The platform
     auto-creates one with status `pending_confirmation`, which appears in
     Admin -> Pending as "Unconfirmed" until someone confirms or merges it. That is
     the intended way to onboard, but it does mean a typo in a key creates a second
-    application rather than erroring -- worth a look at that queue after a first run.
+    project rather than erroring -- worth a look at that queue after a first run.
   * Names match case-insensitively, so `Checkout-Web` and `checkout-web` are one
-    application, not two.
+    project, not two.
 
-Re-running is safe and is the point: each run adds a build to the application's
+Re-running is safe and is the point: each run adds a build to the project's
 history, and the platform diffs it against the previous one. The CI endpoint
 accepts a byte-identical SBOM without complaint, so an image that has not changed
 simply records another build rather than failing.
@@ -64,7 +64,7 @@ from typing import Dict, List, Optional, Tuple
 # ---------------------------------------------------------------------------
 # What to scan
 # ---------------------------------------------------------------------------
-# key   = application name on the SBOM platform (created on first upload)
+# key   = project name on the SBOM platform (created on first upload)
 # value = the image to pull and scan, either as a bare reference or as the full
 #         `docker pull ...` command -- see parse_target() for what is accepted
 #
@@ -434,9 +434,9 @@ def preflight(skip_pull: bool) -> List[str]:
         # or control-character name is nearly always a copy-paste artefact and the
         # server's rejection arrives after a pull and a scan have already run.
         if not name.strip():
-            problems.append("an entry has a blank application name")
+            problems.append("an entry has a blank project name")
         elif any(ord(ch) < 32 for ch in name):
-            problems.append("application name %r contains control characters" % name)
+            problems.append("project name %r contains control characters" % name)
 
         # Same reasoning applied to the value: an unparseable entry halfway down the
         # dictionary should be reported now, not after thirty images have been
@@ -451,7 +451,7 @@ def preflight(skip_pull: bool) -> List[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Pull, scan and upload container SBOMs.")
     parser.add_argument("--only", action="append", metavar="NAME",
-                        help="process just this application (repeatable)")
+                        help="process just this project (repeatable)")
     parser.add_argument("--no-pull", action="store_true",
                         help="scan the local copy without pulling first")
     parser.add_argument("--dry-run", action="store_true",
@@ -524,7 +524,7 @@ def main() -> int:
             note = ""
             if result.get("applicationCreated"):
                 created.append(result.get("applicationName", app_name))
-                note = "  [new application, awaiting confirmation]"
+                note = "  [new project, awaiting confirmation]"
             elif result.get("redirectedFrom"):
                 # A merge-always alias sent this somewhere else. Silence here would
                 # leave the key in this file looking like it worked as written.
@@ -558,7 +558,7 @@ def main() -> int:
     print("-" * 60)
     print("%d succeeded, %d failed" % (len(succeeded), len(failed)))
     if created:
-        print("\nNew applications, awaiting confirmation in Admin -> Pending:")
+        print("\nNew projects, awaiting confirmation in Admin -> Pending:")
         for name in created:
             print("  - %s" % name)
     if failed:

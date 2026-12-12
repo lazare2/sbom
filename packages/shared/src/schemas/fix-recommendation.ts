@@ -47,6 +47,8 @@ export type FixRecommendationQuery = z.infer<typeof fixRecommendationQuerySchema
 /** One advisory currently reported against the package, and what clears it. */
 export interface FixRecommendationAdvisory {
   vulnerabilityId: string;
+  /** Its other ids. `preferCve` picks the one to show. */
+  aliases: string[];
   severity: VulnSeverity;
   knownExploited: boolean;
   /** Which installed version it was reported against, when the package ships several. */
@@ -61,6 +63,8 @@ export interface FixRecommendationAdvisory {
 /** An advisory found against a candidate version when it was checked. */
 export interface CandidateAdvisory {
   vulnerabilityId: string;
+  /** Its other ids. `preferCve` picks the one to show. */
+  aliases: string[];
   severity: VulnSeverity;
   /** The fix chosen for it above the candidate, or null when there is none. */
   fixedIn: string | null;
@@ -117,8 +121,11 @@ export interface FixRecommendation {
 }
 
 export interface FixRecommendationReport {
-  applicationId: string;
-  /** The build these were computed from. Null for an application with no scans. */
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
+  /** The build these were computed from. Null for a project with no scans. */
   scanId: string | null;
   scope: z.infer<typeof vulnScopeSchema>;
   verification: {

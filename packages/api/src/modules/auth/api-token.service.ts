@@ -12,7 +12,7 @@ import type { Database } from "../../db/client.js";
 import { apiToken, user, type ApiTokenRow, type UserRow } from "../../db/schema.js";
 import { ConflictError, isPgError, NotFoundError, PG_UNIQUE_VIOLATION } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
-import { toIso } from "../applications/applications.service.js";
+import { toIso } from "../projects/project-instances.service.js";
 
 /**
  * Minting, listing and revoking personal API tokens, and authenticating with them.

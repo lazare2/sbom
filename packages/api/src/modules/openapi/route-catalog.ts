@@ -6,18 +6,18 @@ import {
   attributeDefinitionSchema,
   bulkSearchBodySchema,
   changePasswordRequestSchema,
-  confirmApplicationRequestSchema,
+  confirmProjectRequestSchema,
   createApiTokenSchema,
-  createApplicationRequestSchema,
+  createProjectRequestSchema,
   createGroupRequestSchema,
   createIngestTokenRequestSchema,
   createSquadSchema,
   createSuppressionSchema,
   createUserRequestSchema,
   loginRequestSchema,
-  mergeApplicationRequestSchema,
+  mergeProjectRequestSchema,
   oidcConnectionInputSchema,
-  previewUserApplicationAccessSchema,
+  previewUserProjectAccessSchema,
   resetUserPasswordRequestSchema,
   resolveAccessRequestSchema,
   setGroupMembersRequestSchema,
@@ -28,14 +28,14 @@ import {
   createTribeSchema,
   updateTribeSchema,
   setTribeSquadsSchema,
-  setTribeApplicationsSchema,
+  setTribeProjectsSchema,
   setSquadMembersSchema,
   setSquadLeadSchema,
-  setUserApplicationAccessSchema,
+  setUserProjectAccessSchema,
   setUserSquadsSchema,
-  setUserEnvironmentsRequestSchema,
   testOidcConnectionSchema,
-  updateApplicationRequestSchema,
+  updateProjectInstanceRequestSchema,
+  updateProjectRequestSchema,
   updateAttributeDefinitionSchema,
   updateGroupRequestSchema,
   updateSquadSchema,
@@ -228,46 +228,46 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "is the default because it keeps the row as a record.",
   },
 
-  // --- applications ---------------------------------------------------------
-  "GET /api/v1/applications": {
-    summary: "Applications in the current environment, paginated, filterable and sortable.",
-    tag: "Applications",
+  // --- projects in an environment ---------------------------------------------------------
+  "GET /api/v1/environments/:environment/projects": {
+    summary: "Projects in one environment, paginated, filterable and sortable.",
+    tag: "Projects",
     auth: "user",
     notes:
-      "Scoped to the caller's environments and application grants. `search` matches the name " +
+      "Scoped to what the caller may see. `search` matches the name " +
       "case-insensitively; `status` may be repeated to include inactive and unconfirmed ones.",
   },
-  "GET /api/v1/applications/:id": {
-    summary: "One application, with its current build, platform and attributes.",
-    tag: "Applications",
+  "GET /api/v1/projects/:id/environments/:environment": {
+    summary: "One project in one environment, with its current build, platform and attributes.",
+    tag: "Projects",
     auth: "user",
   },
-  "GET /api/v1/applications/:id/components": {
-    summary: "Packages in the application's current build.",
-    tag: "Applications",
+  "GET /api/v1/projects/:id/environments/:environment/components": {
+    summary: "Packages in the project's current build there.",
+    tag: "Projects",
     auth: "user",
   },
-  "GET /api/v1/applications/:id/ecosystems": {
+  "GET /api/v1/projects/:id/environments/:environment/ecosystems": {
     summary: "Package counts per ecosystem for the current build.",
-    tag: "Applications",
+    tag: "Projects",
     auth: "user",
   },
-  "GET /api/v1/applications/:id/scans": {
+  "GET /api/v1/projects/:id/environments/:environment/scans": {
     summary: "Build history, newest first, badged by source.",
-    tag: "Applications",
+    tag: "Projects",
     auth: "user",
   },
-  "GET /api/v1/applications/:id/removed-components": {
+  "GET /api/v1/projects/:id/environments/:environment/removed-components": {
     summary: "Packages the current build dropped relative to the previous one.",
-    tag: "Applications",
+    tag: "Projects",
     auth: "user",
   },
-  "GET /api/v1/applications/:id/diff": {
+  "GET /api/v1/projects/:id/environments/:environment/diff": {
     summary: "Added, removed and changed packages between two builds.",
-    tag: "Applications",
+    tag: "Projects",
     auth: "user",
   },
-  "GET /api/v1/applications/:id/vulnerabilities/recommendations": {
+  "GET /api/v1/projects/:id/environments/:environment/vulnerabilities/recommendations": {
     summary: "Which version to upgrade each vulnerable package to, for the current build.",
     tag: "Vulnerabilities",
     auth: "user",
@@ -276,21 +276,27 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "then -- with `verify=true`, the default -- that version checked against the scanner and " +
       "walked forward while it is still affected. `scope=all|app|os`. 409 while scanning is off.",
   },
-  "GET /api/v1/applications/:id/vulnerabilities": {
-    summary: "Findings for one application, split into application and base-image sides.",
+  "GET /api/v1/projects/:id/environments/:environment/vulnerabilities": {
+    summary: "Findings for one project in one environment, split into its own dependencies and the base image.",
     tag: "Vulnerabilities",
     auth: "user",
     notes:
       "Refused with 409 `vuln_scanning_disabled` while scanning is off, rather than returning " +
       "an empty list - an empty list would read as a clean bill of health.",
   },
-  "GET /api/v1/applications/attribute-values/:key": {
+  "GET /api/v1/environments/:environment/attribute-values/:key": {
     summary: "Distinct values in use for one attribute, for building a filter.",
-    tag: "Applications",
+    tag: "Projects",
     auth: "user",
   },
-  "POST /api/v1/applications/:id/scans": {
-    summary: "Upload an SBOM for this application by hand.",
+  "GET /api/v1/project-instances/:id": {
+    summary: "The project and environment an instance id stands for.",
+    tag: "Projects",
+    auth: "user",
+    notes: "Rows about one project in one environment carry its `instanceId`. Up to 0.7.6 this was the `applicationId`.",
+  },
+  "POST /api/v1/projects/:id/environments/:environment/scans": {
+    summary: "Upload an SBOM for this project, in this environment, by hand.",
     tag: "Scans",
     auth: "user",
     notes:
@@ -306,7 +312,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     notes:
       "Authenticated by a CI ingest token, not a personal one. multipart/form-data with an " +
       "`sbom` file part and `app_name`; an unknown name auto-creates an unconfirmed " +
-      "application rather than dropping the upload. 201 means durably stored.",
+      "project rather than dropping the upload. 201 means durably stored.",
   },
   "GET /api/v1/scans/recent": {
     summary: "The most recent builds across the estate.",
@@ -354,12 +360,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Components",
     auth: "user",
     notes:
-      "Counts applications currently shipping any version and applications that dropped it, the " +
+      "Counts projects currently shipping any version and projects that dropped it, the " +
       "versions in use, and - with scanning on - distinct advisories over current builds, accepted " +
       "risks excluded. `scope` picks which packages are listed; both counts are always returned.",
   },
   "GET /api/v1/components/packages/detail": {
-    summary: "One package in one environment: its versions and every application that uses or used it.",
+    summary: "One package in one environment: its versions and every project that uses or used it.",
     tag: "Components",
     auth: "user",
   },
@@ -374,7 +380,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "user",
   },
   "GET /api/v1/components/versions": {
-    summary: "Versions of one package, and which applications ship each.",
+    summary: "Versions of one package, and which projects ship each.",
     tag: "Components",
     auth: "user",
   },
@@ -406,12 +412,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
 
   // --- groups ---------------------------------------------------------------
   "GET /api/v1/groups": {
-    summary: "Application groups in the current environment.",
+    summary: "Project groups in the current environment.",
     tag: "Groups",
     auth: "user",
   },
   "GET /api/v1/groups/:id": {
-    summary: "One group and its member applications.",
+    summary: "One group and its member projects.",
     tag: "Groups",
     auth: "user",
   },
@@ -427,8 +433,38 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Environments",
     auth: "user",
     notes:
-      "Environments are a hard partition: an application name is unique per environment, so " +
-      "the same service in two estates is two independent records with separate findings.",
+      "Each environment holds its own builds and findings. The same name in two environments " +
+      "is one project with an instance in each, and access is granted per project.",
+  },
+  "GET /api/v1/environments/overview": {
+    summary: "Every visible project across every environment, in stage order.",
+    tag: "Environments",
+    auth: "user",
+    notes:
+      "One row per project and one cell per environment: the build there, its age, its findings, " +
+      "and whether it is the same build as the stage before it.",
+  },
+  "GET /api/v1/projects": {
+    summary: "Projects this account can see, with the environments each is deployed to.",
+    tag: "Environments",
+    auth: "user",
+  },
+  "GET /api/v1/projects/:id": {
+    summary: "One project across its environments: each build, and every open finding listed once.",
+    tag: "Environments",
+    auth: "user",
+    notes:
+      "Each finding carries the environments whose current build has it and a state: " +
+      "everywhere, fixed-not-deployed (an earlier stage fixed it, the last stage still has it: waiting to deploy), " +
+      "or not-yet-downstream. Findings are null when vulnerability scanning is off.",
+  },
+  "GET /api/v1/projects/:id/deploy-diff": {
+    summary: "What deploying one environment's build to another would change.",
+    tag: "Environments",
+    auth: "user",
+    notes:
+      "Query: from and to, two environment ids. Compares the target environment's current build (to) with the incoming one (from): " +
+      "packages added, removed and upgraded, and findings fixed and introduced by the deployment.",
   },
   "GET /api/v1/environments/:id": {
     summary: "One environment, by id or by name.",
@@ -458,7 +494,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
 
   // --- dashboard & analytics ------------------------------------------------
   "GET /api/v1/dashboard/stats": {
-    summary: "Estate totals: applications, scans, packages and staleness.",
+    summary: "Estate totals: projects, scans, packages and staleness.",
     tag: "Dashboard",
     auth: "user",
   },
@@ -468,7 +504,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "user",
   },
   "GET /api/v1/dashboard/platforms": {
-    summary: "Which OS and language runtime each application currently ships.",
+    summary: "Which OS and language runtime each project currently ships.",
     tag: "Dashboard",
     auth: "user",
     notes:
@@ -498,7 +534,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Analytics",
     auth: "user",
     notes:
-      "Current builds of applications the caller can see, in one environment. `squad`, `tribe` and " +
+      "Current builds of projects the caller can see, in one environment. `squad`, `tribe` and " +
       "`group` (names, repeatable) narrow it further. Package tables count application dependencies; " +
       "base-image packages are reported through the distribution table.",
   },
@@ -532,14 +568,14 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "user",
   },
   "GET /api/v1/analytics/coverage": {
-    summary: "Scan coverage on its own: which applications are current, stale or unscanned.",
+    summary: "Scan coverage on its own: which projects are current, stale or unscanned.",
     tag: "Analytics",
     auth: "user",
   },
 
   // --- exports --------------------------------------------------------------
-  "GET /api/v1/exports/applications/:id": {
-    summary: "An application's current inventory as CycloneDX JSON.",
+  "GET /api/v1/exports/projects/:id/environments/:environment": {
+    summary: "A project's current inventory in one environment, as CycloneDX JSON.",
     tag: "Exports",
     auth: "user",
     notes:
@@ -556,8 +592,8 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Exports",
     auth: "user",
   },
-  "GET /api/v1/exports/applications/:id/vex": {
-    summary: "An application's findings as a CycloneDX VEX document.",
+  "GET /api/v1/exports/projects/:id/environments/:environment/vex": {
+    summary: "A project's findings in one environment, as a CycloneDX VEX document.",
     tag: "Exports",
     auth: "user",
   },
@@ -578,8 +614,8 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Vulnerabilities",
     auth: "user",
   },
-  "GET /api/v1/vulnerabilities/affected-applications": {
-    summary: "The advisory search as one row per advisory and application - every project that has a given CVE.",
+  "GET /api/v1/vulnerabilities/affected-projects": {
+    summary: "The advisory search as one row per advisory and project - every project that has a given CVE.",
     tag: "Vulnerabilities",
     auth: "user",
     notes:
@@ -609,7 +645,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "the same first update when it is switched on. 400 for a module that cannot be switched off.",
   },
   "GET /api/v1/vuln-status": {
-    summary: "Whether scanning is on, which provider is active, and how fresh its data is.",
+    summary: "Whether scanning is on, which provider is active, how fresh its data is, and which severities tables show.",
     tag: "Vulnerabilities",
     auth: "user",
     notes:
@@ -634,12 +670,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
 
   // --- attributes -----------------------------------------------------------
   "GET /api/v1/attribute-definitions": {
-    summary: "The attribute keys applications can carry, and their types.",
+    summary: "The attribute keys projects can carry, and their types.",
     tag: "Attributes",
     auth: "user",
   },
   "POST /api/v1/admin/attribute-definitions": {
-    summary: "Define a new application attribute.",
+    summary: "Define a new project attribute.",
     tag: "Attributes",
     auth: "admin",
     body: attributeDefinitionSchema,
@@ -656,72 +692,84 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "admin",
   },
 
-  // --- admin: applications --------------------------------------------------
-  "POST /api/v1/admin/applications": {
-    summary: "Register an application before any scan arrives.",
-    tag: "Admin: applications",
+  // --- admin: projects -------------------------------------------------------
+  "PATCH /api/v1/admin/projects/:id": {
+    summary: "Change a project's name, squads or tribes, in every environment.",
+    tag: "Admin: projects",
     auth: "admin",
-    body: createApplicationRequestSchema,
-  },
-  "PATCH /api/v1/admin/applications/:id": {
-    summary: "Change an application's name, status or attributes.",
-    tag: "Admin: applications",
-    auth: "admin",
-    body: updateApplicationRequestSchema,
+    body: updateProjectRequestSchema,
     notes:
-      "`squad` and `tribe` take comma-separated names and assign the application to exactly " +
-      "those squads or tribes; a name that does not exist is refused (400) rather than created. " +
-      "Clearing a required attribute is refused too.",
+      "`squads` and `tribes` are complete lists of names, not additions; a name that does not " +
+      "exist is refused (400) rather than created. Status and other attributes are kept per " +
+      "environment: see PATCH /api/v1/admin/projects/:id/environments/:environment.",
   },
-  "DELETE /api/v1/admin/applications/:id": {
-    summary: "Delete an application and its scan history.",
-    tag: "Admin: applications",
+
+  // --- admin: projects in an environment --------------------------------------------------
+  "POST /api/v1/admin/environments/:environment/projects": {
+    summary: "Register a project in one environment before any scan arrives.",
+    tag: "Admin: projects",
+    auth: "admin",
+    body: createProjectRequestSchema,
+  },
+  "PATCH /api/v1/admin/projects/:id/environments/:environment": {
+    summary: "Change a project's status or attributes in one environment.",
+    tag: "Admin: projects",
+    auth: "admin",
+    body: updateProjectInstanceRequestSchema,
+    notes:
+      "Status and attributes apply in this environment only. `name`, `squad` and `tribe` are still " +
+      "accepted here and apply to the project in every environment; prefer " +
+      "PATCH /api/v1/admin/projects/:id for those. Clearing a required attribute is refused.",
+  },
+  "DELETE /api/v1/admin/projects/:id/environments/:environment": {
+    summary: "Delete a project and its scan history from one environment. Others keep theirs.",
+    tag: "Admin: projects",
     auth: "admin",
   },
-  "POST /api/v1/admin/applications/:id/confirm": {
-    summary: "Accept an auto-created application, optionally renaming it.",
-    tag: "Admin: applications",
+  "POST /api/v1/admin/projects/:id/environments/:environment/confirm": {
+    summary: "Accept an auto-created project, optionally renaming it.",
+    tag: "Admin: projects",
     auth: "admin",
-    body: confirmApplicationRequestSchema,
+    body: confirmProjectRequestSchema,
   },
-  "POST /api/v1/admin/applications/:id/merge": {
-    summary: "Merge this application into another, moving its scan history.",
-    tag: "Admin: applications",
+  "POST /api/v1/admin/projects/:id/environments/:environment/merge": {
+    summary: "Merge this project into another in the same environment, moving its scan history.",
+    tag: "Admin: projects",
     auth: "admin",
-    body: mergeApplicationRequestSchema,
+    body: mergeProjectRequestSchema,
     notes:
       "The motivating case for the audit trail: scans move and the source is deleted, so " +
       "without a record 'where did this app go' is unanswerable.",
   },
-  "POST /api/v1/admin/applications/:id/aliases": {
+  "POST /api/v1/admin/projects/:id/environments/:environment/aliases": {
     summary: "Add an alias, so a differently-named CI job lands here.",
-    tag: "Admin: applications",
+    tag: "Admin: projects",
     auth: "admin",
   },
-  "DELETE /api/v1/admin/applications/:id/aliases/:aliasName": {
+  "DELETE /api/v1/admin/projects/:id/environments/:environment/aliases/:aliasName": {
     summary: "Remove an alias.",
-    tag: "Admin: applications",
+    tag: "Admin: projects",
     auth: "admin",
   },
   "POST /api/v1/admin/scans/backfill-sbom": {
     summary: "Re-extract stored SBOMs to fill in data added after they were ingested.",
-    tag: "Admin: applications",
+    tag: "Admin: projects",
     auth: "admin",
   },
   "GET /api/v1/admin/scans/backfill-sbom": {
     summary: "How much of the estate still needs that backfill.",
-    tag: "Admin: applications",
+    tag: "Admin: projects",
     auth: "admin",
   },
   "DELETE /api/v1/admin/scans/:id": {
     summary: "Delete one build and its stored SBOM.",
-    tag: "Admin: applications",
+    tag: "Admin: projects",
     auth: "admin",
   },
 
   // --- admin: groups --------------------------------------------------------
   "POST /api/v1/admin/groups": {
-    summary: "Create an application group.",
+    summary: "Create a project group.",
     tag: "Admin: groups",
     auth: "admin",
     body: createGroupRequestSchema,
@@ -787,38 +835,27 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "Refused for the last administrator who can sign in with a password: an outage at the " +
       "directory would otherwise lock everybody out of the page that explains the outage.",
   },
-  "GET /api/v1/admin/users/:id/environments": {
-    summary: "Which estates an account may read.",
+  "GET /api/v1/admin/users/:id/project-access": {
+    summary: "Which groups and projects an account is narrowed to.",
     tag: "Admin: users",
     auth: "admin",
   },
-  "PUT /api/v1/admin/users/:id/environments": {
-    summary: "Replace an account's environment grants.",
+  "PUT /api/v1/admin/users/:id/project-access": {
+    summary: "Replace an account's group and project grants.",
     tag: "Admin: users",
     auth: "admin",
-    body: setUserEnvironmentsRequestSchema,
-  },
-  "GET /api/v1/admin/users/:id/application-access": {
-    summary: "Which groups and applications an account is narrowed to.",
-    tag: "Admin: users",
-    auth: "admin",
-  },
-  "PUT /api/v1/admin/users/:id/application-access": {
-    summary: "Replace an account's group and application grants.",
-    tag: "Admin: users",
-    auth: "admin",
-    body: setUserApplicationAccessSchema,
+    body: setUserProjectAccessSchema,
     notes:
-      "The two axes compose by intersection: an application is visible when its estate is " +
+      "The two axes compose by intersection: a project is visible where its environment is " +
       "granted AND a group or direct grant names it.",
   },
-  "POST /api/v1/admin/users/:id/application-access/preview": {
+  "POST /api/v1/admin/users/:id/project-access/preview": {
     summary: "Score a candidate grant set without saving it.",
     tag: "Admin: users",
     auth: "admin",
-    body: previewUserApplicationAccessSchema,
+    body: previewUserProjectAccessSchema,
     notes:
-      "Allowed to read-only tokens: it stores nothing. Returns the reachable applications with " +
+      "Allowed to read-only tokens: it stores nothing. Returns the reachable projects with " +
       "the reason each is reachable, plus any held back by the environment axis.",
   },
   "GET /api/v1/admin/users/:id/squads": {
@@ -866,7 +903,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     body: setSquadMembersSchema,
     notes:
       "Membership is access: every member reaches what the squad is granted, in addition to " +
-      "their own grants, and the estates those applications live in come with it.",
+      "their own grants, and the environments those projects live in come with it.",
   },
   "PUT /api/v1/admin/squads/:id/members/:userId/lead": {
     summary: "Mark a squad member as squad lead, or not.",
@@ -878,12 +915,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "404 when the account is not a member of the squad.",
   },
   "PUT /api/v1/admin/squads/:id/access": {
-    summary: "Replace the groups and applications a squad is granted.",
+    summary: "Replace the groups and projects a squad is granted.",
     tag: "Admin: squads",
     auth: "admin",
     body: setSquadAccessSchema,
     notes:
-      "The applications granted directly are what each application's `squad` attribute lists, " +
+      "The projects granted directly are what each project's `squad` attribute lists, " +
       "so this rewrites those attributes too. Group grants give access but are not listed there.",
   },
   "GET /api/v1/admin/squads/settings": {
@@ -901,12 +938,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "Squads that already have none are left alone until their tribes are edited.",
   },
   "GET /api/v1/admin/tribes": {
-    summary: "Every tribe, with squad, application and member counts.",
+    summary: "Every tribe, with squad, project and member counts.",
     tag: "Admin: tribes",
     auth: "admin",
   },
   "GET /api/v1/admin/tribes/:id": {
-    summary: "One tribe, with its squads and the applications assigned to it.",
+    summary: "One tribe, with its squads and the projects assigned to it.",
     tag: "Admin: tribes",
     auth: "admin",
   },
@@ -923,7 +960,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     body: updateTribeSchema,
   },
   "DELETE /api/v1/admin/tribes/:id": {
-    summary: "Delete a tribe. Its squads stay; their members lose only the tribe's applications.",
+    summary: "Delete a tribe. Its squads stay; their members lose only the tribe's projects.",
     tag: "Admin: tribes",
     auth: "admin",
   },
@@ -962,16 +999,16 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Admin: tribes",
     auth: "admin",
     body: setTribeSquadsSchema,
-    notes: "A squad can sit under several tribes. Members of every squad listed see the tribe's applications.",
+    notes: "A squad can sit under several tribes. Members of every squad listed see the tribe's projects.",
   },
-  "PUT /api/v1/admin/tribes/:id/applications": {
-    summary: "Replace the applications assigned to a tribe directly.",
+  "PUT /api/v1/admin/tribes/:id/projects": {
+    summary: "Replace the projects assigned to a tribe directly.",
     tag: "Admin: tribes",
     auth: "admin",
-    body: setTribeApplicationsSchema,
+    body: setTribeProjectsSchema,
     notes:
-      "Every member of every squad in the tribe sees these applications. Each application's " +
-      "`tribe` attribute is rewritten to match.",
+      "Every member of every squad in the tribe sees these projects, in every environment. " +
+      "The `tribe` attribute of each project is rewritten in every environment to match.",
   },
   "GET /api/v1/admin/access-requests": {
     summary: "People the directory authenticated who have no account here.",
@@ -1001,6 +1038,11 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
   },
   "PUT /api/v1/admin/settings/attention": {
     summary: "Replace the needs-attention thresholds. Audited.",
+    tag: "Admin: platform",
+    auth: "admin",
+  },
+  "PUT /api/v1/admin/settings/severities": {
+    summary: "Choose which severities tables show as columns for everyone: critical-high (default) or all. Audited.",
     tag: "Admin: platform",
     auth: "admin",
   },
@@ -1122,7 +1164,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "admin",
   },
   "POST /api/v1/admin/vuln/suppressions": {
-    summary: "Accept a risk, estate-wide or for one application or package version.",
+    summary: "Accept a risk, estate-wide or for one project or package version.",
     tag: "Admin: scanning",
     auth: "admin",
     body: createSuppressionSchema,

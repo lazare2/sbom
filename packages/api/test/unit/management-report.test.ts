@@ -86,7 +86,7 @@ const scope = (unrestricted: boolean) =>
     name: "Production",
     visibility: unrestricted
       ? { unrestricted: true }
-      : { unrestricted: false, wholeEnvironmentIds: [], groupIds: [], applicationIds: [APP_ID] },
+      : { unrestricted: false, groupIds: [], projectIds: [APP_ID] },
     __readScope: true,
   }) as unknown as ReadScope;
 
@@ -105,7 +105,7 @@ async function render(readScope: ReadScope, filter: Record<string, unknown> = {}
   return queries;
 }
 
-const DELETED_CLAUSE = "OR NOT EXISTS (SELECT 1 FROM application a WHERE a.id = d.application_id)";
+const DELETED_CLAUSE = "OR NOT EXISTS (SELECT 1 FROM project_instance a WHERE a.id = d.instance_id)";
 
 describe("management report visibility", () => {
   it("narrows every project list to what a restricted reader may see, deleted projects included", async () => {

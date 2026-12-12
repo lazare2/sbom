@@ -18,7 +18,7 @@ export const auditSort = defineSortTable(
 
 export const listAuditLogQuerySchema = paginationQuerySchema
   .extend({
-    targetType: z.enum(["application", "user", "attribute_definition", "ingest_token", "scan"]).optional(),
+    targetType: z.enum(["project_instance", "user", "attribute_definition", "ingest_token", "scan"]).optional(),
     targetId: z.string().trim().max(64).optional(),
     action: z.string().trim().max(64).optional(),
   })
@@ -137,6 +137,13 @@ export interface IngestTokenSummary {
    * they exist as a break-glass path for when every database token is revoked.
    */
   source: "db" | "env";
+  /**
+   * The environment this token uploads to. Null on a database token means it may upload to
+   * any environment and every upload must name one; on an INGEST_TOKENS token it means the
+   * default environment unless the upload names another.
+   */
+  environmentId: string | null;
+  environmentName: string | null;
   lastUsedAt: string | null;
   revokedAt: string | null;
   createdAt: string | null;
@@ -154,12 +161,12 @@ export interface CreateIngestTokenResponse {
  * Whole-estate counters for the landing page.
  *
  * Every figure here is a plain aggregate over data the platform already stores.
- * Nothing is precomputed or cached: at ~1000 applications the queries run in
+ * Nothing is precomputed or cached: at ~1000 projects the queries run in
  * milliseconds off existing indexes, and a materialised view would be one more
  * thing that can silently go stale.
  */
 export interface DashboardStats {
-  applications: {
+  projects: {
     total: number;
     active: number;
     inactive: number;
@@ -178,7 +185,7 @@ export interface DashboardStats {
   components: {
     /** Distinct packages known across the whole estate. */
     distinct: number;
-    /** Distinct packages present in some application's current state. */
+    /** Distinct packages present in some project's current state. */
     inCurrentUse: number;
   };
   staleThresholdDays: number;
@@ -188,16 +195,16 @@ export interface EcosystemBreakdownEntry {
   ecosystem: string;
   /** Distinct packages of this ecosystem in current use. */
   components: number;
-  /** Applications currently shipping at least one package of this ecosystem. */
-  applications: number;
+  /** Projects currently shipping at least one package of this ecosystem. */
+  projects: number;
   /**
-   * The applications behind that count, capped at EXPANDABLE_LIST_CAP.
+   * The projects behind that count, capped at EXPANDABLE_LIST_CAP.
    *
    * Produced by the same aggregate and the same WHERE clause as the count, so the two
    * cannot disagree on screen. See EXPANDABLE_LIST_CAP for why that is a constraint rather
    * than a convenience.
    */
-  applicationList: string[];
+  projectList: string[];
 }
 
 /**
@@ -209,7 +216,7 @@ export interface EcosystemBreakdownEntry {
  */
 export interface PlatformSettings {
   /**
-   * Days without a scan before an application is called stale.
+   * Days without a scan before a project is called stale.
    *
    * Editable because the right answer is a property of how often an organisation builds, not
    * of the software. A team on weekly releases and one on quarterly releases disagree about
@@ -221,7 +228,7 @@ export interface PlatformSettings {
 /**
  * Bounds on the stale threshold.
  *
- * The floor is 1 rather than 0: a threshold of zero would mark every application stale the
+ * The floor is 1 rather than 0: a threshold of zero would mark every project stale the
  * instant it was scanned, which reads as a broken platform rather than as a setting. The
  * ceiling keeps the value inside a sane interval and out of Postgres interval overflow.
  */
@@ -237,48 +244,48 @@ export const updatePlatformSettingsSchema = z.object({
 });
 export type UpdatePlatformSettings = z.infer<typeof updatePlatformSettingsSchema>;
 
-/** Packages present in the most applications right now - the blast-radius list. */
+/** Packages present in the most projects right now - the blast-radius list. */
 export interface TopComponentEntry {
   componentId: string;
   name: string;
   version: string | null;
   ecosystem: string;
-  applications: number;
+  projects: number;
   /**
-   * The applications behind that count, capped at EXPANDABLE_LIST_CAP.
+   * The projects behind that count, capped at EXPANDABLE_LIST_CAP.
    *
    * Produced by the same aggregate and the same WHERE clause as the count, so the two
    * cannot disagree on screen. See EXPANDABLE_LIST_CAP for why that is a constraint rather
    * than a convenience.
    */
-  applicationList: string[];
+  projectList: string[];
 }
 
 /**
- * How many applications currently run each OS and each runtime.
+ * How many projects currently run each OS and each runtime.
  *
- * The upgrade-planning view: "nine applications on Node 22, three still on Node
+ * The upgrade-planning view: "nine projects on Node 22, three still on Node
  * 18" is the number that decides whether an upgrade is a ticket or a programme.
- * Counted over each application's current build only - a runtime that was
+ * Counted over each project's current build only - a runtime that was
  * dropped six months ago is not something anyone needs to plan around.
  */
 export interface PlatformBreakdown {
   operatingSystems: Array<{
-    /** Distro id as reported, e.g. `alpine`. Null groups applications where none was detected. */
+    /** Distro id as reported, e.g. `alpine`. Null groups projects where none was detected. */
     name: string | null;
     version: string | null;
-    applications: number;
-    /** The applications behind that count, capped at EXPANDABLE_LIST_CAP. */
-    applicationList: string[];
+    projects: number;
+    /** The projects behind that count, capped at EXPANDABLE_LIST_CAP. */
+    projectList: string[];
   }>;
   runtimes: Array<{
     name: string;
     version: string | null;
-    applications: number;
-    /** The applications behind that count, capped at EXPANDABLE_LIST_CAP. */
-    applicationList: string[];
+    projects: number;
+    /** The projects behind that count, capped at EXPANDABLE_LIST_CAP. */
+    projectList: string[];
   }>;
-  /** Applications whose current build revealed no OS and no runtime at all. */
+  /** Projects whose current build revealed no OS and no runtime at all. */
   unknown: number;
 }
 

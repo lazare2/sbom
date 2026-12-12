@@ -1,11 +1,14 @@
+import { otherIds, shownId } from "@sbom/shared";
+import { projectHref } from "../lib/projectPaths.ts";
 import { api } from "../lib/api.ts";
+import { AdvisoryId } from "../components/AdvisoryId.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
-import type { AdvisoryApplicationRow, AdvisoryDetail, AdvisoryImpact, AdvisorySummary, VulnScanner, VulnSeverity } from "@sbom/shared";
+import type { AdvisoryProjectRow, AdvisoryDetail, AdvisoryImpact, AdvisorySummary, VulnScanner, VulnSeverity } from "@sbom/shared";
 import {
   useAdvisoryImpact,
   useAdvisorySearch,
-  useApplications,
+  useProjects,
   useAttributeValues,
   useComponentEcosystems,
   useGroups,
@@ -16,8 +19,7 @@ import { FilterBar, FilterField, PanelSection, ViewsBar, type FilterChip, type F
 import { CvssFilterSection, CvssTags, cvssChips } from "../components/CvssFilter.tsx";
 import { ComponentLocationCell, OriginBadge } from "../components/ComponentLocationCell.tsx";
 import {
-  AdvisoryApplicationsCell,
-  AdvisoryPackagesCell,
+  AdvisoryProjectsCell,
 } from "../components/ExpandableCounts.tsx";
 import { useDebounced } from "../lib/useDebounced.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
@@ -26,7 +28,7 @@ import { SEVERITY_ORDER, SeverityBadge, ScanningDisabledNotice } from "../compon
 import { advisorySort, attackVectorFilterValues, cvssVersionFilterValues, parseCvssFilter, type CvssVersionFilter, describeExploitability, findingUrgency, isOpenRemoteAttack, osPackageEcosystems, type Urgency, sortDirections, VULN_SCANNER_LABELS, type AttackVectorFilter } from "@sbom/shared";
 import { ATTACK_VECTOR_OPTIONS, AttackVectorBadge, attackVectorOptionLabel, exportAttackVector } from "../components/AttackVector.tsx";
 import { useServerSort } from "../lib/useSort.ts";
-import { FixCell, FoundBy } from "../components/ScannerSources.tsx";
+import { FixCell } from "../components/ScannerSources.tsx";
 import { advisoryHeadline, cweName, cweUrl, decodeCvss, groupReferences, REFERENCE_KIND_LABELS } from "../lib/advisory.ts";
 import { ExportTableButton, exportDate, exportList, fetchAllPages, type ExportColumn } from "../components/ExportTable.tsx";
 import { useAuth } from "../auth/AuthProvider.tsx";
@@ -65,7 +67,7 @@ const DEFAULTS = {
   fixState: [] as Array<"fixed" | "not-fixed" | "unknown" | "wont-fix">,
   knownExploited: false,
   currentOnly: true,
-  application: [] as string[],
+  project: [] as string[],
   squad: [] as string[],
   tribe: [] as string[],
   group: [] as string[],
@@ -101,7 +103,8 @@ const urlSpec = {
     knownExploited: readBool(params, "knownExploited"),
     // Defaults true, so the URL carries `currentOnly=false` when it is turned off.
     currentOnly: params.get("currentOnly") !== "false",
-    application: readStringList(params, "application"),
+    // `application` is the name in links made up to 0.7.6.
+    project: [...readStringList(params, "project"), ...readStringList(params, "application")],
     squad: readStringList(params, "squad"),
     tribe: readStringList(params, "tribe"),
     group: readStringList(params, "group"),
@@ -130,7 +133,7 @@ const urlSpec = {
  *
  * The view the whole feature exists for, and the reason findings are keyed on the package
  * rather than the build: the answer is computed against today's database across every
- * retained scan, so a CVE published this morning immediately lists the applications that
+ * retained scan, so a CVE published this morning immediately lists the projects that
  * have been shipping the affected version for months.
  */
 export function VulnerabilitiesPage() {
@@ -189,7 +192,7 @@ export function VulnerabilitiesPage() {
               filename="affected-projects"
               label="Export: one row per project"
               fetchRows={(progress) =>
-                fetchAllPages<AdvisoryApplicationRow>("/vulnerabilities/affected-applications", params, progress)
+                fetchAllPages<AdvisoryProjectRow>("/vulnerabilities/affected-projects", params, progress)
               }
               columns={AFFECTED_PROJECT_COLUMNS}
             />
@@ -204,13 +207,13 @@ export function VulnerabilitiesPage() {
       <Card>
         <CardHeader
           title={data ? `${formatNumber(data.total)} advisories` : "Advisories"}
-          subtitle="One row per advisory. Counts, packages and applications on each row cover only what the filters above let through."
+          subtitle="One row per advisory. Counts, packages and projects on each row cover only what the filters above let through."
         />
 
         <div className="border-b border-border-base px-4 py-2 text-xs text-text-muted">
           {state.currentOnly
-            ? "Showing advisories against packages in some application's current build - what is shipping now."
-            : "Including packages an application shipped at some point but no longer does. Useful when checking historical exposure."}
+            ? "Showing advisories against packages in some project's current build - what is shipping now."
+            : "Including packages a project shipped at some point but no longer does. Useful when checking historical exposure."}
         </div>
 
         {isLoading ? (
@@ -230,35 +233,31 @@ export function VulnerabilitiesPage() {
               <Table>
                 <thead>
                   <tr>
-                    <Th onSort={() => sort.toggle("severity")} sorted={sort.stateOf("severity")} width="105px">
-                      Severity
-                    </Th>
                     <Th
                       onSort={() => sort.toggle("vulnerability")}
                       sorted={sort.stateOf("vulnerability")}
-                      width="200px"
+                      minWidth="150px"
                     >
                       Advisory
                     </Th>
                     {/* Free prose. There is no ordering of it a reader would find useful. */}
-                    <Th>Description</Th>
-                    <Th onSort={() => sort.toggle("cvss")} sorted={sort.stateOf("cvss")} align="right" width="80px">
-                      CVSS
+                    <Th width="360px">Description</Th>
+                    <Th onSort={() => sort.toggle("severity")} sorted={sort.stateOf("severity")} width="105px">
+                      Severity
                     </Th>
-                    <Th width="120px">Attack from</Th>
-                    <Th onSort={() => sort.toggle("epss")} sorted={sort.stateOf("epss")} align="right" width="80px">
-                      EPSS
+                    <Th width="70px">
+                      <span title="KEV: Known Exploited Vulnerabilities. Yes means CISA lists this vulnerability as used in real attacks." className="cursor-help">
+                        KEV
+                      </span>
                     </Th>
-                    <Th onSort={() => sort.toggle("packages")} sorted={sort.stateOf("packages")} align="right" width="100px">
-                      Packages
-                    </Th>
+                    <Th width="180px">Attack From</Th>
                     <Th
-                      onSort={() => sort.toggle("applications")}
-                      sorted={sort.stateOf("applications")}
+                      onSort={() => sort.toggle("projects")}
+                      sorted={sort.stateOf("projects")}
                       align="right"
-                      width="100px"
+                      width="125px"
                     >
-                      Apps now
+                      Projects
                     </Th>
                     <Th onSort={() => sort.toggle("fixAvailable")} sorted={sort.stateOf("fixAvailable")} width="90px">
                       Fix
@@ -269,37 +268,38 @@ export function VulnerabilitiesPage() {
                   {data.items.map((advisory) => (
                     <Tr key={advisory.vulnerabilityId}>
                       <Td>
-                        <SeverityBadge severity={advisory.severity} />
-                      </Td>
-                      <Td>
-                        <div className="flex flex-col gap-0.5">
-                          <Link
-                            to={`/vulnerabilities/${encodeURIComponent(advisory.vulnerabilityId)}`}
-                            className="font-mono text-xs text-accent hover:underline"
-                          >
-                            {advisory.vulnerabilityId}
-                          </Link>
-                          {advisory.aliases.length > 0 ? (
-                            <span className="font-mono text-[11px] text-text-faint">
-                              {advisory.aliases.slice(0, 2).join(", ")}
-                            </span>
-                          ) : null}
-                          {advisory.knownExploited ? (
-                            <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
-                              used in attacks
-                            </Badge>
-                          ) : null}
-                          <FoundBy scanners={advisory.foundBy} />
+                        <div className="whitespace-nowrap">
+                          <AdvisoryId id={advisory.vulnerabilityId} aliases={advisory.aliases} />
                         </div>
                       </Td>
-                      <Td className="max-w-[520px] text-text-muted" title={advisory.description ?? undefined}>
-                        {/* The title where there is one, else the first sentence: two lines at most. */}
-                        <span className="line-clamp-2">{advisoryHeadline(advisory) ?? " - "}</span>
+                      <Td className="text-text-muted" title={advisory.description ?? undefined} detail="left">
+                        {/* The title where there is one, else the first sentence: one line, cut with "...". */}
+                        <span className="block max-w-[360px] truncate">{advisoryHeadline(advisory) ?? " - "}</span>
                       </Td>
-                      <Td align="right" className="nums text-text-muted">
-                        {advisory.cvssBaseScore?.toFixed(1) ?? " - "}
+                      {/* In the popup the severity is part of Attack from, not a header badge. */}
+                      <Td detail="skip">
+                        <SeverityBadge severity={advisory.severity} />
                       </Td>
-                      <Td>
+                      {/* In the popup KEV is part of Attack from. */}
+                      <Td detail="skip">
+                        {advisory.knownExploited ? (
+                          <span className="font-medium text-danger" title="On CISA's Known Exploited Vulnerabilities list.">Yes</span>
+                        ) : (
+                          <span className="text-xs text-text-faint">No</span>
+                        )}
+                      </Td>
+                      <Td detail="right">
+                        {/* Popup only: how bad, beside where from. */}
+                        <div data-detail-only="" hidden className="mb-2 flex flex-wrap items-center gap-2">
+                          <SeverityBadge severity={advisory.severity} />
+                          <span className="nums text-xs text-text-muted">
+                            CVSS {advisory.cvssBaseScore === null ? "not scored" : advisory.cvssBaseScore.toFixed(1)}
+                          </span>
+                          <span className="text-xs text-text-muted" title="KEV: Known Exploited Vulnerabilities. Yes means CISA lists this vulnerability as used in real attacks.">
+                            KEV:{" "}
+                            {advisory.knownExploited ? <span className="font-medium text-danger">Yes</span> : "No"}
+                          </span>
+                        </div>
                         <AttackVectorBadge exploitability={advisory.exploitability} />
                         <CvssTags
                           vector={advisory.cvssVector}
@@ -308,17 +308,22 @@ export function VulnerabilitiesPage() {
                           }
                         />
                       </Td>
-                      <Td align="right" className="nums text-text-muted" title="Chance of exploitation in the next 30 days">
-                        {advisory.epssScore === null ? " - " : `${(advisory.epssScore * 100).toFixed(1)}%`}
-                      </Td>
-                      <AdvisoryPackagesCell advisory={advisory} />
-                      <AdvisoryApplicationsCell advisory={advisory} />
-                      <Td>
+                      <AdvisoryProjectsCell advisory={advisory} detail="left" />
+                      <Td detail="right">
                         {advisory.fixAvailable ? (
-                          <Badge tone="ok">available</Badge>
+                          <Badge tone="ok">Yes</Badge>
                         ) : (
-                          <span className="text-xs text-text-faint">none</span>
+                          <span className="text-xs text-text-faint">No</span>
                         )}
+                        {/* Popup only: which versions fix it. */}
+                        {advisory.fixVersions.length > 0 ? (
+                          <div data-detail-only="" hidden className="mt-2 flex flex-col gap-1">
+                            <span className="text-[11px] text-text-muted">Fixed in</span>
+                            {advisory.fixVersions.map((v) => (
+                              <span key={v} className="font-mono text-xs">{v}</span>
+                            ))}
+                          </div>
+                        ) : null}
                       </Td>
                     </Tr>
                   ))}
@@ -343,7 +348,7 @@ export function VulnerabilitiesPage() {
 /**
  * One advisory's blast radius.
  *
- * The page someone opens the morning a CVE is announced. Currently-affected applications
+ * The page someone opens the morning a CVE is announced. Currently-affected projects
  * sort first, because "what do we need to fix" comes before "what did we used to ship".
  */
 export function AdvisoryDetailPage() {
@@ -366,15 +371,15 @@ export function AdvisoryDetailPage() {
   if (!data) return null;
 
   const { advisory } = data;
-  const current = data.applications.filter((a) => a.current);
-  const historical = data.applications.filter((a) => !a.current);
+  const current = data.projects.filter((a) => a.current);
+  const historical = data.projects.filter((a) => !a.current);
 
   return (
     <>
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">
-            <Mono>{advisory.vulnerabilityId}</Mono>
+            <Mono>{shownId(advisory)}</Mono>
             <SeverityBadge severity={advisory.severity} />
             {advisory.knownExploited ? (
               <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
@@ -386,7 +391,7 @@ export function AdvisoryDetailPage() {
         subtitle={
           <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span>
-              {formatNumber(current.length)} application{current.length === 1 ? "" : "s"} affected now
+              {formatNumber(current.length)} project{current.length === 1 ? "" : "s"} affected now
             </span>
             <span>{formatNumber(advisory.affectedPackages)} package versions</span>
             {advisory.fixAvailable ? <span className="text-ok">A fix is available</span> : null}
@@ -409,17 +414,17 @@ export function AdvisoryDetailPage() {
 
       <ImpactTable
         title="Affected now"
-        subtitle="The affected package is in these applications' current builds."
+        subtitle="The affected package is in these projects' current builds."
         rows={current}
         advisoryId={data.advisory.vulnerabilityId}
-        emptyHint="No application currently ships an affected package version."
+        emptyHint="No project currently ships an affected package version."
       />
 
       {historical.length > 0 ? (
         <div className="mt-4">
           <ImpactTable
             title="Previously affected"
-            subtitle="These applications shipped an affected version at some point but their current build does not."
+            subtitle="These projects shipped an affected version at some point but their current build does not."
             rows={historical}
             advisoryId={data.advisory.vulnerabilityId}
             emptyHint=""
@@ -429,7 +434,7 @@ export function AdvisoryDetailPage() {
 
       {data.truncated ? (
         <p className="mt-3 text-xs text-warn">
-          Only the first 500 applications are listed - this advisory affects more than that.
+          Only the first 500 projects are listed - this advisory affects more than that.
         </p>
       ) : null}
     </>
@@ -445,7 +450,7 @@ function ImpactTable({
 }: {
   title: string;
   subtitle: string;
-  rows: AdvisoryImpact["applications"];
+  rows: AdvisoryImpact["projects"];
   advisoryId: string;
   emptyHint: string;
 }) {
@@ -462,21 +467,21 @@ function ImpactTable({
               fetchRows={async () => {
                 // The page lists up to 500 projects; the export asks for all of them.
                 const full = await api.getFull<AdvisoryImpact>(`/vulnerabilities/${encodeURIComponent(advisoryId)}`);
-                const wanted = full.applications.filter((a) => a.current === rows[0]?.current);
+                const wanted = full.projects.filter((a) => a.current === rows[0]?.current);
                 return { rows: wanted, total: wanted.length };
               }}
               columns={[
-                { header: "Application", value: (r) => r.applicationName, width: 36 },
-                { header: "Status", value: (r) => r.applicationStatus, width: 14 },
-                { header: "In current build", value: (r) => (r.current ? "yes" : "no"), width: 14 },
+                { header: "Project", value: (r) => r.projectName, width: 36 },
+                { header: "Status", value: (r) => r.projectStatus, width: 14 },
+                { header: "In Current Build", value: (r) => (r.current ? "yes" : "no"), width: 14 },
                 {
-                  header: "Affected packages",
+                  header: "Affected Packages",
                   value: (r) => exportList(r.packages.map((p) => `${p.name} ${p.version ?? "unknown"}`)),
                   width: 40,
                 },
                 { header: "Ecosystems", value: (r) => exportList([...new Set(r.packages.map((p) => p.ecosystem))]), width: 14 },
                 {
-                  header: "Fixed in",
+                  header: "Fixed In",
                   value: (r) => exportList([...new Set(r.packages.flatMap((p) => p.fixVersions))]),
                   width: 20,
                 },
@@ -485,7 +490,7 @@ function ImpactTable({
                   value: (r) => exportList(r.packages.flatMap((p) => p.location.paths ?? [])),
                   width: 50,
                 },
-                { header: "Last seen", value: (r) => exportDate(r.lastSeenAt), width: 18 },
+                { header: "Last Seen", value: (r) => exportDate(r.lastSeenAt), width: 18 },
               ]}
             />
           ) : undefined
@@ -498,26 +503,26 @@ function ImpactTable({
           <Table>
             <thead>
               <tr>
-                <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Application</Th>
+                <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Project</Th>
                 <Th width="110px">Status</Th>
-                <Th>Affected packages</Th>
-                <Th width="160px">Fixed in</Th>
-                <Th width="170px">Last seen</Th>
+                <Th>Affected Packages</Th>
+                <Th width="160px">Fixed In</Th>
+                <Th width="170px">Last Seen</Th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
-                <Tr key={row.applicationId}>
+                <Tr key={row.instanceId}>
                   <Td>
                     <Link
-                      to={`/applications/${row.applicationId}?tab=vulnerabilities`}
+                      to={projectHref(row, "?tab=vulnerabilities")}
                       className="font-medium text-accent hover:underline"
                     >
-                      {row.applicationName}
+                      {row.projectName}
                     </Link>
                   </Td>
                   <Td>
-                    <StatusBadge status={row.applicationStatus} />
+                    <StatusBadge status={row.projectStatus} />
                   </Td>
                   <Td>
                     <span className="flex flex-col gap-1.5">
@@ -571,45 +576,45 @@ function ImpactTable({
 
 /** One row per advisory, as the advisory list shows it. */
 /** One row per advisory and project: the export behind "which projects have CVE-x". */
-const AFFECTED_PROJECT_COLUMNS: ExportColumn<AdvisoryApplicationRow>[] = [
-  { header: "Advisory", value: (r) => r.vulnerabilityId, width: 22 },
-  { header: "Aliases", value: (r) => exportList(r.aliases), width: 22 },
+const AFFECTED_PROJECT_COLUMNS: ExportColumn<AdvisoryProjectRow>[] = [
+  { header: "Advisory", value: (r) => shownId(r), width: 22 },
+  { header: "Aliases", value: (r) => exportList(otherIds(r)), width: 22 },
   { header: "Severity", value: (r) => r.severity, width: 10 },
   { header: "CVSS", value: (r) => r.cvssBaseScore, width: 7 },
-  { header: "Attack from", value: (r) => exportAttackVector(r.exploitability), width: 30 },
-  { header: "CVSS vector", value: (r) => r.cvssVector, width: 44 },
-  { header: "Used in real attacks", value: (r) => (r.knownExploited ? "yes" : "no"), width: 12 },
-  { header: "Project", value: (r) => r.applicationName, width: 32 },
-  { header: "In current build", value: (r) => (r.current ? "yes" : "no"), width: 12 },
+  { header: "Attack From", value: (r) => exportAttackVector(r.exploitability), width: 30 },
+  { header: "CVSS Vector", value: (r) => r.cvssVector, width: 44 },
+  { header: "Used In Real Attacks", value: (r) => (r.knownExploited ? "yes" : "no"), width: 12 },
+  { header: "Project", value: (r) => r.projectName, width: 32 },
+  { header: "In Current Build", value: (r) => (r.current ? "yes" : "no"), width: 12 },
   { header: "Squads", value: (r) => exportList(r.squads), width: 24 },
   { header: "Tribes", value: (r) => exportList(r.tribes), width: 20 },
   { header: "Owner", value: (r) => r.owner, width: 20 },
-  { header: "Affected packages", value: (r) => exportList(r.packages), width: 40 },
-  { header: "Fix available", value: (r) => (r.fixAvailable ? "yes" : "no"), width: 10 },
-  { header: "Fixed in", value: (r) => exportList(r.fixVersions), width: 24 },
-  { header: "Last seen", value: (r) => exportDate(r.lastSeenAt), width: 18 },
+  { header: "Affected Packages", value: (r) => exportList(r.packages), width: 40 },
+  { header: "Fix Available", value: (r) => (r.fixAvailable ? "yes" : "no"), width: 10 },
+  { header: "Fixed In", value: (r) => exportList(r.fixVersions), width: 24 },
+  { header: "Last Seen", value: (r) => exportDate(r.lastSeenAt), width: 18 },
 ];
 
 const ADVISORY_EXPORT_COLUMNS: ExportColumn<AdvisorySummary>[] = [
   { header: "Severity", value: (a) => a.severity, width: 10 },
-  { header: "Advisory", value: (a) => a.vulnerabilityId, width: 22 },
-  { header: "Aliases", value: (a) => exportList(a.aliases), width: 22 },
+  { header: "Advisory", value: (a) => shownId(a), width: 22 },
+  { header: "Aliases", value: (a) => exportList(otherIds(a)), width: 22 },
   { header: "CVSS", value: (a) => a.cvssBaseScore, width: 7 },
   { header: "EPSS", value: (a) => a.epssScore, width: 8 },
-  { header: "Used in real attacks", value: (a) => (a.knownExploited ? "yes" : "no"), width: 14 },
-  { header: "Attack from", value: (a) => exportAttackVector(a.exploitability), width: 34 },
-  { header: "CVSS vector", value: (a) => a.cvssVector, width: 44 },
+  { header: "Used In Real Attacks", value: (a) => (a.knownExploited ? "yes" : "no"), width: 14 },
+  { header: "Attack From", value: (a) => exportAttackVector(a.exploitability), width: 34 },
+  { header: "CVSS Vector", value: (a) => a.cvssVector, width: 44 },
   { header: "Summary", value: (a) => a.summary, width: 40 },
   { header: "Description", value: (a) => a.description, width: 60 },
   { header: "Weaknesses (CWE)", value: (a) => exportList(a.cwes), width: 18 },
   { header: "Packages", value: (a) => a.affectedPackages, width: 10 },
-  { header: "Package versions", value: (a) => exportList(a.affectedPackageList), width: 40 },
-  { header: "Apps now", value: (a) => a.currentApplications, width: 10 },
-  { header: "Applications now", value: (a) => exportList(a.currentApplicationList), width: 40 },
+  { header: "Package Versions", value: (a) => exportList(a.affectedPackageList), width: 40 },
+  { header: "Projects", value: (a) => a.currentProjects, width: 10 },
+  { header: "Project Names", value: (a) => exportList(a.currentProjectList), width: 40 },
   { header: "Squads", value: (a) => exportList(a.squads), width: 30 },
   { header: "Tribes", value: (a) => exportList(a.tribes), width: 24 },
-  { header: "Fix available", value: (a) => (a.fixAvailable ? "yes" : "no"), width: 12 },
-  { header: "Found by", value: (a) => exportList(a.foundBy.map((s) => VULN_SCANNER_LABELS[s])), width: 22 },
+  { header: "Fix Available", value: (a) => (a.fixAvailable ? "yes" : "no"), width: 12 },
+  { header: "Found By", value: (a) => exportList(a.foundBy.map((s) => VULN_SCANNER_LABELS[s])), width: 22 },
   { header: "References", value: (a) => exportList(a.urls), width: 50 },
 ];
 
@@ -638,7 +643,7 @@ function InPlainWords({
   historical,
 }: {
   advisory: AdvisoryDetail;
-  current: AdvisoryImpact["applications"];
+  current: AdvisoryImpact["projects"];
   historical: number;
 }) {
   const remote = advisory.exploitability.attackVector === "network";
@@ -668,7 +673,7 @@ function InPlainWords({
     if (isOs(p)) steps.add("Move to a newer release of the runtime image and rebuild the application on it (docker build --pull). Do not upgrade its packages one by one.");
     else steps.add(`Require ${p.name} ${p.fixVersions[0] ?? "(a fixed version)"} in the application${p.version ? ` (now ${p.version})` : ""}, then rebuild.`);
   }
-  const names = current.map((a) => a.applicationName);
+  const names = current.map((a) => a.projectName);
 
   return (
     <Card className="mb-4">
@@ -731,7 +736,7 @@ function AdvisoryAboutCard({ advisory }: { advisory: AdvisoryDetail }) {
 
   return (
     <Card className="mb-4">
-      <CardHeader title="About this vulnerability" />
+      <CardHeader title="About This Vulnerability" />
       <div className="space-y-5 p-4">
         <section>
           {advisory.summary ? (
@@ -772,7 +777,7 @@ function AdvisoryAboutCard({ advisory }: { advisory: AdvisoryDetail }) {
             )}
           </Field>
           <Field label="Also known as">
-            {advisory.aliases.length > 0 ? <Mono>{advisory.aliases.join(", ")}</Mono> : " - "}
+            {otherIds(advisory).length > 0 ? <Mono>{otherIds(advisory).join(", ")}</Mono> : " - "}
           </Field>
           <Field label="Reported by">
             {advisory.foundBy.length > 0 ? advisory.foundBy.map((s) => VULN_SCANNER_LABELS[s]).join(", ") : " - "}
@@ -886,7 +891,7 @@ function activeFilterCount(s: FilterState): number {
     s.fixState.length > 0,
     s.knownExploited,
     !s.currentOnly,
-    s.application.length > 0,
+    s.project.length > 0,
     s.squad.length > 0,
     s.tribe.length > 0,
     s.group.length > 0,
@@ -916,7 +921,7 @@ function advisoryParams(s: FilterState): Record<string, unknown> {
     fixState: s.fixState,
     knownExploited: s.knownExploited ? "true" : undefined,
     currentOnly: s.currentOnly ? undefined : "false",
-    application: s.application,
+    project: s.project,
     squad: s.squad,
     tribe: s.tribe,
     group: s.group,
@@ -1029,7 +1034,7 @@ function AdvisoryFilters({
 }) {
   const [appTerm, setAppTerm] = useState("");
   const debouncedAppTerm = useDebounced(appTerm, 250);
-  const applications = useApplications({ search: debouncedAppTerm || undefined, pageSize: 50, sortBy: "name", sortDir: "asc" });
+  const projects = useProjects({ search: debouncedAppTerm || undefined, pageSize: 50, sortBy: "name", sortDir: "asc" });
   const squads = useAttributeValues("squad");
   const tribes = useAttributeValues("tribe");
   const owners = useAttributeValues("owner");
@@ -1063,7 +1068,7 @@ function AdvisoryFilters({
     ...one(state.cvssMin !== "", "cvssMin", "CVSS", `${state.cvssMin} or higher`, { cvssMin: "" }),
     ...one(state.epssMin !== "", "epssMin", "EPSS", `${state.epssMin}% or higher`, { epssMin: "" }),
     ...one(state.knownExploited, "knownExploited", "Used in real attacks", "Yes", { knownExploited: false }),
-    ...list("Application", "application", state.application),
+    ...list("Project", "project", state.project),
     ...list("Squad", "squad", state.squad),
     ...list("Tribe", "tribe", state.tribe),
     ...list("Group", "group", state.group),
@@ -1158,14 +1163,14 @@ function AdvisoryFilters({
       panel={
         <>
           <PanelSection title="Where it ships">
-            <FilterField label="Application">
+            <FilterField label="Project">
               <MultiSelect
-                label="Applications"
-                options={(applications.data?.items ?? []).map((a) => a.name)}
-                selected={state.application}
-                onChange={(application) => set({ application })}
+                label="Projects"
+                options={(projects.data?.items ?? []).map((a) => a.name)}
+                selected={state.project}
+                onChange={(project) => set({ project })}
                 onSearch={setAppTerm}
-                loading={applications.isLoading}
+                loading={projects.isLoading}
               />
             </FilterField>
             <FilterField label="Tribe">

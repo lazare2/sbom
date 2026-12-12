@@ -28,7 +28,7 @@ import {
  *
  * Natural direction comes from the column's kind, declared once in the shared sort table:
  * text opens A→Z, numbers and dates open at the largest and newest. That is the click that
- * answers the question the column is usually opened for - "which application has the most
+ * answers the question the column is usually opened for - "which project has the most
  * findings" wants the most, and "which package is this" wants the alphabet.
  */
 

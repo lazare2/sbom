@@ -13,6 +13,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   CardHeader,
   ConfirmDeleteModal,
   EmptyState,
@@ -55,7 +56,7 @@ export function AdminEnvironmentsPage() {
         <Card>
           <CardHeader
             title="Environments"
-            subtitle="Isolated estates. Applications never move between them, and no figure on this platform is ever computed across two."
+            subtitle="Each environment keeps its own builds and findings. A project with the same name in several is one project, and access to it covers all of them. Stage order sets the columns of the Environments overview and which stage a build is deployed from."
             actions={
               <ExportTableButton
                 title="Environments"
@@ -63,8 +64,10 @@ export function AdminEnvironmentsPage() {
                 rows={environments.data?.environments ?? []}
                 columns={[
                   { header: "Environment", value: (e) => e.name, width: 20 },
+                  { header: "Stage", value: (e) => e.stageOrder, width: 8 },
+                  { header: "Production", value: (e) => (e.isProduction ? "yes" : "no"), width: 10 },
                   { header: "Description", value: (e) => e.description, width: 40 },
-                  { header: "Applications", value: (e) => e.applicationCount, width: 12 },
+                  { header: "Projects", value: (e) => e.projectCount, width: 12 },
                   { header: "Builds", value: (e) => e.scanCount, width: 10 },
                   { header: "Created", value: (e) => exportDate(e.createdAt), width: 18 },
                 ]}
@@ -84,7 +87,8 @@ export function AdminEnvironmentsPage() {
                 <thead>
                   <tr>
                     <Th>Environment</Th>
-                    <Th align="right">Applications</Th>
+                    <Th align="right" width="70px">Stage</Th>
+                    <Th align="right">Projects</Th>
                     <Th align="right">Builds</Th>
                     <Th>Created</Th>
                     <Th width="200px">Actions</Th>
@@ -140,6 +144,7 @@ function EnvironmentRow({
       <Td>
         <div className="flex items-center gap-2">
           <span className="font-medium text-text-base">{environment.name}</span>
+          {environment.isProduction ? <Badge tone="danger">production</Badge> : null}
           {/*
             Marking the selected estate matters more here than anywhere else: this is the
             one page where several are on screen, and the actions below act on a row rather
@@ -151,8 +156,11 @@ function EnvironmentRow({
           <p className="mt-0.5 text-[11px] text-text-faint">{environment.description}</p>
         ) : null}
       </Td>
+      <Td align="right" className="nums text-text-muted">
+        {environment.stageOrder}
+      </Td>
       <Td align="right" className="nums">
-        {formatNumber(environment.applicationCount)}
+        {formatNumber(environment.projectCount)}
       </Td>
       <Td align="right" className="nums">
         {formatNumber(environment.scanCount)}
@@ -184,6 +192,8 @@ function EnvironmentModal({
 }) {
   const [name, setName] = useState(environment?.name ?? "");
   const [description, setDescription] = useState(environment?.description ?? "");
+  const [stageOrder, setStageOrder] = useState(environment ? String(environment.stageOrder) : "");
+  const [isProduction, setIsProduction] = useState(environment?.isProduction ?? false);
   const create = useCreateEnvironment();
   const update = useUpdateEnvironment();
   const pending = create.isPending || update.isPending;
@@ -193,13 +203,18 @@ function EnvironmentModal({
   function submit() {
     const trimmed = name.trim();
     if (trimmed === "") return;
+    // Blank on create means "after every existing stage"; the server picks the number.
+    const order = stageOrder.trim() === "" ? undefined : Number(stageOrder);
+    const body = {
+      name: trimmed,
+      description: description.trim(),
+      isProduction,
+      ...(order === undefined || Number.isNaN(order) ? {} : { stageOrder: order }),
+    };
     if (environment) {
-      update.mutate(
-        { id: environment.id, body: { name: trimmed, description: description.trim() } },
-        { onSuccess: onClose },
-      );
+      update.mutate({ id: environment.id, body }, { onSuccess: onClose });
     } else {
-      create.mutate({ name: trimmed, description: description.trim() }, { onSuccess: onClose });
+      create.mutate(body, { onSuccess: onClose });
     }
   }
 
@@ -263,6 +278,22 @@ function EnvironmentModal({
           />
         </div>
 
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="w-[140px]">
+            <label htmlFor="env-stage" className="mb-1 block text-[11px] font-medium text-text-muted">
+              Stage order
+            </label>
+            <TextInput id="env-stage" type="number" value={stageOrder} onChange={setStageOrder} placeholder="after the last" />
+          </div>
+          <div className="pb-1.5">
+            <Checkbox checked={isProduction} onChange={setIsProduction} label="This is a production environment" />
+          </div>
+        </div>
+        <p className="-mt-1 text-[11px] text-text-faint">
+          Lower stages come first: for example test 10, preprod 20, production 30. A build is compared with the stage
+          just before it to tell whether it was deployed from there.
+        </p>
+
         <FormError error={error} />
       </div>
     </Modal>
@@ -292,8 +323,8 @@ function DeleteEnvironmentModal({
       <p>
         This destroys{" "}
         <strong className="text-text-base">
-          {formatNumber(environment.applicationCount)} application
-          {environment.applicationCount === 1 ? "" : "s"}
+          {formatNumber(environment.projectCount)} project
+          {environment.projectCount === 1 ? "" : "s"}
         </strong>{" "}
         and{" "}
         <strong className="text-text-base">
@@ -327,7 +358,7 @@ function ComparisonCard() {
   if (comparison.error) {
     return (
       <Card>
-        <CardHeader title="Side by side" />
+        <CardHeader title="Side By Side" />
         <ErrorBanner error={comparison.error} onRetry={comparison.refetch} />
       </Card>
     );
@@ -335,7 +366,7 @@ function ComparisonCard() {
   if (comparison.isLoading) {
     return (
       <Card>
-        <CardHeader title="Side by side" />
+        <CardHeader title="Side By Side" />
         <LoadingBlock />
       </Card>
     );
@@ -344,7 +375,7 @@ function ComparisonCard() {
   return (
     <Card>
       <CardHeader
-        title="Side by side"
+        title="Side By Side"
         subtitle="Each column is one estate, complete in itself. Nothing here is added across environments - a combined total would describe none of them."
         actions={
           // One row per environment in the file: the screen's transposed layout reads well,
@@ -355,22 +386,22 @@ function ComparisonCard() {
             rows={rows}
             columns={[
               { header: "Environment", value: (r) => r.name, width: 20 },
-              { header: "Applications", value: (r) => r.applications.total, width: 12 },
-              { header: "Active", value: (r) => r.applications.active, width: 8 },
-              { header: "No recent build", value: (r) => r.applications.stale, width: 8 },
-              { header: "Never scanned", value: (r) => r.applications.neverScanned, width: 14 },
+              { header: "Projects", value: (r) => r.projects.total, width: 12 },
+              { header: "Active", value: (r) => r.projects.active, width: 8 },
+              { header: "No Recent Build", value: (r) => r.projects.stale, width: 8 },
+              { header: "Never Scanned", value: (r) => r.projects.neverScanned, width: 14 },
               { header: "Builds", value: (r) => r.scans.total, width: 8 },
-              { header: "Builds, last 7 days", value: (r) => r.scans.last7d, width: 18 },
-              { header: "Packages in use", value: (r) => r.packagesInUse, width: 15 },
-              { header: "Last build", value: (r) => exportDate(r.scans.latestAt), width: 18 },
+              { header: "Builds, Last 7 Days", value: (r) => r.scans.last7d, width: 18 },
+              { header: "Packages In Use", value: (r) => r.packagesInUse, width: 15 },
+              { header: "Last Build", value: (r) => exportDate(r.scans.latestAt), width: 18 },
               ...(scanningEnabled
                 ? [
-                    { header: "Assessed applications", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.assessedApplications ?? null, width: 20 },
+                    { header: "Assessed Projects", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.assessedProjects ?? null, width: 20 },
                     { header: "Critical", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.critical ?? null, width: 10 },
                     { header: "High", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.high ?? null, width: 8 },
-                    { header: "App findings", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.appFindings ?? null, width: 12 },
+                    { header: "App Findings", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.appFindings ?? null, width: 12 },
                     {
-                      header: "Base image findings",
+                      header: "Base Image Findings",
                       value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.baseImageFindings ?? null,
                       width: 18,
                     },
@@ -393,13 +424,13 @@ function ComparisonCard() {
             </tr>
           </thead>
           <tbody>
-            <MeasureRow label="Applications" rows={rows} value={(r) => r.applications.total} />
-            <MeasureRow label="Active" rows={rows} value={(r) => r.applications.active} />
-            <MeasureRow label="No recent build" rows={rows} value={(r) => r.applications.stale} />
+            <MeasureRow label="Projects" rows={rows} value={(r) => r.projects.total} />
+            <MeasureRow label="Active" rows={rows} value={(r) => r.projects.active} />
+            <MeasureRow label="No recent build" rows={rows} value={(r) => r.projects.stale} />
             <MeasureRow
               label="Never scanned"
               rows={rows}
-              value={(r) => r.applications.neverScanned}
+              value={(r) => r.projects.neverScanned}
             />
             <MeasureRow label="Builds" rows={rows} value={(r) => r.scans.total} />
             <MeasureRow label="Builds, last 7 days" rows={rows} value={(r) => r.scans.last7d} />

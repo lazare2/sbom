@@ -41,6 +41,9 @@ const STARTUP_DELAY_MS = 60_000;
 export class VulnWorker {
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
+  private recommendationsChecked = false;
+  private checkingRecommendations = false;
+  private checkAgain = false;
   /** Logged once per transition so a permanently offline server does not fill the log. */
   private lastUnavailableReason: string | null = null;
 
@@ -49,6 +52,8 @@ export class VulnWorker {
       settings: SettingsService;
       vulnDb: VulnDbService;
       sweep: SweepService;
+      /** Puts recommended versions to the scanner ahead of anybody opening a page that names them. */
+      checkRecommendations: () => Promise<void>;
       logger: Logger;
     },
   ) {}
@@ -189,11 +194,41 @@ export class VulnWorker {
     this.deps.logger.warn({ reason: message }, "vulnerability scanning cannot run");
   }
 
-  private async runSweep(reason: string): Promise<void> {
-    const outcome = await this.deps.sweep.sweep({ reason });
+  private async runSweep(reason: string, maxBatches?: number): Promise<void> {
+    const outcome = await this.deps.sweep.sweep({ reason, ...(maxBatches === undefined ? {} : { maxBatches }) });
     if (outcome.status === "failed") {
       this.deps.logger.warn({ reason, message: outcome.message }, "vulnerability sweep reported a failure");
     }
+    // New findings move the recommended versions, and a new database re-matches everything. The
+    // first sweep after a start counts too: the last run may have stopped before checking.
+    if (outcome.status === "completed" && (outcome.componentsScanned > 0 || !this.recommendationsChecked)) {
+      this.recommendationsChecked = true;
+      this.startRecommendationCheck();
+    }
+  }
+
+  /**
+   * Detached, so a heartbeat is not held up by it. One at a time; a request made meanwhile runs
+   * once more afterwards, for whatever arrived since.
+   */
+  private startRecommendationCheck(): void {
+    if (this.checkingRecommendations) {
+      this.checkAgain = true;
+      return;
+    }
+    this.checkingRecommendations = true;
+    void (async () => {
+      try {
+        do {
+          this.checkAgain = false;
+          await this.deps.checkRecommendations();
+        } while (this.checkAgain);
+      } catch (err) {
+        this.deps.logger.warn({ err }, "checking recommended versions ahead of time failed");
+      } finally {
+        this.checkingRecommendations = false;
+      }
+    })();
   }
 
   // -------------------------------------------------------------------------
@@ -208,14 +243,14 @@ export class VulnWorker {
    * Usually only the packages new to the platform need matching, so this is normally a
    * few seconds of work rather than a full sweep.
    *
-   * `maxBatches` bounds it so one unusually large first-ever application cannot occupy
+   * `maxBatches` bounds it so one unusually large first-ever project cannot occupy
    * the worker indefinitely - the heartbeat picks up whatever is left.
    */
   requestSweepAfterIngest(): void {
     void (async () => {
       try {
         if (!(await this.deps.settings.vulnScanningEnabled())) return;
-        await this.deps.sweep.sweep({ reason: "ingest", maxBatches: 20 });
+        await this.runSweep("ingest", 20);
       } catch (err) {
         this.deps.logger.warn({ err }, "post-ingest vulnerability sweep failed");
       }

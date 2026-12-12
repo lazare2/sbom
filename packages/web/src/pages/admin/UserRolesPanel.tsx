@@ -114,7 +114,7 @@ function RolesForm({
 
   const first = user.firstName ?? user.email.split("@")[0];
   const summary: string[] = [];
-  if (role === "admin") summary.push("see every application and change every setting");
+  if (role === "admin") summary.push("see every project and change every setting");
   if (showsTribes && tribeIds.length) {
     summary.push(`see every project in ${tribeIds.map(tribeName).join(", ")}, with My teams for all their squads`);
   }

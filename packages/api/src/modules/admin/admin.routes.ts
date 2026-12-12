@@ -1,15 +1,15 @@
-import { requireScope } from "../environments/scope.js";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import { readAccess, requireScope } from "../environments/scope.js";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   attributeDefinitionSchema,
-  confirmApplicationRequestSchema,
-  createApplicationRequestSchema,
+  confirmProjectRequestSchema,
+  createProjectRequestSchema,
   createGroupRequestSchema,
   createIngestTokenRequestSchema,
   createSquadSchema,
   createTribeSchema,
-  setTribeApplicationsSchema,
+  setTribeProjectsSchema,
   setTribeSquadsSchema,
   setTribeManagersSchema,
   setUserRolesSchema,
@@ -22,7 +22,7 @@ import {
   listAccessRequestsQuerySchema,
   listAuditLogQuerySchema,
   listUsersQuerySchema,
-  mergeApplicationRequestSchema,
+  mergeProjectRequestSchema,
   resetUserPasswordRequestSchema,
   setGroupMembersRequestSchema,
   setSignInMethodSchema,
@@ -33,23 +33,25 @@ import {
   setUserSquadsSchema,
   updateSquadSchema,
   oidcConnectionInputSchema,
-  previewUserApplicationAccessSchema,
+  previewUserProjectAccessSchema,
   resolveAccessRequestSchema,
-  setUserApplicationAccessSchema,
+  setUserProjectAccessSchema,
   testOidcConnectionSchema,
   tokenDeleteQuerySchema,
   OIDC_CALLBACK_PATH,
   type OidcDiagnosis,
-  setUserEnvironmentsRequestSchema,
   updateGroupRequestSchema,
-  updateApplicationRequestSchema,
+  updateProjectInstanceRequestSchema,
+  updateProjectRequestSchema,
   updateAttributeDefinitionSchema,
   updateUserRequestSchema,
   updatePlatformSettingsSchema,
   attentionSettingsSchema,
+  severityDisplaySchema,
 } from "@sbom/shared";
 import { ConflictError, NotFoundError } from "../../lib/errors.js";
 import { parseOrThrow } from "../../lib/validate.js";
+import { instanceOf, projectRoute, toInstance } from "../projects/project-address.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "./audit.service.js";
 import { OidcClient } from "../../services/auth/oidc-client.js";
@@ -102,8 +104,8 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     accessRequests,
     apiTokens,
     environments,
-    applicationAccess,
-    adminApplications,
+    projectAccess,
+    adminProjects,
     adminGroups,
     squads,
     tribes,
@@ -189,105 +191,46 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   });
 
   /**
-   * Which estates a read-only account may see.
+   * Which groups and projects a read-only account may see. A project's grant covers every
+   * environment it is deployed to.
    *
-   * Returned for administrators too, even though the role already grants everything. The
-   * rows exist and are simply not consulted while the account is an admin -- hiding them
-   * would mean an admin screen that shows nothing for an admin, and a demotion to a
-   * read-only role that silently hands over whichever estates happened to be stored.
-   */
-  fastify.get("/users/:id/environments", async (request, reply) => {
-    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    // Through the users service so a missing account is a 404 rather than an empty list.
-    await adminUsers.getById(id);
-    return reply.send({ environmentIds: await environments.environmentsForUser(id) });
-  });
-
-  /**
-   * PUT, not PATCH, because the body is the complete set rather than a delta.
-   *
-   * The screen edits a checklist, so the whole set is what it knows. Two admins editing at
-   * once would otherwise each apply their delta to a set the other had already changed, and
-   * the loser's removal would come back.
-   */
-  fastify.put("/users/:id/environments", async (request, reply) => {
-    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const body = parseOrThrow(setUserEnvironmentsRequestSchema, request.body);
-    await adminUsers.getById(id);
-
-    /*
-      Every id has to name an environment that exists. Accepting an unknown one would
-      silently drop it -- the checklist would come back with a box unticked and no
-      explanation, which reads as the save having failed for a different reason.
-    */
-    const known = new Set(await environments.allIds());
-    const unknown = body.environmentIds.filter((envId) => !known.has(envId));
-    if (unknown.length > 0) {
-      throw new NotFoundError("Environment");
-    }
-
-    const before = await environments.environmentsForUser(id);
-    await environments.setEnvironmentsForUser(id, body.environmentIds);
-
-    await audit.record({
-      actor: actorOf(request),
-      action: "user.environments_set",
-      targetType: "user",
-      targetId: id,
-      // Ids and counts. A name can change and the trail still has to say which estate.
-      metadata: {
-        from: before,
-        to: body.environmentIds,
-        count: { from: before.length, to: body.environmentIds.length },
-      },
-    });
-
-    return reply.send({ environmentIds: body.environmentIds });
-  });
-
-  /**
-   * Which groups and applications a read-only account may see, inside those environments.
-   *
-   * The second access axis. Read back even for administrators, whose grants are stored and
+   * Read back even for administrators, whose grants are stored and
    * simply not consulted while the role is `admin` - hiding them would mean an admin screen
    * that shows nothing for an admin, and a later demotion to a read-only role that hands
    * over whatever happened to be stored without anybody having reviewed it.
    */
-  fastify.get("/users/:id/application-access", async (request, reply) => {
+  const readUserAccess = async (request: FastifyRequest, reply: FastifyReply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     await adminUsers.getById(id);
-    return reply.send(await applicationAccess.forUser(id));
-  });
+    return reply.send(await projectAccess.forUser(id));
+  };
 
-  fastify.put("/users/:id/application-access", async (request, reply) => {
+  const setUserAccess = async (request: FastifyRequest, reply: FastifyReply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const body = parseOrThrow(setUserApplicationAccessSchema, request.body);
+    const body = parseOrThrow(setUserProjectAccessSchema, request.body);
     await adminUsers.getById(id);
 
     /*
-      Unknown ids are refused rather than dropped, for the reason the environment route
-      gives: a checklist that comes back with a box unticked and no explanation reads as the
-      save having failed for some other reason.
+      Unknown ids are refused rather than dropped: a checklist that comes back with a box
+      unticked and no explanation reads as the save having failed for some other reason.
 
       Both lists are checked even when `restricted` is false. The grants are stored either
       way so that switching the account back to restricted restores what it had, and storing
       an id that names nothing would make that restoration quietly incomplete.
     */
-    if (body.groupIds.length > 0 || body.applicationIds.length > 0) {
-      const found = await applicationAccess.countKnown(body.groupIds, body.applicationIds);
+    if (body.groupIds.length > 0 || body.projectIds.length > 0) {
+      const found = await projectAccess.countKnown(body.groupIds, body.projectIds);
       if (found.groups !== body.groupIds.length) throw new NotFoundError("Group");
-      if (found.applications !== body.applicationIds.length) {
-        throw new NotFoundError("Application");
-      }
+      if (found.projects !== body.projectIds.length) throw new NotFoundError("Project");
     }
 
-    const before = await applicationAccess.forUser(id);
-    await applicationAccess.setForUser(id, body);
-    const after = await applicationAccess.forUser(id);
+    const before = await projectAccess.forUser(id);
+    await projectAccess.setForUser(id, body);
+    const after = await projectAccess.forUser(id);
 
     await audit.record({
       actor: actorOf(request),
-      action: "user.application_access_set",
+      action: "user.project_access_set",
       targetType: "user",
       targetId: id,
       /*
@@ -298,13 +241,13 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
       metadata: {
         restricted: { from: before.restricted, to: after.restricted },
         groupIds: { from: before.groupIds, to: after.groupIds },
-        applicationIds: { from: before.applicationIds, to: after.applicationIds },
-        visible: { from: before.visibleApplicationCount, to: after.visibleApplicationCount },
+        projectIds: { from: before.projectIds, to: after.projectIds },
+        visible: { from: before.visibleProjectCount, to: after.visibleProjectCount },
       },
     });
 
     return reply.send(after);
-  });
+  };
 
   /**
    * What a candidate grant set would reach, scored before anybody saves it.
@@ -315,23 +258,20 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
    * this existed the stored figure only moved after the write, which made a correct grant
    * indistinguishable from a failed one until the modal was reopened.
    */
-  fastify.post("/users/:id/application-access/preview", async (request, reply) => {
+  const previewUserAccess = async (request: FastifyRequest, reply: FastifyReply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const body = parseOrThrow(previewUserApplicationAccessSchema, request.body);
+    const body = parseOrThrow(previewUserProjectAccessSchema, request.body);
     await adminUsers.getById(id);
 
-    /*
-      Null means the environment axis is not being edited, so the stored grants are what the
-      candidate is scored against. An empty array is a real candidate -- an administrator who
-      has just unticked every estate -- and the two must not collapse into each other, or
-      every unsaved edit would be scored as reaching nothing.
-    */
-    const environmentIds = body.environmentIds ?? (await environments.environmentsForUser(id));
-    // Same null-versus-empty rule for squads: untouched means "as stored", not "on none".
-    const squadIds = body.squadIds ?? (await applicationAccess.squadIdsForUser(id));
+    // Null means the squads are not being edited: untouched means "as stored", not "on none".
+    const squadIds = body.squadIds ?? (await projectAccess.squadIdsForUser(id));
 
-    return reply.send(await applicationAccess.preview(body, environmentIds, squadIds));
-  });
+    return reply.send(await projectAccess.preview(body, squadIds));
+  };
+
+  fastify.get("/users/:id/project-access", readUserAccess);
+  fastify.put("/users/:id/project-access", setUserAccess);
+  fastify.post("/users/:id/project-access/preview", previewUserAccess);
 
   /** The squads one account is on. */
   fastify.get("/users/:id/squads", async (request, reply) => {
@@ -409,7 +349,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     return reply.send({ squad: await squads.setLead(id, userId, isLead, actorOf(request)) });
   });
 
-  /** The complete grant set: groups and individual applications, across any environment. */
+  /** The complete grant set: groups and individual projects, across any environment. */
   fastify.put("/squads/:id/access", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const body = parseOrThrow(setSquadAccessSchema, request.body);
@@ -485,34 +425,42 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     return reply.send({ roles: await roles.setForUser(id, body, actorOf(request)) });
   });
 
-  /** The complete list of applications assigned to the tribe directly, across any environment. */
-  fastify.put("/tribes/:id/applications", async (request, reply) => {
+  /** The complete list of projects assigned to the tribe directly. Each covers every environment. */
+  fastify.put("/tribes/:id/projects", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const body = parseOrThrow(setTribeApplicationsSchema, request.body);
-    return reply.send({
-      tribe: await tribes.setApplications(id, body.applicationIds, actorOf(request)),
-    });
+    const body = parseOrThrow(setTribeProjectsSchema, request.body);
+    return reply.send({ tribe: await tribes.setProjects(id, body.projectIds, actorOf(request)) });
   });
 
   // -------------------------------------------------------------------------
-  // Applications
+  // Projects: what applies in every environment
   // -------------------------------------------------------------------------
 
-  fastify.post("/applications", async (request, reply) => {
-    const body = parseOrThrow(createApplicationRequestSchema, request.body);
-    const created = await adminApplications.create(body, actorOf(request), await requireScope(request));
-    return reply.status(201).send({ application: created });
+  fastify.patch("/projects/:id", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const body = parseOrThrow(updateProjectRequestSchema, request.body);
+    return reply.send({ project: await adminProjects.updateProject(id, body, actorOf(request)) });
   });
 
-  fastify.patch("/applications/:id", async (request, reply) => {
-    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const body = parseOrThrow(updateApplicationRequestSchema, request.body);
-    return reply.send({ application: await adminApplications.update(id, body, actorOf(request)) });
+  // -------------------------------------------------------------------------
+  // Projects
+  // -------------------------------------------------------------------------
+
+  projectRoute(fastify, { method: "POST", project: "/environments/:environment/projects" }, async (request, reply) => {
+    const body = parseOrThrow(createProjectRequestSchema, request.body);
+    const created = await adminProjects.create(body, actorOf(request), await requireScope(request));
+    return reply.status(201).send({ project: created });
   });
 
-  fastify.delete("/applications/:id", async (request, reply) => {
+  projectRoute(fastify, { method: "PATCH", project: "/projects/:id/environments/:environment" }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const result = await adminApplications.remove(id, actorOf(request));
+    const body = parseOrThrow(updateProjectInstanceRequestSchema, request.body);
+    return reply.send({ project: await adminProjects.update(id, body, actorOf(request)) });
+  });
+
+  projectRoute(fastify, { method: "DELETE", project: "/projects/:id/environments/:environment" }, async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const result = await adminProjects.remove(id, actorOf(request));
     return reply.send(result);
   });
 
@@ -521,7 +469,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   // -------------------------------------------------------------------------
 
   /**
-   * Remove one build from an application's history.
+   * Remove one build from a project's history.
    *
    * Under `/admin` rather than beside the read-only `/scans` routes, and admin-only
    * while manual upload is open to any signed-in user. Upload is append-only -- a
@@ -530,9 +478,9 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
    *
    * Deleting the current build is allowed and promotes the one before it, which is
    * the case the endpoint mostly exists for: an SBOM uploaded against the wrong
-   * application becomes its current state immediately, and the fix has to be able
+   * project becomes its current state immediately, and the fix has to be able
    * to reach it. The response reports the promotion so the client knows the
-   * application's whole current-state view just changed.
+   * project's whole current-state view just changed.
    */
   fastify.delete("/scans/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
@@ -618,7 +566,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     return reply.send({ group: await adminGroups.setMembers(id, body, actorOf(request)) });
   });
 
-  /** Deletes the group only. The applications in it are untouched. */
+  /** Deletes the group only. The projects in it are untouched. */
   fastify.delete("/groups/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     return reply.send(await adminGroups.remove(id, actorOf(request)));
@@ -626,34 +574,36 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
 
   // --- pending-confirmation resolution ---------------------------------------
 
-  fastify.post("/applications/:id/confirm", async (request, reply) => {
+  projectRoute(fastify, { method: "POST", project: "/projects/:id/environments/:environment/confirm" }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const body = parseOrThrow(confirmApplicationRequestSchema, request.body ?? {});
-    return reply.send({ application: await adminApplications.confirm(id, body, actorOf(request)) });
+    const body = parseOrThrow(confirmProjectRequestSchema, request.body ?? {});
+    return reply.send({ project: await adminProjects.confirm(id, body, actorOf(request)) });
   });
 
-  fastify.post("/applications/:id/merge", async (request, reply) => {
+  fastify.post("/projects/:id/environments/:environment/merge", { preHandler: toInstance }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const body = parseOrThrow(mergeApplicationRequestSchema, request.body);
-    return reply.send(await adminApplications.merge(id, body, actorOf(request)));
+    const { targetProjectId, always } = parseOrThrow(mergeProjectRequestSchema, request.body);
+    const targetInstanceId = await instanceOf(request, targetProjectId);
+    const { scansMoved, aliasCreated } = await adminProjects.merge(id, { targetInstanceId, always }, actorOf(request));
+    return reply.send({ targetProjectId, scansMoved, aliasCreated });
   });
 
   // --- aliases ---------------------------------------------------------------
 
-  fastify.post("/applications/:id/aliases", async (request, reply) => {
+  projectRoute(fastify, { method: "POST", project: "/projects/:id/environments/:environment/aliases" }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const body = parseOrThrow(aliasBodySchema, request.body);
-    await adminApplications.addAlias(id, body.aliasName, actorOf(request));
+    await adminProjects.addAlias(id, body.aliasName, actorOf(request));
     return reply.status(201).send({ aliasName: body.aliasName });
   });
 
-  fastify.delete("/applications/:id/aliases/:aliasName", async (request, reply) => {
+  projectRoute(fastify, { method: "DELETE", project: "/projects/:id/environments/:environment/aliases/:aliasName" }, async (request, reply) => {
     const params = parseOrThrow(
       z.object({ id: z.guid(), aliasName: z.string().min(1).max(255) }),
       request.params,
       "Params",
     );
-    await adminApplications.removeAlias(params.id, params.aliasName, actorOf(request));
+    await adminProjects.removeAlias(params.id, params.aliasName, actorOf(request));
     return reply.status(204).send();
   });
 
@@ -674,7 +624,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   });
 
   /**
-   * `?purge=true` also strips the key from every application that carries it.
+   * `?purge=true` also strips the key from every project that carries it.
    * Without it, a definition still in use is refused with a 409 naming the
    * count, so nobody deletes 200 squad tags by reflex.
    */
@@ -782,7 +732,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     const actor = actorOf(request);
     const { before, after } = await settings.updatePlatformSettings(body, actor);
 
-    // Recorded because it changes what every dashboard reports: an application that was
+    // Recorded because it changes what every dashboard reports: a project that was
     // fine yesterday can be stale today with no scan having changed, and the audit trail is
     // what explains that to whoever asks.
     await audit.record({
@@ -801,6 +751,24 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     the fields only make sense together (a multiplier is meaningless in fixed mode), so the
     form always sends the complete set and the audit entry shows both complete sets.
   */
+  /*
+    Which severities tables show as columns, for everyone. Read publicly through /vuln-status;
+    only changed here.
+  */
+  fastify.put("/settings/severities", async (request, reply) => {
+    const body = parseOrThrow(z.object({ severities: severityDisplaySchema }), request.body);
+    const actor = actorOf(request);
+    const { before, after } = await settings.updateSeverityDisplay(body.severities, actor);
+    await audit.record({
+      actor,
+      action: "settings.update",
+      targetType: "setting",
+      targetId: "severities",
+      metadata: { before, after },
+    });
+    return reply.send({ severities: after });
+  });
+
   fastify.get("/settings/attention", async (_request, reply) => {
     return reply.send({ settings: await settings.getAttentionSettings() });
   });

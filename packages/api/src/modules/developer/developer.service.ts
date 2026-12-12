@@ -8,9 +8,9 @@ import {
   type ProjectUrgencyCounts,
 } from "@sbom/shared";
 import type { AppContext } from "../../context.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
-import { applicationInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
-import { SQUAD_APPLICATIONS, SQUAD_PEOPLE } from "../squads/reach.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
+import { instanceInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
+import { SQUAD_PROJECTS, SQUAD_PEOPLE } from "../squads/reach.js";
 import { EMPTY_URGENCY_COUNTS } from "../platform/registry.js";
 import { isLeadOf } from "../squads/leads.js";
 
@@ -24,7 +24,7 @@ function daysSince(iso: string | null): number | null {
 /**
  * The developer view: a person's own projects with a status in words, and one project's plan.
  *
- * "Own" means reached through the person's squads or granted to them directly (an application or
+ * "Own" means reached through the person's squads or granted to them directly (a project or
  * a group). It is always inside what they may read - the selected environment and their
  * visibility - so an administrator's unrestricted access does not turn every project into theirs.
  */
@@ -36,7 +36,7 @@ export class DeveloperService {
     const userId = user.id;
     const membership = await db.execute<Row<{ any: boolean }>>(sql`
       SELECT (EXISTS (SELECT 1 FROM ${SQUAD_PEOPLE} sm WHERE sm.user_id = ${userId}::uuid)
-           OR EXISTS (SELECT 1 FROM user_application WHERE user_id = ${userId}::uuid)
+           OR EXISTS (SELECT 1 FROM user_project WHERE user_id = ${userId}::uuid)
            OR EXISTS (SELECT 1 FROM user_group WHERE user_id = ${userId}::uuid)) AS any
     `);
     const hasMembership = rowsOf(membership)[0]?.any === true;
@@ -60,21 +60,21 @@ export class DeveloperService {
                (SELECT array_agg(DISTINCT s.name ORDER BY s.name)
                   FROM ${SQUAD_PEOPLE} sm JOIN squad s ON s.id = sm.squad_id
                  WHERE sm.user_id = ${userId}::uuid
-                   AND (EXISTS (SELECT 1 FROM ${SQUAD_APPLICATIONS} sa
-                                 WHERE sa.squad_id = sm.squad_id AND sa.application_id = a.id)
+                   AND (EXISTS (SELECT 1 FROM ${SQUAD_PROJECTS} sa
+                                 WHERE sa.squad_id = sm.squad_id AND sa.project_id = a.project_id)
                         OR EXISTS (SELECT 1 FROM squad_group sg
-                                     JOIN application_group_member gm ON gm.group_id = sg.group_id
-                                    WHERE sg.squad_id = sm.squad_id AND gm.application_id = a.id))
+                                     JOIN project_group_member gm ON gm.group_id = sg.group_id
+                                    WHERE sg.squad_id = sm.squad_id AND gm.project_id = a.project_id))
                ) AS squads,
-               (EXISTS (SELECT 1 FROM user_application ua
-                         WHERE ua.user_id = ${userId}::uuid AND ua.application_id = a.id)
+               (EXISTS (SELECT 1 FROM user_project ua
+                         WHERE ua.user_id = ${userId}::uuid AND ua.project_id = a.project_id)
                 OR EXISTS (SELECT 1 FROM user_group ug
-                             JOIN application_group_member gm ON gm.group_id = ug.group_id
-                            WHERE ug.user_id = ${userId}::uuid AND gm.application_id = a.id)
+                             JOIN project_group_member gm ON gm.group_id = ug.group_id
+                            WHERE ug.user_id = ${userId}::uuid AND gm.project_id = a.project_id)
                ) AS direct
-          FROM application a
+          FROM project_instance a
          WHERE a.status <> 'inactive'
-           AND ${applicationInScope("a", scope)}
+           AND ${instanceInScope("a", scope)}
       ) mine
       WHERE ${viewAs === "admin" ? sql`TRUE` : sql`mine.squads IS NOT NULL OR mine.direct`}
     `);
@@ -96,7 +96,7 @@ export class DeveloperService {
         viewAs === "admin"
           ? ["administrator"]
           : [...(r.squads ?? []).map((s) => `squad ${s}`), ...(r.direct ? ["granted to you"] : [])];
-      return { applicationId: r.id, name: r.name, status, reason, lastBuildAt, counts: c, via };
+      return { instanceId: r.id, name: r.name, status, reason, lastBuildAt, counts: c, via };
     });
     projects.sort(
       (a, b) =>
@@ -116,18 +116,18 @@ export class DeveloperService {
    * marks it has just shown.
    */
   async actionPlan(
-    applicationId: string,
+    instanceId: string,
     user: { id: string; role: string },
     access: ReadAccess,
     since?: Date,
   ): Promise<ActionPlanResponse> {
-    const app = await this.ctx.applications.getById(applicationId, access);
-    const stored = (await this.visitsOf(user.id, [applicationId])).get(applicationId) ?? null;
+    const app = await this.ctx.projects.getById(instanceId, access);
+    const stored = (await this.visitsOf(user.id, [instanceId])).get(instanceId) ?? null;
     const previous = since ?? stored;
-    const visits = new Map<string, Date>(previous ? [[applicationId, previous]] : []);
+    const visits = new Map<string, Date>(previous ? [[instanceId, previous]] : []);
 
-    const counts = await this.ctx.modules.urgencyCounts(this.ctx, [applicationId], visits);
-    const c = counts?.get(applicationId) ?? { ...EMPTY_URGENCY_COUNTS };
+    const counts = await this.ctx.modules.urgencyCounts(this.ctx, [instanceId], visits);
+    const c = counts?.get(instanceId) ?? { ...EMPTY_URGENCY_COUNTS };
     const { status, reason } = projectStatus({
       counts: c,
       hasBuild: app.lastScanAt !== null,
@@ -137,18 +137,23 @@ export class DeveloperService {
     });
     // The registry checks access again before asking any module; cheap, and it keeps the rule
     // in one place for every caller.
-    const items = await this.ctx.modules.actionPlan(this.ctx, applicationId, access, previous);
-    const canAcceptRisk = user.role === "admin" || (await isLeadOf(this.ctx.db, user.id, applicationId));
+    let checking = false;
+    const items = await this.ctx.modules.actionPlan(this.ctx, instanceId, access, previous, {
+      onChecking: () => {
+        checking = true;
+      },
+    });
+    const canAcceptRisk = user.role === "admin" || (await isLeadOf(this.ctx.db, user.id, instanceId));
     const targets = await this.ctx.settings.getTargetDates();
 
     await this.ctx.db.execute(sql`
-      INSERT INTO project_visit (user_id, application_id, visited_at)
-      VALUES (${user.id}::uuid, ${applicationId}::uuid, now())
-      ON CONFLICT (user_id, application_id) DO UPDATE SET visited_at = now()
+      INSERT INTO project_visit (user_id, project_id, visited_at)
+      SELECT ${user.id}::uuid, project_id, now() FROM project_instance WHERE id = ${instanceId}::uuid
+      ON CONFLICT (user_id, project_id) DO UPDATE SET visited_at = now()
     `);
 
     return {
-      applicationId,
+      instanceId,
       name: app.name,
       previousVisitAt: previous?.toISOString() ?? null,
       canAcceptRisk,
@@ -157,17 +162,20 @@ export class DeveloperService {
       reason,
       counts: c,
       lastBuildAt: app.lastScanAt,
+      checking,
       items,
     };
   }
 
   /** The caller's previous visit to each project, where there was one. */
-  private async visitsOf(userId: string, applicationIds: readonly string[]): Promise<Map<string, Date>> {
-    if (applicationIds.length === 0) return new Map();
-    const rows = await this.ctx.db.execute<Row<{ application_id: string; visited_at: string | Date }>>(sql`
-      SELECT application_id, visited_at FROM project_visit
-       WHERE user_id = ${userId}::uuid AND application_id = ANY(${sql.param([...applicationIds])}::uuid[])
+  private async visitsOf(userId: string, instanceIds: readonly string[]): Promise<Map<string, Date>> {
+    if (instanceIds.length === 0) return new Map();
+    const rows = await this.ctx.db.execute<Row<{ instance_id: string; visited_at: string | Date }>>(sql`
+      -- Visits are per project, so a visit in any environment counts for every instance.
+      SELECT a.id AS instance_id, v.visited_at
+        FROM project_visit v JOIN project_instance a ON a.project_id = v.project_id
+       WHERE v.user_id = ${userId}::uuid AND a.id = ANY(${sql.param([...instanceIds])}::uuid[])
     `);
-    return new Map(rowsOf(rows).map((r) => [r.application_id, new Date(r.visited_at)]));
+    return new Map(rowsOf(rows).map((r) => [r.instance_id, new Date(r.visited_at)]));
   }
 }

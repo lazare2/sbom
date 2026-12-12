@@ -29,7 +29,7 @@ export function AttributeFields({
   if (definitions.length === 0) {
     return (
       <p className="text-xs text-text-muted">
-        No attributes are defined. Add one under Admin → Attributes to start tagging applications.
+        No attributes are defined. Add one under Admin → Attributes to start tagging projects.
       </p>
     );
   }

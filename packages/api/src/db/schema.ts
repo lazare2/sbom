@@ -17,7 +17,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
-  ApplicationStatus,
+  ProjectInstanceStatus,
   Attributes,
   AttributeType,
   AuthProviderName,
@@ -45,8 +45,8 @@ import type {
  * Deliberately a single file rather than a `schema/` directory: drizzle-kit
  * loads this file through a CJS require hook that does not resolve ESM `.js`
  * specifiers back to `.ts` sources, so cross-file schema imports break
- * `drizzle-kit generate`. Colocation also lets `application.latest_scan_id` and
- * `scan.application_id` reference each other without a circular import.
+ * `drizzle-kit generate`. Colocation also lets `project.latest_scan_id` and
+ * `scan.instance_id` reference each other without a circular import.
  *
  * Conventions:
  *  - `snake_case` in the DB (see `casing` in drizzle.config.ts), camelCase in TS.
@@ -111,11 +111,11 @@ export const user = pgTable(
      */
     mustChangePassword: boolean("must_change_password").notNull().default(false),
     /**
-     * Whether this account sees only the groups and applications granted to it.
+     * Whether this account sees only the groups and projects granted to it.
      *
-     * A stored flag rather than "has rows in `user_group` or `user_application`", because
+     * A stored flag rather than "has rows in `user_group` or `user_project`", because
      * those two states are different and the difference is the whole feature. No rows with
-     * the flag off means *unrestricted* - every application in the environments they were
+     * the flag off means *unrestricted* - every project in the environments they were
      * granted, which is how every account behaved before this existed and how they must keep
      * behaving after it. No rows with the flag on means *nothing*, which is a real state: an
      * account can be restricted before anyone has decided what it should reach.
@@ -126,7 +126,7 @@ export const user = pgTable(
      *
      * Ignored while the account is an admin, exactly like the environment grants.
      */
-    applicationAccessRestricted: boolean("application_access_restricted")
+    projectAccessRestricted: boolean("project_access_restricted")
       .notNull()
       .default(false),
     /**
@@ -195,12 +195,12 @@ export const session = pgTable(
 // ---------------------------------------------------------------------------
 
 /**
- * An isolated estate. Everything an application, a build or a finding says about
+ * An isolated estate. Everything a project, a build or a finding says about
  * the software is scoped to exactly one of these, and nothing is ever counted
  * across two.
  *
  * The motivating case: the same service exists in `test` and in `production` as
- * two unrelated applications, because the test copy carries changes that have not
+ * two unrelated projects, because the test copy carries changes that have not
  * shipped yet. Blending their component counts, their package usage or their
  * vulnerability totals produces a number that describes neither estate.
  *
@@ -208,10 +208,10 @@ export const session = pgTable(
  * database, the malicious-package feed and the attribute definitions are shared,
  * because they describe either the people using the platform or the world outside
  * it, and neither is a property of one estate. What is scoped is everything the
- * platform observed: applications, their builds, the groups that organise them,
+ * platform observed: projects, their builds, the groups that organise them,
  * the suppressions applied to their findings, and the reports about them.
  *
- * An application never moves between environments. That is what makes the
+ * A project never moves between environments. That is what makes the
  * denormalised environment_id on child rows safe to rely on: it cannot go stale,
  * because nothing can change it.
  */
@@ -227,52 +227,57 @@ export const environment = pgTable(
     name: text("name").notNull(),
     /** Free text shown on the environment's admin row. What this estate is for. */
     description: text("description"),
+    /**
+     * Where this estate sits on the way to production: test before preprod before prod.
+     * Orders the columns of the cross-environment overview and every environment list, so
+     * a build reads left to right in the direction it is promoted.
+     */
+    stageOrder: integer("stage_order").notNull().default(0),
+    /** The estate real users are on. Ranked first wherever findings are prioritised. */
+    isProduction: boolean("is_production").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    // Case-insensitive for the same reason application names are: ingest matches on
+    // Case-insensitive for the same reason project names are: ingest matches on
     // this string, and Production and production must not be two estates.
     uniqueIndex("environment_name_lower_uniq").on(sql`lower(${t.name})`),
   ],
 );
 
 /**
- * Which environments a non-admin user may see.
+ * One service, across every environment it is deployed to.
  *
- * Administrators are not listed here and are not consulted against it -- they see
- * every environment by definition, so a row per admin per environment would be a
- * second source of truth that could disagree with the role.
+ * A `project_instance` row is a project's instance in one estate: its builds, its scans, its
+ * findings there. The project is what people own and are granted. Access, groups, accepted
+ * risks and malicious-package acknowledgements all attach here, so granting a squad
+ * `payments-api` covers test, preprod and prod at once - including an estate created later.
  *
- * A user with no rows sees nothing. That is a real state rather than a broken one:
- * an account can be created before anyone decides what it should reach.
+ * Identified by name, case-insensitively, and the same name in every environment is the same
+ * project by definition. That is the rule ingest follows: an upload under a name the platform
+ * has never seen creates the project, and an upload under a known name in a new estate adds an
+ * instance to it.
  */
-export const userEnvironment = pgTable(
-  "user_environment",
+export const project = pgTable(
+  "project",
   {
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    environmentId: uuid("environment_id")
-      .notNull()
-      .references(() => environment.id, { onDelete: "cascade" }),
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [
-    primaryKey({ name: "user_environment_pkey", columns: [t.userId, t.environmentId] }),
-    index("user_environment_env_idx").on(t.environmentId),
-  ],
+  (t) => [uniqueIndex("project_name_lower_uniq").on(sql`lower(${t.name})`)],
 );
 
 /**
  * Narrowing an account to particular groups, within the environments it was granted.
  *
  * The second of two access dimensions, and they answer different questions. An environment
- * decides *which estate* - a hard partition, every application in exactly one. A group is an
- * annotation: an application belongs to none, one, or several, so this cannot be a partition
+ * decides *which estate* - a hard partition, every project in exactly one. A group is an
+ * annotation: a project belongs to none, one, or several, so this cannot be a partition
  * and is not treated as one. It narrows what an account sees inside estates it already has.
  *
- * Granting a group is granting its membership as it changes. An application added to the
+ * Granting a group is granting its membership as it changes. A project added to the
  * group next month becomes visible without anybody revisiting this table, which is the reason
  * to grant a group rather than its members - and the reason a group's membership is an
  * access decision rather than only an organisational one.
@@ -289,7 +294,7 @@ export const userGroup = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     groupId: uuid("group_id")
       .notNull()
-      .references(() => applicationGroup.id, { onDelete: "cascade" }),
+      .references(() => projectGroup.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -304,43 +309,15 @@ export const userGroup = pgTable(
 );
 
 /**
- * Granting one application directly, for the cases a group does not fit.
- *
- * Groups are the unit that scales - membership is maintained once and every grant follows it.
- * This exists because CI registers a new application into no group at all, so without it the
- * only way to give somebody access to their own new service is to invent a group for one
- * member, and that pressure produces a group list nobody can read.
- *
- * The trade is that these grants do not follow anything: an application named here is visible
- * until somebody removes the row. That is why the admin screen presents groups first.
- */
-export const userApplication = pgTable(
-  "user_application",
-  {
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    applicationId: uuid("application_id")
-      .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    primaryKey({ name: "user_application_pkey", columns: [t.userId, t.applicationId] }),
-    index("user_application_application_idx").on(t.applicationId),
-  ],
-);
-
-/**
- * A team of people, granted applications together.
+ * A team of people, granted projects together.
  *
  * The unit an administrator actually thinks in. Granting access account by account means
  * revisiting every member whenever the team's services change, and revisiting every service
  * whenever somebody joins or leaves; a squad holds both lists once. Adding a person to it grants
- * everything it reaches, and removing them takes it away, with nobody re-ticking applications.
+ * everything it reaches, and removing them takes it away, with nobody re-ticking projects.
  *
- * Not the same thing as an `application_group`, and not folded into it. A group is a set of
- * *applications* and lives in one environment; a squad is a set of *people* and spans every
+ * Not the same thing as an `project_group`, and not folded into it. A group is a set of
+ * *projects* and lives in one environment; a squad is a set of *people* and spans every
  * environment its grants reach. The two meet in `squad_group`: a squad granted a group follows
  * that group's membership as it changes.
  *
@@ -348,7 +325,7 @@ export const userApplication = pgTable(
  * in production is one team, and splitting it per estate would make "who is on this team" a
  * question with several answers.
  *
- * `email` is the team's own address, kept for reporting to the squad about its applications.
+ * `email` is the team's own address, kept for reporting to the squad about its projects.
  * Nothing is sent to it yet; it is held here so the address lives beside the membership it
  * describes rather than in a spreadsheet that drifts from it.
  */
@@ -421,7 +398,7 @@ export const squadDirectoryLink = pgTable(
 );
 
 /**
- * A group granted to a squad. Follows the group: an application added to it later is visible to
+ * A group granted to a squad. Follows the group: a project added to it later is visible to
  * every member without anybody revisiting the squad.
  */
 export const squadGroup = pgTable(
@@ -432,7 +409,7 @@ export const squadGroup = pgTable(
       .references(() => squad.id, { onDelete: "cascade" }),
     groupId: uuid("group_id")
       .notNull()
-      .references(() => applicationGroup.id, { onDelete: "cascade" }),
+      .references(() => projectGroup.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -441,21 +418,39 @@ export const squadGroup = pgTable(
   ],
 );
 
-/** One application granted to a squad directly, for services that sit in no group. */
-export const squadApplication = pgTable(
-  "squad_application",
+/** A project granted to a squad directly, in every environment it is deployed to. */
+export const squadProject = pgTable(
+  "squad_project",
   {
     squadId: uuid("squad_id")
       .notNull()
       .references(() => squad.id, { onDelete: "cascade" }),
-    applicationId: uuid("application_id")
+    projectId: uuid("project_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => project.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    primaryKey({ name: "squad_application_pkey", columns: [t.squadId, t.applicationId] }),
-    index("squad_application_application_idx").on(t.applicationId),
+    primaryKey({ name: "squad_project_pkey", columns: [t.squadId, t.projectId] }),
+    index("squad_project_project_idx").on(t.projectId),
+  ],
+);
+
+/** A project granted to one account directly, in every environment it is deployed to. */
+export const userProject = pgTable(
+  "user_project",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "user_project_pkey", columns: [t.userId, t.projectId] }),
+    index("user_project_project_idx").on(t.projectId),
   ],
 );
 
@@ -463,7 +458,7 @@ export const squadApplication = pgTable(
  * A group of squads: the level above the team in the organisation.
  *
  * Tribe -> squad -> user. A tribe has no members of its own; the people in it are the members
- * of its squads. What a tribe adds is a place to put applications that belong to the tribe as a
+ * of its squads. What a tribe adds is a place to put projects that belong to the tribe as a
  * whole rather than to one team: every member of every squad in the tribe can see them.
  *
  * Platform-wide, like squads, and for the same reason.
@@ -503,8 +498,8 @@ export const squadTribe = pgTable(
 );
 
 /**
- * An application assigned to a tribe directly. Visible to every member of every squad in the
- * tribe, and the source of the application's "tribe" attribute.
+ * A project assigned to a tribe directly. Visible to every member of every squad in the
+ * tribe, and the source of the project's "tribe" attribute.
  */
 /**
  * Tribe managers: people who oversee a whole tribe. A manager counts as lead of every squad in
@@ -529,36 +524,44 @@ export const tribeManager = pgTable(
   ],
 );
 
-export const tribeApplication = pgTable(
-  "tribe_application",
+/** A project assigned to a tribe: every squad under the tribe reaches it, in every environment. */
+export const tribeProject = pgTable(
+  "tribe_project",
   {
     tribeId: uuid("tribe_id")
       .notNull()
       .references(() => tribe.id, { onDelete: "cascade" }),
-    applicationId: uuid("application_id")
+    projectId: uuid("project_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => project.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    primaryKey({ name: "tribe_application_pkey", columns: [t.tribeId, t.applicationId] }),
-    index("tribe_application_application_idx").on(t.applicationId),
+    primaryKey({ name: "tribe_project_pkey", columns: [t.tribeId, t.projectId] }),
+    index("tribe_project_project_idx").on(t.projectId),
   ],
 );
 
 // ---------------------------------------------------------------------------
-// Applications
+// Projects
 // ---------------------------------------------------------------------------
 
-export const application = pgTable(
-  "application",
+export const projectInstance = pgTable(
+  "project_instance",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     environmentId: uuid("environment_id")
       .notNull()
       .references(() => environment.id, { onDelete: "cascade" }),
+    /**
+     * The project this is an instance of. Always the project whose name matches this
+     * project's, case-insensitively: a rename renames the project and every instance.
+     */
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    status: text("status").$type<ApplicationStatus>().notNull().default("active"),
+    status: text("status").$type<ProjectInstanceStatus>().notNull().default("active"),
     /**
      * Admin-editable custom attributes (squad, owner, severity, plus whatever
      * gets added later). JSONB rather than fixed columns so adding an attribute
@@ -567,7 +570,7 @@ export const application = pgTable(
     attributes: jsonb("attributes").$type<Attributes>().notNull().default({}),
     /**
      * Current-state pointer, maintained on ingest and on merge. Nullable
-     * because pre-registered applications exist before their first scan.
+     * because pre-registered projects exist before their first scan.
      */
     latestScanId: uuid("latest_scan_id").references((): AnyPgColumn => scan.id, {
       onDelete: "set null",
@@ -588,11 +591,13 @@ export const application = pgTable(
   },
   (t) => [
     // Ingest matches `app_name` case-insensitively, so uniqueness must be too:
-    // `my-service` and `My-Service` are one application, not two.
-    uniqueIndex("application_name_lower_uniq").on(t.environmentId, sql`lower(${t.name})`),
-    index("application_environment_idx").on(t.environmentId),
-    index("application_status_idx").on(t.status),
-    index("application_last_scan_at_idx").on(t.lastScanAt),
+    // `my-service` and `My-Service` are one project, not two.
+    uniqueIndex("project_instance_name_lower_uniq").on(t.environmentId, sql`lower(${t.name})`),
+    // One instance of a project per estate.
+    uniqueIndex("project_instance_project_env_uniq").on(t.projectId, t.environmentId),
+    index("project_instance_environment_idx").on(t.environmentId),
+    index("project_instance_status_idx").on(t.status),
+    index("project_instance_last_scan_at_idx").on(t.lastScanAt),
     /**
      * Supports filtering the list view by squad / owner / severity.
      *
@@ -600,66 +605,63 @@ export const application = pgTable(
      * operators (`@>`, `?`, `?|`, `?&`) but NOT `attributes->>'squad' = 'x'`.
      * Attribute filters must therefore be written as
      * `attributes @> '{"squad":"payments"}'::jsonb` to be index-assisted - the
-     * `->>` form compiles to a sequential scan over every application.
+     * `->>` form compiles to a sequential scan over every project.
      */
-    index("application_attributes_gin").using("gin", t.attributes),
+    index("project_instance_attributes_gin").using("gin", t.attributes),
   ],
 );
 
 /**
  * Permanent name mappings created by the "merge always" resolution. Ingest
  * consults this after a direct name match fails and before auto-creating a
- * pending application, so future scans under the old CI name land on the right
+ * pending project, so future scans under the old CI name land on the right
  * app instead of spawning a fresh pending one every build.
  */
-export const applicationAlias = pgTable(
-  "application_alias",
+export const projectAlias = pgTable(
+  "project_alias",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     environmentId: uuid("environment_id")
       .notNull()
       .references(() => environment.id, { onDelete: "cascade" }),
     aliasName: text("alias_name").notNull(),
-    applicationId: uuid("application_id")
+    instanceId: uuid("instance_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => projectInstance.id, { onDelete: "cascade" }),
     createdByUserId: uuid("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("application_alias_name_lower_uniq").on(t.environmentId, sql`lower(${t.aliasName})`),
-    index("application_alias_app_idx").on(t.applicationId),
+    uniqueIndex("project_alias_name_lower_uniq").on(t.environmentId, sql`lower(${t.aliasName})`),
+    index("project_alias_instance_idx").on(t.instanceId),
   ],
 );
 
 /**
- * A named set of applications, for the questions that span several of them.
+ * A named set of projects, for the questions that span several of them.
  *
- * Distinct from `application.attributes`, which is the other way to label an application
- * and cannot do this job: an attribute holds one value per key, so an application has one
+ * Distinct from `project.attributes`, which is the other way to label a project
+ * and cannot do this job: an attribute holds one value per key, so a project has one
  * squad and cannot have three. Membership here is many-to-many in both directions, which is
- * the whole point - an application belongs to its product *and* to "public facing" *and* to
+ * the whole point - a project belongs to its product *and* to "public facing" *and* to
  * "PCI scope" at the same time.
  *
  * Two quite different uses share this one table, deliberately:
  *
- *   - A label. "Public facing" is a trait many unrelated applications happen to have, and
+ *   - A label. "Public facing" is a trait many unrelated projects happen to have, and
  *     the question is which ones - the answer is a list.
  *   - A composite. Eight images that together are one product, deployed as eight
- *     applications because that is how they are built. The question is how exposed the
+ *     projects because that is how they are built. The question is how exposed the
  *     product is - the answer is one number.
  *
  * Storing them separately would duplicate the table, the membership table, the admin screens
  * and the filter for no gain: the difference between the two is entirely in how a reader
  * aggregates them, not in what is stored.
  */
-export const applicationGroup = pgTable(
-  "application_group",
+export const projectGroup = pgTable(
+  "project_group",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    environmentId: uuid("environment_id")
-      .notNull()
-      .references(() => environment.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     /** Free text shown on the group's page. What this group is for, in the owner's words. */
     description: text("description"),
@@ -667,11 +669,10 @@ export const applicationGroup = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    // Case-insensitive, matching how application names are treated: "Public Facing" and
+    // Case-insensitive, matching how project names are treated: "Public Facing" and
     // "public facing" are one group, and letting both exist would split its membership in
     // two while looking like a single group in every list.
-    uniqueIndex("application_group_name_lower_uniq").on(t.environmentId, sql`lower(${t.name})`),
-    index("application_group_environment_idx").on(t.environmentId),
+    uniqueIndex("project_group_name_lower_uniq").on(sql`lower(${t.name})`),
   ],
 );
 
@@ -684,30 +685,30 @@ export const applicationGroup = pgTable(
  * become a real one - "checkuot" alongside "checkout", each with part of the membership and
  * nothing on screen to say they are the same thing.
  */
-export const applicationGroupMember = pgTable(
-  "application_group_member",
+export const projectGroupMember = pgTable(
+  "project_group_member",
   {
     groupId: uuid("group_id")
       .notNull()
-      .references(() => applicationGroup.id, { onDelete: "cascade" }),
-    applicationId: uuid("application_id")
+      .references(() => projectGroup.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => project.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     /*
-      The composite key is the uniqueness guarantee as well as the index: adding an
-      application to a group it is already in must be a no-op rather than a second row, or
+      The composite key is the uniqueness guarantee as well as the index: adding a
+      project to a group it is already in must be a no-op rather than a second row, or
       "affects 6 of 8 members" would start counting the same member twice.
     */
-    primaryKey({ name: "application_group_member_pkey", columns: [t.groupId, t.applicationId] }),
+    primaryKey({ name: "project_group_member_pkey", columns: [t.groupId, t.projectId] }),
     /*
-      The reverse direction. The primary key serves "which applications are in this group";
-      this serves "which groups is this application in", which the applications list asks
+      The reverse direction. The primary key serves "which projects are in this group";
+      this serves "which groups is this project in", which the projects list asks
       once per row to render its chips.
     */
-    index("application_group_member_application_idx").on(t.applicationId),
+    index("project_group_member_project_idx").on(t.projectId),
   ],
 );
 
@@ -727,15 +728,15 @@ export const attributeDefinition = pgTable(
     sortOrder: integer("sort_order").notNull().default(0),
     isActive: boolean("is_active").notNull().default(true),
     /**
-     * Must have a value when an administrator creates, edits or confirms an application.
+     * Must have a value when an administrator creates, edits or confirms a project.
      * Never enforced on CI ingest: refusing a build's SBOM over a missing label loses the one
      * thing that cannot be recovered later.
      */
     isRequired: boolean("is_required").notNull().default(false),
     /**
      * Set on the two attributes that mirror access: "squad" and "tribe". Their value is the list
-     * of squads or tribes the application is assigned to directly, kept in step with
-     * `squad_application` and `tribe_application` in both directions. Null for every other
+     * of squads or tribes the project is assigned to directly, kept in step with
+     * `squad_project` and `tribe_project` in both directions. Null for every other
      * attribute, which stays free data.
      */
     linkedTo: text("linked_to").$type<"squad" | "tribe">(),
@@ -755,17 +756,17 @@ export const attributeDefinition = pgTable(
 /**
  * Append-only scan history. One row per CI build that submitted an SBOM.
  *
- * Rows are never deleted except by the two explicit admin actions: deleting an
- * application (cascade) and merging a pending application (rows are reassigned,
+ * Rows are never deleted except by the two explicit admin actions: deleting a
+ * project (cascade) and merging a pending project (rows are reassigned,
  * not removed).
  */
 export const scan = pgTable(
   "scan",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    applicationId: uuid("application_id")
+    instanceId: uuid("instance_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => projectInstance.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 
     // --- CI/CD provenance -------------------------------------------------
@@ -782,7 +783,7 @@ export const scan = pgTable(
      * uploading from the scan-history tab.
      *
      * Provenance only. Every read path treats the two identically - a manual
-     * upload is a real build of the application and becomes its current state, in
+     * upload is a real build of the project and becomes its current state, in
      * exactly the way a pipeline's would.
      */
     source: text("source").$type<ScanSource>().notNull().default("ci"),
@@ -887,13 +888,13 @@ export const scan = pgTable(
     runtimes: jsonb("runtimes").$type<Array<{ name: string; version: string | null }>>(),
   },
   (t) => [
-    // The scan-history query: newest-first for one application.
-    index("scan_application_created_idx").on(t.applicationId, t.createdAt.desc()),
+    // The scan-history query: newest-first for one project.
+    index("scan_instance_created_idx").on(t.instanceId, t.createdAt.desc()),
     index("scan_created_idx").on(t.createdAt.desc()),
     index("scan_commit_sha_idx").on(t.commitSha),
     /**
-     * Supports the applications-list OS filter and the dashboard's platform
-     * breakdown, both of which reach `scan` through `application.latest_scan_id`.
+     * Supports the projects-list OS filter and the dashboard's platform
+     * breakdown, both of which reach `scan` through `project.latest_scan_id`.
      */
     index("scan_os_idx").on(t.osName, t.osVersion),
     /**
@@ -903,12 +904,12 @@ export const scan = pgTable(
      */
     index("scan_runtimes_gin").using("gin", t.runtimes),
     /**
-     * Serves the manual upload's duplicate check: "has this application already
-     * received this exact SBOM". Scoped to one application on purpose - the same
-     * bytes legitimately appear under several applications, and the blob store
+     * Serves the manual upload's duplicate check: "has this project already
+     * received this exact SBOM". Scoped to one project on purpose - the same
+     * bytes legitimately appear under several projects, and the blob store
      * already deduplicates the payload itself.
      */
-    index("scan_application_sha_idx").on(t.applicationId, t.sbomSha256),
+    index("scan_instance_sha_idx").on(t.instanceId, t.sbomSha256),
     /**
      * Partial, like component_kind_idx: `ci` is the overwhelming majority, so a
      * full index on `source` would be almost entirely dead entries. This one
@@ -953,7 +954,7 @@ export const component = pgTable(
 
     /**
      * What sort of thing this is: `library` (an ordinary dependency), `os` (the
-     * base distribution), or `runtime` (an interpreter or application server
+     * base distribution), or `runtime` (an interpreter or project server
      * found by Syft's binary classifier).
      *
      * All three are genuinely part of the inventory and all three stay
@@ -1062,11 +1063,11 @@ export const component = pgTable(
 
 /**
  * The scan-to-component join. This powers both per-scan dependency listing and
- * global cross-application search, and it is the table that grows without
+ * global cross-project search, and it is the table that grows without
  * bound: roughly (scans per day) x (packages per image).
  *
- * `applicationId` and `createdAt` are denormalised from `scan` for two reasons:
- *   1. Global historical search ("which apps have ever shipped log4j") becomes a
+ * `instanceId` and `createdAt` are denormalised from `scan` for two reasons:
+ *   1. Global historical search ("which projects have ever shipped log4j") becomes a
  *      single index scan with no join back to `scan`.
  *   2. `createdAt` provides a future range-partition key without touching any
  *      query in the read layer.
@@ -1080,9 +1081,9 @@ export const scanComponent = pgTable(
     componentId: bigint("component_id", { mode: "number" })
       .notNull()
       .references(() => component.id, { onDelete: "restrict" }),
-    applicationId: uuid("application_id")
+    instanceId: uuid("instance_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => projectInstance.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 
     /**
@@ -1091,7 +1092,7 @@ export const scanComponent = pgTable(
      * On the join row rather than on component, and that placement is the whole design. A
      * component row is global and shared - one lodash@4.17.20 row that a hundred scans point
      * at - while the path is different in every one of them. Hanging a path off component
-     * would make the last ingest overwrite every other application's answer.
+     * would make the last ingest overwrite every other project's answer.
      *
      * Null means no location was recorded: an OS package, whose paths locate the package
      * manager's database rather than the package; an SBOM from a tool that does not emit
@@ -1120,8 +1121,8 @@ export const scanComponent = pgTable(
      *
      * On the join row for the same reason paths are: a component row is global and shared,
      * while what depends on a package is a property of the build it was found in. lodash is
-     * pulled in by different things in different applications, and hanging this off
-     * `component` would make the last ingest overwrite every other application's answer.
+     * pulled in by different things in different projects, and hanging this off
+     * `component` would make the last ingest overwrite every other project's answer.
      *
      * Stored as display labels rather than references. The alternative -- component ids
      * resolved at read time -- would put a join on the hottest read path in the system to
@@ -1144,15 +1145,15 @@ export const scanComponent = pgTable(
     /**
      * The one index that serves global search. Column order is deliberate:
      *   - `component_id` is always the equality predicate
-     *   - `application_id` gives the DISTINCT for historical scope
+     *   - `instance_id` gives the DISTINCT for historical scope
      *   - `scan_id` lets the current-scope query check against
-     *     `application.latest_scan_id` without leaving the index
+     *     `project.latest_scan_id` without leaving the index
      * One covering index instead of three narrower ones keeps write
      * amplification down on the hottest insert path in the system.
      */
-    index("scan_component_search_idx").on(t.componentId, t.applicationId, t.scanId),
+    index("scan_component_search_idx").on(t.componentId, t.instanceId, t.scanId),
     // Used when reassigning scans during a merge.
-    index("scan_component_application_idx").on(t.applicationId),
+    index("scan_component_instance_idx").on(t.instanceId),
   ],
 );
 
@@ -1170,7 +1171,7 @@ export const scanComponent = pgTable(
  * people then read.
  *
  * What is stored is the *question*, never the answer. Results are recomputed on
- * every open: "which applications ship this package" changes with every scan, and
+ * every open: "which projects ship this package" changes with every scan, and
  * a cached result behind a permanent link would be a stale answer wearing a
  * current URL.
  */
@@ -1217,7 +1218,7 @@ export const packageQuery = pgTable(
 /**
  * Shared bearer tokens presented by CI/CD on `POST /api/v1/scans`.
  *
- * These identify "a trusted CI system", not an application - application
+ * These identify "a trusted CI system", not a project - project
  * identity comes entirely from the `app_name` form field. Multiple named tokens
  * are supported so Jenkins and GitLab (or per-environment runners) can be
  * rotated and revoked independently, even though only one may be in use today.
@@ -1264,7 +1265,7 @@ export const ingestToken = pgTable(
  * Append-only record of admin write actions.
  *
  * The motivating case is pending-app resolution: a merge moves scan history
- * between applications and then deletes the source app, so without this table
+ * between projects and then deletes the source app, so without this table
  * "why is this app gone / why does it have someone else's scans" is
  * unanswerable. Kept generic so user and attribute changes land here too.
  *
@@ -1287,9 +1288,9 @@ export const auditLog = pgTable(
     }),
     actorUserId: uuid("actor_user_id").references(() => user.id, { onDelete: "set null" }),
     actorEmail: text("actor_email"),
-    /** e.g. `application.merge_always`, `user.deactivate`, `application.update`. */
+    /** e.g. `project.merge_always`, `user.deactivate`, `project.update`. */
     action: text("action").notNull(),
-    /** `application` | `user` | `scan` | `attribute_definition` | `ingest_token` */
+    /** `project_instance` | `project` | `user` | `scan` | `attribute_definition` | `ingest_token` */
     targetType: text("target_type").notNull(),
     targetId: text("target_id"),
     /** Action-specific payload: before/after values, counts, merge source and destination. */
@@ -1431,14 +1432,14 @@ export const vulnerability = pgTable(
  * consequential decision in this feature. A vulnerability is a property of a
  * package version, not of a build that happened to contain it - so matching the
  * platform's globally deduplicated component set covers every scan that has ever
- * contained those packages, including historical builds and applications nobody
+ * contained those packages, including historical builds and projects nobody
  * has confirmed yet.
  *
  * Two things follow that would otherwise be expensive or impossible:
  *   - Re-evaluating the whole estate after a database update is one pass over
  *     distinct components (measured: ~2 minutes per 50,000) rather than one Grype
- *     run per application (measured: ~9 seconds each).
- *   - "Which applications are affected by CVE-2021-44228" is a join through the
+ *     run per project (measured: ~9 seconds each).
+ *   - "Which projects are affected by CVE-2021-44228" is a join through the
  *     existing `scan_component_search_idx`, answered against today's data rather
  *     than against whatever was known on each build's scan date.
  */
@@ -1488,8 +1489,8 @@ export const componentVulnerability = pgTable(
  * Serves two purposes that the live findings table cannot:
  *   1. An exposure trend - "how bad were we in June" - which a live join can only
  *      ever answer for today.
- *   2. Pre-aggregated ranking. "Top 10 vulnerable applications" reads one row per
- *      application here instead of joining millions of `scan_component` rows.
+ *   2. Pre-aggregated ranking. "Top 10 vulnerable projects" reads one row per
+ *      project here instead of joining millions of `scan_component` rows.
  *
  * The split between application dependencies and base image is not cosmetic.
  * Measured on a realistic container SBOM: 2,845 findings, of which 2,817 came from
@@ -1503,9 +1504,9 @@ export const scanVulnSummary = pgTable(
     scanId: uuid("scan_id")
       .primaryKey()
       .references(() => scan.id, { onDelete: "cascade" }),
-    applicationId: uuid("application_id")
+    instanceId: uuid("instance_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => projectInstance.id, { onDelete: "cascade" }),
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
     /** Which database build produced these counts, so a stale figure is explainable. */
     dbBuiltAt: timestamp("db_built_at", { withTimezone: true }),
@@ -1541,7 +1542,7 @@ export const scanVulnSummary = pgTable(
     counts: jsonb("counts").$type<{ app: SeverityCounts; os: SeverityCounts }>(),
 
     /*
-      The counts as they stood when a newer build replaced this one as the application's
+      The counts as they stood when a newer build replaced this one as the project's
       current state, copied from `counts` at that moment and never recomputed afterwards.
       `counts` above keeps moving with every database update; this is what the history shows
       beside it, so a build can be read both as "what we knew when it was replaced" and as
@@ -1552,8 +1553,8 @@ export const scanVulnSummary = pgTable(
     supersededCounts: jsonb("superseded_counts").$type<{ app: SeverityCounts; os: SeverityCounts }>(),
   },
   (t) => [
-    index("scan_vuln_summary_application_idx").on(t.applicationId, t.computedAt.desc()),
-    /** The ranking index: "worst applications first" without a sort over the whole table. */
+    index("scan_vuln_summary_instance_idx").on(t.instanceId, t.computedAt.desc()),
+    /** The ranking index: "worst projects first" without a sort over the whole table. */
     index("scan_vuln_summary_rank_idx").on(t.appFindings.desc()),
   ],
 );
@@ -1565,7 +1566,7 @@ export const scanVulnSummary = pgTable(
  * project present on both ends of a period counts towards added and fixed, one that first
  * appears inside it is a new project, one that disappears is a removed project.
  *
- * Deliberately no foreign key to `application`. Deleting a project must not rewrite the
+ * Deliberately no foreign key to `project_instance`. Deleting a project must not rewrite the
  * past: its rows stay, so last month's totals read the same after it is gone. The name is
  * copied for the same reason.
  *
@@ -1581,9 +1582,9 @@ export const vulnSnapshotDay = pgTable(
     environmentId: uuid("environment_id")
       .notNull()
       .references(() => environment.id, { onDelete: "cascade" }),
-    applicationId: uuid("application_id").notNull(),
-    applicationName: text("application_name").notNull(),
-    status: text("status").$type<ApplicationStatus>().notNull(),
+    instanceId: uuid("instance_id").notNull(),
+    projectName: text("project_name").notNull(),
+    status: text("status").$type<ProjectInstanceStatus>().notNull(),
     /** The build the counts came from. No foreign key, for the same reason as above. */
     scanId: uuid("scan_id"),
     lastScanAt: timestamp("last_scan_at", { withTimezone: true }),
@@ -1604,7 +1605,7 @@ export const vulnSnapshotDay = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    primaryKey({ name: "vuln_snapshot_day_pkey", columns: [t.snapshotOn, t.applicationId] }),
+    primaryKey({ name: "vuln_snapshot_day_pkey", columns: [t.snapshotOn, t.instanceId] }),
     index("vuln_snapshot_day_env_idx").on(t.environmentId, t.snapshotOn),
   ],
 );
@@ -1635,7 +1636,7 @@ export const vulnFindingSpan = pgTable(
       .notNull()
       .references(() => environment.id, { onDelete: "cascade" }),
     /** No foreign keys below: the history outlives deleted projects, packages and advisories. */
-    applicationId: uuid("application_id").notNull(),
+    instanceId: uuid("instance_id").notNull(),
     vulnerabilityId: text("vulnerability_id").notNull(),
     packageEcosystem: text("package_ecosystem").notNull(),
     packageName: text("package_name").notNull(),
@@ -1654,19 +1655,19 @@ export const vulnFindingSpan = pgTable(
   (t) => [
     /** One open span per finding: the nightly job's merge key. */
     uniqueIndex("vuln_finding_span_open_uq")
-      .on(t.applicationId, t.vulnerabilityId, t.packageEcosystem, t.packageName)
+      .on(t.instanceId, t.vulnerabilityId, t.packageEcosystem, t.packageName)
       .where(sql`${t.closedOn} is null`),
     index("vuln_finding_span_opened_idx").on(t.environmentId, t.openedOn),
     index("vuln_finding_span_closed_idx").on(t.environmentId, t.closedOn),
-    index("vuln_finding_span_app_idx").on(t.applicationId),
+    index("vuln_finding_span_app_idx").on(t.instanceId),
   ],
 );
 
 /**
  * What the vulnerability database says about a version nobody ships yet.
  *
- * Fix recommendations name versions that are, by definition, not in the estate - the version an
- * application should move *to*. Whether that version is itself affected can only be answered by
+ * Fix recommendations name versions that are, by definition, not in the estate - the version a
+ * project should move *to*. Whether that version is itself affected can only be answered by
  * asking the scanner about it, and that costs a scanner run, so the answer is kept here keyed on
  * the exact package URL.
  *
@@ -1707,21 +1708,19 @@ export const fixCandidateCheck = pgTable("fix_candidate_check", {
  * later why a known CVE was not being reported.
  *
  * Scope widens with nullability: both ids null suppresses the advisory estate-wide,
- * `componentId` limits it to one package version, `applicationId` to one
- * application.
+ * `componentId` limits it to one package version, `instanceId` to one
+ * project.
  */
 export const vulnerabilitySuppression = pgTable(
   "vulnerability_suppression",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    environmentId: uuid("environment_id")
-      .notNull()
-      .references(() => environment.id, { onDelete: "cascade" }),
     vulnerabilityId: text("vulnerability_id").notNull(),
     componentId: bigint("component_id", { mode: "number" }).references(() => component.id, {
       onDelete: "cascade",
     }),
-    applicationId: uuid("application_id").references(() => application.id, { onDelete: "cascade" }),
+    /** Null means every project. */
+    projectId: uuid("project_id").references(() => project.id, { onDelete: "cascade" }),
     /** Required. A suppression with no stated reason is indistinguishable from a mistake. */
     reason: text("reason").notNull(),
 
@@ -1750,10 +1749,9 @@ export const vulnerabilitySuppression = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    index("vulnerability_suppression_env_idx").on(t.environmentId),
     index("vulnerability_suppression_vuln_idx").on(t.vulnerabilityId),
     index("vulnerability_suppression_component_idx").on(t.componentId),
-    index("vulnerability_suppression_application_idx").on(t.applicationId),
+    index("vulnerability_suppression_project_idx").on(t.projectId),
   ],
 );
 
@@ -1769,12 +1767,12 @@ export const projectVisit = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    applicationId: uuid("application_id")
+    projectId: uuid("project_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => project.id, { onDelete: "cascade" }),
     visitedAt: timestamp("visited_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ name: "project_visit_pkey", columns: [t.userId, t.applicationId] })],
+  (t) => [primaryKey({ name: "project_visit_pkey", columns: [t.userId, t.projectId] })],
 );
 
 // ---------------------------------------------------------------------------
@@ -2057,9 +2055,9 @@ export const componentMalicious = pgTable(
 /**
  * What somebody decided about a finding, and why.
  *
- * application_id is nullable and the null means "everywhere": a false-positive report should
- * be dismissable once rather than once per affected application, while remediation is
- * genuinely per-application because the credentials to rotate belong to a particular pipeline.
+ * instance_id is nullable and the null means "everywhere": a false-positive report should
+ * be dismissable once rather than once per affected project, while remediation is
+ * genuinely per-project because the credentials to rotate belong to a particular pipeline.
  *
  * The note is mandatory. An acknowledgement with no reason is indistinguishable from someone
  * clearing a red banner to make it stop, and six months later nobody can tell which it was.
@@ -2071,8 +2069,8 @@ export const maliciousAcknowledgement = pgTable(
     maliciousPackageId: text("malicious_package_id")
       .notNull()
       .references(() => maliciousPackage.id, { onDelete: "cascade" }),
-    /** Null means the acknowledgement covers every application. */
-    applicationId: uuid("application_id").references(() => application.id, { onDelete: "cascade" }),
+    /** Null means the acknowledgement covers every project. */
+    projectId: uuid("project_id").references(() => project.id, { onDelete: "cascade" }),
     state: text("state").$type<MaliciousAckState>().notNull(),
     note: text("note").notNull(),
     acknowledgedByUserId: uuid("acknowledged_by_user_id").references(() => user.id, {
@@ -2086,17 +2084,17 @@ export const maliciousAcknowledgement = pgTable(
   (t) => [
     /*
       Two partial indexes rather than one over both columns, because Postgres treats NULLs as
-      distinct in a unique index: a plain UNIQUE(package, application) would happily accept
+      distinct in a unique index: a plain UNIQUE(package, project) would happily accept
       twenty estate-wide acknowledgements of the same report, and the UI would show whichever
       one the planner returned first.
     */
-    uniqueIndex("malicious_ack_app_uniq")
-      .on(t.maliciousPackageId, t.applicationId)
-      .where(sql`application_id IS NOT NULL`),
+    uniqueIndex("malicious_ack_project_uniq")
+      .on(t.maliciousPackageId, t.projectId)
+      .where(sql`project_id IS NOT NULL`),
     uniqueIndex("malicious_ack_global_uniq")
       .on(t.maliciousPackageId)
-      .where(sql`application_id IS NULL`),
-    index("malicious_ack_application_idx").on(t.applicationId),
+      .where(sql`project_id IS NULL`),
+    index("malicious_ack_project_idx").on(t.projectId),
   ],
 );
 
@@ -2132,8 +2130,8 @@ export const maliciousFeedUpdate = pgTable(
 /**
  * Findings already announced by email, so an alert is sent once rather than every sweep.
  *
- * A row per report and application rather than per report: a package spreading to a second
- * application is news even when the report itself is not, and suppressing that would mean
+ * A row per report and project rather than per report: a package spreading to a second
+ * project is news even when the report itself is not, and suppressing that would mean
  * the alert for the wider blast radius never arrives.
  */
 export const maliciousAlertSent = pgTable(
@@ -2142,15 +2140,15 @@ export const maliciousAlertSent = pgTable(
     maliciousPackageId: text("malicious_package_id")
       .notNull()
       .references(() => maliciousPackage.id, { onDelete: "cascade" }),
-    applicationId: uuid("application_id")
+    instanceId: uuid("instance_id")
       .notNull()
-      .references(() => application.id, { onDelete: "cascade" }),
+      .references(() => projectInstance.id, { onDelete: "cascade" }),
     sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({
       name: "malicious_alert_sent_pkey",
-      columns: [t.maliciousPackageId, t.applicationId],
+      columns: [t.maliciousPackageId, t.instanceId],
     }),
   ],
 );
@@ -2165,7 +2163,7 @@ export const maliciousAlertSent = pgTable(
  * Pre-provisioning is deliberate -- an identity the directory vouches for is still refused
  * until an administrator has created an account -- but the refusal used to be silent. The
  * person was told to ask an administrator and nothing recorded that they had tried. This is the
- * queue that makes the refusal visible, and it mirrors applications awaiting confirmation: an
+ * queue that makes the refusal visible, and it mirrors projects awaiting confirmation: an
  * event the platform cannot act on by itself becomes a row somebody drains.
  *
  * Every row here comes from a verified id token. `subject` and the two optional fields are
@@ -2314,11 +2312,11 @@ export const apiToken = pgTable(
 export type UserRow = typeof user.$inferSelect;
 export type NewUserRow = typeof user.$inferInsert;
 export type SessionRow = typeof session.$inferSelect;
-export type ApplicationRow = typeof application.$inferSelect;
-export type NewApplicationRow = typeof application.$inferInsert;
-export type ApplicationAliasRow = typeof applicationAlias.$inferSelect;
-export type ApplicationGroupRow = typeof applicationGroup.$inferSelect;
-export type ApplicationGroupMemberRow = typeof applicationGroupMember.$inferSelect;
+export type ProjectInstanceRow = typeof projectInstance.$inferSelect;
+export type NewProjectInstanceRow = typeof projectInstance.$inferInsert;
+export type ProjectAliasRow = typeof projectAlias.$inferSelect;
+export type ProjectGroupRow = typeof projectGroup.$inferSelect;
+export type ProjectGroupMemberRow = typeof projectGroupMember.$inferSelect;
 export type AttributeDefinitionRow = typeof attributeDefinition.$inferSelect;
 export type ScanRow = typeof scan.$inferSelect;
 export type NewScanRow = typeof scan.$inferInsert;

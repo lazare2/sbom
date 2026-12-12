@@ -7,7 +7,7 @@ import { componentSearchSort, nameMatchSchema, type ComponentSearchHit } from ".
  * anywhere in the estate.
  *
  * A different question from the single search, and the difference shapes the
- * response. "Who ships log4j" wants a list of applications. "Of these 40 packages
+ * response. "Who ships log4j" wants a list of projects. "Of these 40 packages
  * from an advisory, which are we exposed to" wants a verdict on all 40 -
  * *including the misses*, because if only three are present the answer is mostly
  * about the other thirty-seven. A result that returned hits alone would leave the
@@ -100,7 +100,7 @@ export interface BulkParseSummary {
 /**
  * One row of the rollup: the verdict on a single input line.
  *
- * `currentApplications` and `historicalApplications` are both always populated,
+ * `currentProjects` and `historicalProjects` are both always populated,
  * regardless of the requested scope. That is what makes a miss unambiguous:
  * without the historical count, "not found" conflates "never been here" with "we
  * removed it last month", and those are very different answers to a security
@@ -123,7 +123,7 @@ export interface BulkRollupRow {
    * Separate from `found` because with a pinned version the two answer different
    * questions, and for an advisory audit the gap between them is the useful part:
    * `express@4.0.0` can be absent while express itself is deployed at 4.19.2 in
-   * four applications. Reporting only "not found" would hide that, and reporting
+   * four projects. Reporting only "not found" would hide that, and reporting
    * only "found" would overstate the exposure.
    */
   nameFound: boolean;
@@ -138,10 +138,10 @@ export interface BulkRollupRow {
   versionsFound: string[];
   /** True when `versionsFound` was cut short. */
   versionsTruncated: boolean;
-  /** Applications whose current build contains it. */
-  currentApplications: number;
-  /** Applications that shipped it once but no longer do. */
-  historicalApplications: number;
+  /** Projects whose current build contains it. */
+  currentProjects: number;
+  /** Projects that shipped it once but no longer do. */
+  historicalProjects: number;
   /**
    * Distinct package names this line matched.
    *
@@ -164,10 +164,10 @@ export interface BulkSearchSummary {
   /** Entries present somewhere in the inventory. */
   found: number;
   notFound: number;
-  /** Entries in some application's current build - the number that usually matters. */
+  /** Entries in some project's current build - the number that usually matters. */
   inCurrentUse: number;
-  /** Distinct applications touched by any entry, within the requested scope. */
-  applicationsAffected: number;
+  /** Distinct projects touched by any entry, within the requested scope. */
+  projectsAffected: number;
 }
 
 const bulkOptionsSchema = z.object({
@@ -176,7 +176,7 @@ const bulkOptionsSchema = z.object({
   includeInactive: z.coerce.boolean().default(false),
   /**
    * `rollup` is one row per input line. `matches` is the flat package ×
-   * application table, which reuses the single search's row shape and is
+   * project table, which reuses the single search's row shape and is
    * paginated.
    */
   view: z.enum(["rollup", "matches"]).default("rollup"),

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthProvider.tsx";
-import { EnvironmentSwitcher } from "../environments/EnvironmentSwitcher.tsx";
+import { useEnvironment } from "../environments/EnvironmentProvider.tsx";
+import { ALL_ENVIRONMENTS_PATH, EnvironmentSwitcher } from "../environments/EnvironmentSwitcher.tsx";
 import { WEB_MODULES } from "../modules/index.tsx";
 import { useEnabledModuleIds } from "../modules/ModuleGate.tsx";
 import { Badge, Button } from "./ui.tsx";
@@ -13,12 +14,12 @@ type NavItem = { to: string; label: string; end: boolean; section: NavSection };
 /** The core pages. Modules add their own entries (modules/index.tsx). */
 const CORE_NAV: NavItem[] = [
   { to: "/", label: "Overview", end: true, section: "estate" },
-  { to: "/applications", label: "Applications", end: false, section: "estate" },
-  { to: "/search", label: "Package search", end: false, section: "estate" },
+  { to: "/projects", label: "Projects", end: false, section: "estate" },
+  { to: "/search", label: "Package Search", end: false, section: "estate" },
 ];
 
 const SECTION_TITLES: Record<NavSection, string> = {
-  you: "Your work",
+  you: "Your Work",
   estate: "Estate",
   reports: "Reports",
 };
@@ -131,7 +132,12 @@ export function Layout() {
   const navigate = useNavigate();
   // Cached for a minute by the query, so this does not add a request per navigation.
   const enabledModules = useEnabledModuleIds();
-  const items = [...CORE_NAV, ...moduleNav(enabledModules, user)];
+  const { environments } = useEnvironment();
+  // The cross-environment page exists only once there is something to compare.
+  const acrossNav: NavItem[] = environments.length >= 2
+    ? [{ to: ALL_ENVIRONMENTS_PATH, label: "Environments Overview", end: true, section: "estate" }]
+    : [];
+  const items = [CORE_NAV[0]!, ...acrossNav, ...CORE_NAV.slice(1), ...moduleNav(enabledModules, user)];
   // Your work first, then the estate, then reports: the order a person's day goes in.
   const sections = (["you", "estate", "reports"] as const)
     .map((section) => ({ section, items: items.filter((i) => i.section === section) }))
@@ -246,7 +252,7 @@ export function Layout() {
         */}
         <nav
           aria-label="Main"
-          className={`sticky top-[57px] hidden shrink-0 self-start py-6 md:flex md:flex-col ${collapsed ? "w-12 items-center" : "w-48"}`}
+          className={`sticky top-[57px] z-[15] hidden shrink-0 self-start py-6 md:flex md:flex-col ${collapsed ? "w-12 items-center" : "w-48"}`}
         >
           {sections.map((g, i) => (
             <div key={g.section} className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>

@@ -11,10 +11,10 @@ import {
   type TeamFilter,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { ReadScope } from "../environments/environment.service.js";
-import { filteredApplications } from "../inventory/team-filter.js";
-import { APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE, NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
+import { filteredProjects } from "../inventory/team-filter.js";
+import { APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import {
   attentionProjects,
   baselineBuild,
@@ -49,7 +49,7 @@ const CAP = (): SQL => listCapSql();
  * The progress half of Analytics: how each project's vulnerabilities moved from build to build,
  * how often it builds, and which projects and packages need attention.
  *
- * Every query starts from the applications the reader may see in one estate, narrowed by the
+ * Every query starts from the projects the reader may see in one estate, narrowed by the
  * team filter, never inactive. Findings are judged by today's database throughout and exclude
  * accepted risks through the shared predicate.
  */
@@ -65,7 +65,7 @@ export class ProgressService {
     vulnEnabled: boolean;
   }): Promise<Pick<AnalyticsReport, "progress" | "attention" | "buildDeltas">> {
     const { scope, filter, periodStart, now, settings, vulnEnabled } = args;
-    const apps = filteredApplications(scope, filter);
+    const apps = filteredProjects(scope, filter);
 
     const projects = await this.projects(apps);
     const cadenceStart = new Date(now.getTime() - settings.cadenceWindowDays * 86_400_000);
@@ -74,9 +74,9 @@ export class ProgressService {
 
     const byApp = new Map<string, BuildFact[]>();
     for (const b of builds) {
-      const list = byApp.get(b.applicationId) ?? [];
+      const list = byApp.get(b.instanceId) ?? [];
       list.push(b);
-      byApp.set(b.applicationId, list);
+      byApp.set(b.instanceId, list);
     }
 
     // Pairs per project, and the comparable ones the findings query has to look at.
@@ -106,7 +106,7 @@ export class ProgressService {
       const startCH = baseline?.criticalHigh ?? null;
       const timing = fixTimes.get(p.id);
       return {
-        applicationId: p.id,
+        instanceId: p.id,
         name: p.name,
         status: p.status,
         squads: p.squads,
@@ -132,7 +132,7 @@ export class ProgressService {
     });
 
     const flaggedProjects = attentionProjects(progress, risk, settings);
-    const flagged = new Set(flaggedProjects.map((p) => p.applicationId));
+    const flagged = new Set(flaggedProjects.map((p) => p.instanceId));
 
     const [packages, fragmentationRising] = await Promise.all([
       vulnEnabled ? this.attentionPackages(apps) : Promise.resolve([]),
@@ -167,13 +167,13 @@ export class ProgressService {
   private async projects(apps: SQL) {
     const rows = await this.deps.db.execute<Row<ProjectRow>>(sql`
       SELECT a.id, a.name, a.status, a.latest_scan_id,
-             coalesce((SELECT array_agg(s.name ORDER BY s.name) FROM squad_application sa
-                        JOIN squad s ON s.id = sa.squad_id WHERE sa.application_id = a.id), '{}') AS squads,
-             coalesce((SELECT array_agg(t.name ORDER BY t.name) FROM tribe_application ta
-                        JOIN tribe t ON t.id = ta.tribe_id WHERE ta.application_id = a.id), '{}') AS tribes,
+             coalesce((SELECT array_agg(s.name ORDER BY s.name) FROM squad_project sa
+                        JOIN squad s ON s.id = sa.squad_id WHERE sa.project_id = a.project_id), '{}') AS squads,
+             coalesce((SELECT array_agg(t.name ORDER BY t.name) FROM tribe_project ta
+                        JOIN tribe t ON t.id = ta.tribe_id WHERE ta.project_id = a.project_id), '{}') AS tribes,
              vs.app_critical + vs.os_critical AS open_critical,
              vs.app_high + vs.os_high AS open_high
-      FROM application a
+      FROM project_instance a
       LEFT JOIN scan_vuln_summary vs ON vs.scan_id = a.latest_scan_id
       WHERE a.status <> 'inactive' AND ${apps}
       ORDER BY lower(a.name)
@@ -200,16 +200,16 @@ export class ProgressService {
   private async builds(apps: SQL, cutoff: Date): Promise<BuildFact[]> {
     const rows = await this.deps.db.execute<Row<BuildRow>>(sql`
       WITH ranked AS (
-        SELECT s.id, s.application_id, s.created_at, s.sbom_sha256, s.build_number,
+        SELECT s.id, s.instance_id, s.created_at, s.sbom_sha256, s.build_number,
                row_number() OVER (
-                 PARTITION BY s.application_id, (s.created_at >= ${cutoff})
+                 PARTITION BY s.instance_id, (s.created_at >= ${cutoff})
                  ORDER BY s.created_at DESC, s.id DESC
                ) AS rn
         FROM scan s
-        JOIN application a ON a.id = s.application_id
+        JOIN project_instance a ON a.id = s.instance_id
         WHERE a.status <> 'inactive' AND ${apps}
       )
-      SELECT r.id, r.application_id, r.created_at, r.sbom_sha256, r.build_number,
+      SELECT r.id, r.instance_id, r.created_at, r.sbom_sha256, r.build_number,
              (vs.scan_id IS NOT NULL) AS assessed,
              vs.app_critical + vs.app_high + vs.os_critical + vs.os_high AS critical_high
       FROM ranked r
@@ -217,7 +217,7 @@ export class ProgressService {
       WHERE r.created_at >= ${cutoff} OR r.rn <= ${BUILDS_BEFORE_WINDOW}
     `);
     return rowsOf(rows).map((r) => ({
-      applicationId: r.application_id,
+      instanceId: r.instance_id,
       scanId: r.id,
       createdAt: new Date(r.created_at),
       sha: r.sbom_sha256,
@@ -285,14 +285,14 @@ export class ProgressService {
   private async fixTimes(pairs: readonly BuildPair[]): Promise<Map<string, { mean: number; count: number }>> {
     const out = new Map<string, { mean: number; count: number }>();
     if (pairs.length === 0) return out;
-    const rows = await this.deps.db.execute<Row<{ application_id: string; mean_days: number | string; fixes: number | string }>>(sql`
+    const rows = await this.deps.db.execute<Row<{ instance_id: string; mean_days: number | string; fixes: number | string }>>(sql`
       WITH ${keyedFindings(pairs)},
       fixed AS (
         SELECT k.to_scan, k.n, k.e, k.vid FROM keyed k
         WHERE k.in_from AND NOT k.in_to AND k.severity IN ('critical', 'high')
       ),
       timed AS (
-        SELECT s.application_id,
+        SELECT s.instance_id,
                extract(epoch FROM (s.created_at - fs.first_seen)) / 86400 AS days
         FROM fixed x
         JOIN scan s ON s.id = x.to_scan
@@ -300,16 +300,16 @@ export class ProgressService {
           SELECT min(sc.created_at) AS first_seen
           FROM component c2
           JOIN component_vulnerability cv2 ON cv2.component_id = c2.id AND cv2.vulnerability_id = x.vid
-          JOIN scan_component sc ON sc.component_id = c2.id AND sc.application_id = s.application_id
+          JOIN scan_component sc ON sc.component_id = c2.id AND sc.instance_id = s.instance_id
           WHERE lower(c2.name) = x.n AND c2.ecosystem = x.e AND sc.created_at < s.created_at
         ) fs
         WHERE fs.first_seen IS NOT NULL
       )
-      SELECT application_id, avg(days) AS mean_days, count(*)::int AS fixes
-      FROM timed GROUP BY application_id
+      SELECT instance_id, avg(days) AS mean_days, count(*)::int AS fixes
+      FROM timed GROUP BY instance_id
     `);
     for (const r of rowsOf(rows)) {
-      out.set(r.application_id, { mean: Math.round(Number(r.mean_days) * 10) / 10, count: Number(r.fixes) });
+      out.set(r.instance_id, { mean: Math.round(Number(r.mean_days) * 10) / 10, count: Number(r.fixes) });
     }
     return out;
   }
@@ -323,12 +323,13 @@ export class ProgressService {
    * ignored for a year just because the package is old.
    */
   private async currentRisk(apps: SQL, now: Date): Promise<Map<string, CurrentRiskFacts>> {
+    const shown = shownAdvisoryId(sql`v.id`, sql`v.aliases`);
     const [kevRows, critRows] = await Promise.all([
-      this.deps.db.execute<Row<{ application_id: string; ids: string[]; n: number | string }>>(sql`
-        SELECT a.id AS application_id,
-               (array_agg(DISTINCT v.id ORDER BY v.id))[1:5] AS ids,
+      this.deps.db.execute<Row<{ instance_id: string; ids: string[]; n: number | string }>>(sql`
+        SELECT a.id AS instance_id,
+               (array_agg(DISTINCT ${shown} ORDER BY ${shown}))[1:5] AS ids,
                count(DISTINCT v.id)::int AS n
-        FROM application a
+        FROM project_instance a
         JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
         JOIN component c ON c.id = sc.component_id
         JOIN component_vulnerability cv ON cv.component_id = c.id
@@ -336,26 +337,26 @@ export class ProgressService {
         WHERE a.status <> 'inactive' AND ${apps} AND ${NOT_SUPPRESSED}
         GROUP BY a.id
       `),
-      this.deps.db.execute<Row<{ application_id: string; vid: string; package: string; open_since: Date | string }>>(sql`
+      this.deps.db.execute<Row<{ instance_id: string; shown: string; package: string; open_since: Date | string }>>(sql`
         WITH open_findings AS (
-          SELECT a.id AS application_id, lower(c.name) AS n, c.ecosystem AS e, min(c.name) AS package,
-                 v.id AS vid, min(cv.first_seen_at) AS known_since
-          FROM application a
+          SELECT a.id AS instance_id, lower(c.name) AS n, c.ecosystem AS e, min(c.name) AS package,
+                 v.id AS vid, ${shown} AS shown, min(cv.first_seen_at) AS known_since
+          FROM project_instance a
           JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
           JOIN component c ON c.id = sc.component_id
           JOIN component_vulnerability cv ON cv.component_id = c.id AND cv.fix_state = 'fixed'
           JOIN vulnerability v ON v.id = cv.vulnerability_id AND v.severity = 'critical'
           WHERE a.status <> 'inactive' AND ${apps} AND ${NOT_SUPPRESSED}
-          GROUP BY a.id, lower(c.name), c.ecosystem, v.id
+          GROUP BY a.id, lower(c.name), c.ecosystem, v.id, v.aliases
         )
-        SELECT o.application_id, o.vid, o.package,
+        SELECT o.instance_id, o.shown, o.package,
                greatest(o.known_since, coalesce(fs.first_seen, o.known_since)) AS open_since
         FROM open_findings o
         CROSS JOIN LATERAL (
           SELECT min(sc.created_at) AS first_seen
           FROM component c2
           JOIN component_vulnerability cv2 ON cv2.component_id = c2.id AND cv2.vulnerability_id = o.vid
-          JOIN scan_component sc ON sc.component_id = c2.id AND sc.application_id = o.application_id
+          JOIN scan_component sc ON sc.component_id = c2.id AND sc.instance_id = o.instance_id
           WHERE lower(c2.name) = o.n AND c2.ecosystem = o.e
         ) fs
       `),
@@ -371,11 +372,11 @@ export class ProgressService {
       return e;
     };
     for (const r of rowsOf(kevRows)) {
-      entry(r.application_id).knownExploited = { count: Number(r.n), ids: r.ids ?? [] };
+      entry(r.instance_id).knownExploited = { count: Number(r.n), ids: r.ids ?? [] };
     }
     for (const r of rowsOf(critRows)) {
-      entry(r.application_id).criticalFixable.push({
-        vulnerabilityId: r.vid,
+      entry(r.instance_id).criticalFixable.push({
+        vulnerabilityId: r.shown,
         packageName: r.package,
         openDays: (now.getTime() - new Date(r.open_since).getTime()) / 86_400_000,
       });
@@ -385,18 +386,18 @@ export class ProgressService {
 
   /**
    * Application dependencies to upgrade first: critical or known-exploited advisories that have
-   * a fixed version, ranked by how many applications one upgrade would clear.
+   * a fixed version, ranked by how many projects one upgrade would clear.
    */
   private async attentionPackages(apps: SQL): Promise<AttentionPackage[]> {
     const rows = await this.deps.db.execute<Row<AttentionPackageRow>>(sql`
       SELECT lower(c.name) AS n, c.ecosystem, min(c.name) AS name,
-             count(DISTINCT a.id)::int AS applications,
-             (array_agg(DISTINCT a.name ORDER BY a.name))[1:${CAP()}] AS application_list,
+             count(DISTINCT a.id)::int AS projects,
+             (array_agg(DISTINCT a.name ORDER BY a.name))[1:${CAP()}] AS project_list,
              count(DISTINCT v.id) FILTER (WHERE v.severity = 'critical')::int AS critical,
              count(DISTINCT v.id) FILTER (WHERE v.known_exploited)::int AS kev,
              count(DISTINCT coalesce(c.version, ''))::int AS versions,
              (array_agg(DISTINCT fv ORDER BY fv) FILTER (WHERE fv IS NOT NULL))[1:5] AS fix_versions
-      FROM application a
+      FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id
       JOIN component_vulnerability cv ON cv.component_id = c.id AND cv.fix_state = 'fixed'
@@ -405,11 +406,11 @@ export class ProgressService {
       WHERE a.status <> 'inactive' AND ${apps} AND ${APP_DEPENDENCY_PREDICATE} AND ${NOT_SUPPRESSED}
         AND (v.severity = 'critical' OR v.known_exploited)
       GROUP BY lower(c.name), c.ecosystem
-      ORDER BY applications DESC, kev DESC, critical DESC, lower(min(c.name)) ASC
+      ORDER BY projects DESC, kev DESC, critical DESC, lower(min(c.name)) ASC
       LIMIT ${PACKAGE_LIMIT}
     `);
     return rowsOf(rows).map((r) => {
-      const apps = Number(r.applications);
+      const apps = Number(r.projects);
       const critical = Number(r.critical);
       const kev = Number(r.kev);
       const what = [
@@ -421,13 +422,13 @@ export class ProgressService {
       return {
         name: r.name,
         ecosystem: r.ecosystem,
-        applications: apps,
-        applicationList: r.application_list ?? [],
+        projects: apps,
+        projectList: r.project_list ?? [],
         critical,
         knownExploited: kev,
         versionsInUse: Number(r.versions),
         fixVersions: r.fix_versions ?? [],
-        reason: `${what} with a fix available, in ${apps} application${apps === 1 ? "" : "s"} - one upgrade clears ${apps === 1 ? "it" : "all of them"}.`,
+        reason: `${what} with a fix available, in ${apps} project${apps === 1 ? "" : "s"} - one upgrade clears ${apps === 1 ? "it" : "all of them"}.`,
       };
     });
   }
@@ -445,17 +446,17 @@ export class ProgressService {
     const rows = await this.deps.db.execute<Row<FragmentationRow>>(sql`
       WITH counted AS (
         SELECT sc.scan_id = ANY(${sql.param(pairs.map((p) => p.now))}::uuid[]) AS is_now,
-               lower(c.name) AS n, c.ecosystem AS e, c.name, c.version, sc.application_id
+               lower(c.name) AS n, c.ecosystem AS e, c.name, c.version, sc.instance_id
         FROM scan_component sc
         JOIN component c ON c.id = sc.component_id
-        JOIN application a ON a.id = sc.application_id
+        JOIN project_instance a ON a.id = sc.instance_id
         WHERE sc.scan_id = ANY(${sql.param([...pairs.map((p) => p.now), ...pairs.map((p) => p.before)])}::uuid[])
           AND ${apps} AND ${APP_DEPENDENCY_PREDICATE}
       )
       SELECT min(name) AS name, e AS ecosystem,
              count(DISTINCT coalesce(version, '')) FILTER (WHERE NOT is_now)::int AS v_before,
              count(DISTINCT coalesce(version, '')) FILTER (WHERE is_now)::int AS v_now,
-             count(DISTINCT application_id) FILTER (WHERE is_now)::int AS applications
+             count(DISTINCT instance_id) FILTER (WHERE is_now)::int AS projects
       FROM counted
       GROUP BY n, e
       HAVING count(DISTINCT coalesce(version, '')) FILTER (WHERE is_now) > 1
@@ -463,7 +464,7 @@ export class ProgressService {
            > count(DISTINCT coalesce(version, '')) FILTER (WHERE NOT is_now)
       ORDER BY (count(DISTINCT coalesce(version, '')) FILTER (WHERE is_now)
               - count(DISTINCT coalesce(version, '')) FILTER (WHERE NOT is_now)) DESC,
-               applications DESC, lower(min(name)) ASC
+               projects DESC, lower(min(name)) ASC
       LIMIT ${PACKAGE_LIMIT}
     `);
     return rowsOf(rows).map((r) => ({
@@ -471,7 +472,7 @@ export class ProgressService {
       ecosystem: r.ecosystem,
       versionsAtStart: Number(r.v_before),
       versionsNow: Number(r.v_now),
-      applications: Number(r.applications),
+      projects: Number(r.projects),
     }));
   }
 }
@@ -498,7 +499,7 @@ function keyedFindings(pairs: readonly BuildPair[]): SQL {
       JOIN component c ON c.id = sc.component_id
       JOIN component_vulnerability cv ON cv.component_id = c.id
       JOIN vulnerability v ON v.id = cv.vulnerability_id
-      JOIN application a ON a.id = sc.application_id
+      JOIN project_instance a ON a.id = sc.instance_id
       WHERE ${NOT_SUPPRESSED}
     ),
     sides AS (
@@ -529,7 +530,7 @@ interface ProjectRow {
 
 interface BuildRow {
   id: string;
-  application_id: string;
+  instance_id: string;
   created_at: Date | string;
   sbom_sha256: string;
   build_number: string | null;
@@ -540,8 +541,8 @@ interface BuildRow {
 interface AttentionPackageRow {
   name: string;
   ecosystem: string;
-  applications: number | string;
-  application_list: string[] | null;
+  projects: number | string;
+  project_list: string[] | null;
   critical: number | string;
   kev: number | string;
   versions: number | string;
@@ -553,5 +554,5 @@ interface FragmentationRow {
   ecosystem: string;
   v_before: number | string;
   v_now: number | string;
-  applications: number | string;
+  projects: number | string;
 }

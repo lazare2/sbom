@@ -226,7 +226,7 @@ describe("email template rendering", () => {
   it("leaves an unknown placeholder visible instead of blanking it", () => {
     // A typo has to arrive in the inbox as a typo. Rendering it as an empty string produces
     // a sentence that reads as complete and states something false.
-    expect(renderTemplate("Apps: {{aplications}}", { applications: "9" })).toBe(
+    expect(renderTemplate("Apps: {{aplications}}", { projects: "9" })).toBe(
       "Apps: {{aplications}}",
     );
   });

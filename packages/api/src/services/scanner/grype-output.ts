@@ -491,10 +491,10 @@ export interface ScannablePackage {
  * Builds the CycloneDX document handed to Grype for a batch of components.
  *
  * This is the other half of the component-keyed design. Rather than re-scanning each
- * application's SBOM, the platform's globally deduplicated component set is fed
- * through in batches - so a package shared by forty applications is matched once, and
+ * project's SBOM, the platform's globally deduplicated component set is fed
+ * through in batches - so a package shared by forty projects is matched once, and
  * re-evaluating the whole estate after a database update is one pass over distinct
- * packages instead of one Grype run per application.
+ * packages instead of one Grype run per project.
  *
  * Two details make it work:
  *   - `bom-ref` carries the component id, which comes back as `artifact.id`.

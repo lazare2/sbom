@@ -56,6 +56,12 @@ const SUSPEND_MAX_MS = 24 * 60 * 60 * 1000;
 /** Member state is cached briefly: the admin page polls status, and each check spawns a process. */
 const STATE_TTL_MS = 10_000;
 
+/**
+ * Part of the watermark fingerprint. Raise it when `mergeFindings` changes what counts as one
+ * finding, so every stored package is matched again under the new rule.
+ */
+const MERGE_RULES = 2;
+
 export interface ScannerMember {
   name: VulnScanner;
   scanner: VulnerabilityScanner;
@@ -91,6 +97,8 @@ export class CompositeScanner implements VulnerabilityScanner {
        * its id or an alias - keyed by the upper-cased name.
        */
       knownAdvisories: (names: string[]) => Promise<Map<string, string>>;
+      /** Which of these ids carry an accepted risk in force, upper-cased. */
+      acceptedAdvisories: (ids: string[]) => Promise<Set<string>>;
       /** Where each scanner's database comes from, for the admin screen. */
       updateSources: Record<VulnScanner, () => Promise<string | null>>;
       logger: FastifyBaseLogger;
@@ -188,10 +196,7 @@ export class CompositeScanner implements VulnerabilityScanner {
 
   /** Which scanners and which database builds the current findings come from. */
   private fingerprint(usable: MemberState[]): string {
-    return usable
-      .map((s) => `${s.name}@${s.db.builtAt!.toISOString()}`)
-      .sort()
-      .join("|");
+    return [...usable.map((s) => `${s.name}@${s.db.builtAt!.toISOString()}`).sort(), `merge@${MERGE_RULES}`].join("|");
   }
 
   async watermark(): Promise<Date | null> {
@@ -348,9 +353,12 @@ export class CompositeScanner implements VulnerabilityScanner {
     }
 
     const names = [...new Set(collected.flatMap((f) => [f.vulnerabilityId, ...f.aliases]))];
-    const known = await this.deps.knownAdvisories(names);
+    const [known, accepted] = await Promise.all([
+      this.deps.knownAdvisories(names),
+      this.deps.acceptedAdvisories([...new Set(collected.map((f) => f.vulnerabilityId))]),
+    ]);
     return {
-      findings: mergeFindings(collected, known),
+      findings: mergeFindings(collected, known, accepted),
       grypeVersion: usable.map((s) => `${s.name} ${s.availability.version ?? ""}`.trim()).join(", "),
       dbBuiltAt: watermark,
       unmappedFindings,

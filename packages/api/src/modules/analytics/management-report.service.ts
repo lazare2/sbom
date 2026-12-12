@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { shownAdvisoryId } from "../vulnerabilities/scope.js";
 import {
   EMPTY_TEAM_FILTER,
   reportPeriods,
@@ -22,7 +23,7 @@ import {
 import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import type { ReadScope } from "../environments/environment.service.js";
-import { filteredApplications } from "../inventory/team-filter.js";
+import { filteredProjects } from "../inventory/team-filter.js";
 import { addDays, localDate } from "../reports/period.js";
 import type { SettingsService } from "../settings/settings.service.js";
 
@@ -109,18 +110,18 @@ export class ManagementReportService {
         SELECT 'end', severity, NULL FROM fe
         UNION ALL
         SELECT 'added', e.severity, NULL FROM fe e
-        WHERE e.application_id IN (SELECT application_id FROM aps)
+        WHERE e.instance_id IN (SELECT instance_id FROM aps)
           AND NOT EXISTS (SELECT 1 FROM fs x WHERE ${sameFinding("e", "x")})
         UNION ALL
         SELECT 'fixed', x.severity,
                coalesce(CASE WHEN x.closed_on <= ${period.to}::date THEN x.closed_reason END, 'fixed')
         FROM fs x
-        WHERE x.application_id IN (SELECT application_id FROM ape)
+        WHERE x.instance_id IN (SELECT instance_id FROM ape)
           AND NOT EXISTS (SELECT 1 FROM fe e WHERE ${sameFinding("e", "x")})
         UNION ALL
-        SELECT 'new', e.severity, NULL FROM fe e WHERE e.application_id NOT IN (SELECT application_id FROM aps)
+        SELECT 'new', e.severity, NULL FROM fe e WHERE e.instance_id NOT IN (SELECT instance_id FROM aps)
         UNION ALL
-        SELECT 'removed', x.severity, NULL FROM fs x WHERE x.application_id NOT IN (SELECT application_id FROM ape)
+        SELECT 'removed', x.severity, NULL FROM fs x WHERE x.instance_id NOT IN (SELECT instance_id FROM ape)
       )
       SELECT kind, severity, reason, count(*)::int AS n FROM flows GROUP BY kind, severity, reason
       UNION ALL
@@ -191,36 +192,36 @@ export class ManagementReportService {
 
   /** The projects that arrived and left during the report's period. */
   private async cohorts(ctx: Ctx, period: ReportPeriodRange) {
-    const rows = await this.deps.db.execute<Row<{ side: "new" | "removed"; application_id: string; name: string }>>(sql`
+    const rows = await this.deps.db.execute<Row<{ side: "new" | "removed"; instance_id: string; name: string }>>(sql`
       WITH ${presentAt(ctx, "aps", addDays(period.from, -1))},
            ${presentAt(ctx, "ape", period.to)}
-      SELECT 'new' AS side, application_id, application_name AS name FROM ape
-      WHERE application_id NOT IN (SELECT application_id FROM aps)
+      SELECT 'new' AS side, instance_id, project_name AS name FROM ape
+      WHERE instance_id NOT IN (SELECT instance_id FROM aps)
       UNION ALL
-      SELECT 'removed', application_id, application_name FROM aps
-      WHERE application_id NOT IN (SELECT application_id FROM ape)
+      SELECT 'removed', instance_id, project_name FROM aps
+      WHERE instance_id NOT IN (SELECT instance_id FROM ape)
       ORDER BY 3
     `);
     const list = rowsOf(rows);
-    const squads = await this.memberships(list.map((r) => r.application_id));
-    const ids = list.map((r) => r.application_id);
+    const squads = await this.memberships(list.map((r) => r.instance_id));
+    const ids = list.map((r) => r.instance_id);
     const details = new Map<string, { created_at: Date | string; created_by_label: string | null }>();
     if (ids.length > 0) {
       const found = await this.deps.db.execute<
         Row<{ id: string; created_at: Date | string; created_by_label: string | null }>
-      >(sql`SELECT id, created_at, created_by_label FROM application WHERE id IN (${sql.join(
+      >(sql`SELECT id, created_at, created_by_label FROM project_instance WHERE id IN (${sql.join(
         ids.map((id) => sql`${id}::uuid`),
         sql`, `,
       )})`);
       for (const d of rowsOf(found)) details.set(d.id, d);
     }
     const ref = (r: (typeof list)[number]): ReportProjectRef => {
-      const d = details.get(r.application_id);
+      const d = details.get(r.instance_id);
       return {
-        applicationId: r.application_id,
+        instanceId: r.instance_id,
         name: r.name,
-        squads: squads.get(r.application_id)?.squads ?? [],
-        tribes: squads.get(r.application_id)?.tribes ?? [],
+        squads: squads.get(r.instance_id)?.squads ?? [],
+        tribes: squads.get(r.instance_id)?.tribes ?? [],
         createdAt: d ? new Date(d.created_at).toISOString() : null,
         createdBy: d?.created_by_label ?? null,
         exists: d !== undefined,
@@ -235,50 +236,53 @@ export class ManagementReportService {
   /** Everything read from the open findings at the end of the report's period. */
   private async endLists(ctx: Ctx, endDay: string) {
     const base = sql`${presentAt(ctx, "ape", endDay)}, ${openAt(ctx, "fe", endDay, "ape")}`;
-    const displayId = sql`coalesce(
-      (SELECT al FROM unnest(v.aliases) al WHERE al LIKE 'CVE-%' ORDER BY al LIMIT 1), fe.vulnerability_id)`;
+    const displayId = shownAdvisoryId(sql`fe.vulnerability_id`, sql`v.aliases`);
 
     const [projects, exploited, exploitedTotals, packages, vulns, squads, tribes] = await Promise.all([
-      this.deps.db.execute<Row<{ application_id: string; name: string; c: number; h: number; k: number }>>(sql`
+      this.deps.db.execute<Row<{ instance_id: string; name: string; c: number; h: number; m: number; l: number; k: number }>>(sql`
         WITH ${base}
-        SELECT p.application_id, p.application_name AS name,
+        SELECT p.instance_id, p.project_name AS name,
                count(*) FILTER (WHERE fe.severity = 'critical')::int AS c,
                count(*) FILTER (WHERE fe.severity = 'high')::int AS h,
+               count(*) FILTER (WHERE fe.severity = 'medium')::int AS m,
+               count(*) FILTER (WHERE fe.severity = 'low')::int AS l,
                count(*) FILTER (WHERE fe.known_exploited)::int AS k
-        FROM ape p JOIN fe ON fe.application_id = p.application_id
-        GROUP BY p.application_id, p.application_name
+        FROM ape p JOIN fe ON fe.instance_id = p.instance_id
+        GROUP BY p.instance_id, p.project_name
         HAVING count(*) FILTER (WHERE fe.severity IN ('critical','high')) > 0
         ORDER BY count(*) FILTER (WHERE fe.severity IN ('critical','high')) DESC,
-                 count(*) FILTER (WHERE fe.severity = 'critical') DESC, lower(p.application_name)
+                 count(*) FILTER (WHERE fe.severity = 'critical') DESC, lower(p.project_name)
         LIMIT ${TOP}
       `),
-      this.deps.db.execute<Row<{ application_id: string; name: string; k: number; ids: string[] }>>(sql`
+      this.deps.db.execute<Row<{ instance_id: string; name: string; k: number; ids: string[] }>>(sql`
         WITH ${base}
-        SELECT p.application_id, p.application_name AS name, count(*)::int AS k,
+        SELECT p.instance_id, p.project_name AS name, count(*)::int AS k,
                array_agg(DISTINCT ${displayId}) AS ids
         FROM ape p
-        JOIN fe ON fe.application_id = p.application_id AND fe.known_exploited
+        JOIN fe ON fe.instance_id = p.instance_id AND fe.known_exploited
         LEFT JOIN vulnerability v ON v.id = fe.vulnerability_id
-        GROUP BY p.application_id, p.application_name
-        ORDER BY 3 DESC, lower(p.application_name)
+        GROUP BY p.instance_id, p.project_name
+        ORDER BY 3 DESC, lower(p.project_name)
         LIMIT ${TOP}
       `),
       this.deps.db.execute<Row<{ findings: number; vulns: number; projects: number }>>(sql`
         WITH ${base}
         SELECT count(*)::int AS findings, count(DISTINCT vulnerability_id)::int AS vulns,
-               count(DISTINCT application_id)::int AS projects
+               count(DISTINCT instance_id)::int AS projects
         FROM fe WHERE known_exploited
       `),
-      this.deps.db.execute<Row<{ name: string; ecosystem: string; members: string[] | null; versions: number; c: number; h: number; k: number; projects: number; fixes: string[] | null }>>(sql`
+      this.deps.db.execute<Row<{ name: string; ecosystem: string; members: string[] | null; versions: number; c: number; h: number; m: number; l: number; k: number; projects: number; fixes: string[] | null }>>(sql`
         WITH ${base}
         SELECT g.source AS name, g.ecosystem,
-               array_agg(DISTINCT g.member ORDER BY g.member) AS members,
-               count(DISTINCT g.package_version)::int AS versions,
+               array_agg(DISTINCT g.member ORDER BY g.member) FILTER (WHERE g.ch) AS members,
+               count(DISTINCT g.package_version) FILTER (WHERE g.ch)::int AS versions,
                count(DISTINCT g.vulnerability_id) FILTER (WHERE g.severity = 'critical')::int AS c,
                count(DISTINCT g.vulnerability_id) FILTER (WHERE g.severity = 'high')::int AS h,
-               count(DISTINCT g.vulnerability_id) FILTER (WHERE g.known_exploited)::int AS k,
-               count(DISTINCT g.application_id)::int AS projects,
-               (array_agg(DISTINCT fv.v ORDER BY fv.v DESC) FILTER (WHERE fv.v IS NOT NULL))[1:3] AS fixes
+               count(DISTINCT g.vulnerability_id) FILTER (WHERE g.severity = 'medium')::int AS m,
+               count(DISTINCT g.vulnerability_id) FILTER (WHERE g.severity = 'low')::int AS l,
+               count(DISTINCT g.vulnerability_id) FILTER (WHERE g.known_exploited AND g.ch)::int AS k,
+               count(DISTINCT g.instance_id) FILTER (WHERE g.ch)::int AS projects,
+               (array_agg(DISTINCT fv.v ORDER BY fv.v DESC) FILTER (WHERE fv.v IS NOT NULL AND g.ch))[1:3] AS fixes
         FROM (
           /*
             Packages built from one source are one row: a distribution splits openssl into
@@ -286,27 +290,30 @@ export class ManagementReportService {
             the package URL's "upstream" qualifier, without any version it carries.
           */
           SELECT fe.*, coalesce(comp.name, fe.package_name) AS member,
+                 fe.severity IN ('critical','high') AS ch,
                  coalesce(nullif(lower(split_part(replace(substring(comp.purl from 'upstream=([^&]+)'), '%40', '@'), '@', 1)), ''),
                           lower(coalesce(comp.name, fe.package_name))) AS source,
                  fe.package_ecosystem AS ecosystem
           FROM fe
           LEFT JOIN component comp ON comp.id = fe.component_id
-          WHERE fe.severity IN ('critical','high')
         ) g
         LEFT JOIN component_vulnerability cv
                ON cv.component_id = g.component_id AND cv.vulnerability_id = g.vulnerability_id
         LEFT JOIN LATERAL unnest(coalesce(cv.fix_versions, '{}')) AS fv(v) ON true
         GROUP BY g.ecosystem, g.source
-        ORDER BY count(DISTINCT g.vulnerability_id) DESC, count(DISTINCT g.application_id) DESC, 1
+        /* Medium and low are counted for the row, but ranking stays on critical and high. */
+        HAVING bool_or(g.ch)
+        ORDER BY count(DISTINCT g.vulnerability_id) FILTER (WHERE g.ch) DESC,
+                 count(DISTINCT g.instance_id) FILTER (WHERE g.ch) DESC, 1
         LIMIT ${TOP}
       `),
       this.deps.db.execute<Row<{ id: string; vid: string; severity: string; k: boolean; packages: string[]; projects: number; fix: boolean }>>(sql`
         WITH ${base}
-        SELECT ${displayId} AS id, fe.vulnerability_id AS vid,
+        SELECT ${displayId} AS id, min(fe.vulnerability_id) AS vid,
                CASE WHEN bool_or(fe.severity = 'critical') THEN 'critical' ELSE 'high' END AS severity,
                bool_or(fe.known_exploited) AS k,
                (array_agg(DISTINCT coalesce(comp.name, fe.package_name)))[1:3] AS packages,
-               count(DISTINCT fe.application_id)::int AS projects,
+               count(DISTINCT fe.instance_id)::int AS projects,
                coalesce(bool_or(cv.fix_state = 'fixed'), false) AS fix
         FROM fe
         LEFT JOIN vulnerability v ON v.id = fe.vulnerability_id
@@ -314,66 +321,75 @@ export class ManagementReportService {
         LEFT JOIN component_vulnerability cv
                ON cv.component_id = fe.component_id AND cv.vulnerability_id = fe.vulnerability_id
         WHERE fe.severity IN ('critical','high')
-        GROUP BY fe.vulnerability_id, v.aliases
+        -- One row per CVE: scanner advisories that name the same CVE are merged.
+        GROUP BY 1
         ORDER BY 6 DESC, (CASE WHEN bool_or(fe.severity = 'critical') THEN 0 ELSE 1 END), 1
         LIMIT ${TOP}
       `),
-      this.deps.db.execute<Row<{ name: string; tribes: string[] | null; projects: number; with_ch: number; c: number; h: number }>>(sql`
+      this.deps.db.execute<Row<{ name: string; tribes: string[] | null; projects: number; with_ch: number; c: number; h: number; m: number; l: number }>>(sql`
         WITH ${base}
         SELECT sq.name,
                (SELECT array_agg(t.name ORDER BY t.name) FROM squad_tribe st JOIN tribe t ON t.id = st.tribe_id
                  WHERE st.squad_id = sq.id) AS tribes,
-               count(DISTINCT p.application_id)::int AS projects,
-               count(DISTINCT fe.application_id) FILTER (WHERE fe.severity IN ('critical','high'))::int AS with_ch,
-               count(fe.application_id) FILTER (WHERE fe.severity = 'critical')::int AS c,
-               count(fe.application_id) FILTER (WHERE fe.severity = 'high')::int AS h
+               count(DISTINCT p.instance_id)::int AS projects,
+               count(DISTINCT fe.instance_id) FILTER (WHERE fe.severity IN ('critical','high'))::int AS with_ch,
+               count(fe.instance_id) FILTER (WHERE fe.severity = 'critical')::int AS c,
+               count(fe.instance_id) FILTER (WHERE fe.severity = 'high')::int AS h,
+               count(fe.instance_id) FILTER (WHERE fe.severity = 'medium')::int AS m,
+               count(fe.instance_id) FILTER (WHERE fe.severity = 'low')::int AS l
         FROM squad sq
-        JOIN squad_application sa ON sa.squad_id = sq.id
-        JOIN ape p ON p.application_id = sa.application_id
-        LEFT JOIN fe ON fe.application_id = p.application_id
+        JOIN squad_project sa ON sa.squad_id = sq.id
+        JOIN project_instance sa_app ON sa_app.project_id = sa.project_id
+        JOIN ape p ON p.instance_id = sa_app.id
+        LEFT JOIN fe ON fe.instance_id = p.instance_id
         GROUP BY sq.id, sq.name
-        ORDER BY count(fe.application_id) FILTER (WHERE fe.severity IN ('critical','high')) DESC,
-                 count(fe.application_id) FILTER (WHERE fe.severity = 'critical') DESC, lower(sq.name)
+        ORDER BY count(fe.instance_id) FILTER (WHERE fe.severity IN ('critical','high')) DESC,
+                 count(fe.instance_id) FILTER (WHERE fe.severity = 'critical') DESC, lower(sq.name)
         LIMIT ${TOP}
       `),
-      this.deps.db.execute<Row<{ name: string; squads: number; projects: number; c: number; h: number }>>(sql`
+      this.deps.db.execute<Row<{ name: string; squads: number; projects: number; c: number; h: number; m: number; l: number }>>(sql`
         WITH ${base}
         SELECT t.name,
                (SELECT count(*) FROM squad_tribe st WHERE st.tribe_id = t.id)::int AS squads,
-               count(DISTINCT p.application_id)::int AS projects,
-               count(fe.application_id) FILTER (WHERE fe.severity = 'critical')::int AS c,
-               count(fe.application_id) FILTER (WHERE fe.severity = 'high')::int AS h
+               count(DISTINCT p.instance_id)::int AS projects,
+               count(fe.instance_id) FILTER (WHERE fe.severity = 'critical')::int AS c,
+               count(fe.instance_id) FILTER (WHERE fe.severity = 'high')::int AS h,
+               count(fe.instance_id) FILTER (WHERE fe.severity = 'medium')::int AS m,
+               count(fe.instance_id) FILTER (WHERE fe.severity = 'low')::int AS l
         FROM tribe t
-        JOIN tribe_application ta ON ta.tribe_id = t.id
-        JOIN ape p ON p.application_id = ta.application_id
-        LEFT JOIN fe ON fe.application_id = p.application_id
+        JOIN tribe_project ta ON ta.tribe_id = t.id
+        JOIN project_instance ta_app ON ta_app.project_id = ta.project_id
+        JOIN ape p ON p.instance_id = ta_app.id
+        LEFT JOIN fe ON fe.instance_id = p.instance_id
         GROUP BY t.id, t.name
-        ORDER BY count(fe.application_id) FILTER (WHERE fe.severity IN ('critical','high')) DESC,
-                 count(fe.application_id) FILTER (WHERE fe.severity = 'critical') DESC, lower(t.name)
+        ORDER BY count(fe.instance_id) FILTER (WHERE fe.severity IN ('critical','high')) DESC,
+                 count(fe.instance_id) FILTER (WHERE fe.severity = 'critical') DESC, lower(t.name)
       `),
     ]);
 
     const projectRows = rowsOf(projects);
     const exploitedRows = rowsOf(exploited);
     const members = await this.memberships([
-      ...projectRows.map((r) => r.application_id),
-      ...exploitedRows.map((r) => r.application_id),
+      ...projectRows.map((r) => r.instance_id),
+      ...exploitedRows.map((r) => r.instance_id),
     ]);
     const m = (id: string) => members.get(id) ?? { squads: [], tribes: [] };
     const totals = rowsOf(exploitedTotals)[0];
 
     const topProjects: ReportTopProject[] = projectRows.map((r) => ({
-      applicationId: r.application_id,
+      instanceId: r.instance_id,
       name: r.name,
-      ...m(r.application_id),
+      ...m(r.instance_id),
       critical: Number(r.c),
       high: Number(r.h),
+      medium: Number(r.m),
+      low: Number(r.l),
       exploited: Number(r.k),
     }));
     const exploitedProjects: ReportExploitedProject[] = exploitedRows.map((r) => ({
-      applicationId: r.application_id,
+      instanceId: r.instance_id,
       name: r.name,
-      ...m(r.application_id),
+      ...m(r.instance_id),
       exploited: Number(r.k),
       vulnerabilities: [...(r.ids ?? [])].sort(),
     }));
@@ -384,6 +400,8 @@ export class ManagementReportService {
       versions: Number(r.versions),
       critical: Number(r.c),
       high: Number(r.h),
+      medium: Number(r.m),
+      low: Number(r.l),
       exploited: Number(r.k),
       projects: Number(r.projects),
       fixVersions: r.fixes ?? [],
@@ -404,6 +422,8 @@ export class ManagementReportService {
       projectsWithCriticalHigh: Number(r.with_ch),
       critical: Number(r.c),
       high: Number(r.h),
+      medium: Number(r.m),
+      low: Number(r.l),
     }));
     const tribeRows: ReportTribeRow[] = rowsOf(tribes).map((r) => ({
       name: r.name,
@@ -411,6 +431,8 @@ export class ManagementReportService {
       projects: Number(r.projects),
       critical: Number(r.c),
       high: Number(r.h),
+      medium: Number(r.m),
+      low: Number(r.l),
     }));
 
     return {
@@ -439,7 +461,7 @@ export class ManagementReportService {
     const rows = await this.deps.db.execute<Row<{ name: string; fixed: number; open_start: number }>>(sql`
       WITH ${presentAt(ctx, "aps", startDay)},
            ${presentAt(ctx, "ape", period.to)},
-           both_ends AS (SELECT application_id FROM aps WHERE application_id IN (SELECT application_id FROM ape)),
+           both_ends AS (SELECT instance_id FROM aps WHERE instance_id IN (SELECT instance_id FROM ape)),
            ${openAt(ctx, "fs", startDay, "both_ends")},
            ${openAt(ctx, "fe", period.to, "both_ends")},
       gone AS (
@@ -448,12 +470,12 @@ export class ManagementReportService {
           AND coalesce(CASE WHEN x.closed_on <= ${period.to}::date THEN x.closed_reason END, 'fixed') = 'fixed'
       )
       SELECT sq.name,
-             (SELECT count(*) FROM gone g JOIN squad_application sa2 ON sa2.application_id = g.application_id
+             (SELECT count(*) FROM gone g JOIN project_instance ga ON ga.id = g.instance_id JOIN squad_project sa2 ON sa2.project_id = ga.project_id
                WHERE sa2.squad_id = sq.id)::int AS fixed,
-             (SELECT count(*) FROM fs JOIN squad_application sa3 ON sa3.application_id = fs.application_id
+             (SELECT count(*) FROM fs JOIN project_instance fa ON fa.id = fs.instance_id JOIN squad_project sa3 ON sa3.project_id = fa.project_id
                WHERE sa3.squad_id = sq.id)::int AS open_start
       FROM squad sq
-      WHERE EXISTS (SELECT 1 FROM squad_application sa JOIN both_ends b ON b.application_id = sa.application_id
+      WHERE EXISTS (SELECT 1 FROM squad_project sa JOIN project_instance ba ON ba.project_id = sa.project_id JOIN both_ends b ON b.instance_id = ba.id
                     WHERE sa.squad_id = sq.id)
     `);
     const all: ReportSquadFixes[] = rowsOf(rows).map((r) => ({
@@ -471,11 +493,12 @@ export class ManagementReportService {
     if (unique.length === 0) return out;
     const rows = await this.deps.db.execute<Row<{ id: string; squads: string[] | null; tribes: string[] | null }>>(sql`
       SELECT x.id,
-             (SELECT array_agg(s.name ORDER BY s.name) FROM squad_application sa JOIN squad s ON s.id = sa.squad_id
-               WHERE sa.application_id = x.id) AS squads,
-             (SELECT array_agg(t.name ORDER BY t.name) FROM tribe_application ta JOIN tribe t ON t.id = ta.tribe_id
-               WHERE ta.application_id = x.id) AS tribes
+             (SELECT array_agg(s.name ORDER BY s.name) FROM squad_project sa JOIN squad s ON s.id = sa.squad_id
+               WHERE sa.project_id = xa.project_id) AS squads,
+             (SELECT array_agg(t.name ORDER BY t.name) FROM tribe_project ta JOIN tribe t ON t.id = ta.tribe_id
+               WHERE ta.project_id = xa.project_id) AS tribes
       FROM unnest(${sql.param(unique)}::uuid[]) AS x(id)
+      LEFT JOIN project_instance xa ON xa.id = x.id
     `);
     for (const r of rowsOf(rows)) out.set(r.id, { squads: r.squads ?? [], tribes: r.tribes ?? [] });
     return out;
@@ -499,7 +522,7 @@ export function rankFixes(all: readonly ReportSquadFixes[]): { most: ReportSquad
 
 interface Ctx {
   env: string;
-  /** Visibility over a history row alias with `application_id` and `environment_id`. */
+  /** Visibility over a history row alias with `instance_id` and `environment_id`. */
   visible: (alias: string) => SQL;
 }
 
@@ -512,10 +535,10 @@ export function historyVisible(scope: ReadScope, filter: TeamFilter): (alias: st
   const deletedToo = scope.visibility.unrestricted && !teamFilterActive(filter);
   return (alias) => {
     const h = sql.raw(alias);
-    const live = sql`EXISTS (SELECT 1 FROM application a WHERE a.id = ${h}.application_id
-                              AND ${filteredApplications(scope, filter)})`;
+    const live = sql`EXISTS (SELECT 1 FROM project_instance a WHERE a.id = ${h}.instance_id
+                              AND ${filteredProjects(scope, filter)})`;
     const gone = deletedToo
-      ? sql` OR NOT EXISTS (SELECT 1 FROM application a WHERE a.id = ${h}.application_id)`
+      ? sql` OR NOT EXISTS (SELECT 1 FROM project_instance a WHERE a.id = ${h}.instance_id)`
       : sql``;
     return sql`${h}.environment_id = ${scope.id}::uuid AND (${live}${gone})`;
   };
@@ -524,7 +547,7 @@ export function historyVisible(scope: ReadScope, filter: TeamFilter): (alias: st
 /** CTE `name`: the visible projects present at the end of `day`, with their recorded name. */
 function presentAt(ctx: Ctx, name: string, day: string): SQL {
   return sql`${sql.raw(name)} AS (
-    SELECT d.application_id, d.application_name
+    SELECT d.instance_id, d.project_name
     FROM vuln_snapshot_day d
     WHERE d.environment_id = ${ctx.env}::uuid
       AND d.snapshot_on = (SELECT max(snapshot_on) FROM vuln_snapshot_day
@@ -536,13 +559,13 @@ function presentAt(ctx: Ctx, name: string, day: string): SQL {
 /** CTE `name`: findings open at the end of `day` in the projects of CTE `projects`. */
 function openAt(ctx: Ctx, name: string, day: string, projects: string): SQL {
   return sql`${sql.raw(name)} AS (
-    SELECT s.application_id, s.vulnerability_id, s.package_ecosystem, s.package_name, s.package_version,
+    SELECT s.instance_id, s.vulnerability_id, s.package_ecosystem, s.package_name, s.package_version,
            s.component_id, s.severity, s.known_exploited, s.closed_on, s.closed_reason
     FROM vuln_finding_span s
     WHERE s.environment_id = ${ctx.env}::uuid
       AND s.opened_on <= ${day}::date AND (s.closed_on IS NULL OR s.closed_on > ${day}::date)
       AND s.severity IN ${SEVERITY_LIST}
-      AND s.application_id IN (SELECT application_id FROM ${sql.raw(projects)})
+      AND s.instance_id IN (SELECT instance_id FROM ${sql.raw(projects)})
   )`;
 }
 
@@ -550,7 +573,7 @@ function openAt(ctx: Ctx, name: string, day: string, projects: string): SQL {
 function sameFinding(a: string, b: string): SQL {
   const x = sql.raw(a);
   const y = sql.raw(b);
-  return sql`${x}.application_id = ${y}.application_id AND ${x}.vulnerability_id = ${y}.vulnerability_id
+  return sql`${x}.instance_id = ${y}.instance_id AND ${x}.vulnerability_id = ${y}.vulnerability_id
     AND ${x}.package_ecosystem = ${y}.package_ecosystem AND ${x}.package_name = ${y}.package_name
     AND ${x}.severity = ${y}.severity`;
 }

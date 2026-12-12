@@ -4,9 +4,10 @@ import { sql } from "drizzle-orm";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import { z } from "zod";
 import { parseOrThrow } from "../../lib/validate.js";
+import { projectRoute } from "../projects/project-address.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import { readAccess, requireScope } from "../environments/scope.js";
-import { applicationInScope } from "../environments/environment.service.js";
+import { instanceInScope } from "../environments/environment.service.js";
 import type { PlatformModule } from "../platform/module.js";
 import { DeveloperService } from "./developer.service.js";
 import { renderTeamsPdf } from "./teams-pdf.js";
@@ -36,8 +37,8 @@ async function developerRoutes(fastify: FastifyInstance): Promise<void> {
     const { db, components, vulnerabilities, settings } = fastify.ctx;
     const like = `%${q.toLowerCase()}%`;
     const projects = await db.execute<Row<{ id: string; name: string }>>(sql`
-      SELECT a.id, a.name FROM application a
-       WHERE a.status <> 'inactive' AND ${applicationInScope("a", scope)} AND lower(a.name) LIKE ${like}
+      SELECT a.id, a.name FROM project_instance a
+       WHERE a.status <> 'inactive' AND ${instanceInScope("a", scope)} AND lower(a.name) LIKE ${like}
        ORDER BY (lower(a.name) = ${q.toLowerCase()}) DESC, lower(a.name) LIMIT 10
     `);
     const packages = q.length >= 2 ? await components.suggest({ q, limit: 10 }, [scope]) : [];
@@ -53,12 +54,12 @@ async function developerRoutes(fastify: FastifyInstance): Promise<void> {
         vulnerabilityId: a.vulnerabilityId,
         aliases: a.aliases,
         severity: a.severity,
-        currentApplications: a.currentApplications,
+        currentProjects: a.currentProjects,
       }));
     }
     const body: FindResults = {
       query: q,
-      projects: rowsOf(projects).map((r) => ({ applicationId: r.id, name: r.name })),
+      projects: rowsOf(projects).map((r) => ({ instanceId: r.id, name: r.name })),
       packages: packages.map((p) => ({ name: p.name, ecosystem: p.ecosystem, versionCount: p.versionCount })),
       advisories,
     };
@@ -80,7 +81,7 @@ async function developerRoutes(fastify: FastifyInstance): Promise<void> {
       .send(pdf);
   });
 
-  fastify.get("/applications/:id/action-plan", async (request, reply) => {
+  projectRoute(fastify, { method: "GET", project: "/projects/:id/environments/:environment/action-plan" }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const { since } = parseOrThrow(actionPlanQuerySchema, request.query, "Query");
     const user = getUser(request);
@@ -132,8 +133,8 @@ export const developerModule: PlatformModule = {
     async actions(ctx, request) {
       const rows = await ctx.db.execute<Row<{ os_name: string | null; os_version: string | null; runtimes: unknown }>>(sql`
         SELECT s.os_name, s.os_version, s.runtimes
-          FROM application a JOIN scan s ON s.id = a.latest_scan_id
-         WHERE a.id = ${request.applicationId}::uuid
+          FROM project_instance a JOIN scan s ON s.id = a.latest_scan_id
+         WHERE a.id = ${request.instanceId}::uuid
       `);
       const row = rowsOf(rows)[0];
       if (!row) return [];
@@ -207,8 +208,8 @@ export const developerModule: PlatformModule = {
         "reason in words. Only projects in the selected environment that the caller may read. " +
         "An administrator on no squad and with no grant gets every project (viewAs: admin).",
     },
-    "GET /api/v1/applications/:id/action-plan": {
-      summary: "One project's status and its action plan: one line per thing to do.",
+    "GET /api/v1/projects/:id/environments/:environment/action-plan": {
+      summary: "One project's status in one environment and its action plan: one line per thing to do.",
       tag: "Developer view",
       auth: "user",
       notes:

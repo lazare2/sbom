@@ -1,6 +1,7 @@
 import { UNRESTRICTED_READ } from "../../modules/environments/environment.service.js";
 import type { FastifyInstance } from "fastify";
-import { ingestScanFieldsSchema, type IngestScanResponse } from "@sbom/shared";
+import { ingestScanFieldsSchema, type IngestScanResponse, type StoredScanResult } from "@sbom/shared";
+import { addProjectIds } from "../projects/project-address.js";
 import { BadRequestError, ForbiddenError, UnauthorizedError, ValidationError } from "../../lib/errors.js";
 import type { ReadScope, EnvironmentService } from "../environments/environment.service.js";
 import type { VerifiedIngestToken } from "./ingest-token.service.js";
@@ -23,7 +24,7 @@ import { IngestTokenService } from "./ingest-token.service.js";
  *   5xx - transient; the pipeline may retry
  *
  * An unrecognised `app_name` is deliberately NOT an error: it auto-creates a
- * `pending_confirmation` application so a build's SBOM is never dropped just
+ * `pending_confirmation` project so a build's SBOM is never dropped just
  * because nobody pre-registered the repo.
  */
 export async function ingestionRoutes(fastify: FastifyInstance): Promise<void> {
@@ -34,7 +35,7 @@ export async function ingestionRoutes(fastify: FastifyInstance): Promise<void> {
     "/scans",
     {
       config: {
-        // Generous: ~1000 applications building several times a day, and CI
+        // Generous: ~1000 projects building several times a day, and CI
         // bursts (a monorepo pipeline, a mass rebuild) are legitimate. The limit
         // exists to stop a runaway loop, not to shape normal traffic.
         rateLimit: { max: 600, timeWindow: "1 minute" },
@@ -121,7 +122,7 @@ export async function ingestionRoutes(fastify: FastifyInstance): Promise<void> {
       );
 
       // --- 4. ingest ------------------------------------------------------
-      const result: IngestScanResponse = await ingestion.ingest({
+      const result = await ingestion.ingest({
         fields: parsedFields.data,
         rawSbom: sbomBuffer,
         tokenName: verifiedToken.name,
@@ -159,7 +160,11 @@ export async function ingestionRoutes(fastify: FastifyInstance): Promise<void> {
        */
       maliciousWorker.requestSweepAfterIngest();
 
-      return reply.status(201).send(result);
+      await addProjectIds(fastify.ctx.db, result).catch((err: unknown) => {
+        // The scan is stored; the two ids are an extra.
+        request.log.warn({ err }, "could not add project ids to an upload's answer");
+      });
+      return reply.status(201).send(pipelineAnswer(result));
     },
   );
 }
@@ -219,4 +224,20 @@ async function resolveIngestScope(
     "This token can upload to any environment, so the scan must say which one. " +
       "Add an `environment` field naming the target environment.",
   );
+}
+
+/** The stored scan in the field names pipelines have always read. See `IngestScanResponse`. */
+export function pipelineAnswer(result: StoredScanResult): IngestScanResponse {
+  return {
+    scanId: result.scanId,
+    applicationId: result.instanceId,
+    applicationName: result.projectName,
+    applicationStatus: result.projectStatus,
+    applicationCreated: result.projectCreated,
+    redirectedFrom: result.redirectedFrom,
+    componentCount: result.componentCount,
+    skippedComponents: result.skippedComponents,
+    ...(result.projectId === undefined ? {} : { projectId: result.projectId }),
+    ...(result.environmentId === undefined ? {} : { environmentId: result.environmentId }),
+  };
 }

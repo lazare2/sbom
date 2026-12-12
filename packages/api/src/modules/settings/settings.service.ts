@@ -1,6 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import {
   attentionSettingsSchema,
+  DEFAULT_SEVERITY_DISPLAY,
+  severityDisplaySchema,
+  type SeverityDisplay,
   DEFAULT_TARGET_DATES,
   targetDatesSchema,
   type TargetDates,
@@ -33,7 +36,7 @@ import {
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { setting } from "../../db/schema.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { Actor } from "../admin/audit.service.js";
 import { BadRequestError } from "../../lib/errors.js";
 import { openSecret, sealSecret } from "../../lib/secret-box.js";
@@ -62,12 +65,14 @@ export const SETTING_KEYS = {
   vulnEnabled: "vuln.enabled",
   /** Hours between scheduled database update checks. */
   vulnIntervalHours: "vuln.interval_hours",
-  /** Days without a scan before an application counts as stale. */
+  /** Days without a scan before a project counts as stale. */
   staleThresholdDays: "app.stale_threshold_days",
   /** Monthly report delivery, stored as one JSON object. */
   reportDelivery: "report.delivery",
   /** When Analytics flags a project as needing attention, stored as one JSON object. */
   attention: "analytics.attention",
+  /** Which severities tables show as columns: `critical-high` (default) or `all`. */
+  severityDisplay: "display.severities",
   /**
    * Target dates: days to fix a vulnerability used in real attacks, and a high one. The
    * critical value is not here - it is `criticalFixDays` in `attention`, so the two places an
@@ -253,7 +258,7 @@ export class SettingsService {
   /**
    * Cached separately from the vulnerability settings.
    *
-   * The stale threshold is read by the applications list, the overview and the analytics
+   * The stale threshold is read by the projects list, the overview and the analytics
    * report -- three of the busiest queries -- so it gets the same short TTL for the same
    * reason. Separate entry rather than one combined object so a vulnerability toggle does
    * not invalidate it, and vice versa.
@@ -378,6 +383,30 @@ export class SettingsService {
    * can predate a change to the bounds or be edited by hand, and one bad field should fall
    * back to its default rather than discard the administrator's other choices.
    */
+  /** Which severities tables show. A missing or unreadable value is the default, Critical and High. */
+  async getSeverityDisplay(): Promise<SeverityDisplay> {
+    const rows = await this.deps.db.execute<Row<{ value: unknown }>>(sql`
+      SELECT value FROM setting WHERE key = ${SETTING_KEYS.severityDisplay}
+    `);
+    const parsed = severityDisplaySchema.safeParse(rowsOf(rows)[0]?.value);
+    return parsed.success ? parsed.data : DEFAULT_SEVERITY_DISPLAY;
+  }
+
+  async updateSeverityDisplay(
+    value: SeverityDisplay,
+    actor: Actor | null,
+  ): Promise<{ before: SeverityDisplay; after: SeverityDisplay }> {
+    const before = await this.getSeverityDisplay();
+    await this.deps.db
+      .insert(setting)
+      .values({ key: SETTING_KEYS.severityDisplay, value, updatedByUserId: actor?.id ?? null, updatedByEmail: actor?.email ?? null })
+      .onConflictDoUpdate({
+        target: setting.key,
+        set: { value, updatedAt: new Date(), updatedByUserId: actor?.id ?? null, updatedByEmail: actor?.email ?? null },
+      });
+    return { before, after: value };
+  }
+
   async getAttentionSettings(): Promise<AttentionSettings> {
     if (this.attentionCache && this.attentionCache.expiresAt > Date.now()) return this.attentionCache.value;
 

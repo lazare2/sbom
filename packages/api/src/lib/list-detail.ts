@@ -35,7 +35,7 @@ export function listCapSql(): SQL {
   return sql.raw(String(listCap()));
 }
 
-/** A larger cap (e.g. 500 applications on an advisory page), lifted the same way. */
+/** A larger cap (e.g. 500 projects on an advisory page), lifted the same way. */
 export function capOr(screenCap: number): number {
   return fullLists() ? FULL : screenCap;
 }

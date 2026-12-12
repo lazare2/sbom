@@ -49,7 +49,7 @@ export function AttentionSettingsCard() {
   return (
     <Card>
       <CardHeader
-        title="Needs attention"
+        title="Needs Attention"
         subtitle="When Analytics and the monthly report flag a project. Every flag states the reason it was raised, using these numbers."
       />
       {query.isLoading ? (

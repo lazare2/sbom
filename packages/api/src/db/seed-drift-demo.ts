@@ -6,16 +6,16 @@ import { createBlobStore } from "../services/blob-store/index.js";
 import { closeDb, getDb } from "./client.js";
 
 /**
- * A single application whose build history is a worked example of dependency
+ * A single project whose build history is a worked example of dependency
  * drift, for demonstrating and eyeballing the "No longer used" view.
  *
- * `db:seed:demo` generates broad, semi-random data across eight applications,
+ * `db:seed:demo` generates broad, semi-random data across eight projects,
  * which is right for exercising search and the list view but makes the drift
  * rules hard to check by hand. This script does the opposite: five builds of one
- * application, hand-written so that every category of change appears exactly
+ * project, hand-written so that every category of change appears exactly
  * once and the expected output can be printed and compared against the UI.
  *
- * Re-runnable: it deletes the application first, so a second run replaces the
+ * Re-runnable: it deletes the project first, so a second run replaces the
  * history rather than doubling it.
  *
  * Scans go through the real IngestionService, then timestamps are backdated -
@@ -265,9 +265,9 @@ async function main(): Promise<void> {
 
   // Replace rather than append, so re-running produces the documented result
   // instead of ten builds with a confusing history. Cascades to this
-  // application's scans and scan_component rows; `component` rows are shared
+  // project's scans and scan_component rows; `component` rows are shared
   // across the estate and are deliberately left alone.
-  const deleted = await db.execute(sql`DELETE FROM application WHERE lower(name) = ${APP_NAME}`);
+  const deleted = await db.execute(sql`DELETE FROM project_instance WHERE lower(name) = ${APP_NAME}`);
   if ((deleted.rowCount ?? 0) > 0) {
     console.log(`[seed:drift] removed the previous "${APP_NAME}" and its history`);
   }
@@ -313,7 +313,7 @@ async function main(): Promise<void> {
   }
 
   await db.execute(sql`
-    UPDATE application
+    UPDATE project_instance
     SET status = 'active',
         attributes = ${JSON.stringify({ squad: "platform", owner: "demo.owner", severity: "high" })}::jsonb,
         updated_at = now()
@@ -323,11 +323,11 @@ async function main(): Promise<void> {
   // Backdating invalidated both denormalised pointers: ingestion set them in
   // insert order, and the newest scan by timestamp is now a different row.
   await db.execute(sql`
-    UPDATE application a
-    SET last_scan_at   = (SELECT max(created_at) FROM scan WHERE application_id = a.id),
-        latest_scan_id = (SELECT id FROM scan WHERE application_id = a.id
+    UPDATE project_instance a
+    SET last_scan_at   = (SELECT max(created_at) FROM scan WHERE instance_id = a.id),
+        latest_scan_id = (SELECT id FROM scan WHERE instance_id = a.id
                           ORDER BY created_at DESC, id DESC LIMIT 1),
-        created_at     = (SELECT min(created_at) FROM scan WHERE application_id = a.id),
+        created_at     = (SELECT min(created_at) FROM scan WHERE instance_id = a.id),
         updated_at     = now()
     WHERE lower(a.name) = ${APP_NAME}
   `);

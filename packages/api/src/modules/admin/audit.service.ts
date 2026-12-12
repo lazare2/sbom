@@ -4,7 +4,7 @@ import type { Database } from "../../db/client.js";
 import { auditLog } from "../../db/schema.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 
 /**
  * Sort clause for the audit trail.
@@ -52,7 +52,7 @@ export interface Actor {
  * Append-only record of admin write actions.
  *
  * The motivating case is pending-app resolution: a merge moves scan history
- * between applications and then deletes the source app. Without this, "why does
+ * between projects and then deletes the source app. Without this, "why does
  * payments-api suddenly have 40 more scans, and where did payments_api go" is
  * unanswerable.
  */
@@ -99,9 +99,11 @@ export class AuditService {
 
   async list(query: ListAuditLogQuery): Promise<Paginated<AuditLogEntry>> {
     const conditions: SQL[] = [sql`TRUE`];
-    if (query.targetType) conditions.push(sql`al.target_type = ${query.targetType}`);
+    // A project's own changes and those in one environment are one history to the reader.
+    if (query.targetType === "project_instance") conditions.push(sql`al.target_type IN ('project_instance', 'application', 'project')`);
+    else if (query.targetType) conditions.push(sql`al.target_type = ${query.targetType}`);
     if (query.targetId) conditions.push(sql`al.target_id = ${query.targetId}`);
-    if (query.action) conditions.push(sql`al.action = ${query.action}`);
+    if (query.action) conditions.push(sql`al.action IN (${query.action}, ${formerName(query.action)})`);
 
     const rows = await this.deps.db.execute<Row<AuditRow>>(sql`
       SELECT
@@ -119,8 +121,8 @@ export class AuditService {
         id: r.id,
         actorUserId: r.actor_user_id,
         actorEmail: r.actor_email,
-        action: r.action,
-        targetType: r.target_type,
+        action: currentName(r.action),
+        targetType: currentName(r.target_type),
         targetId: r.target_id,
         metadata: r.metadata ?? {},
         createdAt: toIso(r.created_at)!,
@@ -141,4 +143,26 @@ interface AuditRow {
   metadata: Record<string, unknown> | null;
   created_at: Date | string;
   total?: number | string;
+}
+
+/**
+ * Names recorded up to 0.7.6, when a project in one environment was called an application.
+ *
+ * The trail is append-only, so old entries keep what they say and are read under today's names.
+ */
+const FORMER_NAMES: ReadonlyArray<readonly [former: string, current: string]> = [
+  ["application_group", "project_group"],
+  ["user.application_access_set", "user.project_access_set"],
+  ["application", "project_instance"],
+];
+
+export function currentName(recorded: string): string {
+  const hit = FORMER_NAMES.find(([former]) => recorded === former || recorded.startsWith(`${former}.`));
+  return hit ? hit[1] + recorded.slice(hit[0].length) : recorded;
+}
+
+/** The name an entry would have been recorded under before, or the same one. */
+export function formerName(current: string): string {
+  const hit = FORMER_NAMES.find(([, name]) => current === name || current.startsWith(`${name}.`));
+  return hit ? hit[0] + current.slice(hit[1].length) : current;
 }

@@ -68,7 +68,7 @@ export interface ParsedComponent {
    *
    * Null when the SBOM recorded no edge reaching this component, which is the ordinary case
    * rather than an exception: Syft reads these edges from a lockfile or a package manager's
-   * own metadata, so an image scan carries the distro graph and nothing for the application
+   * own metadata, so an image scan carries the distro graph and nothing for the project
    * packages inside it. See the note on ComponentLocation.pulledInBy for the measured
    * numbers.
    */

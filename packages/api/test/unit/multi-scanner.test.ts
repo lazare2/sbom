@@ -4,7 +4,7 @@ import type { ParsedFinding } from "../../src/services/scanner/grype-output.js";
 import { compareVersions, upgradeFixes } from "../../src/services/scanner/versions.js";
 import { buildTrivyDocuments, parseDistro, parseTrivyReport, sourcePackage, trivyFixState } from "../../src/services/scanner/trivy-output.js";
 import { buildOsvDocument, osvFix, osvPurl, parseOsvReport } from "../../src/services/scanner/osv-output.js";
-import { mergeFindings } from "../../src/services/scanner/merge.js";
+import { linkNames, mergeFindings } from "../../src/services/scanner/merge.js";
 import { CompositeScanner, type ScannerMember } from "../../src/services/scanner/composite.js";
 import type { VulnerabilityScanner } from "../../src/services/scanner/types.js";
 
@@ -365,6 +365,63 @@ describe("mergeFindings", () => {
     expect(merged).toHaveLength(2);
   });
 
+  describe("one scanner reporting one flaw under its CVE and its advisory", () => {
+    const cve = finding({ source: "grype", vulnerabilityId: "CVE-2024-1", severity: "high", fixState: "fixed", fixVersions: ["3.2"] });
+    const ghsa = finding({ source: "grype", vulnerabilityId: "GHSA-aaaa", aliases: ["CVE-2024-1"], severity: "medium", fixState: "fixed", fixVersions: ["3.2", "4.1"] });
+    const ids = (list: ReturnType<typeof mergeFindings>) => list.map((f) => f.vulnerabilityId).sort();
+
+    it("is one finding, whichever came first, keeping what both said", () => {
+      for (const input of [[cve, ghsa], [ghsa, cve]]) {
+        const merged = mergeFindings(input);
+        expect(merged).toHaveLength(1);
+        expect(merged[0]).toMatchObject({
+          vulnerabilityId: "GHSA-aaaa", aliases: ["CVE-2024-1"], severity: "high", fixVersions: ["3.2", "4.1"], foundBy: ["grype"],
+        });
+        expect(merged[0]!.sources!.map((s) => s.advisoryId)).toEqual(["GHSA-aaaa", "CVE-2024-1"]);
+      }
+    });
+
+    it("joins the other scanners' reports of it too", () => {
+      const merged = mergeFindings([
+        cve, ghsa,
+        finding({ source: "trivy", vulnerabilityId: "CVE-2024-1" }),
+        finding({ source: "osv", vulnerabilityId: "GHSA-aaaa", aliases: ["CVE-2024-1"] }),
+      ]);
+      expect(merged.map((f) => f.foundBy)).toEqual([["grype", "trivy", "osv"]]);
+    });
+
+    it("stays apart when the advisory covers another CVE as well", () => {
+      expect(mergeFindings([cve, { ...ghsa, aliases: ["CVE-2024-1", "CVE-2024-2"] }])).toHaveLength(2);
+    });
+
+    it("stays apart when the CVE record lists another CVE", () => {
+      expect(mergeFindings([{ ...cve, aliases: ["CVE-2024-2"] }, ghsa])).toHaveLength(2);
+    });
+
+    it("stays apart when two advisories claim the CVE, even if only the CVE is stored", () => {
+      const other = finding({ source: "grype", vulnerabilityId: "GHSA-bbbb", aliases: ["CVE-2024-1"] });
+      const known = new Map([["CVE-2024-1", "CVE-2024-1"]]);
+      expect(ids(mergeFindings([cve, ghsa, other]))).toEqual(["CVE-2024-1", "GHSA-aaaa", "GHSA-bbbb"]);
+      expect(ids(mergeFindings([cve, ghsa, other], known))).toEqual(["CVE-2024-1", "GHSA-aaaa", "GHSA-bbbb"]);
+    });
+
+    it("stays apart across packages and for different CVEs", () => {
+      expect(mergeFindings([cve, { ...ghsa, componentId: 202 }])).toHaveLength(2);
+      expect(mergeFindings([cve, { ...ghsa, aliases: ["CVE-2024-2"] }])).toHaveLength(2);
+    });
+
+    it("keeps the id whose risk was accepted", () => {
+      const known = new Map([["GHSA-AAAA", "GHSA-aaaa"], ["CVE-2024-1", "CVE-2024-1"]]);
+      expect(mergeFindings([cve, ghsa], known)[0]!.vulnerabilityId).toBe("GHSA-aaaa");
+      expect(mergeFindings([cve, ghsa], known, new Set(["CVE-2024-1"]))[0]!.vulnerabilityId).toBe("CVE-2024-1");
+    });
+  });
+
+  it("links an advisory naming several CVEs by none of them", () => {
+    expect(linkNames("CVE-2026-28387", ["CVE-2026-28388", "GHSA-x"])).toEqual(["GHSA-x"]);
+    expect(linkNames("GHSA-x", ["CVE-2026-28388"])).toEqual(["GHSA-x", "CVE-2026-28388"]);
+  });
+
   it("does not let a multi-CVE advisory chain unrelated findings together", () => {
     const merged = mergeFindings([
       finding({ source: "grype", vulnerabilityId: "CVE-2025-1" }),
@@ -401,6 +458,7 @@ describe("CompositeScanner", () => {
       settings: async () => ({ grype: true, trivy: true, osv: true, xray: false }),
       watermarkStore: { read: async () => stored, write: async (v) => void (stored = v) },
       knownAdvisories: async () => new Map(),
+      acceptedAdvisories: async () => new Set(),
       updateSources: { grype: async () => null, trivy: async () => null, osv: async () => null, xray: async () => null },
       logger: { info: () => undefined, warn: () => undefined } as never,
     });

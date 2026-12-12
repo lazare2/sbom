@@ -134,8 +134,8 @@ describe("redacting validation details", () => {
 describe("redacting the request path", () => {
   it("leaves an ordinary path and its query untouched", () => {
     // The query is usually the diagnostic half - which filter, which page, which sort.
-    expect(redactPath("/api/v1/applications?page=2&sortBy=name")).toBe(
-      "/api/v1/applications?page=2&sortBy=name",
+    expect(redactPath("/api/v1/projects?page=2&sortBy=name")).toBe(
+      "/api/v1/projects?page=2&sortBy=name",
     );
   });
 

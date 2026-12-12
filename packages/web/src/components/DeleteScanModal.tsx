@@ -5,21 +5,21 @@ import { Button, FormError, Modal, Mono } from "./ui.tsx";
 /**
  * Confirmation for removing one build from the history.
  *
- * A plain confirmation rather than the type-the-name gate used for deleting an
- * application. That gate exists because deleting an application destroys its entire
+ * A plain confirmation rather than the type-the-name gate used for deleting a
+ * project. That gate exists because deleting a project destroys its entire
  * scan record at once; this destroys one build, and the routine reason to reach for
- * it - an SBOM uploaded against the wrong application, minutes earlier - should not
+ * it - an SBOM uploaded against the wrong project, minutes earlier - should not
  * be made tedious. What the dialog owes the reader instead is precision about which
  * build is selected and what changes when it goes, both of which the history table
  * itself cannot show.
  *
  * The current-build case is called out separately because it is the one with
- * consequences beyond the row: the application's components, findings and every
+ * consequences beyond the row: the project's components, findings and every
  * figure derived from them revert to the previous build the moment this completes.
  */
 export function DeleteScanModal({
   scan,
-  applicationName,
+  projectName,
   isOnlyScan,
   busy,
   error,
@@ -27,7 +27,7 @@ export function DeleteScanModal({
   onConfirm,
 }: {
   scan: ScanSummary | null;
-  applicationName: string;
+  projectName: string;
   isOnlyScan: boolean;
   busy: boolean;
   error: unknown;
@@ -73,22 +73,22 @@ export function DeleteScanModal({
             isOnlyScan ? (
               <p>
                 This is the only build{" "}
-                <strong className="text-text-base">{applicationName}</strong> has. Deleting it
-                returns the application to never scanned - it keeps its name, attributes and
+                <strong className="text-text-base">{projectName}</strong> has. Deleting it
+                returns the project to never scanned - it keeps its name, attributes and
                 group membership, but has no components, no findings and no current state until
                 something uploads an SBOM again.
               </p>
             ) : (
               <p>
-                This is the application&rsquo;s{" "}
+                This is the project&rsquo;s{" "}
                 <strong className="text-text-base">current build</strong>. The build before it
-                becomes current, and {applicationName}&rsquo;s component list, findings and its
+                becomes current, and {projectName}&rsquo;s component list, findings and its
                 contribution to the dashboard and analytics revert with it.
               </p>
             )
           ) : (
             <p>
-              An older build. The application&rsquo;s current state is unaffected, but this build
+              An older build. The project&rsquo;s current state is unaffected, but this build
               disappears from diffs, and any package it was the last to ship stops appearing in
               the removed-packages view.
             </p>

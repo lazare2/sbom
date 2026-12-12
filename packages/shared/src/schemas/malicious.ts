@@ -196,13 +196,13 @@ export interface MaliciousCorroborationBreakdown {
 /**
  * Sortable columns of the findings list.
  *
- * Defaults to `currentApplications` descending, so the packages still in something you ship
+ * Defaults to `currentProjects` descending, so the packages still in something you ship
  * today sort above the ones already gone. Both are shown; only one is urgent.
  */
 export const maliciousFindingSort = defineSortTable(
   {
-    currentApplications: "number",
-    affectedApplications: "number",
+    currentProjects: "number",
+    affectedProjects: "number",
     // Sorts on the reporter count behind the tier, so a first click brings the
     // best-evidenced findings to the top rather than ordering three labels alphabetically.
     corroboration: "number",
@@ -210,14 +210,14 @@ export const maliciousFindingSort = defineSortTable(
     publishedAt: "date",
     firstShippedAt: "date",
   } as const,
-  "currentApplications",
+  "currentProjects",
 );
 
 /** Which slice of the estate a findings list covers. */
 export const maliciousPresenceSchema = z.enum([
   /** Everything ever matched, current or not. The honest default. */
   "all",
-  /** Only packages present in some application's current build. */
+  /** Only packages present in some project's current build. */
   "current",
   /** Only packages that were shipped historically and are now gone. */
   "historical",
@@ -229,7 +229,7 @@ export const listMaliciousQuerySchema = paginationQuerySchema
     search: z.string().trim().max(255).optional(),
     ecosystem: z.string().trim().max(64).optional(),
     presence: maliciousPresenceSchema.default("all"),
-    application: uuidSchema.optional(),
+    project: uuidSchema.optional(),
     group: uuidSchema.optional(),
     /** Narrow to one evidence tier. Absent means every tier, which is the honest default. */
     corroboration: maliciousCorroborationSchema.optional(),
@@ -245,8 +245,8 @@ export type ListMaliciousQuery = z.infer<typeof listMaliciousQuerySchema>;
 /**
  * One malicious package, and how far into the estate it reached.
  *
- * The two application counts are the whole point of the row and must never be merged.
- * `currentApplications` is what you still ship and can remove today; `affectedApplications`
+ * The two project counts are the whole point of the row and must never be merged.
+ * `currentProjects` is what you still ship and can remove today; `affectedProjects`
  * counts everything that ever contained it, which is the set whose build credentials are
  * suspect. A package with 0 current and 4 historical is not a clean result -- it is four
  * pipelines that need their tokens rotated.
@@ -269,10 +269,10 @@ export interface MaliciousFinding {
   corroboration: MaliciousCorroboration;
   referenceUrl: string | null;
   publishedAt: string | null;
-  /** Applications whose current build still contains it. */
-  currentApplications: number;
-  /** Applications that have ever contained it, in any retained build. */
-  affectedApplications: number;
+  /** Projects whose current build still contains it. */
+  currentProjects: number;
+  /** Projects that have ever contained it, in any retained build. */
+  affectedProjects: number;
   /** Earliest and latest build that carried it, across the whole retained history. */
   firstShippedAt: string | null;
   lastShippedAt: string | null;
@@ -284,15 +284,15 @@ export interface MaliciousAckSummary {
   id: string;
   state: MaliciousAckState;
   note: string;
-  /** Null when the acknowledgement covers the whole estate. */
-  applicationId: string | null;
-  applicationName: string | null;
+  /** Null when the acknowledgement covers every project. */
+  projectId: string | null;
+  projectName: string | null;
   acknowledgedByEmail: string | null;
   createdAt: string;
 }
 
 /**
- * One malicious package in full, with every application it ever touched.
+ * One malicious package in full, with every project it ever touched.
  *
  * `details` is upstream's write-up and is usually a precise description of what the payload
  * did -- which files it read, where it posted them. It is the difference between a user
@@ -304,23 +304,26 @@ export interface MaliciousFindingDetail extends MaliciousFinding {
   affectedVersions: string[];
   modifiedAt: string | null;
   withdrawnAt: string | null;
-  impacts: MaliciousApplicationImpact[];
-  /** Every acknowledgement on this report, estate-wide and per application. */
+  impacts: MaliciousProjectImpact[];
+  /** Every acknowledgement on this report, estate-wide and per project. */
   acknowledgements: MaliciousAckSummary[];
 }
 
 /**
- * How one application was affected.
+ * How one project was affected.
  *
  * `inCurrentBuild` separates "remove it now" from "it is already gone, but it ran here" --
  * both of which need action, and different action. `builds` is how many retained scans of
- * this application contained it, which is the closest the platform can get to how many times
+ * this project contained it, which is the closest the platform can get to how many times
  * the payload was installed.
  */
-export interface MaliciousApplicationImpact {
-  applicationId: string;
-  applicationName: string;
-  applicationStatus: string;
+export interface MaliciousProjectImpact {
+  instanceId: string;
+  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
+  projectId?: string;
+  environmentId?: string;
+  projectName: string;
+  projectStatus: string;
   inCurrentBuild: boolean;
   versions: string[];
   builds: number;
@@ -329,7 +332,7 @@ export interface MaliciousApplicationImpact {
   /** The most recent build containing it, for a direct link into the scan. */
   lastScanId: string;
   /**
-   * Where in this application's artifact the package was found.
+   * Where in this project's artifact the package was found.
    *
    * Unioned across every build that carried it rather than read from the newest one, because
    * a package that moved between builds was genuinely in both places and somebody is about to
@@ -361,16 +364,16 @@ export interface MaliciousSummary {
    * interrupt -- and a finding a human has already looked at and written a note about has
    * finished interrupting.
    *
-   * The exclusion is per (package, application) pair, so a package cleaned up in one
-   * application and untouched in another still counts for the second.
+   * The exclusion is per (package, project) pair, so a package cleaned up in one
+   * project and untouched in another still counts for the second.
    */
   currentPackages: number;
-  /** Applications whose current build contains at least one unacknowledged finding. */
-  currentApplications: number;
+  /** Projects whose current build contains at least one unacknowledged finding. */
+  currentProjects: number;
   /** Distinct unacknowledged packages anywhere in retained history, including current. */
   everPackages: number;
-  /** Applications that ever contained an unacknowledged one. */
-  everApplications: number;
+  /** Projects that ever contained an unacknowledged one. */
+  everProjects: number;
   /**
    * Packages fully acknowledged everywhere they appear, and therefore excluded above.
    *
@@ -407,13 +410,13 @@ export const maliciousAckNoteSchema = z
 /**
  * Record a decision about a finding.
  *
- * `applicationId` omitted means the whole estate, which is right for a false-positive report
+ * `projectId` omitted means every project, which is right for a false-positive report
  * and wrong for remediation -- credentials are rotated per pipeline, so a `remediated` state
- * almost always names one application.
+ * almost always names one. The acknowledgement covers that project in every environment.
  */
 export const acknowledgeMaliciousRequestSchema = z.object({
   maliciousPackageId: z.string().trim().min(1).max(128),
-  applicationId: uuidSchema.optional(),
+  projectId: uuidSchema.optional(),
   state: maliciousAckStateSchema,
   /** Mandatory. An acknowledgement with no reason cannot be told apart from clearing a banner. */
   note: maliciousAckNoteSchema,

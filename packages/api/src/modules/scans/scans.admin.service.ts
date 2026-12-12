@@ -3,11 +3,11 @@ import type { DeleteScanResponse } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { NotFoundError } from "../../lib/errors.js";
 import type { BlobStore } from "../../services/blob-store/index.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
 
 /**
- * Removing a scan from an application's history.
+ * Removing a scan from a project's history.
  *
  * Split from `ScansService` for the reason every module here splits its two: reads
  * are open to any authenticated user, writes are admin-only and audited. Keeping
@@ -27,8 +27,8 @@ import type { Actor, AuditService } from "../admin/audit.service.js";
  *
  * More than removing a row. `scan_component` and `scan_vuln_summary` cascade, so
  * the components that build shipped stop being attributed to it and its findings
- * summary goes with it. If the scan was the application's current state, the build
- * before it is promoted -- which rewrites the application's component list, its
+ * summary goes with it. If the scan was the project's current state, the build
+ * before it is promoted -- which rewrites the project's component list, its
  * findings, and its contribution to every dashboard and analytics figure. The
  * response says which of those happened rather than leaving the caller to guess.
  *
@@ -44,7 +44,7 @@ export class ScansAdminService {
    * Delete one scan, whatever produced it.
    *
    * CI scans are deletable as well as manual uploads. A pipeline can push a broken
-   * SBOM -- a truncated Syft run, a build tagged with the wrong application -- at
+   * SBOM -- a truncated Syft run, a build tagged with the wrong project -- at
    * least as easily as a person can, and restricting this to manual uploads would
    * leave the more common mistake unfixable.
    */
@@ -54,8 +54,8 @@ export class ScansAdminService {
     const found = await db.execute<
       Row<{
         id: string;
-        application_id: string;
-        application_name: string;
+        instance_id: string;
+        project_name: string;
         created_at: Date | string;
         build_number: string | null;
         commit_sha: string | null;
@@ -70,13 +70,13 @@ export class ScansAdminService {
       }>
     >(sql`
       SELECT
-        s.id, s.application_id, s.created_at, s.build_number, s.commit_sha,
+        s.id, s.instance_id, s.created_at, s.build_number, s.commit_sha,
         s.branch, s.image_ref, s.component_count, s.source, s.uploaded_by_email,
         s.sbom_sha256, s.sbom_blob_key,
-        a.name AS application_name,
+        a.name AS project_name,
         (s.id = a.latest_scan_id) AS is_latest
       FROM scan s
-      JOIN application a ON a.id = s.application_id
+      JOIN project_instance a ON a.id = s.instance_id
       WHERE s.id = ${scanId}::uuid
     `);
 
@@ -101,8 +101,8 @@ export class ScansAdminService {
           targetType: "scan",
           targetId: scan.id,
           metadata: {
-            applicationId: scan.application_id,
-            applicationName: scan.application_name,
+            instanceId: scan.instance_id,
+            projectName: scan.project_name,
             scannedAt: new Date(scan.created_at).toISOString(),
             buildNumber: scan.build_number,
             commitSha: scan.commit_sha,
@@ -118,9 +118,9 @@ export class ScansAdminService {
         tx,
       );
 
-      // application.latest_scan_id is ON DELETE SET NULL, so this clears the pointer
+      // project.latest_scan_id is ON DELETE SET NULL, so this clears the pointer
       // on its own when the current build is the one going. The recompute below is
-      // what puts the previous build back -- without it the application would read
+      // what puts the previous build back -- without it the project would read
       // as never scanned while its whole history was still there.
       await tx.execute(sql`DELETE FROM scan WHERE id = ${scan.id}::uuid`);
 
@@ -128,7 +128,7 @@ export class ScansAdminService {
        * Full recompute rather than a decrement, matching what merge does.
        *
        * scan_count, last_scan_at and latest_scan_id are three denormalised views of
-       * the same table and they have to be derived together, or an application ends
+       * the same table and they have to be derived together, or a project ends
        * up with a count that disagrees with its history. Ordering by
        * (created_at, id) is the same tiebreak the history list and the
        * previous/next links use, so the build promoted here is exactly the one the
@@ -137,15 +137,15 @@ export class ScansAdminService {
       const updated = await tx.execute<
         Row<{ latest_scan_id: string | null; scan_count: number | string }>
       >(sql`
-        UPDATE application a SET
-          scan_count = (SELECT count(*) FROM scan s WHERE s.application_id = a.id),
-          last_scan_at = (SELECT max(s.created_at) FROM scan s WHERE s.application_id = a.id),
+        UPDATE project_instance a SET
+          scan_count = (SELECT count(*) FROM scan s WHERE s.instance_id = a.id),
+          last_scan_at = (SELECT max(s.created_at) FROM scan s WHERE s.instance_id = a.id),
           latest_scan_id = (
-            SELECT s.id FROM scan s WHERE s.application_id = a.id
+            SELECT s.id FROM scan s WHERE s.instance_id = a.id
             ORDER BY s.created_at DESC, s.id DESC LIMIT 1
           ),
           updated_at = now()
-        WHERE a.id = ${scan.application_id}::uuid
+        WHERE a.id = ${scan.instance_id}::uuid
         RETURNING a.latest_scan_id, a.scan_count
       `);
 
@@ -154,7 +154,7 @@ export class ScansAdminService {
        *
        * Blob keys are content-addressed, so a rebuild of unchanged code produces a
        * byte-identical SBOM under the same key and several scans legitimately share
-       * one blob -- including scans of entirely different applications. Deleting it
+       * one blob -- including scans of entirely different projects. Deleting it
        * unconditionally would take the raw document away from builds that still
        * exist. Checked inside the transaction so the answer cannot race a concurrent
        * ingest of the same bytes.
@@ -202,7 +202,7 @@ export class ScansAdminService {
     }
 
     return {
-      applicationId: scan.application_id,
+      instanceId: scan.instance_id,
       wasLatest: scan.is_latest === true,
       currentScanId: outcome.currentScanId,
       remainingScanCount: outcome.remainingScanCount,

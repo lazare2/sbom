@@ -27,7 +27,7 @@ function isDocumentable(route: CollectedRoute): boolean {
   return route.url !== "*";
 }
 
-/** `/api/v1/applications/:id` -> `/api/v1/applications/{id}`, and the parameter names. */
+/** `/api/v1/projects/:id` -> `/api/v1/projects/{id}`, and the parameter names. */
 function toTemplate(url: string): { path: string; params: string[] } {
   const params: string[] = [];
   const path = url
@@ -212,11 +212,24 @@ export function buildOpenApiDocument(
         "returns 403 with the code `token_read_only`, which is distinct from an ordinary",
         "permission failure because the fix is a different token rather than different access.",
         "",
+        "## Projects and environments",
+        "",
+        "A **project** (`/projects`) is one service across every environment it is deployed to:",
+        "its name, its squads and tribes, who may see it, and the risks accepted for it.",
+        "",
+        "What belongs to one environment - its builds, packages, findings and status there - is",
+        "under `/projects/{id}/environments/{environment}`, and `/environments/{environment}/projects`",
+        "lists the projects deployed to one. `{environment}` is an environment's id or its name.",
+        "",
+        "Versions up to 0.7.6 called a project in one environment an *application*. Those addresses",
+        "and field names are gone, with one exception: CI uploads (`POST /scans`, `app_name`) take and",
+        "answer exactly what they always did.",
+        "",
         "## Environments",
         "",
-        "Estates are a hard partition. An application name is unique per environment, so the",
-        "same service in two estates is two independent records with separate scans and",
-        "separate findings. Nothing is ever summed across them.",
+        "Builds and findings are kept apart per environment: the same project in two of them has",
+        "two separate scan histories. Figures cover one environment unless an endpoint says",
+        "otherwise.",
         "",
         "## Absent data is never zero",
         "",

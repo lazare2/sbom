@@ -4,6 +4,7 @@ import {
   createEnvironmentRequestSchema,
   deleteEnvironmentRequestSchema,
   idParamSchema,
+  projectMatrixQuerySchema,
   updateEnvironmentRequestSchema,
 } from "@sbom/shared";
 import { parseOrThrow } from "../../lib/validate.js";
@@ -32,12 +33,28 @@ function actorOf(request: FastifyRequest): Actor {
  * granted is absent rather than listed and locked, since a locked row confirms it exists.
  */
 export async function environmentRoutes(fastify: FastifyInstance): Promise<void> {
-  const { environments } = fastify.ctx;
+  const { environments, settings } = fastify.ctx;
 
   fastify.addHook("preHandler", fastify.requireAuth);
 
   fastify.get("/", async (request, reply) => {
     return reply.send({ environments: await environments.list(await readAccess(request)) });
+  });
+
+  /**
+   * The "All environments" view: every project the caller can see, one column per
+   * environment in stage order. Registered before `/:id` so the static segment is unambiguous.
+   */
+  fastify.get("/overview", async (request, reply) => {
+    const query = parseOrThrow(projectMatrixQuerySchema, request.query, "Query");
+    return reply.send(
+      await environments.projectMatrix(
+        await readAccess(request),
+        await settings.staleInterval(),
+        await settings.vulnScanningEnabled(),
+        query,
+      ),
+    );
   });
 
   fastify.get("/:id", async (request, reply) => {
@@ -110,6 +127,8 @@ export async function environmentAdminRoutes(fastify: FastifyInstance): Promise<
       metadata: {
         name: { from: before.name, to: after.name },
         descriptionChanged: before.description !== after.description,
+        stageOrder: { from: before.stageOrder, to: after.stageOrder },
+        isProduction: { from: before.isProduction, to: after.isProduction },
       },
     });
 
@@ -121,7 +140,7 @@ export async function environmentAdminRoutes(fastify: FastifyInstance): Promise<
    *
    * The count of what was destroyed goes in the audit row before the request returns,
    * because afterwards there is nothing left to count. That row is the only remaining
-   * evidence that an estate with 40 applications ever existed.
+   * evidence that an estate with 40 projects ever existed.
    */
   fastify.delete("/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
@@ -133,7 +152,7 @@ export async function environmentAdminRoutes(fastify: FastifyInstance): Promise<
       action: "environment.delete",
       targetType: "environment",
       targetId: id,
-      metadata: { name: removed.name, applications: removed.applications },
+      metadata: { name: removed.name, projects: removed.projects },
     });
 
     return reply.status(204).send();

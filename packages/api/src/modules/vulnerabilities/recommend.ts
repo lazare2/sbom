@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import type { VulnSeverity } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { planPackages, type FixAdvisorService } from "./fix-advisor.js";
+import { scopePredicate } from "./scope.js";
 
 /**
  * The one recommended version per package, in one environment.
@@ -61,7 +62,7 @@ export async function recommendedVersions(
   >(sql`
     SELECT DISTINCT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
            v.id AS vulnerability_id, v.severity, v.known_exploited, cv.fix_state, cv.fix_versions
-      FROM application a
+      FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id
       JOIN component_vulnerability cv ON cv.component_id = c.id
@@ -104,4 +105,28 @@ export async function recommendedVersions(
     });
   }
   return out;
+}
+
+/**
+ * Checks the recommended version of every application package in every environment, so the action
+ * plans and package pages find their answers stored. One batch per environment: a scanner run is
+ * mostly loading its database, so the whole estate costs about what one project does.
+ */
+export async function checkAllRecommendations(db: Database, walk: FixAdvisorService["walkMany"]): Promise<void> {
+  const rows = await db.execute<Row<{ environment_id: string; ecosystem: string; name: string }>>(sql`
+    SELECT DISTINCT a.environment_id, c.ecosystem, c.name
+      FROM project_instance a
+      JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
+      JOIN component c ON c.id = sc.component_id
+     WHERE a.status <> 'inactive'
+       AND ${scopePredicate("app")}
+       AND EXISTS (SELECT 1 FROM component_vulnerability cv WHERE cv.component_id = c.id)
+  `);
+  const byEnvironment = new Map<string, Array<{ ecosystem: string; name: string }>>();
+  for (const r of rowsOf(rows)) {
+    const list = byEnvironment.get(r.environment_id);
+    if (list) list.push(r);
+    else byEnvironment.set(r.environment_id, [r]);
+  }
+  for (const [environmentId, packages] of byEnvironment) await recommendedVersions(db, environmentId, packages, walk);
 }

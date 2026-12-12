@@ -1,3 +1,5 @@
+import { AdvisoryId } from "../../components/AdvisoryId.tsx";
+import { shownId } from "@sbom/shared";
 import { ExportTableButton, exportDate } from "../../components/ExportTable.tsx";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -6,12 +8,14 @@ import type {
   VexJustification,
   VexStatus,
   VulnDbUpdateAttempt,
+  SeverityDisplay,
   VulnScanStatus,
   VulnScanner,
   XrayCoverage,
   XrayDiagnosis,
 } from "@sbom/shared";
 import {
+  DEFAULT_SEVERITY_DISPLAY,
   vulnScanners,
   VULN_SCANNER_LABELS,
   requiresJustification,
@@ -27,6 +31,7 @@ import {
   useRunVulnSweep,
   useUpdateVulnDb,
   useUpdateVulnSettings,
+  useUpdateSeverityDisplay,
   useDeleteSuppression,
   useClassifySuppression,
   useSetVulnProvider,
@@ -37,6 +42,7 @@ import {
   useVulnAdminStatus,
   useVulnHistory,
   useVulnProvider,
+  useVulnStatus,
   useVulnSuppressions,
 } from "../../lib/queries.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../../lib/format.ts";
@@ -90,6 +96,7 @@ export function AdminVulnerabilitiesPage() {
     <div className="space-y-4">
       <ProviderCard status={status} />
       <EnableCard status={status} />
+      <SeverityDisplayCard />
       <DatabaseCard status={status} />
       <CoverageCard status={status} />
       <HistoryCard />
@@ -450,7 +457,7 @@ function EnableCard({ status }: { status: VulnScanStatus }) {
   return (
     <Card>
       <CardHeader
-        title="Vulnerability scanning"
+        title="Vulnerability Scanning"
         subtitle="When off, this platform is a dependency inventory and nothing is matched against a vulnerability database."
       />
       <div className="space-y-4 p-4">
@@ -501,6 +508,66 @@ function EnableCard({ status }: { status: VulnScanStatus }) {
 }
 
 // ---------------------------------------------------------------------------
+// Severities shown in tables
+// ---------------------------------------------------------------------------
+
+const SEVERITY_DISPLAY_OPTIONS: Array<{ value: SeverityDisplay; label: string; hint: string }> = [
+  {
+    value: "critical-high",
+    label: "Critical and High",
+    hint: "The findings somebody has to act on. Tables stay narrow.",
+  },
+  {
+    value: "all",
+    label: "Critical, High, Medium and Low",
+    hint: "Every rated finding. Tables gain two columns wherever severities are shown.",
+  },
+];
+
+/**
+ * Which severities every table shows as columns. One choice for everybody, so two people
+ * looking at the same page see the same columns.
+ */
+function SeverityDisplayCard() {
+  const status = useVulnStatus();
+  const update = useUpdateSeverityDisplay();
+  const current = update.isPending ? update.variables : (status.data?.severities ?? DEFAULT_SEVERITY_DISPLAY);
+
+  return (
+    <Card>
+      <CardHeader
+        title="Severities Shown In Tables"
+        subtitle="Applies to everybody. Tables show one column per severity; exports follow the same choice. Negligible and unrated findings are counted in totals but never get a column."
+      />
+      <div className="space-y-2 p-4" role="radiogroup" aria-label="Severities shown in tables">
+        {SEVERITY_DISPLAY_OPTIONS.map((option) => (
+          <label
+            key={option.value}
+            className={`flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2 ${
+              current === option.value ? "border-accent bg-accent-subtle" : "border-border-base hover:border-border-strong"
+            }`}
+          >
+            <input
+              type="radio"
+              name="severity-display"
+              className="mt-0.5"
+              checked={current === option.value}
+              disabled={update.isPending}
+              onChange={() => update.mutate(option.value)}
+            />
+            <span>
+              <span className="block text-sm font-medium text-text-base">{option.label}</span>
+              <span className="block text-xs text-text-muted">{option.hint}</span>
+            </span>
+          </label>
+        ))}
+        <FormError error={update.error} />
+      </div>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Scanner
 // ---------------------------------------------------------------------------
 
@@ -524,7 +591,7 @@ function DatabaseCard({ status }: { status: VulnScanStatus }) {
   return (
     <Card>
       <CardHeader
-        title="Vulnerability databases"
+        title="Vulnerability Databases"
         subtitle="Each scanner keeps its own database, downloaded at runtime rather than shipped in the image - together several gigabytes, each rebuilt daily, so a bundled copy would arrive stale. Update now refreshes every switched-on scanner's."
         actions={
           database.present ? (
@@ -675,7 +742,7 @@ function CoverageCard({ status }: { status: VulnScanStatus }) {
   return (
     <Card>
       <CardHeader
-        title="Match coverage"
+        title="Match Coverage"
         subtitle="Packages matched against the installed database. Anything pending is work the background sweep has still to do - a new database makes every package pending again."
         actions={
           coverage.sweeping ? <Badge tone="info">Sweeping…</Badge> : <Badge tone="neutral">Idle</Badge>
@@ -752,7 +819,7 @@ function HistoryCard() {
   return (
     <Card>
       <CardHeader
-        title="Update history"
+        title="Update History"
         subtitle="Every attempt, including the ones that found no route to the internet - that is how an old database becomes explainable rather than mysterious."
         actions={
           <ExportTableButton
@@ -765,8 +832,8 @@ function HistoryCard() {
               { header: "Trigger", value: (a) => a.trigger, width: 12 },
               { header: "Outcome", value: (a) => a.outcome ?? "running", width: 14 },
               { header: "Who", value: (a) => a.actorEmail, width: 24 },
-              { header: "Database built before", value: (a) => exportDate(a.dbBuiltBefore), width: 20 },
-              { header: "Database built after", value: (a) => exportDate(a.dbBuiltAfter), width: 20 },
+              { header: "Database Built Before", value: (a) => exportDate(a.dbBuiltBefore), width: 20 },
+              { header: "Database Built After", value: (a) => exportDate(a.dbBuiltAfter), width: 20 },
               { header: "Schema", value: (a) => a.schemaVersion, width: 10 },
               { header: "Message", value: (a) => a.message, width: 50 },
               { header: "Source", value: (a) => a.sourceUrl, width: 50 },
@@ -859,16 +926,16 @@ function SuppressionsCard() {
           /*
             Sorted so the broadest suppressions surface first in the natural direction.
             Estate-wide is the biggest decision on this screen and the one most worth
-            reviewing, so it should not be scattered among per-application rows.
+            reviewing, so it should not be scattered among per-project rows.
           */
-          return `${row.applicationName ?? ""} ${row.componentName ?? ""}`.trim();
+          return `${row.projectName ?? ""} ${row.componentName ?? ""}`.trim();
         case "acceptedBy":
           return row.createdByEmail;
         case "expiresAt":
           return row.expiresAt;
         case "vulnerability":
         default:
-          return row.vulnerabilityId;
+          return shownId(row);
       }
     },
     (row) => row.id,
@@ -877,7 +944,7 @@ function SuppressionsCard() {
   return (
     <Card>
       <CardHeader
-        title="Accepted risks"
+        title="Accepted Risks"
         subtitle="Findings an administrator has assessed and excluded from every count. Excluded, never deleted - so the decision stays auditable."
         actions={
           <ExportTableButton
@@ -885,9 +952,9 @@ function SuppressionsCard() {
             filename="accepted-risks"
             rows={sort.rows}
             columns={[
-              { header: "Advisory", value: (s) => s.vulnerabilityId, width: 22 },
+              { header: "Advisory", value: (s) => shownId(s), width: 22 },
               { header: "Severity", value: (s) => s.severity, width: 10 },
-              { header: "Application", value: (s) => s.applicationName ?? "Every application", width: 30 },
+              { header: "Project", value: (s) => s.projectName ?? "Every project", width: 30 },
               {
                 header: "Package",
                 value: (s) => (s.componentName ? `${s.componentName} ${s.componentVersion ?? ""}`.trim() : "Every package"),
@@ -896,7 +963,7 @@ function SuppressionsCard() {
               { header: "Status", value: (s) => (s.vexStatus ? VEX_STATUS_LABELS[s.vexStatus] : null), width: 20 },
               { header: "Justification", value: (s) => (s.vexJustification ? VEX_JUSTIFICATION_LABELS[s.vexJustification] : null), width: 30 },
               { header: "Reason", value: (s) => s.reason, width: 50 },
-              { header: "Accepted by", value: (s) => s.createdByEmail, width: 24 },
+              { header: "Accepted By", value: (s) => s.createdByEmail, width: 24 },
               { header: "Accepted", value: (s) => exportDate(s.createdAt), width: 18 },
               { header: "Expires", value: (s) => exportDate(s.expiresAt), width: 18 },
               { header: "Expired", value: (s) => (s.expired ? "yes" : "no"), width: 9 },
@@ -948,9 +1015,9 @@ function SuppressionsCard() {
                   column exists to make the published claim visible to the people responsible
                   for it.
                 */}
-                <Th width="150px">Published as</Th>
+                <Th width="150px">Published As</Th>
                 <Th onSort={() => sort.toggle("acceptedBy")} sorted={sort.stateOf("acceptedBy")} width="150px">
-                  Accepted by
+                  Accepted By
                 </Th>
                 <Th onSort={() => sort.toggle("expiresAt")} sorted={sort.stateOf("expiresAt")} width="120px">
                   Expires
@@ -962,9 +1029,7 @@ function SuppressionsCard() {
               {sort.rows.map((s) => (
                 <Tr key={s.id}>
                   <Td>
-                    <Link to={`/vulnerabilities/${encodeURIComponent(s.vulnerabilityId)}`} className="text-accent hover:underline">
-                      <Mono>{s.vulnerabilityId}</Mono>
-                    </Link>
+                    <AdvisoryId id={s.vulnerabilityId} aliases={s.aliases} />
                   </Td>
                   <Td>{s.severity ? <SeverityBadge severity={s.severity} /> : " - "}</Td>
                   <Td className="text-xs text-text-muted">
@@ -972,8 +1037,8 @@ function SuppressionsCard() {
                         per-package one, and the table has to make the difference obvious. */}
                     {s.componentName
                       ? `${s.componentName}${s.componentVersion ? ` ${s.componentVersion}` : ""}`
-                      : s.applicationName
-                        ? s.applicationName
+                      : s.projectName
+                        ? s.projectName
                         : "Everywhere"}
                   </Td>
                   <Td className="" title={s.reason}>
@@ -1084,7 +1149,7 @@ function ClassifySuppressionModal({
     <Modal
       open
       onClose={onClose}
-      title={"Classify " + target.vulnerabilityId}
+      title={"Classify " + shownId(target)}
       footer={
         <>
           <Button onClick={onClose} disabled={classify.isPending}>

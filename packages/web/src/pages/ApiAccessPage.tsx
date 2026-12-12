@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { API_TOKEN_SECRET_PREFIX, type ApiTokenSummary } from "@sbom/shared";
-import { useApiAccess, useApiTokens } from "../lib/queries.ts";
+import { useApiAccess, useApiTokens } from "../lib/queries.ts";
+
 import { ExportTableButton, exportDate, type ExportColumn } from "../components/ExportTable.tsx";
 import { useCreateApiToken, useDeleteApiToken, useRevokeApiToken } from "../lib/mutations.ts";
 import { formatDate, formatRelative } from "../lib/format.ts";
@@ -43,7 +44,7 @@ export function ApiAccessPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="API access"
+        title="API Access"
         subtitle="Query the platform from a script with a personal token. The same endpoints this web app uses."
       />
 
@@ -78,7 +79,7 @@ function EndpointCard({
   return (
     <Card>
       <CardHeader
-        title="Where the API is"
+        title="Where The API Is"
         subtitle="Every response is JSON. Authentication is a bearer token on each request - there is no sign-in step and no cookie."
       />
       <div className="space-y-4 p-4 pt-0">
@@ -92,7 +93,7 @@ function EndpointCard({
         <FormRow label="A request that works" hint="Replace the token with one from below.">
           <pre className="overflow-x-auto rounded-md border border-border-base bg-bg-subtle p-3 text-[11px] leading-relaxed text-text-base">
 {`curl -s -H "Authorization: Bearer ${API_TOKEN_SECRET_PREFIX}…" \\
-  "${baseUrl}/applications?pageSize=5"`}
+  "${baseUrl}/projects?limit=5"`}
           </pre>
         </FormRow>
 
@@ -121,7 +122,7 @@ function EndpointCard({
         </div>
 
         <p className="text-xs text-text-faint">
-          A token acts as you. It reaches exactly the environments, groups and applications your
+          A token acts as you. It reaches exactly the environments, groups and projects your
           account reaches - resolved on every request, so a change to your access applies to your
           tokens immediately.
         </p>
@@ -134,11 +135,11 @@ function EndpointCard({
 export const API_TOKEN_EXPORT_COLUMNS: ExportColumn<ApiTokenSummary>[] = [
   { header: "Name", value: (t) => t.name, width: 28 },
   { header: "Access", value: (t) => (t.scope === "write" ? "Read and write" : "Read only"), width: 14 },
-  { header: "Ends in", value: (t) => t.tokenSuffix, width: 10 },
+  { header: "Ends In", value: (t) => t.tokenSuffix, width: 10 },
   { header: "Status", value: (t) => (t.active ? "active" : (t.inactiveReason ?? "inactive")), width: 16 },
   { header: "Created", value: (t) => exportDate(t.createdAt), width: 18 },
   { header: "Expires", value: (t) => exportDate(t.expiresAt), width: 18 },
-  { header: "Last used", value: (t) => exportDate(t.lastUsedAt), width: 18 },
+  { header: "Last Used", value: (t) => exportDate(t.lastUsedAt), width: 18 },
   { header: "Revoked", value: (t) => exportDate(t.revokedAt), width: 18 },
 ];
 
@@ -183,7 +184,7 @@ function TokenCard({
   return (
     <Card>
       <CardHeader
-        title="Your tokens"
+        title="Your Tokens"
         subtitle="Shown once at creation and stored only as a hash - a lost token cannot be recovered, only replaced."
         actions={
           rows.length > 0 ? (
@@ -284,7 +285,7 @@ function TokenCard({
                   <Th>Name</Th>
                   <Th>Access</Th>
                   <Th>Token</Th>
-                  <Th>Last used</Th>
+                  <Th>Last Used</Th>
                   <Th>Expires</Th>
                   <Th />
                 </Tr>

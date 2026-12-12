@@ -51,7 +51,7 @@ export async function dashboardRoutes(fastify: FastifyInstance): Promise<void> {
     }
     const filter = await resolveFilter(request.query, await readAccess(request));
     return reply.send({
-      // Every vulnerable application: the overview pages through them.
+      // Every vulnerable project: the overview pages through them.
       vulnerabilities: await vulnReport.report(filter, 10, await requireScope(request), 5000),
     });
   });
@@ -79,7 +79,7 @@ export async function dashboardRoutes(fastify: FastifyInstance): Promise<void> {
 
   /**
    * OS and runtime counts across current builds. Doubles as the option source
-   * for the applications list's platform filters.
+   * for the projects list's platform filters.
    */
   fastify.get("/platforms", async (request, reply) => {
     return reply.send(await dashboard.platforms(await requireScope(request)));

@@ -1,15 +1,15 @@
 import { z } from "zod";
 
 /**
- * Application lifecycle status.
+ * Project lifecycle status.
  *
  * `pending_confirmation` is set when a scan arrives for an `app_name` that
- * matches no existing application or alias. Those apps are visible to every
+ * matches no existing project or alias. Those projects are visible to every
  * authenticated user (flagged in the UI) until an admin resolves them.
  */
-export const applicationStatuses = ["active", "inactive", "pending_confirmation"] as const;
-export const applicationStatusSchema = z.enum(applicationStatuses);
-export type ApplicationStatus = z.infer<typeof applicationStatusSchema>;
+export const projectInstanceStatuses = ["active", "inactive", "pending_confirmation"] as const;
+export const projectInstanceStatusSchema = z.enum(projectInstanceStatuses);
+export type ProjectInstanceStatus = z.infer<typeof projectInstanceStatusSchema>;
 
 export const userRoles = ["admin", "user"] as const;
 export const userRoleSchema = z.enum(userRoles);
@@ -19,11 +19,11 @@ export type UserRole = z.infer<typeof userRoleSchema>;
  * How a scan's SBOM reached the platform.
  *
  * `ci` is a pipeline posting to `POST /api/v1/scans` with an ingest token; `manual`
- * is a signed-in user uploading a file from the application's scan history.
+ * is a signed-in user uploading a file from the project's scan history.
  *
  * Every read path - search, diffs, analytics, the estate totals - treats the two
  * identically, and that is the point: a manually uploaded SBOM *is* the
- * application's current build. This column exists for provenance only, because a
+ * project's current build. This column exists for provenance only, because a
  * hand-uploaded build that cannot be told apart from a pipeline-produced one is a
  * gap in the audit trail, not a simplification.
  *
@@ -55,7 +55,7 @@ export const attributeTypeSchema = z.enum(attributeTypes);
 export type AttributeType = z.infer<typeof attributeTypeSchema>;
 
 /**
- * How an admin resolved a `pending_confirmation` application. Recorded on the
+ * How an admin resolved a `pending_confirmation` project. Recorded on the
  * audit trail so "why did this app disappear" is answerable later.
  */
 export const pendingResolutions = ["confirm", "merge_once", "merge_always", "delete"] as const;

@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import { PROJECT_STATUS_LABELS, type MyTeamsResponse } from "@sbom/shared";
+import { PROJECT_STATUS_LABELS, shownId, type MyTeamsResponse } from "@sbom/shared";
 import { COLOR, CONTENT_WIDTH, Layout, MARGIN, PAGE, fmtDate, stampFooters, statRow, table } from "../reports/pdf-layout.js";
 
 /**
@@ -65,7 +65,7 @@ export async function renderTeamsPdf(report: MyTeamsResponse, title = "My teams"
       table(
         ctx,
         [
-          { header: "Project", width: 0.2, value: (a) => a.applicationName },
+          { header: "Project", width: 0.2, value: (a) => a.projectName },
           { header: "Action", width: 0.46, value: (a) => a.title },
           { header: "Was due", width: 0.12, value: (a) => fmtDate(a.dueAt) },
           { header: "Rule", width: 0.22, value: (a) => a.dueRule },
@@ -82,8 +82,8 @@ export async function renderTeamsPdf(report: MyTeamsResponse, title = "My teams"
         ctx,
         [
           { header: "Ends", width: 0.12, value: (r) => (r.expiresAt ? `${fmtDate(r.expiresAt)}${r.endingSoon ? " *" : ""}` : "no end date") },
-          { header: "Advisory", width: 0.18, value: (r) => r.vulnerabilityId, mono: true },
-          { header: "Project", width: 0.18, value: (r) => r.applicationName },
+          { header: "Advisory", width: 0.18, value: (r) => shownId(r), mono: true },
+          { header: "Project", width: 0.18, value: (r) => r.projectName },
           { header: "Why", width: 0.36, value: (r) => r.reason },
           { header: "By", width: 0.16, value: (r) => r.acceptedBy ?? "" },
         ],

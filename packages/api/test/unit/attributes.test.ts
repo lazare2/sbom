@@ -61,7 +61,7 @@ describe("validateAttributes", () => {
 
   it("rejects an unknown key rather than silently storing it", () => {
     // The jsonb column would happily accept `sqaud`, and nobody would find out
-    // until someone asked why a squad's application list was short.
+    // until someone asked why a squad's project list was short.
     expect(() => validateAttributes(DEFS, { sqaud: "payments" })).toThrowError(/not valid/);
     expect(detailFor({ sqaud: "payments" }, "sqaud")).toMatch(/unknown attribute/);
   });
@@ -134,7 +134,7 @@ describe("mergeAttributes", () => {
   });
 
   it("deletes a key set to null rather than storing a null", () => {
-    // Storing null would leave `attributes ? 'squad'` true for an application
+    // Storing null would leave `attributes ? 'squad'` true for a project
     // with no squad, and that predicate drives the filter dropdown.
     const result = mergeAttributes({ squad: "payments", owner: "alice" }, { squad: null });
     expect(result).toEqual({ owner: "alice" });

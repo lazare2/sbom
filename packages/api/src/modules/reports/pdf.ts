@@ -149,7 +149,7 @@ function coverBlock(ctx: Layout, report: AnalyticsReport): void {
       .font("Helvetica-Bold")
       .fontSize(9)
       .fillColor(COLOR.warn)
-      .text(`Only applications in ${meta.filterLabel}.`, MARGIN, doc.y, { width: CONTENT_WIDTH });
+      .text(`Only projects in ${meta.filterLabel}.`, MARGIN, doc.y, { width: CONTENT_WIDTH });
   }
 
   ctx.gap(10);
@@ -159,7 +159,7 @@ function coverBlock(ctx: Layout, report: AnalyticsReport): void {
   const moved = windowTotals(progress.projects);
   const net = moved.introduced - moved.fixed;
   statRow(ctx, [
-    { label: "Applications", value: fmt(totals.applications), note: `${fmt(totals.activeApplications)} active` },
+    { label: "Projects", value: fmt(totals.projects), note: `${fmt(totals.activeProjects)} active` },
     { label: "Builds in window", value: fmt(totals.scansInPeriod), note: `${fmt(totals.scans)} in total` },
     {
       label: "Need attention",
@@ -170,7 +170,7 @@ function coverBlock(ctx: Layout, report: AnalyticsReport): void {
     {
       label: "Scan coverage",
       value: `${coverage.coveragePct}%`,
-      note: `${fmt(coverage.covered)}/${fmt(coverage.eligible)} active apps`,
+      note: `${fmt(coverage.covered)}/${fmt(coverage.eligible)} active projects`,
       tone: coverage.coveragePct >= 90 ? "ok" : "warn",
     },
   ]);
@@ -187,8 +187,8 @@ function coverBlock(ctx: Layout, report: AnalyticsReport): void {
   ctx.gap(2);
   const caveat =
     coverage.coveragePct >= 100 && coverage.neverScanned === 0
-      ? `Every active application has reported a build within ${meta.staleThresholdDays} days, so the figures below describe the whole estate.`
-      : `Figures below describe only what has been scanned. ${fmt(coverage.stale)} active application${
+      ? `Every active project has reported a build within ${meta.staleThresholdDays} days, so the figures below describe the whole estate.`
+      : `Figures below describe only what has been scanned. ${fmt(coverage.stale)} active project${
           coverage.stale === 1 ? " has" : "s have"
         } not reported a build in ${meta.staleThresholdDays} days and ${fmt(coverage.neverScanned)} ${
           coverage.neverScanned === 1 ? "has" : "have"
@@ -255,7 +255,7 @@ function progressSection(ctx: Layout, report: AnalyticsReport): void {
     (a, b) => (b.vulnerabilities?.fixed ?? 0) - (a.vulnerabilities?.fixed ?? 0) || a.name.localeCompare(b.name),
   );
   if (rows.length === 0) {
-    ctx.emptyNote("No application in scope.");
+    ctx.emptyNote("No project in scope.");
     ctx.gap(10);
     return;
   }
@@ -319,8 +319,8 @@ function rollupSection(ctx: Layout, report: AnalyticsReport, key: "squads" | "tr
     ctx,
     report.meta.vulnScanningEnabled
       ? [
-          { header, width: 0.21, value: label },
-          { header: "Apps", width: 0.07, align: "right", value: (r) => fmt(r.applications) },
+          { header, width: 0.17, value: label },
+          { header: "Projects", width: 0.11, align: "right", value: (r) => fmt(r.projects) },
           { header: "Fixed", width: 0.08, align: "right", value: (r) => fmt(r.vulnerabilities?.fixed ?? 0) },
           { header: "New", width: 0.08, align: "right", value: (r) => fmt(r.vulnerabilities?.introduced ?? 0) },
           { header: "Net", width: 0.07, align: "right", value: (r) => signed(r.vulnerabilities?.net ?? 0) },
@@ -334,14 +334,14 @@ function rollupSection(ctx: Layout, report: AnalyticsReport, key: "squads" | "tr
           { header: "Builds", width: 0.08, align: "right", value: (r) => fmt(r.buildsInWindow) },
           { header: "Every (d)", width: 0.1, align: "right", value: (r) => days(r.averageDaysBetweenBuilds) },
           { header: "Fix (d)", width: 0.09, align: "right", value: (r) => days(r.vulnerabilities?.meanDaysToFix ?? null) },
-          { header: "Flags", width: 0.11, align: "right", value: (r) => fmt(r.flaggedApplications) },
+          { header: "Flags", width: 0.11, align: "right", value: (r) => fmt(r.flaggedProjects) },
         ]
       : [
           { header, width: 0.4, value: label },
-          { header: "Apps", width: 0.15, align: "right", value: (r) => fmt(r.applications) },
+          { header: "Projects", width: 0.15, align: "right", value: (r) => fmt(r.projects) },
           { header: "Builds", width: 0.15, align: "right", value: (r) => fmt(r.buildsInWindow) },
           { header: "Every (d)", width: 0.15, align: "right", value: (r) => days(r.averageDaysBetweenBuilds) },
-          { header: "Flagged", width: 0.15, align: "right", value: (r) => fmt(r.flaggedApplications) },
+          { header: "Flagged", width: 0.15, align: "right", value: (r) => fmt(r.flaggedProjects) },
         ],
     rows,
   );
@@ -406,7 +406,7 @@ function attentionPackagesSection(ctx: Layout, report: AnalyticsReport): void {
   if (!report.meta.vulnScanningEnabled) return;
   ctx.heading(
     "Packages to upgrade first",
-    "Application dependencies with critical or known-exploited advisories that have a fixed version, ranked by how many applications one upgrade clears.",
+    "Application dependencies with critical or known-exploited advisories that have a fixed version, ranked by how many projects one upgrade clears.",
   );
   const rows = report.attention.packages;
   if (rows.length === 0) {
@@ -417,13 +417,13 @@ function attentionPackagesSection(ctx: Layout, report: AnalyticsReport): void {
   table(
     ctx,
     [
-      { header: "Package", width: 0.26, value: (r) => r.name },
-      { header: "Ecosystem", width: 0.11, value: (r) => r.ecosystem, mono: true },
-      { header: "Apps", width: 0.07, align: "right", value: (r) => fmt(r.applications) },
-      { header: "Critical", width: 0.09, align: "right", value: (r) => fmt(r.critical) },
+      { header: "Package", width: 0.24, value: (r) => r.name },
+      { header: "Ecosystem", width: 0.13, value: (r) => r.ecosystem, mono: true },
+      { header: "Projects", width: 0.11, align: "right", value: (r) => fmt(r.projects) },
+      { header: "Critical", width: 0.1, align: "right", value: (r) => fmt(r.critical) },
       { header: "KEV", width: 0.07, align: "right", value: (r) => fmt(r.knownExploited) },
-      { header: "Versions", width: 0.09, align: "right", value: (r) => fmt(r.versionsInUse) },
-      { header: "Fixed in", width: 0.31, value: (r) => (r.fixVersions.length > 0 ? r.fixVersions.join(", ") : dash), mono: true },
+      { header: "Versions", width: 0.11, align: "right", value: (r) => fmt(r.versionsInUse) },
+      { header: "Fixed in", width: 0.24, value: (r) => (r.fixVersions.length > 0 ? r.fixVersions.join(", ") : dash), mono: true },
     ],
     rows,
   );
@@ -448,7 +448,7 @@ function fragmentationRisingSection(ctx: Layout, report: AnalyticsReport): void 
       { header: "Ecosystem", width: 0.15, value: (r) => r.ecosystem, mono: true },
       { header: "Versions then", width: 0.15, align: "right", value: (r) => fmt(r.versionsAtStart) },
       { header: "Versions now", width: 0.15, align: "right", value: (r) => fmt(r.versionsNow) },
-      { header: "Apps", width: 0.15, align: "right", value: (r) => fmt(r.applications) },
+      { header: "Projects", width: 0.15, align: "right", value: (r) => fmt(r.projects) },
     ],
     rows,
   );
@@ -488,10 +488,10 @@ function methodologySection(ctx: Layout, report: AnalyticsReport): void {
       "For critical and high findings removed by a build inside the window: the days from the first build of the project that carried the finding to the build that removed it.",
     ],
     [
-      "Inactive applications",
+      "Inactive projects",
       "Excluded from every count. A decommissioned service inflating a figure being used to judge work is worse than omitting it.",
     ],
-    ["Staleness", `An active application is stale when its most recent build is older than ${report.meta.staleThresholdDays} days.`],
+    ["Staleness", `An active project is stale when its most recent build is older than ${report.meta.staleThresholdDays} days.`],
   ];
 
   for (const [term, body] of items) {
@@ -513,11 +513,11 @@ function coverageSection(ctx: Layout, report: AnalyticsReport): void {
   const rows = report.coverage.worstOffenders;
   ctx.heading(
     "Coverage gaps",
-    "Active applications the inventory cannot currently see, longest-silent first. Never-scanned applications sort above stale ones.",
+    "Active projects the inventory cannot currently see, longest-silent first. Never-scanned projects sort above stale ones.",
   );
 
   if (rows.length === 0) {
-    ctx.emptyNote("No active application is stale or unscanned.");
+    ctx.emptyNote("No active project is stale or unscanned.");
     ctx.gap(10);
     return;
   }
@@ -526,7 +526,7 @@ function coverageSection(ctx: Layout, report: AnalyticsReport): void {
     ctx,
     [
       { header: "#", width: 0.05, align: "right", value: (_r, i) => String(i + 1) },
-      { header: "Application", width: 0.5, value: (r) => r.name },
+      { header: "Project", width: 0.5, value: (r) => r.name },
       { header: "Last build", width: 0.25, value: (r) => fmtDate(r.lastScanAt), mono: true },
       {
         header: "Silent for",
@@ -543,7 +543,7 @@ function velocitySection(ctx: Layout, report: AnalyticsReport): void {
   const v = report.velocity;
   ctx.heading(
     `Dependency churn, last ${report.meta.periodDays} days`,
-    "Each application's current build compared against its last build from before the window. Counted by package name, so a version bump is one upgrade rather than one addition plus one removal.",
+    "Each project's current build compared against its last build from before the window. Counted by package name, so a version bump is one upgrade rather than one addition plus one removal.",
   );
 
   /**
@@ -552,19 +552,19 @@ function velocitySection(ctx: Layout, report: AnalyticsReport): void {
    * Those two mean opposite things to someone deciding whether dependency churn
    * is under control, so the tiles are suppressed rather than printed.
    */
-  if (v.applicationsCompared === 0) {
+  if (v.projectsCompared === 0) {
     statRow(ctx, [
-      { label: "Scans received", value: fmt(v.scans), note: `${fmt(v.applicationsScanned)} applications reported` },
-      { label: "First-time scans", value: fmt(v.applicationsWithoutBaseline), note: "no earlier build" },
+      { label: "Scans received", value: fmt(v.scans), note: `${fmt(v.projectsScanned)} projects reported` },
+      { label: "First-time scans", value: fmt(v.projectsWithoutBaseline), note: "no earlier build" },
     ]);
     ctx.paragraph(
-      v.applicationsWithoutBaseline > 0
-        ? `No application has a build from before this window, so there is nothing to compare against and no churn figures can be produced. ${fmt(
-            v.applicationsWithoutBaseline,
-          )} application${
-            v.applicationsWithoutBaseline === 1 ? " was" : "s were"
+      v.projectsWithoutBaseline > 0
+        ? `No project has a build from before this window, so there is nothing to compare against and no churn figures can be produced. ${fmt(
+            v.projectsWithoutBaseline,
+          )} project${
+            v.projectsWithoutBaseline === 1 ? " was" : "s were"
           } scanned for the first time during it. A shorter window, or more retained history, will produce comparable figures.`
-        : "No application reported a build inside this window, so there is no churn to report.",
+        : "No project reported a build inside this window, so there is no churn to report.",
       { color: COLOR.warn, size: 8.5 },
     );
     ctx.gap(10);
@@ -573,28 +573,28 @@ function velocitySection(ctx: Layout, report: AnalyticsReport): void {
   }
 
   statRow(ctx, [
-    { label: "Scans received", value: fmt(v.scans), note: `${fmt(v.applicationsScanned)} applications reported` },
-    { label: "Packages added", value: fmt(v.packagesAdded), note: "new to that application" },
+    { label: "Scans received", value: fmt(v.scans), note: `${fmt(v.projectsScanned)} projects reported` },
+    { label: "Packages added", value: fmt(v.packagesAdded), note: "new to that project" },
     { label: "Packages removed", value: fmt(v.packagesRemoved), note: "no longer shipped" },
     { label: "Packages upgraded", value: fmt(v.packagesUpgraded), note: "version changed" },
   ]);
 
   const notes: string[] = [
-    `${fmt(v.applicationsCompared)} application${v.applicationsCompared === 1 ? "" : "s"} had builds on both sides of the window and are included in the three package figures above.`,
+    `${fmt(v.projectsCompared)} project${v.projectsCompared === 1 ? "" : "s"} had builds on both sides of the window and are included in the three package figures above.`,
   ];
-  if (v.applicationsWithoutBaseline > 0) {
+  if (v.projectsWithoutBaseline > 0) {
     notes.push(
-      `${fmt(v.applicationsWithoutBaseline)} application${
-        v.applicationsWithoutBaseline === 1 ? " was" : "s were"
+      `${fmt(v.projectsWithoutBaseline)} project${
+        v.projectsWithoutBaseline === 1 ? " was" : "s were"
       } scanned for the first time during the window and ${
-        v.applicationsWithoutBaseline === 1 ? "is" : "are"
+        v.projectsWithoutBaseline === 1 ? "is" : "are"
       } excluded - every package in a first build would otherwise register as an addition and swamp the real churn.`,
     );
   }
-  if (v.applicationsUnchanged > 0) {
+  if (v.projectsUnchanged > 0) {
     notes.push(
-      `A further ${fmt(v.applicationsUnchanged)} application${
-        v.applicationsUnchanged === 1 ? " has" : "s have"
+      `A further ${fmt(v.projectsUnchanged)} project${
+        v.projectsUnchanged === 1 ? " has" : "s have"
       } not built inside the window at all and are unchanged by definition; see Coverage gaps.`,
     );
   }
@@ -702,7 +702,7 @@ function newPackagesSection(ctx: Layout, report: AnalyticsReport): void {
       { header: "Version", width: 0.22, value: (r) => r.version ?? " - ", mono: true },
       { header: "Ecosystem", width: 0.14, value: (r) => r.ecosystem, mono: true },
       { header: "First seen", width: 0.19, value: (r) => fmtDate(r.firstSeenAt), mono: true },
-      { header: "Apps", width: 0.11, align: "right", value: (r) => fmt(r.applications) },
+      { header: "Projects", width: 0.11, align: "right", value: (r) => fmt(r.projects) },
     ],
     report.newPackages,
   );

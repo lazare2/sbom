@@ -1,5 +1,5 @@
 /**
- * Typed application errors.
+ * Typed project errors.
  *
  * Every error that reaches the client goes through one of these so the response
  * shape (`{ error: { code, message } }`) and the status code are decided in one

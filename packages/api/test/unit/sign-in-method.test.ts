@@ -29,7 +29,7 @@ type Row = {
   authSubject: string | null;
   passwordHash: string | null;
   mustChangePassword: boolean;
-  applicationAccessRestricted: boolean;
+  projectAccessRestricted: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -44,7 +44,7 @@ const row = (over: Partial<Row> = {}): Row => ({
   authSubject: null,
   passwordHash: "argon2-hash",
   mustChangePassword: false,
-  applicationAccessRestricted: false,
+  projectAccessRestricted: false,
   lastLoginAt: null,
   createdAt: new Date("2026-10-01T09:00:00Z"),
   updatedAt: new Date("2026-10-01T09:00:00Z"),
@@ -88,7 +88,7 @@ function harness(target: Row, otherLocalAdmins = 1) {
           auth_provider: patch?.authProvider ?? target.authProvider,
           is_active: target.isActive,
           must_change_password: false,
-          application_access_restricted: target.applicationAccessRestricted,
+          project_access_restricted: target.projectAccessRestricted,
           last_login_at: null,
           created_at: target.createdAt,
           active_sessions: 0,

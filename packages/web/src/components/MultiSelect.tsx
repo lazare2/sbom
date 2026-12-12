@@ -11,7 +11,7 @@ const PANEL_WIDTH = 280;
  * The list opens in a portal positioned against the button, like the squad list on the users
  * page, so a filter bar inside a card cannot clip it. The search filters the options given;
  * when `onSearch` is passed it is also handed the term, for option lists too long to fetch
- * whole (applications).
+ * whole (projects).
  */
 export function MultiSelect({
   label,

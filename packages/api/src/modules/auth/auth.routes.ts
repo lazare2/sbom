@@ -30,7 +30,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       // real one never sends the cookie in the clear.
       secure: config.cookieSecure,
       // `lax` rather than `strict`: strict drops the cookie on any inbound
-      // navigation from another origin, including a link to an application page
+      // navigation from another origin, including a link to a project page
       // pasted into a ticket or a chat client. Cross-site POSTs are still
       // blocked, which is the protection that matters here.
       sameSite: "lax",
@@ -298,7 +298,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       if (!response.ok || typeof payload?.id_token !== "string") {
         /*
           Logged, never redirected. The provider's text here routinely names the redirect URI
-          and the application, which belongs in the error log an administrator reads -- not in
+          and the project, which belongs in the error log an administrator reads -- not in
           a query string the person signing in can see and screenshot.
         */
         request.log.warn(

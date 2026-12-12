@@ -3,11 +3,12 @@ import type { EnvironmentAccess } from "@sbom/shared";
 import { groupInScope, groupReadableBy, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
 import type {
-  ApplicationGroupDetail,
-  ApplicationGroupSummary,
+  ProjectGroupDetail,
+  ProjectGroupSummary,
   GroupAdvisory,
   GroupMember,
   GroupVulnCounts,
+  GroupVulnSide,
   ListGroupAdvisoriesQuery,
   ListGroupsQuery,
   Paginated,
@@ -18,12 +19,13 @@ import type { Database } from "../../db/client.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
+import { BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, SCOPE_GROUP_EXPR, shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { projectEnvironmentNames, toProjectRef, type ProjectRefRow } from "../projects/project-sql.js";
 
 /**
- * Reads over named sets of applications.
+ * Reads over named sets of projects.
  *
  * ## The counting rule, and why it is not the dashboard's
  *
@@ -40,13 +42,13 @@ import { NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
  *
  * ## What counts as a member for aggregation
  *
- * Membership and assessability are deliberately separate numbers. `applicationCount` is every
- * member; `assessedApplicationCount` is those whose current build has actually been matched
+ * Membership and assessability are deliberately separate numbers. `projectCount` is every
+ * member; `assessedProjectCount` is those whose current build has actually been matched
  * against the database. A group of twenty whose members were never scanned must not report
  * three advisories as though that were the whole picture, so both travel together and the UI
  * shows the denominator.
  *
- * Inactive applications are excluded from the aggregate but still listed as members, matching
+ * Inactive projects are excluded from the aggregate but still listed as members, matching
  * how the dashboard already treats them: they are part of the record, not part of the current
  * risk position.
  */
@@ -56,16 +58,17 @@ export class GroupsService {
   /**
    * The members whose current build can carry findings.
    *
-   * Every aggregate in this file starts here, so "which applications does this group's number
+   * Every aggregate in this file starts here, so "which projects does this group's number
    * describe" has exactly one answer. Inline rather than a view because it takes the group id
    * as a parameter and is only ever used as a CTE.
    */
-  private membersCte(groupId: string): SQL {
+  private membersCte(groupId: string, estateId: string | null): SQL {
     return sql`
       SELECT a.id, a.latest_scan_id
-      FROM application_group_member m
-      JOIN application a ON a.id = m.application_id
+      FROM project_group_member m
+      JOIN project_instance a ON a.project_id = m.project_id
       WHERE m.group_id = ${groupId}::uuid
+        AND ${inEstate("a", estateId)}
         AND a.status <> 'inactive'
         AND a.latest_scan_id IS NOT NULL
     `;
@@ -74,12 +77,15 @@ export class GroupsService {
   async list(
     query: ListGroupsQuery,
     scope: ReadScope,
-  ): Promise<Paginated<ApplicationGroupSummary>> {
+  ): Promise<Paginated<ProjectGroupSummary>> {
     const { db } = this.deps;
     const vulnEnabled = await this.deps.settings.vulnScanningEnabled();
     const offset = offsetOf(query);
 
-    /* Groups belong to one estate and never span two -- see schemas/environment.ts. */
+    /*
+      Groups are platform-wide sets of projects. Every figure on this list is about the
+      members' instances in the selected estate, so a group never blends two of them.
+    */
     const conditions: SQL[] = [groupInScope("g", scope)];
     if (query.search) {
       conditions.push(sql`g.name ILIKE ${"%" + escapeLike(query.search) + "%"}`);
@@ -94,26 +100,26 @@ export class GroupsService {
     const rows = await db.execute<Row<GroupListRow>>(sql`
       SELECT
         g.id, g.name, g.description, g.created_at,
-        (SELECT count(*) FROM application_group_member m WHERE m.group_id = g.id) AS application_count,
+        (SELECT count(*) FROM project_group_member m WHERE m.group_id = g.id) AS project_count,
         /*
           A capped name preview, aggregated here rather than fetched per row. The admin list
           shows membership without opening each group; doing that from the detail endpoint
-          would be one request per row. Same shape as the dashboard's application_list.
+          would be one request per row. Same shape as the dashboard's project_list.
         */
         COALESCE(
           (SELECT array_agg(a.name ORDER BY lower(a.name))
            FROM (
-             SELECT a2.name
-             FROM application_group_member m2
-             JOIN application a2 ON a2.id = m2.application_id
+             SELECT p2.name
+             FROM project_group_member m2
+             JOIN project p2 ON p2.id = m2.project_id
              WHERE m2.group_id = g.id
-             ORDER BY lower(a2.name)
+             ORDER BY lower(p2.name)
              LIMIT ${listCap()}
            ) a),
           ARRAY[]::text[]
         ) AS member_names,
         count(*) OVER () AS total
-      FROM application_group g
+      FROM project_group g
       ${where}
       ${this.orderByClause(query)}
       LIMIT ${query.pageSize} OFFSET ${offset}
@@ -126,14 +132,14 @@ export class GroupsService {
       page bound is what keeps that from becoming a scan of the whole findings table.
     */
     const counts = vulnEnabled
-      ? await this.advisoryCountsFor(pageRows.map((r) => r.id))
+      ? await this.advisoryCountsFor(pageRows.map((r) => r.id), scope.id)
       : new Map<string, GroupVulnCounts>();
 
     const items = pageRows.map((row) => ({
       id: row.id,
       name: row.name,
       description: row.description,
-      applicationCount: Number(row.application_count),
+      projectCount: Number(row.project_count),
       memberNames: row.member_names ?? [],
       vulnerabilities: counts.get(row.id) ?? null,
       createdAt: toIso(row.created_at)!,
@@ -148,9 +154,9 @@ export class GroupsService {
     const byName = sql`lower(g.name) ASC`;
 
     switch (query.sortBy) {
-      case "applicationCount":
+      case "projectCount":
         return orderBy(
-          [sql`(SELECT count(*) FROM application_group_member m WHERE m.group_id = g.id) ${dir}`, byName],
+          [sql`(SELECT count(*) FROM project_group_member m WHERE m.group_id = g.id) ${dir}`, byName],
           sql`g.id`,
         );
       case "advisoryCount":
@@ -163,7 +169,7 @@ export class GroupsService {
           name order would be worse: the header would look like it did nothing.
         */
         return orderBy(
-          [sql`(SELECT count(*) FROM application_group_member m WHERE m.group_id = g.id) ${nulls}`, byName],
+          [sql`(SELECT count(*) FROM project_group_member m WHERE m.group_id = g.id) ${nulls}`, byName],
           sql`g.id`,
         );
       case "createdAt":
@@ -181,19 +187,31 @@ export class GroupsService {
    * produces six finding rows here, and collapsing them is the entire difference between this
    * number and the dashboard's.
    */
-  private async advisoryCountsFor(groupIds: string[]): Promise<Map<string, GroupVulnCounts>> {
+  private async advisoryCountsFor(
+    groupIds: string[],
+    estateId: string | null,
+  ): Promise<Map<string, GroupVulnCounts>> {
     if (groupIds.length === 0) return new Map();
 
     const severityColumns = vulnSeverities.map(
       (s) => sql`count(DISTINCT v.id) FILTER (WHERE v.severity = ${s}) AS ${sql.raw(`sev_${s}`)}`,
     );
+    // The same per severity, once per side, plus the exploited advisories on each side.
+    const sideColumns = (["app", "os"] as const).flatMap((side) => [
+      ...vulnSeverities.map(
+        (s) =>
+          sql`count(DISTINCT v.id) FILTER (WHERE f.scope_group = ${side} AND v.severity = ${s}) AS ${sql.raw(`${side}_sev_${s}`)}`,
+      ),
+      sql`count(DISTINCT v.id) FILTER (WHERE f.scope_group = ${side} AND v.known_exploited) AS ${sql.raw(`${side}_exploited`)}`,
+    ]);
 
     const rows = await this.deps.db.execute<Row<GroupCountRow>>(sql`
       WITH member AS (
-        SELECT m.group_id, a.id AS application_id, a.latest_scan_id
-        FROM application_group_member m
-        JOIN application a ON a.id = m.application_id
+        SELECT m.group_id, a.id AS instance_id, a.latest_scan_id
+        FROM project_group_member m
+        JOIN project_instance a ON a.project_id = m.project_id
         WHERE m.group_id = ANY(${sql.param(groupIds)}::uuid[])
+          AND ${inEstate("a", estateId)}
           AND a.status <> 'inactive'
           AND a.latest_scan_id IS NOT NULL
       ),
@@ -208,28 +226,42 @@ export class GroupsService {
         WHERE EXISTS (SELECT 1 FROM scan_vuln_summary vs WHERE vs.scan_id = mem.latest_scan_id)
         GROUP BY mem.group_id
       ),
+      /* Distinct packages per side across the members' current builds, found or not. */
+      packages AS (
+        SELECT mem.group_id,
+               count(DISTINCT c.id) FILTER (WHERE NOT ${BASE_IMAGE_PREDICATE}) AS app_packages,
+               count(DISTINCT c.id) FILTER (WHERE ${BASE_IMAGE_PREDICATE}) AS os_packages
+        FROM member mem
+        JOIN scan_component sc ON sc.scan_id = mem.latest_scan_id
+        JOIN component c ON c.id = sc.component_id
+        GROUP BY mem.group_id
+      ),
       finding AS (
-        SELECT mem.group_id, mem.application_id, v.id AS vuln_id, v.severity
+        SELECT mem.group_id, mem.instance_id, v.id AS vuln_id, v.severity, ${SCOPE_GROUP_EXPR} AS scope_group
         FROM member mem
         JOIN scan_component sc ON sc.scan_id = mem.latest_scan_id
         JOIN component c ON c.id = sc.component_id
         JOIN component_vulnerability cv ON cv.component_id = c.id
         JOIN vulnerability v ON v.id = cv.vulnerability_id
-        JOIN application a ON a.id = mem.application_id
+        JOIN project_instance a ON a.id = mem.instance_id
         WHERE ${NOT_SUPPRESSED}
       )
       SELECT
         g.id AS group_id,
         COALESCE(ass.n, 0) AS assessed_count,
         count(DISTINCT f.vuln_id) AS advisories,
-        count(DISTINCT f.application_id) AS affected_count,
-        ${sql.join(severityColumns, sql`, `)}
-      FROM application_group g
+        count(DISTINCT f.instance_id) AS affected_count,
+        COALESCE(pk.app_packages, 0) AS app_packages,
+        COALESCE(pk.os_packages, 0) AS os_packages,
+        ${sql.join(severityColumns, sql`, `)},
+        ${sql.join(sideColumns, sql`, `)}
+      FROM project_group g
       LEFT JOIN assessed ass ON ass.group_id = g.id
+      LEFT JOIN packages pk ON pk.group_id = g.id
       LEFT JOIN finding f ON f.group_id = g.id
       LEFT JOIN vulnerability v ON v.id = f.vuln_id
       WHERE g.id = ANY(${sql.param(groupIds)}::uuid[])
-      GROUP BY g.id, ass.n
+      GROUP BY g.id, ass.n, pk.app_packages, pk.os_packages
     `);
 
     const out = new Map<string, GroupVulnCounts>();
@@ -247,53 +279,87 @@ export class GroupsService {
         bySeverity[severity] = Number(row[`sev_${severity}`] ?? 0);
       }
 
+      const side = (prefix: "app" | "os"): GroupVulnSide => {
+        const counts = { ...EMPTY_SEVERITY_COUNTS } as SeverityCounts;
+        for (const severity of vulnSeverities) counts[severity] = Number(row[`${prefix}_sev_${severity}`] ?? 0);
+        return {
+          packages: Number(row[`${prefix}_packages`] ?? 0),
+          bySeverity: counts,
+          exploited: Number(row[`${prefix}_exploited`] ?? 0),
+        };
+      };
+
       out.set(row.group_id, {
         advisories: Number(row.advisories ?? 0),
         bySeverity,
-        assessedApplicationCount: assessed,
-        affectedApplicationCount: Number(row.affected_count ?? 0),
+        assessedProjectCount: assessed,
+        affectedProjectCount: Number(row.affected_count ?? 0),
+        app: side("app"),
+        runtimeImage: side("os"),
       });
     }
     return out;
   }
 
-  async getById(id: string, access: ReadAccess): Promise<ApplicationGroupDetail> {
+  /**
+   * One group. `estateId` picks which environment's instances the members and figures
+   * describe; null lists every instance, for the admin screens that edit membership.
+   */
+  async getById(
+    id: string,
+    access: ReadAccess,
+    estateId: string | null = null,
+  ): Promise<ProjectGroupDetail> {
     const { db } = this.deps;
 
     const rows = await db.execute<Row<GroupListRow & { updated_at: Date | string }>>(sql`
       SELECT
         g.id, g.name, g.description, g.created_at, g.updated_at,
-        (SELECT count(*) FROM application_group_member m WHERE m.group_id = g.id) AS application_count
-      FROM application_group g
+        (SELECT count(*) FROM project_group_member m WHERE m.group_id = g.id) AS project_count
+      FROM project_group g
       WHERE g.id = ${id}::uuid AND ${groupReadableBy("g", access)}
     `);
     const row = rowsOf(rows)[0];
     if (!row) throw new NotFoundError("Group");
 
     const vulnEnabled = await this.deps.settings.vulnScanningEnabled();
-    const counts = vulnEnabled ? (await this.advisoryCountsFor([id])).get(id) ?? null : null;
+    const counts = vulnEnabled
+      ? (await this.advisoryCountsFor([id], estateId)).get(id) ?? null
+      : null;
 
     return {
       id: row.id,
       name: row.name,
       description: row.description,
-      applicationCount: Number(row.application_count),
+      projectCount: Number(row.project_count),
       memberNames: row.member_names ?? [],
       vulnerabilities: counts,
       createdAt: toIso(row.created_at)!,
       updatedAt: toIso(row.updated_at)!,
-      members: await this.listMembers(id, vulnEnabled),
+      members: await this.listMembers(id, vulnEnabled, estateId),
+      projects: rowsOf(
+        await db.execute<Row<ProjectRefRow>>(sql`
+          SELECT p.id, p.name, ${projectEnvironmentNames("p")} AS environment_names
+            FROM project_group_member m JOIN project p ON p.id = m.project_id
+           WHERE m.group_id = ${id}::uuid
+           ORDER BY lower(p.name)
+        `),
+      ).map(toProjectRef),
     };
   }
 
   /**
-   * The group's applications, each with its own distinct advisory count.
+   * The group's projects, each with its own distinct advisory count.
    *
    * Per member rather than only in total, because "how bad is this group" is immediately
    * followed by "which of them is the problem", and a group page that cannot answer the
-   * second sends the reader to open every application in turn.
+   * second sends the reader to open every project in turn.
    */
-  private async listMembers(groupId: string, vulnEnabled: boolean): Promise<GroupMember[]> {
+  private async listMembers(
+    groupId: string,
+    vulnEnabled: boolean,
+    estateId: string | null,
+  ): Promise<GroupMember[]> {
     const advisoryColumn = vulnEnabled
       ? sql`(
           SELECT count(DISTINCT v.id)
@@ -307,7 +373,7 @@ export class GroupsService {
 
     const rows = await this.deps.db.execute<Row<MemberRow>>(sql`
       SELECT
-        a.id, a.name, a.status, a.last_scan_at, a.latest_scan_id,
+        a.id, a.project_id, a.environment_id, a.name, a.status, a.last_scan_at, a.latest_scan_id,
         /*
           Gated on the summary row, not on the count: a matched-and-clean build is a genuine
           zero, while a build the sweep has not reached has no number at all. COALESCE here
@@ -315,14 +381,17 @@ export class GroupsService {
         */
         CASE WHEN EXISTS (SELECT 1 FROM scan_vuln_summary vs WHERE vs.scan_id = a.latest_scan_id)
              THEN ${advisoryColumn} ELSE NULL END AS advisories
-      FROM application_group_member m
-      JOIN application a ON a.id = m.application_id
+      FROM project_group_member m
+      JOIN project_instance a ON a.project_id = m.project_id
       WHERE m.group_id = ${groupId}::uuid
+        AND ${inEstate("a", estateId)}
       ORDER BY lower(a.name) ASC, a.id
     `);
 
     return rowsOf(rows).map((r) => ({
       id: r.id,
+      projectId: r.project_id,
+      environmentId: r.environment_id,
       name: r.name,
       status: r.status,
       lastScanAt: toIso(r.last_scan_at),
@@ -334,7 +403,7 @@ export class GroupsService {
   /**
    * The group's advisories, each with how much of the group it reaches.
    *
-   * The spread is the reason this list exists rather than a per-application one. The same
+   * The spread is the reason this list exists rather than a per-project one. The same
    * advisory in one of eight images is a single rebuild; in eight of eight it is a base image
    * nobody has updated. Severity does not distinguish those and a flat CVE list presents them
    * identically.
@@ -343,6 +412,7 @@ export class GroupsService {
     groupId: string,
     query: ListGroupAdvisoriesQuery,
     access: ReadAccess,
+    estateId: string | null = null,
   ): Promise<Paginated<GroupAdvisory>> {
     /*
       The estate check happens here, on the group. Every row below is reached through the
@@ -356,7 +426,8 @@ export class GroupsService {
 
     const conditions: SQL[] = [];
     if (query.search) {
-      conditions.push(sql`v.id ILIKE ${"%" + escapeLike(query.search) + "%"}`);
+      const like = "%" + escapeLike(query.search) + "%";
+      conditions.push(sql`(v.id ILIKE ${like} OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS al WHERE al ILIKE ${like}))`);
     }
     if (query.severity) {
       conditions.push(sql`v.severity = ${query.severity}`);
@@ -364,9 +435,10 @@ export class GroupsService {
     const extra = conditions.length > 0 ? sql`AND ${sql.join(conditions, sql` AND `)}` : sql``;
 
     const rows = await this.deps.db.execute<Row<AdvisoryRow>>(sql`
-      WITH member AS (${this.membersCte(groupId)})
+      WITH member AS (${this.membersCte(groupId, estateId)})
       SELECT
         v.id AS vulnerability_id,
+        v.aliases,
         v.severity,
         v.cvss_base_score,
         count(DISTINCT mem.id) AS affected_members,
@@ -374,13 +446,13 @@ export class GroupsService {
         bool_or(cv.fix_state = 'fixed') AS fixable,
         count(*) OVER () AS total
       FROM member mem
-      JOIN application a ON a.id = mem.id
+      JOIN project_instance a ON a.id = mem.id
       JOIN scan_component sc ON sc.scan_id = mem.latest_scan_id
       JOIN component c ON c.id = sc.component_id
       JOIN component_vulnerability cv ON cv.component_id = c.id
       JOIN vulnerability v ON v.id = cv.vulnerability_id
       WHERE ${NOT_SUPPRESSED} ${extra}
-      GROUP BY v.id, v.severity, v.cvss_base_score
+      GROUP BY v.id, v.aliases, v.severity, v.cvss_base_score
       ${this.advisoryOrderBy(query)}
       LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}
     `);
@@ -388,6 +460,7 @@ export class GroupsService {
     const pageRows = rowsOf(rows);
     const items = pageRows.map((r) => ({
       vulnerabilityId: r.vulnerability_id,
+      aliases: r.aliases ?? [],
       severity: r.severity,
       cvssScore:
         r.cvss_base_score === null || r.cvss_base_score === undefined
@@ -411,7 +484,8 @@ export class GroupsService {
       case "severity":
         return orderBy([sql`${bySeverityRank} ${dir}`, sql`count(DISTINCT mem.id) DESC`], sql`v.id`);
       case "vulnerabilityId":
-        return orderBy([sql`v.id ${dir}`], sql`v.id`);
+        // By the id the page shows, or the column would look unsorted.
+        return orderBy([sql`${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} ${dir}`], sql`v.id`);
       case "affectedMembers":
       default:
         return orderBy(
@@ -421,16 +495,16 @@ export class GroupsService {
     }
   }
 
-  /** Groups an application belongs to, for its detail page and the applications list chips. */
-  async listForApplication(
-    applicationId: string,
+  /** Groups a project belongs to, for its detail page and the projects list chips. */
+  async listForInstance(
+    instanceId: string,
     access: ReadAccess,
   ): Promise<Array<{ id: string; name: string }>> {
     const rows = await this.deps.db.execute<Row<{ id: string; name: string }>>(sql`
       SELECT g.id, g.name
-      FROM application_group_member m
-      JOIN application_group g ON g.id = m.group_id
-      WHERE m.application_id = ${applicationId}::uuid
+      FROM project_group_member m
+      JOIN project_group g ON g.id = m.group_id
+      WHERE m.project_id = (SELECT project_id FROM project_instance WHERE id = ${instanceId}::uuid)
         AND ${groupReadableBy("g", access)}
       ORDER BY lower(g.name) ASC
     `);
@@ -447,7 +521,7 @@ export class GroupsService {
    */
   async nameById(id: string, access: ReadAccess): Promise<string | null> {
     const rows = await this.deps.db.execute<Row<{ name: string }>>(
-      sql`SELECT name FROM application_group g WHERE g.id = ${id}::uuid
+      sql`SELECT name FROM project_group g WHERE g.id = ${id}::uuid
            AND ${groupReadableBy("g", access)}`,
     );
     return rowsOf(rows)[0]?.name ?? null;
@@ -455,7 +529,7 @@ export class GroupsService {
 
   private async requireExists(id: string, access: ReadAccess): Promise<void> {
     const rows = await this.deps.db.execute<Row<{ id: string }>>(
-      sql`SELECT id FROM application_group g WHERE g.id = ${id}::uuid
+      sql`SELECT id FROM project_group g WHERE g.id = ${id}::uuid
            AND ${groupReadableBy("g", access)}`,
     );
     if (rowsOf(rows).length === 0) throw new NotFoundError("Group");
@@ -477,7 +551,7 @@ interface GroupListRow {
   name: string;
   description: string | null;
   created_at: Date | string;
-  application_count: number | string;
+  project_count: number | string;
   member_names: string[] | null;
   total?: number | string;
 }
@@ -491,6 +565,8 @@ interface GroupCountRow extends Record<string, unknown> {
 
 interface MemberRow {
   id: string;
+  project_id: string;
+  environment_id: string;
   name: string;
   status: "active" | "inactive" | "pending_confirmation";
   last_scan_at: Date | string | null;
@@ -500,10 +576,16 @@ interface MemberRow {
 
 interface AdvisoryRow {
   vulnerability_id: string;
+  aliases: string[] | null;
   severity: string;
   cvss_base_score: number | string | null;
   affected_members: number | string;
   affected_packages: number | string;
   fixable: boolean | null;
   total?: number | string;
+}
+
+/** Restricts a `project_instance` alias to one estate, or to none when `estateId` is null. */
+function inEstate(alias: string, estateId: string | null): SQL {
+  return estateId === null ? sql`TRUE` : sql`${sql.raw(alias)}.environment_id = ${estateId}::uuid`;
 }

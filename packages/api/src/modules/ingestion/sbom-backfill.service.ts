@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Database } from "../../db/client.js";
 import type { BlobStore } from "../../services/blob-store/index.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { parseCycloneDx } from "./cyclonedx.js";
 
 /**
@@ -109,7 +109,7 @@ export class SbomBackfillService {
         SELECT id, sbom_blob_key
         FROM scan
         WHERE locations_extracted_at IS NULL OR dependencies_extracted_at IS NULL
-        -- Newest first: the current build of each application is what somebody is looking at
+        -- Newest first: the current build of each project is what somebody is looking at
         -- today, so a partially-completed backfill is useful immediately rather than only at
         -- the end.
         ORDER BY created_at DESC

@@ -29,14 +29,14 @@ const READ_ONLY_POST_ROUTES: ReadonlySet<string> = new Set([
     list a shareable address -- so it is not literally side-effect-free. It is allowed anyway:
     the row is bookkeeping about the question, not a change to the estate, and this endpoint is
     the main reason a developer wants a token at all. Refusing it would leave read tokens able
-    to list applications but not to answer "where is log4j", which is the question.
+    to list projects but not to answer "where is log4j", which is the question.
   */
   "/api/v1/components/bulk-search",
   /*
     Scores a candidate grant set without saving it. A POST only because the candidate is too
     structured for a query string.
   */
-  "/api/v1/admin/users/:id/application-access/preview",
+  "/api/v1/admin/users/:id/project-access/preview",
 ]);
 
 /** Methods that never change anything, whatever the route. */

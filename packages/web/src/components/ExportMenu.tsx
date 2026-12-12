@@ -32,13 +32,12 @@ import { Button, FormRow, Modal, Select } from "./ui.tsx";
  */
 export function ExportMenu({
   subject,
-  kind,
-  id,
+  path,
   size = "sm",
 }: {
   subject: string;
-  kind: "applications" | "scans" | "groups";
-  id: string;
+  /** What to export, as the address after `/exports/`: `scans/<id>`, `groups/<id>`. */
+  path: string;
   size?: "sm" | "md";
 }) {
   const [open, setOpen] = useState(false);
@@ -46,8 +45,8 @@ export function ExportMenu({
   const [flavour, setFlavour] = useState<ExportFlavour>("inventory");
 
   const allowed = supportsFlavour(format, flavour);
-  const href = `/api/v1/exports/${kind}/${id}?format=${format}&flavour=${flavour}`;
-  const vexHref = `/api/v1/exports/${kind}/${id}/vex`;
+  const href = `/api/v1/exports/${path}?format=${format}&flavour=${flavour}`;
+  const vexHref = `/api/v1/exports/${path}/vex`;
 
   return (
     <>
@@ -131,7 +130,7 @@ export function ExportMenu({
           <div className="space-y-2">
             <h3 className="text-sm font-medium text-text">Assessments (VEX)</h3>
             <p className="text-xs text-text-muted">
-              What has been decided about the findings in this {kind === "groups" ? "group" : kind === "scans" ? "build" : "application"} - accepted risks,
+              What has been decided about the findings in this {path.startsWith("groups/") ? "group" : path.startsWith("scans/") ? "build" : "project"} - accepted risks,
               false positives and findings judged not to apply. Published beside the SBOM so a
               recipient can tell which findings you have already looked at.
             </p>

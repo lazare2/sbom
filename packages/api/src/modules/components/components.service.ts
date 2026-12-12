@@ -1,4 +1,4 @@
-import { applicationInAnyScope, type ReadScope } from "../environments/environment.service.js";
+import { instanceInAnyScope, type ReadScope } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
 import type {
   ComponentSearchHit,
@@ -11,7 +11,7 @@ import type {
 import type { Database } from "../../db/client.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 
 /**
  * Upper bound on how many distinct `component` rows a single search will consider.
@@ -35,7 +35,7 @@ export class ComponentsService {
   constructor(private readonly deps: { db: Database }) {}
 
   /**
-   * Global cross-application package search.
+   * Global cross-project package search.
    *
    * The query is a two-stage CTE, and the shape is deliberate:
    *
@@ -44,13 +44,13 @@ export class ComponentsService {
    *     the `pg_trgm` GIN index for substring matches - and it collapses the
    *     search space from millions of rows to at most MATCH_CAP.
    *
-   *  2. `usage` finds, for each (component, application) pair, the most recent
+   *  2. `usage` finds, for each (component, project) pair, the most recent
    *     scan that contained it. `DISTINCT ON` with a matching ORDER BY reads
-   *     straight down `scan_component_search_idx (component_id, application_id,
+   *     straight down `scan_component_search_idx (component_id, instance_id,
    *     scan_id)`, so this never scans the table.
    *
    * The `current` vs `historical` distinction then falls out of one comparison:
-   * `last_seen_scan_id = application.latest_scan_id`. If a package is in the
+   * `last_seen_scan_id = project.latest_scan_id`. If a package is in the
    * latest scan then that scan IS its most recent occurrence; if it has been
    * removed, its most recent occurrence is necessarily some earlier build. No
    * second query, no NOT EXISTS subquery over the large table.
@@ -107,23 +107,23 @@ export class ComponentsService {
         LIMIT ${matchLimit}
       ),
       usage AS (
-        SELECT DISTINCT ON (sc.component_id, sc.application_id)
+        SELECT DISTINCT ON (sc.component_id, sc.instance_id)
                sc.component_id,
-               sc.application_id,
+               sc.instance_id,
                sc.scan_id   AS last_seen_scan_id,
                sc.created_at AS last_seen_at
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT id FROM matched)
         -- Must mirror the DISTINCT ON key, then pick the newest occurrence.
         -- scan_id breaks ties when two scans share a timestamp.
-        ORDER BY sc.component_id, sc.application_id, sc.created_at DESC, sc.scan_id DESC
+        ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
       )
       SELECT
-        a.id      AS application_id,
+        a.id      AS instance_id,
         a.environment_id,
         e.name    AS environment_name,
-        a.name    AS application_name,
-        a.status  AS application_status,
+        a.name    AS project_name,
+        a.status  AS project_status,
         m.id      AS component_id,
         m.name    AS component_name,
         m.version AS component_version,
@@ -137,10 +137,10 @@ export class ComponentsService {
         (SELECT count(*) FROM matched) AS matched_components
       FROM usage u
       JOIN matched m     ON m.id = u.component_id
-      JOIN application a ON a.id = u.application_id
+      JOIN project_instance a ON a.id = u.instance_id
       JOIN environment e ON e.id = a.environment_id
       JOIN scan s        ON s.id = u.last_seen_scan_id
-      WHERE ${applicationInAnyScope("a", scopes)}
+      WHERE ${instanceInAnyScope("a", scopes)}
         ${scopeCondition} ${statusCondition}
       ${searchOrderBy(query.sortBy, query.sortDir)}
       LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}
@@ -173,15 +173,15 @@ export class ComponentsService {
       FROM component c
       WHERE c.name ILIKE ${"%" + query.q + "%"}
         /*
-          Only packages some application the caller can see has shipped. The catalogue is
+          Only packages some project the caller can see has shipped. The catalogue is
           shared by every estate, so an unfiltered typeahead was a way to list the package
-          names of applications the account was never granted. The EXISTS probe reads
+          names of projects the account was never granted. The EXISTS probe reads
           scan_component_search_idx (component_id first), so it stays index-only per name.
         */
         AND EXISTS (
           SELECT 1 FROM scan_component sc
-          JOIN application a ON a.id = sc.application_id
-          WHERE sc.component_id = c.id AND ${applicationInAnyScope("a", scopes)}
+          JOIN project_instance a ON a.id = sc.instance_id
+          WHERE sc.component_id = c.id AND ${instanceInAnyScope("a", scopes)}
         )
       GROUP BY c.name, c.ecosystem
       -- Prefix matches first: typing "expr" should surface "express" above
@@ -202,7 +202,7 @@ export class ComponentsService {
   /**
    * Ecosystems present in what the caller can see, for the filter dropdown.
    *
-   * Counted through the scans of visible applications rather than over the bare catalogue:
+   * Counted through the scans of visible projects rather than over the bare catalogue:
    * the catalogue is shared by every estate, so its totals described packages the reader may
    * have no access to.
    */
@@ -212,8 +212,8 @@ export class ComponentsService {
       FROM component c
       WHERE EXISTS (
         SELECT 1 FROM scan_component sc
-        JOIN application a ON a.id = sc.application_id
-        WHERE sc.component_id = c.id AND ${applicationInAnyScope("a", scopes)}
+        JOIN project_instance a ON a.id = sc.instance_id
+        WHERE sc.component_id = c.id AND ${instanceInAnyScope("a", scopes)}
       )
       GROUP BY c.ecosystem
       ORDER BY count DESC, c.ecosystem ASC
@@ -225,55 +225,55 @@ export class ComponentsService {
   }
 
   /**
-   * Every version of a package that appears anywhere, with how many applications
+   * Every version of a package that appears anywhere, with how many projects
    * currently ship each one. Drives the "which version is where" view.
    */
   async listVersions(
     name: string,
     scopes: ReadScope[],
   ): Promise<
-    Array<{ componentId: string; version: string | null; ecosystem: string; currentApplications: number; totalApplications: number }>
+    Array<{ componentId: string; version: string | null; ecosystem: string; currentProjects: number; totalProjects: number }>
   > {
     const rows = await this.deps.db.execute<Row<{
       component_id: number | string;
       version: string | null;
       ecosystem: string;
-      current_applications: number | string;
-      total_applications: number | string;
+      current_projects: number | string;
+      total_projects: number | string;
     }>>(sql`
       WITH matched AS (
         SELECT id, version, ecosystem FROM component WHERE lower(name) = lower(${name})
       ),
       usage AS (
-        SELECT DISTINCT ON (sc.component_id, sc.application_id)
-               sc.component_id, sc.application_id, sc.scan_id AS last_seen_scan_id
+        SELECT DISTINCT ON (sc.component_id, sc.instance_id)
+               sc.component_id, sc.instance_id, sc.scan_id AS last_seen_scan_id
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT id FROM matched)
-        ORDER BY sc.component_id, sc.application_id, sc.created_at DESC, sc.scan_id DESC
+        ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
       )
       SELECT
         m.id AS component_id,
         m.version,
         m.ecosystem,
-        count(a.id) FILTER (WHERE u.last_seen_scan_id = a.latest_scan_id)::int AS current_applications,
+        count(a.id) FILTER (WHERE u.last_seen_scan_id = a.latest_scan_id)::int AS current_projects,
         /*
           count(a.id), not count(*). The scope filter sits on the LEFT JOIN, so a usage row
-          for an application the caller cannot see survives with a NULL application -- and
-          count(*) counted it, reporting applications outside the caller's access.
+          for a project the caller cannot see survives with a NULL project -- and
+          count(*) counted it, reporting projects outside the caller's access.
         */
-        count(a.id)::int AS total_applications
+        count(a.id)::int AS total_projects
       FROM matched m
       LEFT JOIN usage u ON u.component_id = m.id
       /*
         Counted per estate selection, matching the search this panel sits beside. A LEFT JOIN
-        so that the counts are computed over visible applications only, then the HAVING drops
-        any version no visible application has ever shipped: the catalogue is shared by every
+        so that the counts are computed over visible projects only, then the HAVING drops
+        any version no visible project has ever shipped: the catalogue is shared by every
         estate, and listing its versions with a zero beside them told a reader which versions
-        exist in applications they were never granted. A version some visible application
+        exist in projects they were never granted. A version some visible project
         once shipped and has since dropped keeps its row, as "fully removed".
       */
-      LEFT JOIN application a ON a.id = u.application_id
-        AND ${applicationInAnyScope("a", scopes)}
+      LEFT JOIN project_instance a ON a.id = u.instance_id
+        AND ${instanceInAnyScope("a", scopes)}
       GROUP BY m.id, m.version, m.ecosystem
       HAVING count(a.id) > 0
       ORDER BY m.version DESC NULLS LAST
@@ -283,18 +283,18 @@ export class ComponentsService {
       componentId: String(r.component_id),
       version: r.version,
       ecosystem: r.ecosystem,
-      currentApplications: Number(r.current_applications),
-      totalApplications: Number(r.total_applications),
+      currentProjects: Number(r.current_projects),
+      totalProjects: Number(r.total_projects),
     }));
   }
 }
 
 interface SearchRow {
-  application_id: string;
+  instance_id: string;
   environment_id: string;
   environment_name: string;
-  application_name: string;
-  application_status: "active" | "inactive" | "pending_confirmation";
+  project_name: string;
+  project_status: "active" | "inactive" | "pending_confirmation";
   component_id: number | string;
   component_name: string;
   component_version: string | null;
@@ -311,12 +311,12 @@ interface SearchRow {
 /**
  * Sort clause for the search results.
  *
- * The rows are a package × application cross product, so the two obvious readings need
- * different secondary keys: sorting by package should group an application's versions
- * together underneath it, and sorting by application should group its packages. Each
+ * The rows are a package × project cross product, so the two obvious readings need
+ * different secondary keys: sorting by package should group a project's versions
+ * together underneath it, and sorting by project should group its packages. Each
  * branch therefore names the *other* axis as its secondary key.
  *
- * The final tiebreaker is the (component, application) pair, which is exactly the
+ * The final tiebreaker is the (component, project) pair, which is exactly the
  * DISTINCT ON key of the `usage` CTE and so is unique per row. Without it, an estate with
  * many same-named packages would shuffle rows across page boundaries.
  */
@@ -328,7 +328,7 @@ function searchOrderBy(sortBy: ComponentSearchQuery["sortBy"], dir: SortDirectio
   const unique = sql`m.id, a.id`;
 
   switch (sortBy) {
-    case "applicationStatus":
+    case "projectStatus":
       return orderBy([sql`a.status ${dir_}`, byApp, byPackage], unique);
     case "componentName":
       return orderBy([sql`lower(m.name) ${dir_}`, sql`m.version ASC NULLS LAST`, byApp], unique);
@@ -342,7 +342,7 @@ function searchOrderBy(sortBy: ComponentSearchQuery["sortBy"], dir: SortDirectio
       return orderBy([sql`(u.last_seen_scan_id = a.latest_scan_id) ${dir_}`, byApp, byPackage], unique);
     case "lastSeenAt":
       return orderBy([sql`u.last_seen_at ${nulls}`, byApp, byPackage], unique);
-    case "applicationName":
+    case "projectName":
     default:
       return orderBy([sql`lower(a.name) ${dir_}`, byPackage], unique);
   }
@@ -350,11 +350,11 @@ function searchOrderBy(sortBy: ComponentSearchQuery["sortBy"], dir: SortDirectio
 
 function toSearchHit(row: SearchRow): ComponentSearchHit {
   return {
-    applicationId: row.application_id,
+    instanceId: row.instance_id,
     environmentId: row.environment_id,
     environmentName: row.environment_name,
-    applicationName: row.application_name,
-    applicationStatus: row.application_status,
+    projectName: row.project_name,
+    projectStatus: row.project_status,
     componentId: String(row.component_id),
     componentName: row.component_name,
     componentVersion: row.component_version,

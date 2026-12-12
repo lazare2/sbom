@@ -8,7 +8,7 @@ import type {
   ScannerAvailability,
   VulnerabilityScanner,
 } from "../../services/scanner/index.js";
-import { rowsOf, type Row } from "../applications/applications.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { SCOPE_GROUP_EXPR } from "./scope.js";
@@ -183,7 +183,7 @@ export class SweepService {
    * Brings the component set up to date, in batches, until nothing is pending.
    *
    * `maxBatches` bounds one invocation so an ingest-triggered sweep of a huge new
-   * application cannot run for an unbounded time - the scheduler picks up whatever is
+   * project cannot run for an unbounded time - the scheduler picks up whatever is
    * left. Returning a status rather than throwing is deliberate: every caller is a
    * background trigger that must not fail because scanning happens to be off.
    */
@@ -604,8 +604,8 @@ export class SweepService {
    * fully matched.
    *
    * Two jobs, as documented on `scan_vuln_summary`: it is the exposure trend, and it
-   * is the pre-aggregation that makes "Top 10 vulnerable applications" read one row
-   * per application instead of joining millions of `scan_component` rows.
+   * is the pre-aggregation that makes "Top 10 vulnerable projects" read one row
+   * per project instead of joining millions of `scan_component` rows.
    *
    * Suppressed findings are excluded here rather than at read time, so every ranking,
    * dashboard tile and report figure derives from one consistent definition of what
@@ -620,7 +620,7 @@ export class SweepService {
       -- A partially matched scan is skipped rather than summarised, because half a
       -- scan's findings reads as a real improvement in exposure.
       ready AS (
-        SELECT s.id AS scan_id, s.application_id
+        SELECT s.id AS scan_id, s.instance_id
         FROM scan s
         WHERE NOT EXISTS (
           SELECT 1
@@ -641,7 +641,7 @@ export class SweepService {
       findings AS (
         SELECT
           r.scan_id,
-          r.application_id,
+          r.instance_id,
           ${SCOPE_GROUP_EXPR} AS scope_group,
           c.id AS component_id,
           v.id AS vulnerability_id,
@@ -658,13 +658,13 @@ export class SweepService {
           WHERE sup.vulnerability_id = v.id
             AND (sup.expires_at IS NULL OR sup.expires_at > now())
             AND (sup.component_id IS NULL OR sup.component_id = c.id)
-            AND (sup.application_id IS NULL OR sup.application_id = r.application_id)
+            AND (sup.project_id IS NULL OR sup.project_id = (SELECT project_id FROM project_instance WHERE id = r.instance_id))
         )
       ),
       agg AS (
         SELECT
           r.scan_id,
-          r.application_id,
+          r.instance_id,
           count(*) FILTER (WHERE f.scope_group = 'app')::int AS app_findings,
           count(*) FILTER (WHERE f.scope_group = 'app' AND f.severity = 'critical')::int AS app_critical,
           count(*) FILTER (WHERE f.scope_group = 'app' AND f.severity = 'high')::int AS app_high,
@@ -687,15 +687,15 @@ export class SweepService {
           count(DISTINCT f.component_id) FILTER (WHERE f.scope_group = 'os')::int AS os_packages
         FROM ready r
         LEFT JOIN findings f ON f.scan_id = r.scan_id
-        GROUP BY r.scan_id, r.application_id
+        GROUP BY r.scan_id, r.instance_id
       )
       INSERT INTO scan_vuln_summary (
-        scan_id, application_id, computed_at, db_built_at, grype_version,
+        scan_id, instance_id, computed_at, db_built_at, grype_version,
         app_findings, app_critical, app_high, app_fixable, app_known_exploited, app_affected_packages,
         os_findings, os_critical, os_high, os_affected_packages, os_fixable, os_known_exploited, counts
       )
       SELECT
-        agg.scan_id, agg.application_id, now(), ${stamp}::timestamptz, ${grypeVersion},
+        agg.scan_id, agg.instance_id, now(), ${stamp}::timestamptz, ${grypeVersion},
         agg.app_findings, agg.app_critical, agg.app_high, agg.app_fixable, agg.app_kev, agg.app_packages,
         agg.os_findings, agg.os_critical, agg.os_high, agg.os_packages, agg.os_fixable, agg.os_kev,
         jsonb_build_object(

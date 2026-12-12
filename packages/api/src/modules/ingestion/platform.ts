@@ -30,13 +30,13 @@ export interface ScanPlatformData {
 }
 
 /**
- * Binary names Syft's classifier reports that represent a language runtime or an
- * application server, mapped to a canonical name.
+ * Binary names Syft's classifier reports that represent a language runtime or a
+ * project server, mapped to a canonical name.
  *
  * A closed list, not "anything Syft found as a binary". A container image
  * contains dozens of binaries - `busybox`, `openssl`, `bash`, `coreutils` - and
  * listing them all as "the runtime" would bury the one fact this feature exists
- * to surface. Names here are the ones that answer "what does this application
+ * to surface. Names here are the ones that answer "what does this project
  * execute on".
  *
  * Aliases collapse onto one canonical name so that `python3` and `python`, or
@@ -81,7 +81,7 @@ const RUNTIME_ALIASES: Record<string, string> = {
   swift: "swift",
   dart: "dart",
 
-  // Application servers. Not language runtimes strictly, but for a web image
+  // Project servers. Not language runtimes strictly, but for a web image
   // "nginx 1.27 on Alpine 3.20" is exactly the useful summary.
   nginx: "nginx",
   httpd: "apache-httpd",

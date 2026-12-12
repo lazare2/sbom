@@ -9,16 +9,17 @@ import type {
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import type { EnvironmentAccess } from "@sbom/shared";
-import { applicationInScope, applicationReadableBy, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
+import { instanceInScope, instanceReadableBy, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import type { BlobStore } from "../../services/blob-store/index.js";
 import { toScanPlatform, type PlatformRow } from "../ingestion/platform-row.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE } from "../vulnerabilities/scope.js";
 
 /**
- * Sort clause for an application's scan history.
+ * Sort clause for a project's scan history.
  *
  * `s.id` is the unique tail, and it matters more here than elsewhere: two builds of the
  * same commit can share a timestamp to the millisecond, and CI running two pipelines
@@ -53,8 +54,8 @@ function scanHistoryOrderBy(sortBy: ListScansQuery["sortBy"], dir: SortDirection
 
 interface ScanQueryRow extends PlatformRow {
   id: string;
-  application_id: string;
-  application_name?: string;
+  instance_id: string;
+  project_name?: string;
   created_at: Date | string;
   commit_sha: string | null;
   build_number: string | null;
@@ -79,15 +80,15 @@ interface ScanQueryRow extends PlatformRow {
 }
 
 export interface ScanDetail extends ScanSummary {
-  applicationName: string;
-  applicationStatus: string;
+  projectName: string;
+  projectStatus: string;
   specVersion: string | null;
   serialNumber: string | null;
   ingestTokenName: string | null;
   sbomSha256: string;
   /** Free-text reason recorded with a manual upload. Null for CI scans. */
   uploadNote: string | null;
-  /** The scan immediately before this one for the same application, if any. */
+  /** The scan immediately before this one for the same project, if any. */
   previousScanId: string | null;
   nextScanId: string | null;
 }
@@ -97,22 +98,22 @@ export class ScansService {
     private readonly deps: { db: Database; blobStore: BlobStore },
   ) {}
 
-  /** Scan history for one application, newest first by default. */
-  async listForApplication(
-    applicationId: string,
+  /** Scan history for one project, newest first by default. */
+  async listForInstance(
+    instanceId: string,
     query: ListScansQuery,
     access: ReadAccess,
   ): Promise<Paginated<ScanSummary>> {
     const { db } = this.deps;
 
     const exists = await db.execute<Row<{ id: string }>>(sql`
-      SELECT id FROM application WHERE id = ${applicationId}::uuid
+      SELECT id FROM project_instance WHERE id = ${instanceId}::uuid
     `);
-    if (rowsOf(exists).length === 0) throw new NotFoundError("Application");
+    if (rowsOf(exists).length === 0) throw new NotFoundError("Project");
 
     const conditions: SQL[] = [
-      sql`s.application_id = ${applicationId}::uuid`,
-      applicationReadableBy("a", access),
+      sql`s.instance_id = ${instanceId}::uuid`,
+      instanceReadableBy("a", access),
     ];
     if (query.branch) {
       conditions.push(sql`s.branch = ${query.branch}`);
@@ -121,7 +122,7 @@ export class ScansService {
 
     const rows = await db.execute<Row<ScanQueryRow>>(sql`
       SELECT
-        s.id, s.application_id, s.created_at, s.commit_sha, s.build_number,
+        s.id, s.instance_id, s.created_at, s.commit_sha, s.build_number,
         s.pipeline_id, s.image_ref, s.branch, s.component_count,
         s.tool_name, s.tool_version, s.sbom_size_bytes,
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
@@ -130,18 +131,41 @@ export class ScansService {
         vs.counts AS vuln_counts, vs.superseded_counts, vs.superseded_at,
         count(*) OVER () AS total
       FROM scan s
-      JOIN application a ON a.id = s.application_id
+      JOIN project_instance a ON a.id = s.instance_id
       LEFT JOIN scan_vuln_summary vs ON vs.scan_id = s.id
       ${where}
       ${scanHistoryOrderBy(query.sortBy, query.sortDir)}
       LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}
     `);
+    const page = rowsOf(rows);
 
-    return paginate(rowsOf(rows).map(toScanSummary), totalFromRows(rowsOf(rows)), query);
+    /*
+      Packages per side, for the page only. Counted after paging rather than joined into the
+      query above so the window count and the sort never touch scan_component.
+    */
+    const sides = new Map<string, { app: number; os: number }>();
+    if (page.length > 0) {
+      const counted = await db.execute<Row<{ scan_id: string; app: number | string; os: number | string }>>(sql`
+        SELECT sc.scan_id,
+               count(*) FILTER (WHERE ${APP_DEPENDENCY_PREDICATE}) AS app,
+               count(*) FILTER (WHERE ${BASE_IMAGE_PREDICATE}) AS os
+        FROM scan_component sc
+        JOIN component c ON c.id = sc.component_id
+        WHERE sc.scan_id = ANY(${sql.param(page.map((r) => r.id))}::uuid[])
+        GROUP BY sc.scan_id
+      `);
+      for (const r of rowsOf(counted)) sides.set(r.scan_id, { app: Number(r.app), os: Number(r.os) });
+    }
+
+    return paginate(
+      page.map((r) => ({ ...toScanSummary(r), packages: sides.get(r.id) ?? { app: 0, os: 0 } })),
+      totalFromRows(page),
+      query,
+    );
   }
 
   /**
-   * One scan, with the ids of its neighbours in the same application's history.
+   * One scan, with the ids of its neighbours in the same project's history.
    *
    * The neighbour ids let the UI page through builds and seed the diff view's
    * "compare with the previous build" default without a second round trip.
@@ -149,8 +173,8 @@ export class ScansService {
   async getById(scanId: string, access: ReadAccess): Promise<ScanDetail> {
     const rows = await this.deps.db.execute<
       Row<ScanQueryRow & {
-        application_name: string;
-        application_status: string;
+        project_name: string;
+        project_status: string;
         spec_version: string | null;
         serial_number: string | null;
         ingest_token_name: string | null;
@@ -161,26 +185,26 @@ export class ScansService {
       }>
     >(sql`
       SELECT
-        s.id, s.application_id, s.created_at, s.commit_sha, s.build_number,
+        s.id, s.instance_id, s.created_at, s.commit_sha, s.build_number,
         s.pipeline_id, s.image_ref, s.branch, s.component_count,
         s.tool_name, s.tool_version, s.sbom_size_bytes,
         s.os_name, s.os_version, s.os_pretty, s.runtimes, s.sbom_sha256,
         s.spec_version, s.serial_number, s.ingest_token_name,
         s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at, s.upload_note,
-        a.name AS application_name,
-        a.status AS application_status,
+        a.name AS project_name,
+        a.status AS project_status,
         (s.id = a.latest_scan_id) AS is_latest,
         (SELECT p.id FROM scan p
-          WHERE p.application_id = s.application_id
+          WHERE p.instance_id = s.instance_id
             AND (p.created_at, p.id) < (s.created_at, s.id)
           ORDER BY p.created_at DESC, p.id DESC LIMIT 1) AS previous_scan_id,
         (SELECT n.id FROM scan n
-          WHERE n.application_id = s.application_id
+          WHERE n.instance_id = s.instance_id
             AND (n.created_at, n.id) > (s.created_at, s.id)
           ORDER BY n.created_at ASC, n.id ASC LIMIT 1) AS next_scan_id
       FROM scan s
-      JOIN application a ON a.id = s.application_id
-      WHERE s.id = ${scanId}::uuid AND ${applicationReadableBy("a", access)}
+      JOIN project_instance a ON a.id = s.instance_id
+      WHERE s.id = ${scanId}::uuid AND ${instanceReadableBy("a", access)}
     `);
 
     const row = rowsOf(rows)[0];
@@ -188,8 +212,8 @@ export class ScansService {
 
     return {
       ...toScanSummary(row),
-      applicationName: row.application_name,
-      applicationStatus: row.application_status,
+      projectName: row.project_name,
+      projectStatus: row.project_status,
       specVersion: row.spec_version,
       serialNumber: row.serial_number,
       ingestTokenName: row.ingest_token_name,
@@ -215,11 +239,11 @@ export class ScansService {
       sbom_blob_key: string;
       build_number: string | null;
       created_at: Date | string;
-      application_name: string;
+      project_name: string;
     }>>(sql`
-      SELECT s.sbom_blob_key, s.build_number, s.created_at, a.name AS application_name
-      FROM scan s JOIN application a ON a.id = s.application_id
-      WHERE s.id = ${scanId}::uuid AND ${applicationReadableBy("a", access)}
+      SELECT s.sbom_blob_key, s.build_number, s.created_at, a.name AS project_name
+      FROM scan s JOIN project_instance a ON a.id = s.instance_id
+      WHERE s.id = ${scanId}::uuid AND ${instanceReadableBy("a", access)}
     `);
 
     const row = rowsOf(rows)[0];
@@ -231,35 +255,35 @@ export class ScansService {
 
     const stamp = toIso(row.created_at)!.slice(0, 10);
     const build = row.build_number ? `-build-${row.build_number}` : "";
-    const safeName = row.application_name.replace(/[^A-Za-z0-9._-]+/g, "_");
+    const safeName = row.project_name.replace(/[^A-Za-z0-9._-]+/g, "_");
     return { body, filename: `${safeName}${build}-${stamp}.cdx.json` };
   }
 
-  /** Recent scan activity across all applications, for the dashboard. */
+  /** Recent scan activity across all projects, for the dashboard. */
   async listRecent(
     limit: number,
     scope: ReadScope,
-  ): Promise<Array<ScanSummary & { applicationName: string }>> {
+  ): Promise<Array<ScanSummary & { projectName: string }>> {
     const rows = await this.deps.db.execute<Row<ScanQueryRow>>(sql`
       SELECT
-        s.id, s.application_id, s.created_at, s.commit_sha, s.build_number,
+        s.id, s.instance_id, s.created_at, s.commit_sha, s.build_number,
         s.pipeline_id, s.image_ref, s.branch, s.component_count,
         s.tool_name, s.tool_version, s.sbom_size_bytes,
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
         s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at,
-        a.name AS application_name,
+        a.name AS project_name,
         (s.id = a.latest_scan_id) AS is_latest
       FROM scan s
-      JOIN application a ON a.id = s.application_id
-      WHERE ${applicationInScope("a", scope)}
+      JOIN project_instance a ON a.id = s.instance_id
+      WHERE ${instanceInScope("a", scope)}
       ORDER BY s.created_at DESC
       LIMIT ${limit}
     `);
     return rowsOf(rows).map((r) => ({
       ...toScanSummary(r),
-      // Always selected by this query, unlike the per-application variants where
+      // Always selected by this query, unlike the per-project variants where
       // the app name is already known from the page context.
-      applicationName: r.application_name ?? "",
+      projectName: r.project_name ?? "",
     }));
   }
 }
@@ -267,7 +291,7 @@ export class ScansService {
 function toScanSummary(row: ScanQueryRow): ScanSummary {
   return {
     id: row.id,
-    applicationId: row.application_id,
+    instanceId: row.instance_id,
     createdAt: toIso(row.created_at)!,
     commitSha: row.commit_sha,
     buildNumber: row.build_number,
@@ -280,7 +304,7 @@ function toScanSummary(row: ScanQueryRow): ScanSummary {
     sbomSizeBytes: Number(row.sbom_size_bytes),
     isLatest: row.is_latest === true,
     platform: toScanPlatform(row),
-    // Defaulted rather than asserted: `listRecent` and the per-application list
+    // Defaulted rather than asserted: `listRecent` and the per-project list
     // both select these, but a future query that forgets to should degrade to
     // "looks like CI" instead of rendering `undefined` as a badge.
     source: row.source ?? "ci",

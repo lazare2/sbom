@@ -9,9 +9,9 @@ import { renderManagementPdf } from "../reports/management-pdf.js";
 /**
  * Estate analytics and its printable form.
  *
- * Read-only and open to every authenticated user. Every figure describes the applications the
+ * Read-only and open to every authenticated user. Every figure describes the projects the
  * caller can see in the selected estate - access is applied before the squad / tribe / group
- * narrowing, so the narrowing can only ever take applications away.
+ * narrowing, so the narrowing can only ever take projects away.
  */
 export async function analyticsRoutes(fastify: FastifyInstance): Promise<void> {
   const { analytics, managementReport } = fastify.ctx;

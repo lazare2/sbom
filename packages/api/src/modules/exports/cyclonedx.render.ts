@@ -56,7 +56,7 @@ export function renderCycloneDx(doc: ExportDocument): Record<string, unknown> {
     /*
       A fresh identifier per export, which is what the spec asks for: the serial number
       identifies this document, not the estate it describes. Two exports of the same
-      application are two documents, and a consumer diffing them needs to be able to say so.
+      project are two documents, and a consumer diffing them needs to be able to say so.
     */
     serialNumber: `urn:uuid:${randomUUID()}`,
     version: 1,
@@ -127,7 +127,7 @@ function metadataProperties(doc: ExportDocument): Array<{ name: string; value: s
   }
 
   for (const [index, source] of doc.subject.sources.entries()) {
-    props.push({ name: `sbom:build:${index}:application`, value: source.applicationName });
+    props.push({ name: `sbom:build:${index}:project`, value: source.projectName });
     props.push({ name: `sbom:build:${index}:scan-id`, value: source.scanId });
     props.push({ name: `sbom:build:${index}:scanned-at`, value: source.createdAt });
     if (source.imageRef) props.push({ name: `sbom:build:${index}:image`, value: source.imageRef });

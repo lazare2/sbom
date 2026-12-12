@@ -155,7 +155,7 @@ export function SquadFormModal({
         <FormRow
           label="Team email (optional)"
           htmlFor="squad-email"
-          hint="The squad's shared mailbox, kept for reports about its applications. Nothing is sent to it yet."
+          hint="The squad's shared mailbox, kept for reports about its projects. Nothing is sent to it yet."
         >
           <TextInput id="squad-email" value={email} onChange={setEmail} placeholder="payments-team@example.com" />
         </FormRow>

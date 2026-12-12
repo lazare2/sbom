@@ -9,7 +9,7 @@ import type { BuildContextOverrides } from "./context.js";
 import { sha256Hex } from "./lib/crypto.js";
 import { LIST_DETAIL_HEADER, runWithListDetail } from "./lib/list-detail.js";
 import { adminRoutes } from "./modules/admin/admin.routes.js";
-import { applicationRoutes } from "./modules/applications/applications.routes.js";
+import { projectInstanceRoutes } from "./modules/projects/project-instances.routes.js";
 import { attributeRoutes } from "./modules/attributes/attributes.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { componentRoutes } from "./modules/components/components.routes.js";
@@ -18,11 +18,13 @@ import {
   environmentAdminRoutes,
 } from "./modules/environments/environment.routes.js";
 import { exportRoutes } from "./modules/exports/export.routes.js";
+import { projectRoutes } from "./modules/projects/projects.routes.js";
 import { dashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
 import { ingestionRoutes } from "./modules/ingestion/ingestion.routes.js";
 import { RouteCollector } from "./modules/openapi/route-collector.js";
 import { ROUTE_CATALOG, type RouteMeta } from "./modules/openapi/route-catalog.js";
+import { addProjectIds } from "./modules/projects/project-address.js";
 import { PLATFORM_MODULES } from "./modules/platform/index.js";
 import { moduleAdminRoutes, moduleRoutes } from "./modules/platform/module.routes.js";
 import { openapiRoutes } from "./modules/openapi/openapi.routes.js";
@@ -100,6 +102,23 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   }
   app.decorate("routeCatalog", routeCatalog);
 
+  // Every answer that names an instance also names its project and environment.
+  app.addHook("preSerialization", async (request, _reply, payload) => {
+    try {
+      await addProjectIds(app.ctx.db, payload);
+    } catch (err) {
+      // The answer is complete without them, and a write behind it has already happened.
+      request.log.warn({ err }, "could not add project ids to a response");
+    }
+    return payload;
+  });
+
+  // A request the caller gave up on never logs "request completed", and without a line of its own
+  // it reads as one the server is stuck on.
+  app.addHook("onRequestAbort", async (request) => {
+    request.log.info("request cancelled by the caller");
+  });
+
   // --- security & parsing ---------------------------------------------------
   await app.register(helmet, {
     // The API serves JSON only - the SPA is served by nginx (or Vite in dev),
@@ -151,7 +170,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     runWithListDetail(request.headers[LIST_DETAIL_HEADER] === "full", done);
   });
 
-  // --- application wiring --------------------------------------------------
+  // --- project wiring --------------------------------------------------
   await app.register(errorHandlerPlugin);
   await app.register(contextPlugin, {
     ...(options.db ? { db: options.db } : {}),
@@ -179,23 +198,24 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       // Read APIs. Each of these applies `requireAuth` to its own scope, so a
       // session is required; the ingest scope below is deliberately separate so
       // its bearer-token auth and these session guards can never cross over.
-      await api.register(applicationRoutes, { prefix: "/applications" });
+      await api.register(projectInstanceRoutes);
       // Manual SBOM upload. Session-authenticated like the reads above, but a
-      // write, so it lives in its own scope under the same prefix rather than in
-      // the read-only applications plugin.
-      await api.register(manualUploadRoutes, { prefix: "/applications" });
+      // write, so it lives in its own scope rather than in
+      // the read-only projects plugin.
+      await api.register(manualUploadRoutes);
       /*
         The estates themselves. Readable by any signed-in user, because the header switcher
         loads it on every page and a read-only account that cannot see its own environments
         cannot navigate at all. It returns only what the caller was granted.
       */
       await api.register(environmentRoutes, { prefix: "/environments" });
+      await api.register(projectRoutes, { prefix: "/projects" });
       await api.register(scanRoutes, { prefix: "/scans" });
       await api.register(componentRoutes, { prefix: "/components" });
       /*
         Its own prefix rather than a query parameter on the existing read routes. An export is
         a file with a filename and a media type, not another representation of a JSON list,
-        and hanging it off `/applications/:id` would mean one URL whose response was sometimes
+        and hanging it off the project's own address would mean one URL whose response was sometimes
         a page of a paginated list and sometimes a download.
       */
       await api.register(exportRoutes, { prefix: "/exports" });

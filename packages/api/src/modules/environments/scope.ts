@@ -10,7 +10,7 @@ import { readAccessOf, type ReadAccess, type ReadScope } from "./environment.ser
  * needs one cannot be called without it, and the only supplier checks access first.
  *
  * Two restrictions are resolved here, not one. Which estates the caller may reach, and which
- * applications within them - and they are combined into a single value before any service
+ * projects within them - and they are combined into a single value before any service
  * sees them, so that no call site can apply one and forget the other.
  *
  * Both results are memoised per request. A handler may ask several services for data and
@@ -38,13 +38,13 @@ export async function readAccess(request: FastifyRequest): Promise<ReadAccess> {
   if (request.resolvedAccess) return request.resolvedAccess;
 
   const user = getUser(request);
-  const { environments, applicationAccess } = request.server.ctx;
-  const [inEnvironments, onApplications] = await Promise.all([
+  const { environments, projectAccess } = request.server.ctx;
+  const [inEnvironments, onProjects] = await Promise.all([
     environments.accessFor(user),
-    applicationAccess.accessFor(user),
+    projectAccess.accessFor(user),
   ]);
 
-  const access = readAccessOf(inEnvironments, onApplications);
+  const access = readAccessOf(inEnvironments, onProjects);
   request.resolvedAccess = access;
   return access;
 }
@@ -91,9 +91,9 @@ export async function requireScope(request: FastifyRequest): Promise<ReadScope> 
  * and it stays honest by labelling every row with the estate it came from and never summing
  * across them - see the note in `schemas/environment.ts`.
  *
- * Each scope carries the caller's application visibility, so spanning estates never widens
+ * Each scope carries the caller's project visibility, so spanning estates never widens
  * what may be seen inside one. Without that, this would be the way to enumerate the names of
- * applications an account was deliberately not granted.
+ * projects an account was deliberately not granted.
  */
 export async function selectedScopes(
   request: FastifyRequest,

@@ -33,7 +33,11 @@ import {
 const DIFF_COLUMNS = { package: "text", version: "text", ecosystem: "text" } as const;
 const CHANGED_COLUMNS = { package: "text", from: "text", to: "text", ecosystem: "text" } as const;
 
-export function DiffView({ diff }: { diff: ScanDiff }) {
+/**
+ * `promotion`: the same comparison between (deploying one environment's build to another), two environments' builds. The header then names the
+ * environments instead of the scans, and "last seen" (one project's history) is left out.
+ */
+export function DiffView({ diff, promotion }: { diff: ScanDiff; promotion?: { from: string; to: string } }) {
   const removedSort = useClientSort(
     diff.removed,
     DIFF_COLUMNS,
@@ -63,13 +67,17 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
     <>
       <Card className="mb-4">
         <CardHeader
-          title="Comparing builds"
+          title={promotion ? "Package changes" : "Comparing builds"}
           subtitle={
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <ScanChip label="From" scan={diff.fromScan} />
-              <span aria-hidden="true">→</span>
-              <ScanChip label="To" scan={diff.toScan} />
-            </span>
+            promotion ? (
+              `What ${promotion.to} runs now, against the build arriving from ${promotion.from}.`
+            ) : (
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <ScanChip label="From" scan={diff.fromScan} />
+                <span aria-hidden="true">→</span>
+                <ScanChip label="To" scan={diff.toScan} />
+              </span>
+            )
           }
           actions={
             <span className="flex flex-wrap items-center gap-2 text-xs">
@@ -100,7 +108,11 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
         <Card className="mb-4">
           <CardHeader
             title={`Removed (${formatNumber(diff.removed.length)})`}
-            hint="Present in the earlier build, gone from the later one - and not replaced by another version."
+            hint={
+              promotion
+                ? `In ${promotion.to} now, gone after the deployment - and not replaced by another version.`
+                : "Present in the earlier build, gone from the later one - and not replaced by another version."
+            }
             actions={
               <ExportTableButton
                 title="Removed"
@@ -110,8 +122,8 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
                   { header: "Package", value: (c) => c.name, width: 32 },
                   { header: "Version", value: (c) => c.version, width: 18 },
                   { header: "Ecosystem", value: (c) => c.ecosystem, width: 12 },
-                  { header: "Last seen", value: (c) => exportDate(c.lastSeenAt), width: 18 },
-                  { header: "Last seen in build", value: (c) => c.lastSeenBuildNumber, width: 16 },
+                  { header: "Last Seen", value: (c) => exportDate(c.lastSeenAt), width: 18 },
+                  { header: "Last Seen In Build", value: (c) => c.lastSeenBuildNumber, width: 16 },
                   { header: "Package URL", value: (c) => c.purl, width: 50 },
                 ]}
               />
@@ -135,7 +147,7 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
                     Ecosystem
                   </Th>
                   {/* Every row in this table was last seen in the `from` scan by definition. */}
-                  <Th>Last seen in</Th>
+                  {promotion ? null : <Th>Last Seen In</Th>}
                 </tr>
               </thead>
               <tbody>
@@ -148,13 +160,11 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
                     <Td>
                       <EcosystemBadge ecosystem={c.ecosystem} />
                     </Td>
-                    <Td>
-                      <LastSeen
-                        scanId={c.lastSeenScanId}
-                        buildNumber={c.lastSeenBuildNumber}
-                        at={c.lastSeenAt}
-                      />
-                    </Td>
+                    {promotion ? null : (
+                      <Td>
+                        <LastSeen scanId={c.lastSeenScanId} buildNumber={c.lastSeenBuildNumber} at={c.lastSeenAt} />
+                      </Td>
+                    )}
                   </Tr>
                 ))}
               </tbody>
@@ -176,8 +186,8 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
                 columns={[
                   { header: "Package", value: (c) => c.name, width: 32 },
                   { header: "Ecosystem", value: (c) => c.ecosystem, width: 12 },
-                  { header: "From version", value: (c) => c.fromVersion, width: 18 },
-                  { header: "To version", value: (c) => c.toVersion, width: 18 },
+                  { header: "From Version", value: (c) => c.fromVersion, width: 18 },
+                  { header: "To Version", value: (c) => c.toVersion, width: 18 },
                 ]}
               />
             }
@@ -227,7 +237,11 @@ export function DiffView({ diff }: { diff: ScanDiff }) {
         <Card>
           <CardHeader
             title={`Added (${formatNumber(diff.added.length)})`}
-            subtitle="New in the later build, with no earlier version of the same package."
+            subtitle={
+              promotion
+                ? `Arriving with the deployment, with no version of the same package in ${promotion.to} now.`
+                : "New in the later build, with no earlier version of the same package."
+            }
             actions={
               <ExportTableButton
                 title="Added"
@@ -301,13 +315,13 @@ function ScanChip({ label, scan }: { label: string; scan: ScanDiff["fromScan"] }
   );
 }
 
-/** Cross-link into global search: "which other applications ship this?" */
+/** Cross-link into global search: "which other projects ship this?" */
 export function PackageLink({ name }: { name: string }) {
   return (
     <Link
       to={`/search?name=${encodeURIComponent(name)}&match=exact&scope=all`}
       className="font-medium text-accent hover:underline"
-      title={`Find every application using ${name}`}
+      title={`Find every project using ${name}`}
     >
       {name}
     </Link>

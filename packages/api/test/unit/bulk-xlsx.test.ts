@@ -37,17 +37,17 @@ function rollupRow(overrides: Partial<BulkRollupRow> & { name: string }): BulkRo
     ecosystems: [],
     versionsFound: [],
     versionsTruncated: false,
-    currentApplications: 0,
-    historicalApplications: 0,
+    currentProjects: 0,
+    historicalProjects: 0,
     ...overrides,
   };
 }
 
 function hit(overrides: Partial<ComponentSearchHit> = {}): ComponentSearchHit {
   return {
-    applicationId: "app-1",
-    applicationName: "payments-api",
-    applicationStatus: "active",
+    instanceId: "app-1",
+    projectName: "payments-api",
+    projectStatus: "active",
     componentId: "1",
     componentName: "express",
     componentVersion: "4.19.2",
@@ -73,7 +73,7 @@ function result(overrides: Partial<BulkSearchResult> = {}): BulkSearchResult {
       problems: [],
       truncated: false,
     },
-    summary: { found: 2, notFound: 2, inCurrentUse: 1, applicationsAffected: 3 },
+    summary: { found: 2, notFound: 2, inCurrentUse: 1, projectsAffected: 3 },
     rollup: [
       // One row per verdict, so the labelling of all four is asserted at once.
       rollupRow({
@@ -82,7 +82,7 @@ function result(overrides: Partial<BulkSearchResult> = {}): BulkSearchResult {
         nameFound: true,
         ecosystems: ["npm"],
         versionsFound: ["4.19.2"],
-        currentApplications: 3,
+        currentProjects: 3,
       }),
       rollupRow({
         line: 2,
@@ -91,7 +91,7 @@ function result(overrides: Partial<BulkSearchResult> = {}): BulkSearchResult {
         nameFound: true,
         ecosystems: ["maven"],
         versionsFound: ["2.11.0"],
-        historicalApplications: 1,
+        historicalProjects: 1,
       }),
       rollupRow({
         line: 3,
@@ -213,14 +213,14 @@ describe("renderBulkXlsx", () => {
 
   it("says so when nothing matched at all", async () => {
     const book = await build({}, []);
-    expect(textOf(book.getWorksheet("Matches")!)).toContain("No application matched");
+    expect(textOf(book.getWorksheet("Matches")!)).toContain("No project matched");
   });
 
   it("renders an empty list without throwing", async () => {
     const book = await build({
       rollup: [],
       parse: { lines: 0, entries: 0, duplicatesCollapsed: 0, constraintsDropped: 0, problems: [], truncated: false },
-      summary: { found: 0, notFound: 0, inCurrentUse: 0, applicationsAffected: 0 },
+      summary: { found: 0, notFound: 0, inCurrentUse: 0, projectsAffected: 0 },
     }, []);
     expect(book.getWorksheet("Packages")).toBeDefined();
   });

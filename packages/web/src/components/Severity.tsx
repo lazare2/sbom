@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import type { SeverityCounts, VulnSeverity } from "@sbom/shared";
-import { Badge } from "./ui.tsx";
+import { DEFAULT_SEVERITY_DISPLAY, shownSeverities, type SeverityCounts, type VulnSeverity } from "@sbom/shared";
+import { useVulnStatus } from "../lib/queries.ts";
+import { Badge, Td, Th, type DetailSide } from "./ui.tsx";
 
 /**
  * Severity presentation, in one place.
@@ -62,7 +63,7 @@ export function SeverityBadge({ severity }: { severity: VulnSeverity }) {
  * A severity distribution as a single stacked bar.
  *
  * Compact enough to sit in a table row, which matters because the alternative - six
- * numbers per row - is unreadable at a glance across twenty applications. Zero-width
+ * numbers per row - is unreadable at a glance across twenty projects. Zero-width
  * segments are omitted rather than rendered as slivers.
  */
 export function SeverityBar({
@@ -112,7 +113,6 @@ export function SeverityBar({
   );
 }
 
-/** Inline "C 3 · H 11 · M 20" summary, for places a bar has no room. */
 /**
  * Just the critical and high counts, for places too narrow for a full breakdown.
  *
@@ -142,8 +142,10 @@ export function CriticalHighBadges({ critical, high }: { critical: number; high:
   );
 }
 
+/** Inline "C 3 · H 11" summary for cards, following the same shown-severities setting as the columns. */
 export function SeverityCountsInline({ counts }: { counts: SeverityCounts }) {
-  const present = SEVERITY_ORDER.filter((k) => counts[k] > 0);
+  const shown = useShownSeverities();
+  const present = shown.filter((k) => counts[k] > 0);
   if (present.length === 0) return <span className="text-text-faint">none</span>;
   return (
     <span className="nums whitespace-nowrap text-xs text-text-muted">
@@ -189,7 +191,7 @@ export function ScanningDisabledNotice({
         <p className="mt-3 text-xs text-text-muted">
           Enable it under{" "}
           <a href="/admin/scanners/vulnerabilities" className="text-accent hover:underline">
-            Admin → Scanners → Vulnerabilities
+            Admin → Scanning → Vulnerabilities
           </a>
           .
         </p>
@@ -198,5 +200,185 @@ export function ScanningDisabledNotice({
       )}
       {children}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Severity columns: the standard way a table shows findings, one column per severity.
+// ---------------------------------------------------------------------------
+
+/** A severity that can be a column. Negligible and unknown never are. */
+export type ColumnSeverity = "critical" | "high" | "medium" | "low";
+
+/**
+ * The severities tables show, highest first: Critical and High, plus Medium and Low when an
+ * administrator has switched them on (Admin > Scanning > Vulnerabilities).
+ */
+export function useShownSeverities(): ColumnSeverity[] {
+  const status = useVulnStatus();
+  return shownSeverities(status.data?.severities ?? DEFAULT_SEVERITY_DISPLAY);
+}
+
+const COLUMN_SHORT: Record<ColumnSeverity, string> = { critical: "Crit", high: "High", medium: "Med", low: "Low" };
+
+/** Text colour for a non-zero count: the same tones as the severity badges. */
+const COUNT_TONE: Record<ColumnSeverity, string> = {
+  critical: "font-semibold text-danger",
+  high: "font-semibold text-danger",
+  medium: "font-medium text-warn",
+  low: "font-medium text-info",
+};
+
+/**
+ * One heading per shown severity. `narrow` uses the single letters C, H, M, L for tables short
+ * of width; either way the full name is on hover. `first` styles the first heading, for a
+ * rule that opens the group.
+ */
+export function SeverityHeads({
+  severities,
+  narrow = false,
+  width,
+  first = "",
+  onSort,
+  sorted,
+}: {
+  severities: ColumnSeverity[];
+  narrow?: boolean;
+  /** A wider column for tables whose counts run to thousands. */
+  width?: string;
+  first?: string;
+  onSort?: (severity: ColumnSeverity) => void;
+  sorted?: (severity: ColumnSeverity) => "asc" | "desc" | false;
+}) {
+  return (
+    <>
+      {severities.map((severity, i) => (
+        <Th
+          key={severity}
+          align="right"
+          width={width ?? (narrow ? "52px" : "56px")}
+          className={i === 0 ? first : ""}
+          onSort={onSort ? () => onSort(severity) : undefined}
+          sorted={sorted?.(severity)}
+        >
+          <span title={SEVERITY_LABEL[severity]}>{narrow ? SEVERITY_LABEL[severity][0] : COLUMN_SHORT[severity]}</span>
+        </Th>
+      ))}
+    </>
+  );
+}
+
+/**
+ * One cell per shown severity. Null counts render "-" (not assessed), never zero; a zero is
+ * faint so the non-zero counts carry the colour.
+ */
+export function SeverityCells({
+  severities,
+  counts,
+  title,
+  first = "",
+  detail,
+}: {
+  severities: ColumnSeverity[];
+  counts: Partial<Record<ColumnSeverity, number>> | null | undefined;
+  /** Hover text for every cell, e.g. where the figures came from. */
+  title?: string;
+  first?: string;
+  /** Where the cells go in the row popup ("skip" when the row carries its own summary). */
+  detail?: DetailSide;
+}) {
+  return (
+    <>
+      {severities.map((severity, i) => {
+        const n = counts?.[severity];
+        return (
+          <Td
+            key={severity}
+            align="right"
+            detail={detail}
+            title={title ?? (n === undefined ? undefined : `${n} ${SEVERITY_LABEL[severity].toLowerCase()}`)}
+            className={`nums ${title ? "cursor-help" : ""} ${n ? COUNT_TONE[severity] : "text-text-faint"} ${i === 0 ? first : ""}`}
+          >
+            {n === undefined ? "-" : n.toLocaleString()}
+          </Td>
+        );
+      })}
+    </>
+  );
+}
+
+const ALL_SEVERITIES: ColumnSeverity[] = ["critical", "high", "medium", "low"];
+
+/**
+ * Counts by severity, one line each, for a row popup:
+ *
+ *   Findings - n    Fixable - n
+ *   ----------------------------
+ *   Critical - n    Fixable - n
+ *
+ * The Fixable column and the totals line appear only when given.
+ */
+export function SeverityBreakdown({
+  counts,
+  fixable,
+  total,
+  note,
+}: {
+  counts: Partial<Record<ColumnSeverity, number>>;
+  fixable?: Partial<Record<ColumnSeverity, number>>;
+  total?: { findings: number; fixable: number };
+  note?: ReactNode;
+}) {
+  const cols = fixable ? "grid-cols-[auto_auto_auto_auto]" : "grid-cols-[auto_auto]";
+  const num = (n: number | undefined, tone = "") => (
+    <span className={`nums text-right ${n ? tone : "text-text-faint"}`}>{(n ?? 0).toLocaleString()}</span>
+  );
+  return (
+    <span className="block">
+      <span className={`grid ${cols} items-baseline justify-start gap-x-4 gap-y-1`}>
+        {total ? (
+          <>
+            <span className="text-text-muted">Findings</span>
+            {num(total.findings, "font-semibold")}
+            {fixable ? (
+              <>
+                <span className="text-text-muted">Fixable</span>
+                {num(total.fixable, "font-semibold")}
+              </>
+            ) : null}
+            <span className="col-span-full my-0.5 border-t border-border-base" />
+          </>
+        ) : null}
+        {ALL_SEVERITIES.map((sev) => (
+          <SeverityLine key={sev} sev={sev} n={counts[sev]} fix={fixable ? (fixable[sev] ?? 0) : undefined} num={num} />
+        ))}
+      </span>
+      {note ? <span className="mt-1.5 block text-[11px] font-normal text-text-faint">{note}</span> : null}
+    </span>
+  );
+}
+
+function SeverityLine({
+  sev,
+  n,
+  fix,
+  num,
+}: {
+  sev: ColumnSeverity;
+  n: number | undefined;
+  fix: number | undefined;
+  num: (n: number | undefined, tone?: string) => ReactNode;
+}) {
+  return (
+    <>
+      <span>{SEVERITY_LABEL[sev]}</span>
+      {num(n, COUNT_TONE[sev])}
+      {fix === undefined ? null : (
+        <>
+          <span className="text-text-muted">Fixable</span>
+          {num(fix)}
+        </>
+      )}
+    </>
   );
 }

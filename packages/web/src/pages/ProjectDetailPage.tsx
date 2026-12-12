@@ -1,20 +1,21 @@
+import { projectApi } from "../lib/projectPaths.ts";
 import { SupportMarks } from "../components/SupportMarks.tsx";
 import { ActionPlanPanel } from "../components/ActionPlan.tsx";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import type { RemovedComponent, ScanComponentEntry, ScanSummary, SeverityCounts, SortDirection } from "@sbom/shared";
 import { componentListSort, removedComponentSort, scanHistorySort } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import {
-  useApplication,
-  useApplicationComponents,
-  useApplicationDiff,
-  useApplicationScans,
+  useProject,
+  useProjectComponents,
+  useProjectDiff,
+  useProjectScans,
   useAttributeDefinitions,
   useRemovedComponents,
 } from "../lib/queries.ts";
-import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber, formatRelative, shortImageRef, shortSha } from "../lib/format.ts";
+import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber, formatRelative } from "../lib/format.ts";
 import { readBool, readEnum, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
 import {
   ExportTableButton,
@@ -28,7 +29,7 @@ import { DiffView, LastSeen, PackageLink } from "../components/DiffView.tsx";
 import { ComponentLocationCell } from "../components/ComponentLocationCell.tsx";
 import { ExportMenu } from "../components/ExportMenu.tsx";
 import { PlatformChips } from "../components/Platform.tsx";
-import { ApplicationFormModal } from "./admin/ApplicationFormModal.tsx";
+import { ProjectFormModal } from "./admin/ProjectFormModal.tsx";
 import { UploadSbomModal } from "./UploadSbomModal.tsx";
 import { useDeleteScan } from "../lib/mutations.ts";
 import { DeleteScanModal } from "../components/DeleteScanModal.tsx";
@@ -41,9 +42,9 @@ import {
   useFindingsSort,
   type FindingsFilters,
 } from "../components/Findings.tsx";
-import { ScanningDisabledNotice } from "../components/Severity.tsx";
+import { ScanningDisabledNotice, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
 import { FixRecommendationsCard } from "../components/FixRecommendations.tsx";
-import { useActionPlan, useApplicationVulnerabilities, useModules, useVulnStatus } from "../lib/queries.ts";
+import { useActionPlan, useProjectVulnerabilities, useModules, useVulnStatus } from "../lib/queries.ts";
 import {
   Badge,
   Button,
@@ -115,13 +116,13 @@ const urlSpec = {
   }),
 };
 
-export function ApplicationDetailPage() {
+export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { state, setState } = useUrlState(urlSpec);
   const { isAdmin } = useAuth();
   const [editing, setEditing] = useState(false);
 
-  const { data: app, isLoading, error, refetch } = useApplication(id);
+  const { data: app, isLoading, error, refetch } = useProject(id);
   const { data: definitions } = useAttributeDefinitions();
   /*
     On or off from the module list, which answers at once. The vulnerability status endpoint
@@ -133,7 +134,7 @@ export function ApplicationDetailPage() {
   const vulnModule = modules.data?.modules.find((m) => m.id === "vulnerabilities");
   const vulnEnabled = vulnModule ? vulnModule.enabled : vulnStatus?.enabled === true;
 
-  if (isLoading) return <LoadingBlock label="Loading application" />;
+  if (isLoading) return <LoadingBlock label="Loading project" />;
   if (error) return <ErrorBanner error={error} onRetry={() => void refetch()} />;
   if (!app) return null;
 
@@ -163,7 +164,7 @@ export function ApplicationDetailPage() {
                 {app.lastScanAt ? formatRelative(app.lastScanAt) : "never"}
               </span>
             </span>
-            {/* Singular matters now that a freshly registered application reaches
+            {/* Singular matters now that a freshly registered project reaches
                 exactly one scan the moment someone uploads an SBOM by hand. */}
             <span>
               {formatNumber(app.scanCount)} scan{app.scanCount === 1 ? "" : "s"} retained
@@ -180,10 +181,10 @@ export function ApplicationDetailPage() {
             would push people back to copying tables out of the browser.
           */
           <span className="flex flex-wrap items-center gap-2">
-            <ExportMenu subject={app.name} kind="applications" id={app.id} />
+            <ExportMenu subject={app.name} path={`projects/${app.id}/environments/${app.environment.id}`} />
             {isAdmin && app.status !== "pending_confirmation" ? (
               <Button size="sm" onClick={() => setEditing(true)}>
-                Edit application
+                Edit project
               </Button>
             ) : isAdmin ? (
               <Link
@@ -202,9 +203,9 @@ export function ApplicationDetailPage() {
           role="note"
           className="mb-4 rounded-lg border border-warn bg-warn-subtle px-4 py-3 text-xs text-warn"
         >
-          <strong className="font-semibold">Unconfirmed application.</strong> This was created
+          <strong className="font-semibold">Unconfirmed project.</strong> This was created
           automatically because a scan arrived with an <Mono>app_name</Mono> that matched no existing
-          application. The SBOM data below is real and complete; an administrator still needs to confirm,
+          project. The SBOM data below is real and complete; an administrator still needs to confirm,
           merge, or delete this record.
         </div>
       ) : null}
@@ -234,7 +235,7 @@ export function ApplicationDetailPage() {
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 p-4">
             <div className="col-span-2">
               {/*
-                Chips link into the filtered applications list, so "Alpine 3.20"
+                Chips link into the filtered projects list, so "Alpine 3.20"
                 answers "what else runs this" in one click. Derived from the
                 current build only - a historical build's platform belongs on
                 that scan's own page.
@@ -270,7 +271,7 @@ export function ApplicationDetailPage() {
         </Card>
       </div>
 
-      <div role="tablist" aria-label="Application views" className="mb-3 flex gap-1 border-b border-border-base">
+      <div role="tablist" aria-label="Project views" className="mb-3 flex gap-1 border-b border-border-base">
         {/* First and opened by default: what to do, before the lists it is computed from. */}
         <TabButton active={state.tab === "plan"} onClick={() => setState({ tab: "plan" })} label="Action plan" />
         <TabButton
@@ -303,31 +304,31 @@ export function ApplicationDetailPage() {
       </div>
 
       {state.tab === "plan" ? (
-        <ActionPlanPanel applicationId={app.id} onShowAll={() => setState({ tab: "vulnerabilities", vulnView: "findings" })} />
+        <ActionPlanPanel projectId={app.id} onShowAll={() => setState({ tab: "vulnerabilities", vulnView: "findings" })} />
       ) : state.tab === "components" ? (
         <ComponentsTab
-          applicationId={app.id}
-          applicationName={app.name}
+          projectId={app.id}
+          projectName={app.name}
           hasScan={app.latestScanId !== null}
           state={state}
           setState={setState}
         />
       ) : state.tab === "changes" ? (
-        <ChangesTab applicationId={app.id} />
+        <ChangesTab projectId={app.id} />
       ) : state.tab === "vulnerabilities" ? (
         <VulnerabilitiesTab
-          applicationId={app.id}
+          projectId={app.id}
           enabled={vulnEnabled}
           isAdmin={isAdmin}
           view={state.vulnView}
           onViewChange={(vulnView) => setState({ vulnView })}
         />
       ) : state.tab === "removed" ? (
-        <RemovedTab applicationId={app.id} applicationName={app.name} state={state} setState={setState} />
+        <RemovedTab projectId={app.id} projectName={app.name} state={state} setState={setState} />
       ) : (
         <HistoryTab
-          applicationId={app.id}
-          applicationName={app.name}
+          projectId={app.id}
+          projectName={app.name}
           isAdmin={isAdmin}
           page={state.historyPage}
           sortBy={state.scanSortBy}
@@ -336,7 +337,7 @@ export function ApplicationDetailPage() {
         />
       )}
 
-      <ApplicationFormModal open={editing} existing={app} onClose={() => setEditing(false)} />
+      <ProjectFormModal open={editing} existing={app} onClose={() => setEditing(false)} />
     </>
   );
 }
@@ -362,14 +363,14 @@ function TabButton({ active, onClick, label }: { active: boolean; onClick: () =>
 type DetailState = ReturnType<typeof urlSpec.parse>;
 
 function ComponentsTab({
-  applicationId,
-  applicationName,
+  projectId,
+  projectName,
   hasScan,
   state,
   setState,
 }: {
-  applicationId: string;
-  applicationName: string;
+  projectId: string;
+  projectName: string;
   hasScan: boolean;
   state: DetailState;
   setState: (patch: Partial<DetailState>) => void;
@@ -397,7 +398,7 @@ function ComponentsTab({
     [state],
   );
 
-  const { data, isLoading, isFetching, error, refetch } = useApplicationComponents(applicationId, params);
+  const { data, isLoading, isFetching, error, refetch } = useProjectComponents(projectId, params);
 
   const sort = useServerSort(componentListSort, state, setState);
 
@@ -406,7 +407,7 @@ function ComponentsTab({
       <Card>
         <EmptyState
           title="No scans yet"
-          hint="This application has been registered but CI has not posted an SBOM for it. Components appear here after the first scan."
+          hint="This project has been registered but CI has not posted an SBOM for it. Components appear here after the first scan."
         />
       </Card>
     );
@@ -451,9 +452,9 @@ function ComponentsTab({
               />
               <ExportTableButton
                 title="Components"
-                filename={`${applicationName}-components`}
+                filename={`${projectName}-components`}
                 fetchRows={(progress) =>
-                  fetchAllPages<ScanComponentEntry>(`/applications/${applicationId}/components`, params, progress)
+                  fetchAllPages<ScanComponentEntry>(projectApi(projectId, "/components"), params, progress)
                 }
                 columns={[
                   { header: "Package", value: (c) => c.name, width: 32 },
@@ -500,7 +501,7 @@ function ComponentsTab({
                         <Link
                           to={`/search?name=${encodeURIComponent(c.name)}&match=exact`}
                           className="font-medium text-accent hover:underline"
-                          title={`Find every application using ${c.name}`}
+                          title={`Find every project using ${c.name}`}
                         >
                           {c.name}
                         </Link>
@@ -550,12 +551,12 @@ function ComponentsTab({
  * API compares the latest scan with its immediate predecessor, which is the
  * question ninety percent of visitors have.
  */
-function ChangesTab({ applicationId }: { applicationId: string }) {
-  const { data, isLoading, error } = useApplicationDiff(applicationId, {});
+function ChangesTab({ projectId }: { projectId: string }) {
+  const { data, isLoading, error } = useProjectDiff(projectId, {});
 
   if (isLoading) return <LoadingBlock label="Comparing builds" />;
 
-  // A 400 here is expected and informative - an application with a single scan
+  // A 400 here is expected and informative - a project with a single scan
   // has nothing to compare against - so it is rendered as an explanation rather
   // than as a failure with a retry button.
   if (error) {
@@ -563,7 +564,7 @@ function ChangesTab({ applicationId }: { applicationId: string }) {
       <Card>
         <EmptyState
           title="Nothing to compare"
-          hint={error instanceof Error ? error.message : "This application has fewer than two scans."}
+          hint={error instanceof Error ? error.message : "This project has fewer than two scans."}
         />
       </Card>
     );
@@ -574,20 +575,20 @@ function ChangesTab({ applicationId }: { applicationId: string }) {
 }
 
 /**
- * Everything this application has ever shipped that its current build does not.
+ * Everything this project has ever shipped that its current build does not.
  *
  * This is the requirement that justifies retaining scan history indefinitely:
  * "package X was used before (last seen in build #N, on date D) but is not
  * present in the current build."
  */
 function RemovedTab({
-  applicationId,
-  applicationName,
+  projectId,
+  projectName,
   state,
   setState,
 }: {
-  applicationId: string;
-  applicationName: string;
+  projectId: string;
+  projectName: string;
   state: DetailState;
   setState: (patch: Partial<DetailState>) => void;
 }) {
@@ -606,7 +607,7 @@ function RemovedTab({
     [debounced, state.ignoreVersion, state.removedSortBy, state.removedSortDir, state.removedPage],
   );
 
-  const { data, isLoading, isFetching, error, refetch } = useRemovedComponents(applicationId, params);
+  const { data, isLoading, isFetching, error, refetch } = useRemovedComponents(projectId, params);
   /*
     Its own sort keys in the URL (`removedSortBy`), not shared with the current-components
     table. The two tables are on sibling tabs with different columns, and one shared key
@@ -627,7 +628,7 @@ function RemovedTab({
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
       <Card>
         <CardHeader
-          title="Packages no longer in the current build"
+          title="Packages No Longer In The Current Build"
           subtitle={
             data
               ? `${formatNumber(data.total)} package${data.total === 1 ? "" : "s"} shipped at some point but absent from the latest scan`
@@ -650,16 +651,16 @@ function RemovedTab({
               />
               <ExportTableButton
                 title="Removed packages"
-                filename={`${applicationName}-removed-packages`}
+                filename={`${projectName}-removed-packages`}
                 fetchRows={(progress) =>
-                  fetchAllPages<RemovedComponent>(`/applications/${applicationId}/removed-components`, params, progress)
+                  fetchAllPages<RemovedComponent>(projectApi(projectId, "/removed-components"), params, progress)
                 }
                 columns={[
                   { header: "Package", value: (c) => c.name, width: 32 },
                   { header: "Version", value: (c) => c.version, width: 18 },
                   { header: "Ecosystem", value: (c) => c.ecosystem, width: 12 },
-                  { header: "Last seen", value: (c) => exportDate(c.lastSeenAt), width: 18 },
-                  { header: "Last seen in build", value: (c) => c.lastSeenBuildNumber, width: 16 },
+                  { header: "Last Seen", value: (c) => exportDate(c.lastSeenAt), width: 18 },
+                  { header: "Last Seen In Build", value: (c) => c.lastSeenBuildNumber, width: 16 },
                   { header: "Package URL", value: (c) => c.purl, width: 50 },
                 ]}
               />
@@ -680,7 +681,7 @@ function RemovedTab({
             title={data?.latestScanId ? "Nothing has been dropped" : "No scans yet"}
             hint={
               data?.latestScanId
-                ? "Every package this application has ever shipped is still in its current build."
+                ? "Every package this project has ever shipped is still in its current build."
                 : "This view compares scan history against the current build, so it needs at least one scan."
             }
           />
@@ -700,7 +701,7 @@ function RemovedTab({
                       Ecosystem
                     </Th>
                     <Th onSort={() => sort.toggle("lastSeenAt")} sorted={sort.stateOf("lastSeenAt")} width="220px">
-                      Last seen in
+                      Last Seen In
                     </Th>
                     <Th onSort={() => sort.toggle("purl")} sorted={sort.stateOf("purl")}>
                       Package URL
@@ -748,20 +749,20 @@ function RemovedTab({
 }
 
 /**
- * Findings for this application's current build.
+ * Findings for this project's current build.
  *
  * Computed live against today's database rather than read from a record frozen at scan
- * time, which is why an application scanned months ago still shows a CVE published this
+ * time, which is why a project scanned months ago still shows a CVE published this
  * morning.
  */
 function VulnerabilitiesTab({
-  applicationId,
+  projectId,
   enabled,
   isAdmin,
   view,
   onViewChange,
 }: {
-  applicationId: string;
+  projectId: string;
   enabled: boolean;
   isAdmin: boolean;
   view: (typeof VULN_VIEWS)[number];
@@ -770,8 +771,8 @@ function VulnerabilitiesTab({
   const [filters, setFilters] = useState<FindingsFilters>(DEFAULT_FINDINGS_FILTERS);
   const params = useMemo(() => findingsParams(filters), [filters]);
   const findingsSort = useFindingsSort(filters, (patch) => setFilters((f) => ({ ...f, ...patch })));
-  const { data, isLoading, isFetching, error, refetch } = useApplicationVulnerabilities(
-    applicationId,
+  const { data, isLoading, isFetching, error, refetch } = useProjectVulnerabilities(
+    projectId,
     params,
     enabled,
   );
@@ -779,7 +780,7 @@ function VulnerabilitiesTab({
   // Before the early return: every hook runs on every render, or React stops with error 310 when
   // the scanning switch turns on after the first render (opening this tab from a link).
   // Whether this person may accept a risk here (an administrator, or a lead of its squad).
-  const plan = useActionPlan(applicationId);
+  const plan = useActionPlan(projectId);
 
   if (!enabled) return <ScanningDisabledNotice what="Vulnerability findings" isAdmin={isAdmin} />;
 
@@ -817,7 +818,7 @@ function VulnerabilitiesTab({
       <>
         {viewSwitch}
         <FixRecommendationsCard
-          applicationId={applicationId}
+          projectId={projectId}
           scope={filters.scope}
           onScopeChange={(scope) => setFilters((prev) => ({ ...prev, scope, page: 1 }))}
         />
@@ -834,7 +835,7 @@ function VulnerabilitiesTab({
         hint="Matched against the installed vulnerability database. Application dependencies and base-image packages are counted separately - the base image usually contributes far more findings, and it is fixed by a rebuild rather than a dependency change."
         filters={filters}
         onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
-        exportFrom={{ path: `/applications/${applicationId}/vulnerabilities`, filename: "findings" }}
+        exportFrom={{ path: projectApi(projectId, "/vulnerabilities"), filename: "findings" }}
       >
         {data ? <BreakdownTiles breakdown={data.breakdown} /> : null}
         <FindingsTable
@@ -842,7 +843,7 @@ function VulnerabilitiesTab({
           data={data}
           isLoading={isLoading}
           isFetching={isFetching}
-          applicationId={applicationId}
+          projectId={projectId}
           canAcceptRisk={plan.data?.canAcceptRisk === true}
           onPageChange={(page) => setFilters((prev) => ({ ...prev, page }))}
         />
@@ -852,70 +853,66 @@ function VulnerabilitiesTab({
 }
 
 /**
- * One build's findings on one side (its own libraries, or its runtime image), as one line.
+ * One side of a build (its own libraries, or its runtime image): its package count and the
+ * findings to show for it, with the hover text that explains where they came from.
  *
- * The current build: against today's database. A replaced build: the count saved when the next
- * build took over - what it carried while it ran. Its count against today's database is on hover,
- * because an old build no longer runs and that figure only grows as new CVEs are published.
+ * The current build's findings are against today's database. A replaced build shows the counts
+ * saved when the next build took over - what it carried while it ran. Its count against today's
+ * database is on hover, because an old build no longer runs and that figure only grows as new
+ * CVEs are published. Medium and low are on hover too.
  */
-function BuildVulnCell({ scan, side }: { scan: ScanSummary; side: "app" | "os" }) {
+function buildSide(scan: ScanSummary, side: "app" | "os"): { packages: number | undefined; counts: SeverityCounts | null; title: string } {
+  const packages = scan.packages?.[side];
   const vulns = scan.vulnerabilities;
-  if (!vulns) {
-    return (
-      <span className="text-xs text-text-faint" title="Not matched against a vulnerability database yet.">
-        -
-      </span>
-    );
-  }
+  const label = side === "app" ? "Application" : "Runtime image";
   const full = (c: SeverityCounts) => `${c.critical} critical, ${c.high} high, ${c.medium} medium, ${c.low} low`;
-  const today = vulns.today[side];
-  if (scan.isLatest) return <SeverityLine counts={today} title={`Current build, against today's database: ${full(today)}`} />;
-  const then = vulns.whenReplaced?.[side];
-  if (!then) {
-    return (
-      <span className="text-xs text-text-faint" title={`Not saved when this build was replaced. Against today's database: ${full(today)}`}>
-        -
-      </span>
-    );
+  if (!vulns) return { packages, counts: null, title: `${label}: not matched against a vulnerability database yet.` };
+  if (scan.isLatest) {
+    const counts = vulns.today[side];
+    return { packages, counts, title: `${label}, current build, against today's database: ${full(counts)}` };
   }
+  const then = vulns.whenReplaced?.[side];
+  if (then) {
+    return {
+      packages,
+      counts: then,
+      title: `${label}, when replaced${vulns.replacedAt ? ` (${formatDateTime(vulns.replacedAt)})` : ""}: ${full(then)}
+Against today's database: ${full(vulns.today[side])}`,
+    };
+  }
+  return { packages, counts: null, title: `${label}: not saved when this build was replaced. Against today's database: ${full(vulns.today[side])}` };
+}
+
+/**
+ * One side of a build as three cells - packages, critical, high - under its "Application" or
+ * "Runtime image" heading, the same grouping as the Overview. The first cell rules the group off.
+ */
+function BuildSideCells({ scan, side, severities }: { scan: ScanSummary; side: "app" | "os"; severities: ColumnSeverity[] }) {
+  const { packages, counts, title } = buildSide(scan, side);
   return (
-    <SeverityLine
-      counts={then}
-      title={`When replaced${vulns.replacedAt ? ` (${formatDateTime(vulns.replacedAt)})` : ""}: ${full(then)}\nAgainst today's database: ${full(today)}`}
-    />
+    <>
+      <Td align="right" className="nums border-l text-text-muted">
+        {packages === undefined ? "-" : formatNumber(packages)}
+      </Td>
+      <SeverityCells severities={severities} counts={counts} title={title} />
+    </>
   );
 }
 
-/** "C 3 · H 12 · M 40 · L 5", zeros faint. */
-function SeverityLine({ counts, title }: { counts: SeverityCounts; title: string }) {
-  const cells: Array<[string, number, string]> = [
-    ["C", counts.critical, "text-danger"],
-    ["H", counts.high, "text-danger"],
-    ["M", counts.medium, "text-warn"],
-    ["L", counts.low, "text-info"],
-  ];
-  return (
-    <span className="nums inline-flex cursor-help items-center gap-2 whitespace-nowrap text-[11px]" title={title}>
-      {cells.map(([letter, n, tone]) => (
-        <span key={letter} className={n > 0 ? `font-medium ${tone}` : "text-text-faint"}>
-          {letter} {n}
-        </span>
-      ))}
-    </span>
-  );
-}
+const HISTORY_GROUP_HEAD =
+  "border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase";
 
 function HistoryTab({
-  applicationId,
-  applicationName,
+  projectId,
+  projectName,
   isAdmin,
   page,
   sortBy,
   sortDir,
   setState,
 }: {
-  applicationId: string;
-  applicationName: string;
+  projectId: string;
+  projectName: string;
   isAdmin: boolean;
   page: number;
   sortBy: (typeof scanHistorySort)["fields"][number];
@@ -923,7 +920,8 @@ function HistoryTab({
   setState: (patch: Partial<DetailState>) => void;
 }) {
   const params = useMemo(() => ({ page, pageSize: 50, sortBy, sortDir }), [page, sortBy, sortDir]);
-  const { data, isLoading, isFetching, error, refetch } = useApplicationScans(applicationId, params);
+  const { data, isLoading, isFetching, error, refetch } = useProjectScans(projectId, params);
+  const severities = useShownSeverities();
   const [uploading, setUploading] = useState(false);
   /*
     The build queued for deletion, held as the whole row rather than its id.
@@ -950,8 +948,8 @@ function HistoryTab({
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
       <Card>
         <CardHeader
-          title="Scan history"
-          hint="Every build that submitted an SBOM. Nothing is trimmed automatically; select a build to see the components it shipped. Vulnerabilities are Critical / High / Medium / Low: for the current build against today's database, for an older build as saved when the next build replaced it (hover a count for both)."
+          title="Scan History"
+          hint="Every build that submitted an SBOM. Nothing is trimmed automatically; select a build to see the components it shipped. Each build is split into the application's own packages and its runtime image, with critical and high findings for each: for the current build against today's database, for an older build as saved when the next build replaced it. Hover a count for medium, low and both figures."
           actions={
             <>
               <Button size="sm" variant="primary" onClick={() => setUploading(true)}>
@@ -959,24 +957,22 @@ function HistoryTab({
               </Button>
               <ExportTableButton
                 title="Scan history"
-                filename={`${applicationName}-scan-history`}
-                fetchRows={(progress) => fetchAllPages<ScanSummary>(`/applications/${applicationId}/scans`, params, progress)}
+                filename={`${projectName}-scan-history`}
+                fetchRows={(progress) => fetchAllPages<ScanSummary>(projectApi(projectId, "/scans"), params, progress)}
                 columns={[
                   { header: "Scanned", value: (s) => exportDate(s.createdAt), width: 18 },
-                  { header: "Current build", value: (s) => (s.isLatest ? "yes" : "no"), width: 12 },
-                  { header: "Build", value: (s) => s.buildNumber, width: 12 },
-                  { header: "Commit", value: (s) => s.commitSha, width: 42 },
-                  { header: "Branch", value: (s) => s.branch, width: 24 },
-                  { header: "Components", value: (s) => s.componentCount, width: 12 },
+                  { header: "Current Build", value: (s) => (s.isLatest ? "yes" : "no"), width: 12 },
+                  { header: "App Packages", value: (s) => s.packages?.app ?? null, width: 12 },
+                  { header: "Image Packages", value: (s) => s.packages?.os ?? null, width: 14 },
                   ...severityColumns<ScanSummary>("App today", (s) => s.vulnerabilities?.today.app),
                   ...severityColumns<ScanSummary>("Image today", (s) => s.vulnerabilities?.today.os),
                   ...severityColumns<ScanSummary>("App when replaced", (s) => s.vulnerabilities?.whenReplaced?.app),
                   ...severityColumns<ScanSummary>("Image when replaced", (s) => s.vulnerabilities?.whenReplaced?.os),
-                  { header: "Runs on", value: (s) => s.platform.summary, width: 32 },
+                  { header: "Runs On", value: (s) => s.platform.summary, width: 32 },
                   { header: "Image", value: (s) => s.imageRef, width: 50 },
                   { header: "Source", value: (s) => s.source, width: 10 },
-                  { header: "Uploaded by", value: (s) => s.uploadedByEmail, width: 24 },
-                  { header: "SBOM bytes", value: (s) => s.sbomSizeBytes, width: 12 },
+                  { header: "Uploaded By", value: (s) => s.uploadedByEmail, width: 24 },
+                  { header: "SBOM Bytes", value: (s) => s.sbomSizeBytes, width: 12 },
                 ]}
               />
             </>
@@ -987,38 +983,37 @@ function HistoryTab({
         ) : !data || data.items.length === 0 ? (
           <EmptyState
             title="No scans recorded"
-            hint="Nothing has posted an SBOM for this application yet. A CI pipeline will populate this automatically, or you can upload one now with the button above."
+            hint="Nothing has posted an SBOM for this project yet. A CI pipeline will populate this automatically, or you can upload one now with the button above."
           />
         ) : (
           <>
             <TableWrap>
               <Table>
                 <thead>
+                  {/* The same grouping as the Overview: each side's packages and its critical and high findings. */}
+                  <tr>
+                    <th className="border-b border-border-base bg-bg-subtle" />
+                    <th colSpan={1 + severities.length} className={HISTORY_GROUP_HEAD} title="The application's own dependencies">
+                      Application
+                    </th>
+                    <th colSpan={1 + severities.length} className={HISTORY_GROUP_HEAD} title="The runtime (base) image the application is built on">
+                      Runtime image
+                    </th>
+                    <th colSpan={isAdmin ? 3 : 2} className="border-b border-l border-border-base bg-bg-subtle" />
+                  </tr>
                   <tr>
                     <Th onSort={() => sort.toggle("scannedAt")} sorted={sort.stateOf("scannedAt")} width="170px">
                       Scanned
                     </Th>
-                    <Th onSort={() => sort.toggle("buildNumber")} sorted={sort.stateOf("buildNumber")} width="110px">
-                      Build
-                    </Th>
-                    <Th onSort={() => sort.toggle("commitSha")} sorted={sort.stateOf("commitSha")} width="130px">
-                      Commit
-                    </Th>
-                    <Th onSort={() => sort.toggle("branch")} sorted={sort.stateOf("branch")} width="160px">
-                      Branch
-                    </Th>
-                    <Th
-                      onSort={() => sort.toggle("componentCount")}
-                      sorted={sort.stateOf("componentCount")}
-                      align="right"
-                      width="110px"
-                    >
-                      Components
-                    </Th>
-                    {/* Two figures per build each; neither is a single orderable value. */}
-                    <Th width="150px">Application vulns</Th>
-                    <Th width="150px">Runtime image vulns</Th>
-                    <Th onSort={() => sort.toggle("imageRef")} sorted={sort.stateOf("imageRef")}>
+                    {(["app", "os"] as const).map((side) => (
+                      <Fragment key={side}>
+                        <Th align="right" width="60px" className="border-l">
+                          <span title="Packages" className="normal-case">PKGs</span>
+                        </Th>
+                        <SeverityHeads severities={severities} narrow={severities.length > 2} />
+                      </Fragment>
+                    ))}
+                    <Th className="border-l" onSort={() => sort.toggle("imageRef")} sorted={sort.stateOf("imageRef")}>
                       Image
                     </Th>
                     <Th align="right" width="90px">
@@ -1045,13 +1040,8 @@ function HistoryTab({
                         >
                           {formatDateTime(scan.createdAt)}
                         </Link>
-                        {scan.isLatest || scan.source === "manual" ? (
+                        {scan.source === "manual" ? (
                           <span className="mt-0.5 flex flex-wrap gap-1">
-                            {scan.isLatest ? (
-                              <Badge tone="ok" title="This scan is the application's current state.">
-                                current
-                              </Badge>
-                            ) : null}
                             {/*
                               Only manual uploads are badged. CI is the overwhelming
                               default and labelling it too would be noise on every
@@ -1066,24 +1056,10 @@ function HistoryTab({
                           </span>
                         ) : null}
                       </Td>
-                      <Td className="nums text-text-muted">{scan.buildNumber ?? " - "}</Td>
-                      <Td>
-                        <Mono title={scan.commitSha ?? undefined}>{shortSha(scan.commitSha)}</Mono>
-                      </Td>
-                      <Td className="text-text-muted" title={scan.branch ?? undefined}>
-                        {scan.branch ?? " - "}
-                      </Td>
-                      <Td align="right" className="nums text-text-muted">
-                        {formatNumber(scan.componentCount)}
-                      </Td>
-                      <Td>
-                        <BuildVulnCell scan={scan} side="app" />
-                      </Td>
-                      <Td>
-                        <BuildVulnCell scan={scan} side="os" />
-                      </Td>
-                      <Td className="" title={scan.imageRef ?? undefined}>
-                        <Mono>{shortImageRef(scan.imageRef)}</Mono>
+                      <BuildSideCells scan={scan} side="app" severities={severities} />
+                      <BuildSideCells scan={scan} side="os" severities={severities} />
+                      <Td className="border-l" title={scan.imageRef ?? undefined}>
+                        <Mono>{scan.imageRef ?? "-"}</Mono>
                       </Td>
                       {/*
                         The size doubles as the download rather than earning its own column:
@@ -1123,7 +1099,7 @@ function HistoryTab({
                             }}
                             title={
                               scan.isLatest
-                                ? "Delete this build. It is the application's current state, so the build before it becomes current."
+                                ? "Delete this build. It is the project's current state, so the build before it becomes current."
                                 : "Delete this build from the history."
                             }
                           >
@@ -1151,13 +1127,13 @@ function HistoryTab({
       <UploadSbomModal
         open={uploading}
         onClose={() => setUploading(false)}
-        applicationId={applicationId}
-        applicationName={applicationName}
+        projectId={projectId}
+        projectName={projectName}
       />
 
       <DeleteScanModal
         scan={deleteTarget}
-        applicationName={applicationName}
+        projectName={projectName}
         isOnlyScan={deleteTarget !== null && (data?.total ?? 0) <= 1}
         busy={deleteScan.isPending}
         error={deleteScan.error}
@@ -1165,7 +1141,7 @@ function HistoryTab({
         onConfirm={() => {
           if (!deleteTarget) return;
           deleteScan.mutate(
-            { scanId: deleteTarget.id, applicationId },
+            { scanId: deleteTarget.id, projectId },
             { onSuccess: () => setDeleteTarget(null) },
           );
         }}

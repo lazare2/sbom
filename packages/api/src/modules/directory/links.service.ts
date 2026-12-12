@@ -3,7 +3,7 @@ import type { SquadDirectoryLink } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { AppError, ConflictError, NotFoundError, isPgError, PG_UNIQUE_VIOLATION } from "../../lib/errors.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { DirectoryError } from "./connector.js";
 import type { DirectoryService } from "./directory.service.js";
 

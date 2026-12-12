@@ -15,7 +15,7 @@ const MIN_LENGTH = 12;
  * pins the user here and the API refuses every other authenticated route until
  * it clears.
  *
- * Rendered outside the application shell in both cases, because in the forced one it
+ * Rendered outside the project shell in both cases, because in the forced one it
  * cannot afford to depend on anything the shell loads: the environment list the layout
  * fetches is among the routes refused while the flag is set, so a version of this page
  * nested inside it showed that refusal instead of the form, with no way forward.
@@ -65,7 +65,7 @@ export function ChangePasswordPage() {
     lands `mustChangePassword` is still set - so navigating on success alone would race the
     refetch and be bounced straight back here by the router.
 
-    This page no longer sits inside the application shell, so there is no navigation on screen
+    This page no longer sits inside the project shell, so there is no navigation on screen
     to fall back on. Without this, a person who successfully changed their password would be
     left looking at a confirmation message with nowhere to go.
   */
@@ -89,7 +89,7 @@ export function ChangePasswordPage() {
 
       <Card>
         <CardHeader
-          title="New password"
+          title="New Password"
           subtitle={`At least ${MIN_LENGTH} characters. Length matters more than punctuation - a memorable phrase beats a short password with symbols in it.`}
         />
 

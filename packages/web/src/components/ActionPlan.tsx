@@ -45,6 +45,7 @@ const SIZE_LABEL: Record<NonNullable<ModuleActionPlanItem["size"]>, string> = {
 /** The whole plan as plain text, for a ticket or a chat message. */
 export function planAsText(plan: ActionPlanResponse): string {
   const lines = [`Action plan for ${plan.name}: ${PROJECT_STATUS_LABELS[plan.status]}`, plan.reason, ""];
+  if (plan.checking) lines.push("The versions below are still being checked and may change.", "");
   plan.items.forEach((item, i) => {
     lines.push(`${i + 1}. [${URGENCY_LABEL[item.urgency]}${item.late ? ", LATE" : ""}] ${item.title}`);
     if (item.dueAt) lines.push(`   Due ${item.dueAt.slice(0, 10)} (${item.dueRule})`);
@@ -78,10 +79,10 @@ function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) 
  * A project's action plan: one line per thing to do, most urgent first. The full vulnerability
  * list stays one click away.
  */
-export function ActionPlanPanel({ applicationId, onShowAll }: { applicationId: string; onShowAll: () => void }) {
+export function ActionPlanPanel({ projectId, onShowAll }: { projectId: string; onShowAll: () => void }) {
   // The previous visit as the first answer gave it; later refreshes keep measuring from there.
   const [since, setSince] = useState<string | null | undefined>(undefined);
-  const { data, isLoading, error, refetch } = useActionPlan(applicationId, since);
+  const { data, isLoading, error, refetch } = useActionPlan(projectId, since);
   useEffect(() => {
     if (since === undefined && data) setSince(data.previousVisitAt);
   }, [data, since]);
@@ -115,6 +116,11 @@ export function ActionPlanPanel({ applicationId, onShowAll }: { applicationId: s
           </>
         }
       />
+      {data.checking ? (
+        <p className="border-b border-border-base px-4 py-2 text-xs text-text-muted" role="status">
+          Checking the recommended versions against the vulnerability database. They may still change; this updates by itself.
+        </p>
+      ) : null}
       {data.items.length === 0 ? (
         <EmptyState title="Nothing to do" hint={data.reason} />
       ) : (

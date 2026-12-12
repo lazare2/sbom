@@ -7,7 +7,7 @@ import type {
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { NotFoundError } from "../../lib/errors.js";
-import { rowsOf, toIso, type Row } from "../applications/applications.service.js";
+import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import type { MaliciousFeedService } from "./malicious-feed.service.js";
@@ -33,7 +33,7 @@ export class MaliciousAdminService {
   /**
    * Record a decision about a finding.
    *
-   * Upserts rather than accumulating: one decision per report per application, replaced when
+   * Upserts rather than accumulating: one decision per report per project, replaced when
    * somebody revises it. The alternative -- a history of every state a finding has passed
    * through -- reads well in the abstract and in practice produces a page where the current
    * decision is hidden among four superseded ones. The audit log already holds the history,
@@ -48,44 +48,47 @@ export class MaliciousAdminService {
     `);
     if (rowsOf(exists).length === 0) throw new NotFoundError("Malicious package report");
 
-    if (input.applicationId) {
-      const app = await this.deps.db.execute<Row<{ id: string }>>(sql`
-        SELECT id FROM application WHERE id = ${input.applicationId}::uuid
-      `);
-      if (rowsOf(app).length === 0) throw new NotFoundError("Application");
+    // It belongs to the project, so it covers the same service in every environment.
+    let project: { id: string; name: string } | null = null;
+    if (input.projectId) {
+      const named = await this.deps.db.execute<Row<{ id: string; name: string }>>(
+        sql`SELECT id, name FROM project WHERE id = ${input.projectId}::uuid`,
+      );
+      project = rowsOf(named)[0] ?? null;
+      if (!project) throw new NotFoundError("Project");
     }
 
     return this.deps.db.transaction(async (tx) => {
       /*
        * Two conflict targets, because the uniqueness is enforced by two partial indexes --
-       * one for per-application rows and one for the estate-wide row. `ON CONFLICT` needs to
+       * one for per-project rows and one for the estate-wide row. `ON CONFLICT` needs to
        * name the matching index predicate, so the two cases cannot share a statement.
        */
-      const upsert = input.applicationId
+      const upsert = project
         ? sql`
             INSERT INTO malicious_acknowledgement
-              (malicious_package_id, application_id, state, note, acknowledged_by_user_id, acknowledged_by_email)
-            VALUES (${input.maliciousPackageId}, ${input.applicationId}::uuid, ${input.state},
+              (malicious_package_id, project_id, state, note, acknowledged_by_user_id, acknowledged_by_email)
+            VALUES (${input.maliciousPackageId}, ${project.id}::uuid, ${input.state},
                     ${input.note}, ${actor.id}::uuid, ${actor.email})
-            ON CONFLICT (malicious_package_id, application_id) WHERE application_id IS NOT NULL
+            ON CONFLICT (malicious_package_id, project_id) WHERE project_id IS NOT NULL
             DO UPDATE SET state = excluded.state, note = excluded.note,
                           acknowledged_by_user_id = excluded.acknowledged_by_user_id,
                           acknowledged_by_email = excluded.acknowledged_by_email,
                           updated_at = now()
-            RETURNING id, malicious_package_id, application_id, state, note,
+            RETURNING id, malicious_package_id, project_id, state, note,
                       acknowledged_by_email, created_at
           `
         : sql`
             INSERT INTO malicious_acknowledgement
-              (malicious_package_id, application_id, state, note, acknowledged_by_user_id, acknowledged_by_email)
+              (malicious_package_id, project_id, state, note, acknowledged_by_user_id, acknowledged_by_email)
             VALUES (${input.maliciousPackageId}, NULL, ${input.state},
                     ${input.note}, ${actor.id}::uuid, ${actor.email})
-            ON CONFLICT (malicious_package_id) WHERE application_id IS NULL
+            ON CONFLICT (malicious_package_id) WHERE project_id IS NULL
             DO UPDATE SET state = excluded.state, note = excluded.note,
                           acknowledged_by_user_id = excluded.acknowledged_by_user_id,
                           acknowledged_by_email = excluded.acknowledged_by_email,
                           updated_at = now()
-            RETURNING id, malicious_package_id, application_id, state, note,
+            RETURNING id, malicious_package_id, project_id, state, note,
                       acknowledged_by_email, created_at
           `;
 
@@ -100,7 +103,7 @@ export class MaliciousAdminService {
           targetId: input.maliciousPackageId,
           metadata: {
             state: input.state,
-            applicationId: input.applicationId ?? null,
+            projectId: project?.id ?? null,
             // The note is the actor's own record of the decision, written to be kept.
             note: input.note,
           },
@@ -108,21 +111,13 @@ export class MaliciousAdminService {
         tx,
       );
 
-      let applicationName: string | null = null;
-      if (input.applicationId) {
-        const named = await tx.execute<Row<{ name: string }>>(sql`
-          SELECT name FROM application WHERE id = ${input.applicationId}::uuid
-        `);
-        applicationName = rowsOf(named)[0]?.name ?? null;
-      }
-
       return {
         id: String(row.id),
         state: input.state,
         note: input.note,
-        applicationId: (row.application_id as string | null) ?? null,
-        applicationName,
-        acknowledgedByEmail: (row.acknowledged_by_email as string | null) ?? null,
+        projectId: (row.project_id as string | null) ?? null,
+        projectName: project?.name ?? null,
+            acknowledgedByEmail: (row.acknowledged_by_email as string | null) ?? null,
         createdAt: toIso(row.created_at as string)!,
       };
     });

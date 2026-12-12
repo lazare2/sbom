@@ -170,7 +170,7 @@ describe("scopeIncludes", () => {
 });
 
 /**
- * A group narrows *which applications* the page describes, where scope and severity narrow
+ * A group narrows *which projects* the page describes, where scope and severity narrow
  * *which findings* within a fixed population. That difference is why the group also reaches
  * the inventory panels, and why the banner has to say which of the two is in force.
  *

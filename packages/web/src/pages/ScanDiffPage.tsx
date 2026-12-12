@@ -1,11 +1,12 @@
+import { projectPath } from "../lib/projectPaths.ts";
 import { Link, useParams, useSearchParams } from "react-router";
 import { DiffView } from "../components/DiffView.tsx";
-import { useApplication, useApplicationDiff, useApplicationScans } from "../lib/queries.ts";
+import { useProject, useProjectDiff, useProjectScans } from "../lib/queries.ts";
 import { formatDateTime } from "../lib/format.ts";
 import { Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader, Select } from "../components/ui.tsx";
 
 /**
- * Compare any two builds of one application.
+ * Compare any two builds of one project.
  *
  * The scan pair lives in the URL rather than in component state, so a specific
  * comparison - "here is exactly what changed between build 41 and build 47" -
@@ -18,12 +19,12 @@ export function ScanDiffPage() {
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
 
-  const app = useApplication(id);
+  const app = useProject(id);
   // Enough history to populate both selectors. Beyond a hundred builds, the
   // useful comparisons are reached from a specific scan's page anyway.
-  const scans = useApplicationScans(id, { page: 1, pageSize: 100, sortDir: "desc" });
+  const scans = useProjectScans(id, { page: 1, pageSize: 100, sortDir: "desc" });
 
-  const diff = useApplicationDiff(id, {
+  const diff = useProjectDiff(id, {
     ...(from ? { fromScanId: from } : {}),
     ...(to ? { toScanId: to } : {}),
   });
@@ -37,7 +38,7 @@ export function ScanDiffPage() {
     setParams(next, { replace: true });
   }
 
-  if (app.isLoading) return <LoadingBlock label="Loading application" />;
+  if (app.isLoading) return <LoadingBlock label="Loading project" />;
   if (app.error) return <ErrorBanner error={app.error} onRetry={() => void app.refetch()} />;
   if (!app.data) return null;
 
@@ -53,7 +54,7 @@ export function ScanDiffPage() {
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">
-            <Link to={`/applications/${app.data.id}`} className="text-accent hover:underline">
+            <Link to={projectPath(app.data.id, app.data.environment.id)} className="text-accent hover:underline">
               {app.data.name}
             </Link>
             <span className="text-text-faint">/</span>

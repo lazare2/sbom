@@ -20,7 +20,7 @@ import { z } from "zod";
  *
  * With `provisionOnSignIn` on, somebody the directory authenticates and this platform has no
  * account for is given one on the spot - a read-only account, narrowed to nothing, in no
- * environment. They can sign in and see that they are in; they cannot see a single application
+ * environment. They can sign in and see that they are in; they cannot see a single project
  * until an administrator grants one or adds them to a squad. That is the line that makes
  * provisioning safe to switch on: the decision about what somebody may *read* is still made by
  * a person, and only the paperwork of creating the row is automated.

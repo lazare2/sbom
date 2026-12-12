@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Exercises the paths unit tests cannot reach because they need a real database:
-    ingesting an SBOM, auto-creating a pending application, deduping components,
+    ingesting an SBOM, auto-creating a pending project, deduping components,
     blob storage, and the login/session lifecycle.
 
     Driven entirely through curl.exe rather than Invoke-WebRequest. Two reasons:
@@ -25,6 +25,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# curl answers in UTF-8; a console set to anything else garbles names before they are compared.
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $repoRoot = Split-Path $PSScriptRoot -Parent
 
 if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
@@ -95,7 +97,9 @@ function Invoke-Api {
       never repeated, because the server may already have done it.
     #>
     $hasBody = @($CurlArgs | Where-Object { $_ -in @("-d", "--data", "--data-binary", "-F", "--form", "-T") }).Count -gt 0
-    $isRead = -not $hasBody -and (-not ($CurlArgs -contains "-X") -or ($CurlArgs[[array]::IndexOf($CurlArgs, "-X") + 1] -eq "GET"))
+    # The list search is a POST only because the list is long: the same list gets the same answer.
+    $isListSearch = @($CurlArgs | Where-Object { $_ -like "*/components/bulk-search" }).Count -gt 0
+    $isRead = $isListSearch -or -not $hasBody -and (-not ($CurlArgs -contains "-X") -or ($CurlArgs[[array]::IndexOf($CurlArgs, "-X") + 1] -eq "GET"))
     for ($rlAttempt = 1; $rlAttempt -le 5; $rlAttempt++) {
         $out = & curl.exe -s -w "`n$STATUS_MARKER%{http_code}" @CurlArgs
         $curlExit = $LASTEXITCODE
@@ -334,6 +338,7 @@ try {
             "-F", "branch=main")
         Show-Body $r 201
         $script:ingest = $r.Json
+        $script:ingestPath = "projects/$($r.Json.projectId)/environments/$($r.Json.environmentId)"
         $r.Status -eq 201
     }
 
@@ -341,6 +346,15 @@ try {
         $script:ingest.applicationCreated -eq $true -and
         $script:ingest.applicationStatus -eq "pending_confirmation" -and
         $script:ingest.applicationName -eq $appName
+    }
+
+    Assert-That "answers a pipeline in the same fields as always" {
+        $fields = @($script:ingest.PSObject.Properties.Name)
+        foreach ($f in @("scanId", "applicationId", "applicationName", "applicationStatus", "applicationCreated",
+                         "redirectedFrom", "componentCount", "skippedComponents", "projectId", "environmentId")) {
+            if ($fields -notcontains $f) { Write-Host "        $f is missing" -ForegroundColor DarkYellow; return $false }
+        }
+        return $true
     }
 
     Assert-That "deduped within the document (7 components, not 9)" {
@@ -453,8 +467,8 @@ try {
         return ($null -ne $r.Json.dependenciesExtractedAt) -and ($null -ne $r.Json.locationsExtractedAt)
     }
 
-    Assert-That "the application reports the platform of its current build" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)", "-b", $script:platJar)
+    Assert-That "the project reports the platform of its current build" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)", "-b", $script:platJar)
         $r.Status -eq 200 -and $r.Json.platform.osName -eq "alpine"
     }
 
@@ -463,27 +477,35 @@ try {
         # information rather than a gap.
         $bare = New-JsonFile -Name "bare.cdx.json" -Data @{
             bomFormat = "CycloneDX"; specVersion = "1.5"
-            components = @(@{ type = "library"; name = "solo"; version = "1.0.0"; purl = "pkg:npm/solo@1.0.0" })
+            components = @(
+                @{ type = "library"; name = "solo"; version = "1.0.0"; purl = "pkg:npm/solo@1.0.0" }
+                # Looked up further down, so this run does not depend on somebody else's data: lodash as
+                # an npm package, log4j-core for "core" and for CVE-2021-44228.
+                @{ type = "library"; name = "lodash"; version = "4.17.21"; purl = "pkg:npm/lodash@4.17.21" }
+                @{ type = "library"; name = "log4j-core"; version = "2.14.1"; purl = "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1" }
+            )
         }
         $ing = Invoke-Api @("-X", "POST", $scansUrl, "-H", $auth,
             "-F", "sbom=@$bare", "-F", "app_name=$appName-bare", "-F", "build_number=1")
         if ($ing.Status -ne 201) { Show-Body $ing 201; return $false }
+        # Kept for the sorting checks: this one has vulnerable packages.
+        $script:barePath = "projects/$($ing.Json.projectId)/environments/$($ing.Json.environmentId)"
         $r = Invoke-Api @("$BaseUrl/api/v1/scans/$($ing.Json.scanId)", "-b", $script:platJar)
         return $r.Status -eq 200 -and $null -eq $r.Json.platform.summary -and
                @($r.Json.platform.runtimes).Count -eq 0
     }
 
-    Assert-That "filters applications by OS" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?os=alpine&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $script:platJar)
+    Assert-That "filters projects by OS" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?os=alpine&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $script:platJar)
         if ($r.Status -ne 200) { return $false }
-        # Every returned application must actually be on Alpine.
+        # Every returned project must actually be on Alpine.
         $wrong = $r.Json.items | Where-Object { $_.platform.osName -ne "alpine" }
         return ($null -eq $wrong) -and ($r.Json.total -ge 1)
     }
 
-    Assert-That "filters applications by runtime, and by runtime version" {
-        $any = Invoke-Api @("$BaseUrl/api/v1/applications?runtime=node&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $script:platJar)
-        $pinned = Invoke-Api @("$BaseUrl/api/v1/applications?runtime=node&runtimeVersion=22.11.0&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $script:platJar)
+    Assert-That "filters projects by runtime, and by runtime version" {
+        $any = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?runtime=node&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $script:platJar)
+        $pinned = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?runtime=node&runtimeVersion=22.11.0&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $script:platJar)
         if ($any.Status -ne 200 -or $pinned.Status -ne 200) { return $false }
         # Pinning a version can only narrow the result.
         if ($pinned.Json.total -gt $any.Json.total) { return $false }
@@ -521,15 +543,15 @@ try {
         Show-Body $r 200
         if ($r.Status -ne 200) { return $false }
         $alpine = $r.Json.operatingSystems | Where-Object { $_.name -eq "alpine" } | Select-Object -First 1
-        return $null -ne $alpine -and $alpine.applications -ge 1 -and $null -ne $r.Json.runtimes
+        return $null -ne $alpine -and $alpine.projects -ge 1 -and $null -ne $r.Json.runtimes
     }
 
     # ======================================================================
     Write-Host ""
-    Write-Host "Manual SBOM upload (POST /api/v1/applications/:id/scans)" -ForegroundColor Cyan
+    Write-Host "Manual SBOM upload (POST /api/v1/projects/:id/environments/:environment/scans)" -ForegroundColor Cyan
 
     # A different document from the CI fixture, so the upload genuinely changes the
-    # application's current build rather than landing as a duplicate.
+    # project's current build rather than landing as a duplicate.
     $manualSbom = @{
         bomFormat    = "CycloneDX"
         specVersion  = "1.5"
@@ -554,7 +576,7 @@ try {
         )
     }
     $manualPath = New-JsonFile -Data $manualSbom -Name "manual.cdx.json"
-    $manualUrl = "$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/scans"
+    $manualUrl = "$BaseUrl/api/v1/$($script:ingestPath)/scans"
 
     Assert-That "requires a session" {
         $r = Invoke-Api @("-X", "POST", $manualUrl, "-F", "sbom=@$manualPath")
@@ -563,18 +585,18 @@ try {
 
     Assert-That "rejects a CI ingest token - this route is session-only" {
         # The two auth mechanisms live in separate plugin scopes so they cannot
-        # cross over. A token that could post to an arbitrary application id would
+        # cross over. A token that could post to an arbitrary project id would
         # bypass app_name resolution, aliases and pending auto-creation entirely.
         $r = Invoke-Api @("-X", "POST", $manualUrl, "-H", $auth, "-F", "sbom=@$manualPath")
         Show-Body $r 401
         $r.Status -eq 401
     }
 
-    Assert-That "404s for an application that does not exist" {
-        # Never auto-creates: the uploader picked an application that existed when
+    Assert-That "404s for a project that does not exist" {
+        # Never auto-creates: the uploader picked a project that existed when
         # the page loaded, so a missing id means it was deleted underneath them.
         $r = Invoke-Api @("-X", "POST",
-            "$BaseUrl/api/v1/applications/00000000-0000-4000-8000-000000000000/scans",
+            "$BaseUrl/api/v1/projects/00000000-0000-4000-8000-000000000000/environments/$($script:ingest.environmentId)/scans",
             "-F", "sbom=@$manualPath", "-b", $script:platJar)
         Show-Body $r 404
         $r.Status -eq 404
@@ -619,11 +641,11 @@ try {
                $r.Json.uploadNote -eq "uploaded by the smoke test"
     }
 
-    Assert-That "became the application's current build" {
+    Assert-That "became the project's current build" {
         # The whole requirement in one assertion: a manual upload is not a
-        # side-channel, it IS the application's state.
+        # side-channel, it IS the project's state.
         if ($script:manual.becameLatest -ne $true) { return $false }
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)", "-b", $script:platJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)", "-b", $script:platJar)
         return $r.Status -eq 200 -and $r.Json.latestScanId -eq $script:manual.scanId
     }
 
@@ -636,8 +658,8 @@ try {
         return $r.Json.total -ge 1
     }
 
-    Assert-That "appears in the application's scan history, badged as manual" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/scans?pageSize=50", "-b", $script:platJar)
+    Assert-That "appears in the project's scan history, badged as manual" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/scans?pageSize=50", "-b", $script:platJar)
         if ($r.Status -ne 200) { return $false }
         $row = $r.Json.items | Where-Object { $_.id -eq $script:manual.scanId } | Select-Object -First 1
         if ($null -eq $row) { return $false }
@@ -654,7 +676,7 @@ try {
     }
 
     Assert-That "the new build diffs against the previous one" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/diff", "-b", $script:platJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/diff", "-b", $script:platJar)
         if ($r.Status -ne 200) { return $false }
         if ($r.Json.toScan.id -ne $script:manual.scanId) { return $false }
         # smoke-manual-only-pkg is new in this build; requests was dropped.
@@ -663,7 +685,7 @@ try {
     }
 
     Assert-That "refuses a byte-identical re-upload (409) and names the existing scan" {
-        # The double-click guard. Serialised by a per-application advisory lock, so
+        # The double-click guard. Serialised by a per-project advisory lock, so
         # this is a guarantee rather than a race the test happens to win.
         $r = Invoke-Api @("-X", "POST", $manualUrl, "-F", "sbom=@$manualPath", "-b", $script:platJar)
         Show-Body $r 409
@@ -711,9 +733,9 @@ try {
       destroys a retained build and is admin-only.
 
       The section is written to leave the estate exactly as it found it. It posts one
-      throwaway build, which becomes the application's current state, then deletes it
+      throwaway build, which becomes the project's current state, then deletes it
       and asserts the previous build came back with the right counters. Everything
-      after this point therefore sees the same application it would have seen without
+      after this point therefore sees the same project it would have seen without
       this section -- while still exercising the case the endpoint exists for, which
       is removing a build that is currently live.
     #>
@@ -740,11 +762,11 @@ try {
     }
 
     # Snapshot of the state that must be restored by the delete below.
-    $beforeApp = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)", "-b", $script:platJar)
+    $beforeApp = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)", "-b", $script:platJar)
     $script:beforeLatest = $beforeApp.Json.latestScanId
     $script:beforeCount = $beforeApp.Json.scanCount
 
-    Assert-That "a throwaway build becomes the application's current state" {
+    Assert-That "a throwaway build becomes the project's current state" {
         # Byte-identical to the CI fixture on purpose: it means the blob is shared,
         # which is what makes the retention assertion below meaningful.
         $r = Invoke-Api @("-X", "POST", $scansUrl, "-H", $auth,
@@ -752,9 +774,9 @@ try {
         Show-Body $r 201
         if ($r.Status -ne 201) { return $false }
         $script:doomed = $r.Json
-        # Confirmed from the application rather than the ingest receipt: unlike the
+        # Confirmed from the project rather than the ingest receipt: unlike the
         # manual upload's response, the CI one carries no becameLatest flag.
-        $a = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)", "-b", $script:platJar)
+        $a = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)", "-b", $script:platJar)
         return $a.Json.latestScanId -eq $r.Json.scanId -and $a.Json.scanCount -eq ($script:beforeCount + 1)
     }
 
@@ -779,16 +801,16 @@ try {
     Assert-That "the deleted build is gone from the history and from its own URL" {
         $gone = Invoke-Api @("$BaseUrl/api/v1/scans/$($script:doomed.scanId)", "-b", $script:platJar)
         if ($gone.Status -ne 404) { Show-Body $gone 404; return $false }
-        $hist = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/scans?pageSize=100", "-b", $script:platJar)
+        $hist = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/scans?pageSize=100", "-b", $script:platJar)
         if ($hist.Status -ne 200) { return $false }
         $still = $hist.Json.items | Where-Object { $_.id -eq $script:doomed.scanId }
         return $null -eq $still -and $hist.Json.total -eq $script:beforeCount
     }
 
-    Assert-That "the application's denormalised counters were recomputed, not decremented" {
+    Assert-That "the project's denormalised counters were recomputed, not decremented" {
         # scan_count, last_scan_at and latest_scan_id are three views of one table.
         # A decrement would drift them apart; the endpoint re-derives all three.
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)", "-b", $script:platJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)", "-b", $script:platJar)
         if ($r.Status -ne 200) { return $false }
         return $r.Json.latestScanId -eq $script:beforeLatest -and $r.Json.scanCount -eq $script:beforeCount
     }
@@ -930,8 +952,8 @@ try {
 
         Assert-That "every finding reports current AND historical reach" {
             <#
-              The property the whole feature rests on. `affectedApplications` counts every
-              application that ever shipped the package and does not shrink when it is removed,
+              The property the whole feature rests on. `affectedProjects` counts every
+              project that ever shipped the package and does not shrink when it is removed,
               because the payload already ran on the machines that built it. A finding that
               reported only current builds would tell somebody who deleted the package last
               week that they were clean.
@@ -943,9 +965,9 @@ try {
                 return $true
             }
             foreach ($f in $r.Json.items) {
-                if ($null -eq $f.currentApplications -or $null -eq $f.affectedApplications) { return $false }
+                if ($null -eq $f.currentProjects -or $null -eq $f.affectedProjects) { return $false }
                 # Current is a subset of ever, always.
-                if ($f.currentApplications -gt $f.affectedApplications) { return $false }
+                if ($f.currentProjects -gt $f.affectedProjects) { return $false }
                 # Provenance travels with the claim, so an incident can be checked before it starts.
                 if ($null -eq $f.sources) { return $false }
             }
@@ -1101,7 +1123,9 @@ try {
         # would be indistinguishable from a clean estate.
         $r = Invoke-Api @("$BaseUrl/api/v1/analytics/report?periodDays=30", "-b", $script:platJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
-        return $null -eq $r.Json.vulnerabilities
+        $assessed = @($r.Json.progress.projects | Where-Object { $null -ne $_.vulnerabilities })
+        return $r.Json.PSObject.Properties.Name -contains "buildDeltas" -and $null -eq $r.Json.buildDeltas -and
+               $r.Json.meta.vulnScanningEnabled -eq $false -and $assessed.Count -eq 0
     }
 
     Assert-That "the overview endpoint reports null, not an empty structure" {
@@ -1158,7 +1182,7 @@ try {
 
     Assert-That "a failed update leaves the platform fully working" {
         # Whatever happened above, every other endpoint must be unaffected.
-        foreach ($u in @("$BaseUrl/api/v1/applications", "$BaseUrl/api/v1/dashboard/stats",
+        foreach ($u in @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects", "$BaseUrl/api/v1/dashboard/stats",
                          "$BaseUrl/api/v1/components/search?name=express&match=exact")) {
             $r = Invoke-Api @($u, "-b", $script:platJar)
             if ($r.Status -ne 200) { Show-Body $r 200; return $false }
@@ -1188,6 +1212,19 @@ try {
             Write-Host "        sweep status: $($r.Json.status) - $($r.Json.message)" -ForegroundColor DarkYellow
             return $false
         }
+        # One request may find a scan already running, or match only part of the queue, and every
+        # check below needs findings. Ask again until nothing is waiting.
+        $deadline = (Get-Date).AddMinutes(6)
+        while ($true) {
+            $st = Invoke-Api @("$vulnAdmin/status", "-b", $script:platJar)
+            if ($st.Status -eq 200 -and [int]$st.Json.coverage.pending -eq 0 -and -not $st.Json.coverage.sweeping) { break }
+            if ((Get-Date) -gt $deadline) {
+                Write-Host "        $($st.Json.coverage.pending) packages still waiting after 6 minutes" -ForegroundColor DarkYellow
+                return $false
+            }
+            Start-Sleep -Seconds 3
+            $null = Invoke-Api @("-X", "POST", "$vulnAdmin/sweep", "-b", $script:platJar)
+        }
         $script:vulnReady = $true
         return $true
     }
@@ -1208,14 +1245,14 @@ try {
         # outnumber dependencies by orders of magnitude on real images, so a single total
         # would be a base-image-age metric wearing a dependency label.
         if ($null -eq $v.app -or $null -eq $v.baseImage) { return $false }
-        foreach ($row in @($v.topVulnerableApplications)) {
+        foreach ($row in @($v.topVulnerableProjects)) {
             if ($row.findings -le 0) {
-                Write-Host "        a ranked application has no application-dependency findings" -ForegroundColor DarkYellow
+                Write-Host "        a ranked project has no application-dependency findings" -ForegroundColor DarkYellow
                 return $false
             }
         }
         # Descending by app findings, ignoring base-image counts entirely.
-        $ordered = @($v.topVulnerableApplications | ForEach-Object { $_.findings })
+        $ordered = @($v.topVulnerableProjects | ForEach-Object { $_.findings })
         for ($i = 1; $i -lt $ordered.Count; $i++) {
             if ($ordered[$i] -gt $ordered[$i - 1]) {
                 Write-Host "        ranking is not descending by application-dependency findings" -ForegroundColor DarkYellow
@@ -1226,7 +1263,7 @@ try {
         $osSum = Get-SeveritySum $v.baseImage.counts
         Write-Host "        app findings: $appSum, base image: $osSum" -ForegroundColor DarkGray
         # Both halves get the same figures. Base image is a first-class scope now, not a
-        # single number hanging off the application panel.
+        # single number hanging off the project panel.
         if ($null -eq $v.baseImage.fixable -or $null -eq $v.baseImage.affectedPackages) {
             Write-Host "        base image is missing the figures the application half reports" -ForegroundColor DarkYellow
             return $false
@@ -1257,7 +1294,7 @@ try {
         }
         return (Get-SeveritySum $a.app.counts) -eq (Get-SeveritySum $b.app.counts) -and
                (Get-SeveritySum $a.baseImage.counts) -eq (Get-SeveritySum $b.baseImage.counts) -and
-               $a.applicationsAffected -eq $b.applicationsAffected
+               $a.projectsAffected -eq $b.projectsAffected
     }
 
     Assert-That "the five severity buckets partition the totals exactly" {
@@ -1341,15 +1378,16 @@ try {
         $r = Invoke-Api @("$BaseUrl/api/v1/dashboard/vulnerabilities?severity=$bucket", "-b", $script:platJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
         $v = $r.Json.vulnerabilities
-        $rows = @($v.topVulnerableApplications)
+        $rows = @($v.topVulnerableProjects)
         if ($rows.Count -lt 1) {
-            Write-Host "        $bucket has findings in the totals but ranked no applications" -ForegroundColor DarkYellow
+            Write-Host "        $bucket has findings in the totals but ranked no projects" -ForegroundColor DarkYellow
             return $false
         }
 
         $previous = [int]::MaxValue
         foreach ($row in $rows) {
-            if ($row.findings -le 0) {
+            # Either half counts: the table lists a project whose only matches are in its image.
+            if (($row.findings + $row.baseImageFindings) -le 0) {
                 Write-Host "        $($row.name) was ranked with no matching findings" -ForegroundColor DarkYellow
                 return $false
             }
@@ -1375,7 +1413,7 @@ try {
                 if ([int]$pkg.$severity -ne $expected) { return $false }
             }
         }
-        Write-Host "        $($rows.Count) applications ranked on $bucket alone, $(Get-SeveritySum $v.app.counts) findings" -ForegroundColor DarkGray
+        Write-Host "        $($rows.Count) projects ranked on $bucket alone, $(Get-SeveritySum $v.app.counts) findings" -ForegroundColor DarkGray
         return $true
     }
 
@@ -1402,7 +1440,7 @@ try {
             return $false
         }
         if ($null -eq $v.app) { return $false }
-        if ($v.filter.label -ne "Application dependencies") { return $false }
+        if ($v.filter.label -ne "Application libraries") { return $false }
 
         # And the mirror image: base image only, with the rankings switching to it because
         # there is no application half left to rank.
@@ -1410,7 +1448,7 @@ try {
         if ($os.Status -ne 200) { return $false }
         $w = $os.Json.vulnerabilities
         if ($null -ne $w.app -or $null -eq $w.baseImage) { return $false }
-        foreach ($row in @($w.topVulnerableApplications)) {
+        foreach ($row in @($w.topVulnerableProjects)) {
             if ($row.rankedBy -ne "os") { return $false }
             # The excluded half is null on the row too, so the merged column prints a dash.
             if ($null -ne $row.findings) { return $false }
@@ -1448,7 +1486,7 @@ try {
         $r = Invoke-Api @("$BaseUrl/api/v1/vulnerabilities?q=CVE-2021-44228&scope=all&currentOnly=false", "-b", $script:platJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
         if ($r.Json.total -lt 1) {
-            Write-Host "        no match for CVE-2021-44228 (the demo seed ships log4j 2.14.1 historically)" -ForegroundColor DarkYellow
+            Write-Host "        no match for CVE-2021-44228 (log4j-core 2.14.1 is in an SBOM this run uploads)" -ForegroundColor DarkYellow
             return $false
         }
         $hit = @($r.Json.items)[0]
@@ -1460,34 +1498,40 @@ try {
             Write-Host "        skipped: scanner or database unavailable" -ForegroundColor DarkGray
             return $true
         }
-        # One payload, two renderings. A printed report disagreeing with the screen is the
-        # failure that destroys trust in a reporting tool.
+        # Two pages, one set of findings: the projects' open critical and high in the report have
+        # to add up to the overview's, application and runtime image together.
         $rep = Invoke-Api @("$BaseUrl/api/v1/analytics/report?periodDays=30", "-b", $script:platJar)
         $dash = Invoke-Api @("$BaseUrl/api/v1/dashboard/vulnerabilities", "-b", $script:platJar)
         if ($rep.Status -ne 200 -or $dash.Status -ne 200) { return $false }
-        if ($null -eq $rep.Json.vulnerabilities) { return $false }
-        return $rep.Json.vulnerabilities.app.counts.critical -eq $dash.Json.vulnerabilities.app.counts.critical -and
-               $rep.Json.vulnerabilities.app.fixable -eq $dash.Json.vulnerabilities.app.fixable -and
-               $rep.Json.vulnerabilities.applicationsAffected -eq $dash.Json.vulnerabilities.applicationsAffected
+        $v = $dash.Json.vulnerabilities
+        if ($null -eq $v.app -or $null -eq $v.baseImage) { return $false }
+        foreach ($pair in @(@("critical", "openCritical"), @("high", "openHigh"))) {
+            $overview = [int]$v.app.counts.($pair[0]) + [int]$v.baseImage.counts.($pair[0])
+            $field = $pair[1]
+            $report = 0
+            foreach ($project in @($rep.Json.progress.projects)) { $report += [int]$project.vulnerabilities.$field }
+            if ($report -ne $overview) {
+                Write-Host "        $($pair[0]): report=$report overview=$overview" -ForegroundColor DarkYellow
+                return $false
+            }
+        }
+        return $true
     }
 
-    Assert-That "the report and the overview agree under the same filter too" {
+    Assert-That "a critical and high filter on the overview keeps those totals" {
         if (-not $script:vulnReady) {
             Write-Host "        skipped: scanner or database unavailable" -ForegroundColor DarkGray
             return $true
         }
-        # The agreement has to survive the filter, or the analytics page and the overview
-        # would disagree the moment either one is narrowed.
-        $q = "scope=app&severity=critical,high"
-        $rep = Invoke-Api @("$BaseUrl/api/v1/analytics/report?periodDays=30&$q", "-b", $script:platJar)
-        $dash = Invoke-Api @("$BaseUrl/api/v1/dashboard/vulnerabilities?$q", "-b", $script:platJar)
-        if ($rep.Status -ne 200 -or $dash.Status -ne 200) { return $false }
-        $a = $rep.Json.vulnerabilities
-        $b = $dash.Json.vulnerabilities
+        # The filtered path counts the findings again instead of reading the stored summary, so
+        # this is where the two would drift apart.
+        $all = Invoke-Api @("$BaseUrl/api/v1/dashboard/vulnerabilities", "-b", $script:platJar)
+        $some = Invoke-Api @("$BaseUrl/api/v1/dashboard/vulnerabilities?scope=app&severity=critical,high", "-b", $script:platJar)
+        if ($all.Status -ne 200 -or $some.Status -ne 200) { return $false }
+        $a = $all.Json.vulnerabilities.app.counts
+        $b = $some.Json.vulnerabilities.app.counts
         if ($null -eq $a -or $null -eq $b) { return $false }
-        return $a.filter.label -eq $b.filter.label -and
-               (Get-SeveritySum $a.app.counts) -eq (Get-SeveritySum $b.app.counts) -and
-               $a.app.fixable -eq $b.app.fixable
+        return (Get-SeveritySum $b) -eq ([int]$a.critical + [int]$a.high)
     }
 
     Assert-That "an accepted risk is recorded, listed and removable" {
@@ -1712,7 +1756,7 @@ try {
     Assert-That "summary counts agree with the rollup rows" {
         $rollup = @($script:bulk.rollup)
         $found = @($rollup | Where-Object { $_.found }).Count
-        $inUse = @($rollup | Where-Object { $_.currentApplications -gt 0 }).Count
+        $inUse = @($rollup | Where-Object { $_.currentProjects -gt 0 }).Count
         if ($script:bulk.summary.found -ne $found) { return $false }
         if ($script:bulk.summary.notFound -ne ($rollup.Count - $found)) { return $false }
         return $script:bulk.summary.inCurrentUse -eq $inUse
@@ -1852,10 +1896,15 @@ try {
         $r = Invoke-Api @("$BaseUrl/api/v1/analytics/report", "-b", $script:platJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
         $script:report = $r.Json
-        foreach ($section in @("meta", "totals", "coverage", "topPackages", "topProjects",
-                               "fragmentation", "newPackages", "velocity", "activity",
-                               "ecosystems", "platforms")) {
-            if ($null -eq $r.Json.$section) {
+        # By name, not by value: buildDeltas is legitimately null with scanning switched off.
+        $sections = @($r.Json.PSObject.Properties.Name) +
+                    @($r.Json.progress.PSObject.Properties.Name | ForEach-Object { "progress.$_" }) +
+                    @($r.Json.attention.PSObject.Properties.Name | ForEach-Object { "attention.$_" })
+        foreach ($section in @("meta", "totals", "coverage", "progress.projects", "progress.squads",
+                               "progress.tribes", "attention.projects", "attention.packages",
+                               "attention.fragmentationRising", "buildDeltas", "newPackages",
+                               "velocity", "activity")) {
+            if ($sections -notcontains $section) {
                 Write-Host "        missing section: $section" -ForegroundColor DarkYellow
                 return $false
             }
@@ -1914,17 +1963,18 @@ try {
         return $true
     }
 
-    Assert-That "ranks projects by package count, descending" {
-        $counts = @($script:report.topProjects | ForEach-Object { $_.packages })
+    Assert-That "reports every project's progress, and ranks packages to upgrade by projects reached" {
+        # The package list can be empty: it holds only critical or exploited ones with a fix.
+        $counts = @($script:report.attention.packages | ForEach-Object { $_.projects })
         for ($i = 1; $i -lt $counts.Count; $i++) {
             if ($counts[$i] -gt $counts[$i - 1]) { return $false }
         }
-        return $counts.Count -ge 1
+        return $null -ne @($script:report.progress.projects)[0].name
     }
 
     Assert-That "keeps the OS and runtimes out of the report's package rankings" {
-        $names = @($script:report.topPackages | ForEach-Object { $_.name })
-        $names += @($script:report.fragmentation | ForEach-Object { $_.name })
+        $names = @($script:report.attention.packages | ForEach-Object { $_.name })
+        $names += @($script:report.attention.fragmentationRising | ForEach-Object { $_.name })
         $names += @($script:report.newPackages | ForEach-Object { $_.name })
         foreach ($banned in @("alpine", "debian", "ubuntu", "node", "python", "java")) {
             if ($names -contains $banned) {
@@ -1937,7 +1987,7 @@ try {
 
     Assert-That "churn counts are only reported when there is a baseline to compare" {
         $v = $script:report.velocity
-        if ($v.applicationsCompared -eq 0) {
+        if ($v.projectsCompared -eq 0) {
             # Nothing comparable means the figures must be zero rather than
             # arbitrary - zero here reads as "not measured", which the UI says.
             return $v.packagesAdded -eq 0 -and $v.packagesRemoved -eq 0 -and $v.packagesUpgraded -eq 0
@@ -1945,14 +1995,14 @@ try {
         return $v.packagesAdded -ge 0 -and $v.packagesRemoved -ge 0 -and $v.packagesUpgraded -ge 0
     }
 
-    Assert-That "the three churn buckets account for every scanned application" {
+    Assert-That "the three churn buckets account for every scanned project" {
         # Compared + first-time + unchanged must cover all non-inactive
-        # applications that have a build. If one bucket were derived by
+        # projects that have a build. If one bucket were derived by
         # subtraction from a differently-scoped total, this would not hold.
         $v = $script:report.velocity
         $t = $script:report.totals
-        $sum = $v.applicationsCompared + $v.applicationsWithoutBaseline + $v.applicationsUnchanged
-        $scannable = $t.applications - $t.inactiveApplications
+        $sum = $v.projectsCompared + $v.projectsWithoutBaseline + $v.projectsUnchanged
+        $scannable = $t.projects - $t.inactiveProjects
         if ($sum -gt $scannable) {
             Write-Host "        buckets=$sum exceed non-inactive apps=$scannable" -ForegroundColor DarkYellow
             return $false
@@ -2016,7 +2066,7 @@ try {
           Regression guard for a real bug, found by probing a claim rather than a
           symptom.
 
-          `resolveApplication` used to insert the auto-created application and catch
+          `resolveProject` used to insert the auto-created project and catch
           the unique violation when a concurrent build won the race. That cannot
           work: Postgres aborts the whole transaction on a failed statement, so the
           recovering SELECT died with SQLSTATE 25P02 and the loser got a 500. It
@@ -2043,23 +2093,23 @@ try {
             return $false
         }
 
-        # And exactly one application, holding both builds - the point of the race
+        # And exactly one project, holding both builds - the point of the race
         # handling, not merely the absence of a 500.
-        $list = Invoke-Api @("$BaseUrl/api/v1/applications?search=$raceName&pageSize=50&status=active&status=inactive&status=pending_confirmation", "-b", $script:platJar)
+        $list = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?search=$raceName&pageSize=50&status=active&status=inactive&status=pending_confirmation", "-b", $script:platJar)
         if ($list.Status -ne 200) { return $false }
         $matched = @($list.Json.items | Where-Object { $_.name -eq $raceName })
         if ($matched.Count -ne 1) {
-            Write-Host "        expected 1 application named $raceName, got $($matched.Count)" -ForegroundColor DarkYellow
+            Write-Host "        expected 1 project named $raceName, got $($matched.Count)" -ForegroundColor DarkYellow
             return $false
         }
-        $scans = Invoke-Api @("$BaseUrl/api/v1/applications/$($matched[0].id)/scans?pageSize=50", "-b", $script:platJar)
+        $scans = Invoke-Api @("$BaseUrl/api/v1/projects/$($matched[0].id)/environments/$($script:ingest.environmentId)/scans?pageSize=50", "-b", $script:platJar)
         return $scans.Status -eq 200 -and $scans.Json.total -eq 2
     }
 
     Assert-That "matches app_name case-insensitively" {
         $r = Invoke-Api @("-X", "POST", $scansUrl, "-H", $auth,
             "-F", "sbom=@$sbomPath", "-F", "app_name=$($appName.ToUpper())", "-F", "build_number=44")
-        # Must land on the same application, not create a second one differing
+        # Must land on the same project, not create a second one differing
         # only by case.
         Show-Body $r 201
         $r.Status -eq 201 -and
@@ -2218,12 +2268,12 @@ try {
     $r = Invoke-Api @("-X", "POST", $loginUrl, "-H", $jsonCt, "--data-binary", "@$lp", "-c", $readJar)
     if ($r.Status -ne 200) { throw "could not sign in for the read-API checks" }
 
-    $script:appId = $null
+    $script:appPath = $null
     $script:scanId = $null
 
     Assert-That "every read endpoint requires a session (401 without one)" {
         $paths = @(
-            "/api/v1/applications", "/api/v1/components/search?name=x",
+            "/api/v1/projects", "/api/v1/components/search?name=x",
             "/api/v1/components/ecosystems", "/api/v1/attribute-definitions",
             "/api/v1/scans/recent"
         )
@@ -2236,22 +2286,22 @@ try {
         return $true
     }
 
-    Assert-That "lists applications with a total and pagination envelope" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications", "-b", $readJar)
+    Assert-That "lists projects with a total and pagination envelope" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects", "-b", $readJar)
         Show-Body $r 200
-        $script:appId = $r.Json.items[0].id
+        $script:appPath = "projects/$($r.Json.items[0].id)/environments/$($r.Json.items[0].environment.id)"
         $r.Status -eq 200 -and $r.Json.total -ge 1 -and $null -ne $r.Json.totalPages
     }
 
-    Assert-That "defaults to hiding inactive but showing unconfirmed applications" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=200", "-b", $readJar)
+    Assert-That "defaults to hiding inactive but showing unconfirmed projects" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=200", "-b", $readJar)
         $statuses = $r.Json.items | ForEach-Object { $_.status } | Sort-Object -Unique
         # The default view must never include 'inactive'.
         return ($statuses -notcontains "inactive")
     }
 
     Assert-That "filters by status" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?status=inactive&pageSize=200", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?status=inactive&pageSize=200", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
         if ($r.Json.total -eq 0) { return $true }   # no inactive apps seeded is fine
         $bad = $r.Json.items | Where-Object { $_.status -ne "inactive" }
@@ -2259,28 +2309,28 @@ try {
     }
 
     Assert-That "sorts by last scan, newest first, without error" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?sortBy=lastScanAt&sortDir=desc", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?sortBy=lastScanAt&sortDir=desc", "-b", $readJar)
         $r.Status -eq 200
     }
 
     Assert-That "rejects an unknown sort field (400)" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?sortBy=DROP", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?sortBy=DROP", "-b", $readJar)
         $r.Status -eq 400 -and $r.Json.error.code -eq "validation_failed"
     }
 
-    Assert-That "returns application detail with aliases" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:appId)", "-b", $readJar)
+    Assert-That "returns project detail with aliases" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:appPath)", "-b", $readJar)
         Show-Body $r 200
         $r.Status -eq 200 -and $null -ne $r.Json.aliases -and $null -ne $r.Json.updatedAt
     }
 
-    Assert-That "lists the current components of an application" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:appId)/components", "-b", $readJar)
+    Assert-That "lists the current components of a project" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:appPath)/components", "-b", $readJar)
         $r.Status -eq 200 -and $r.Json.total -ge 1
     }
 
     Assert-That "lists scan history and flags exactly one scan as latest" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:appId)/scans?pageSize=200", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:appPath)/scans?pageSize=200", "-b", $readJar)
         if ($r.Status -ne 200 -or $r.Json.total -lt 1) { return $false }
         $script:scanId = ($r.Json.items | Where-Object { -not $_.isLatest } | Select-Object -First 1).id
         if (-not $script:scanId) { $script:scanId = $r.Json.items[0].id }
@@ -2314,13 +2364,13 @@ try {
         # The load-bearing property of the inventory flavour. An empty vulnerabilities array
         # here would read as "we checked and this is clean" on a document that never checked,
         # and this is precisely the file that goes to somebody outside the organisation.
-        $r = Invoke-Api @("$BaseUrl/api/v1/exports/applications/$($script:appId)", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/exports/$($script:appPath)", "-b", $readJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
 
         # Headers need their own call: Invoke-Api returns only status, body and parsed JSON.
         # The media type is what makes a downloaded file recognisable to the tools that
         # consume it, so it is worth pinning rather than assuming.
-        $hdr = (& curl.exe -s -D - -o NUL "$BaseUrl/api/v1/exports/applications/$($script:appId)" -b $readJar) -join "`n"
+        $hdr = (& curl.exe -s -D - -o NUL "$BaseUrl/api/v1/exports/$($script:appPath)" -b $readJar) -join "`n"
         if ($hdr -notmatch 'application/vnd\.cyclonedx\+json') {
             Write-Host "        wrong media type" -ForegroundColor Red
             return $false
@@ -2335,14 +2385,14 @@ try {
         foreach ($pr in $doc.metadata.properties) { $props[$pr.name] = $pr.value }
         return ($doc.bomFormat -eq "CycloneDX") -and ($doc.specVersion -eq "1.6") -and
                (@($doc.components).Count -gt 0) -and (-not $hasVulnKey) -and
-               ($props["sbom:subject:kind"] -eq "application")
+               ($props["sbom:subject:kind"] -eq "project")
     }
 
     Assert-That "an enriched export declares what had actually been assessed" {
         # Here an empty findings list IS an answer, so the key is present -- and the document
         # states whether each feed was switched on, because a file outlives the request that
         # produced it and has to be readable without access to this platform.
-        $r = Invoke-Api @("$BaseUrl/api/v1/exports/applications/$($script:appId)?flavour=enriched", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/exports/$($script:appPath)?flavour=enriched", "-b", $readJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
         $doc = $r.Body | ConvertFrom-Json
         $props = @{}
@@ -2355,8 +2405,8 @@ try {
     Assert-That "exports the same inventory as SPDX 2.3" {
         # The reason this feature exists: Syft emitted CycloneDX, and re-running it on a build
         # that no longer exists is not an option.
-        $cdx = Invoke-Api @("$BaseUrl/api/v1/exports/applications/$($script:appId)", "-b", $readJar)
-        $r = Invoke-Api @("$BaseUrl/api/v1/exports/applications/$($script:appId)?format=spdx", "-b", $readJar)
+        $cdx = Invoke-Api @("$BaseUrl/api/v1/exports/$($script:appPath)", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/exports/$($script:appPath)?format=spdx", "-b", $readJar)
         if ($r.Status -ne 200 -or $cdx.Status -ne 200) { Show-Body $r 200; return $false }
         $doc = $r.Body | ConvertFrom-Json
         $cdxDoc = $cdx.Body | ConvertFrom-Json
@@ -2381,7 +2431,7 @@ try {
     Assert-That "refuses an enriched SPDX rather than quietly serving the inventory" {
         # The dangerous downgrade. A caller who asked for findings and got a package list
         # cannot tell "this format cannot carry them" from "there are none".
-        $r = Invoke-Api @("$BaseUrl/api/v1/exports/applications/$($script:appId)?format=spdx&flavour=enriched", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/exports/$($script:appPath)?format=spdx&flavour=enriched", "-b", $readJar)
         Show-Body $r 400
         return ($r.Status -eq 400) -and ($r.Json.error.code -eq "export_flavour_unsupported")
     }
@@ -2407,9 +2457,9 @@ try {
           one as not_affected tells a recipient they are safe when they are not, in a document
           they have no way to check.
         #>
-        $adv = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:appId)/vulnerabilities?pageSize=1", "-b", $script:platJar)
+        $adv = Invoke-Api @("$BaseUrl/api/v1/$($script:appPath)/vulnerabilities?pageSize=1", "-b", $script:platJar)
         if ($adv.Status -ne 200 -or @($adv.Json.items).Count -lt 1) {
-            Write-Host "        skipped: this application has no findings to accept" -ForegroundColor DarkGray
+            Write-Host "        skipped: this project has no findings to accept" -ForegroundColor DarkGray
             return $true
         }
         $target = @($adv.Json.items)[0]
@@ -2422,7 +2472,7 @@ try {
         if ($created.Status -ne 201) { Show-Body $created 201; return $false }
         $id = $created.Json.id
 
-        $vex = Invoke-Api @("$BaseUrl/api/v1/exports/applications/$($script:appId)/vex", "-b", $readJar)
+        $vex = Invoke-Api @("$BaseUrl/api/v1/exports/$($script:appPath)/vex", "-b", $readJar)
         $ok = $false
         if ($vex.Status -eq 200) {
             $doc = $vex.Body | ConvertFrom-Json
@@ -2433,7 +2483,7 @@ try {
             }
             # The VEX refs have to resolve against the SBOM export of the same subject, or the
             # two documents cannot be used together.
-            $sbom = Invoke-Api @("$BaseUrl/api/v1/exports/applications/$($script:appId)", "-b", $readJar)
+            $sbom = Invoke-Api @("$BaseUrl/api/v1/exports/$($script:appPath)", "-b", $readJar)
             if ($sbom.Status -eq 200 -and $entry.Count -eq 1) {
                 $refs = @(($sbom.Body | ConvertFrom-Json).components | ForEach-Object { $_."bom-ref" })
                 foreach ($a in $entry[0].affects) {
@@ -2462,11 +2512,11 @@ try {
         return $all.Json.total -eq ($cur.Json.total + $hist.Json.total)
     }
 
-    Assert-That "excludes inactive applications from search unless asked" {
+    Assert-That "excludes inactive projects from search unless asked" {
         $off = Invoke-Api @("$BaseUrl/api/v1/components/search?name=libc6&scope=all", "-b", $readJar)
         $on = Invoke-Api @("$BaseUrl/api/v1/components/search?name=libc6&scope=all&includeInactive=true", "-b", $readJar)
         if ($off.Status -ne 200 -or $on.Status -ne 200) { return $false }
-        $leaked = $off.Json.items | Where-Object { $_.applicationStatus -eq "inactive" }
+        $leaked = $off.Json.items | Where-Object { $_.projectStatus -eq "inactive" }
         return ($null -eq $leaked) -and ($on.Json.total -ge $off.Json.total)
     }
 
@@ -2499,19 +2549,19 @@ try {
     }
 
     Assert-That "rejects a malformed attribute key (400)" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/attribute-values/Not-A-Key", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/attribute-values/Not-A-Key", "-b", $readJar)
         $r.Status -eq 400
     }
 
-    Assert-That "returns 404 for a non-existent application and scan" {
+    Assert-That "returns 404 for a non-existent project and scan" {
         $nil = "00000000-0000-0000-0000-000000000000"
-        $a = Invoke-Api @("$BaseUrl/api/v1/applications/$nil", "-b", $readJar)
+        $a = Invoke-Api @("$BaseUrl/api/v1/projects/$nil", "-b", $readJar)
         $s = Invoke-Api @("$BaseUrl/api/v1/scans/$nil", "-b", $readJar)
         return $a.Status -eq 404 -and $s.Status -eq 404
     }
 
     Assert-That "returns 400 for a malformed uuid, not a 500" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/not-a-uuid", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/projects/not-a-uuid", "-b", $readJar)
         $r.Status -eq 400
     }
 
@@ -2520,7 +2570,7 @@ try {
     Write-Host "Diff and history" -ForegroundColor Cyan
 
     Assert-That "diffs the latest build against the previous one by default" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/diff", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/diff", "-b", $readJar)
         Show-Body $r 200
         # The smoke app's last ingest was the BOM document (4 components) and the
         # one before it was the empty scratch image, so the newest build must
@@ -2529,7 +2579,7 @@ try {
     }
 
     Assert-That "the diff names both sides of the comparison" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/diff", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/diff", "-b", $readJar)
         $null -ne $r.Json.fromScan.id -and $null -ne $r.Json.toScan.id -and
         $r.Json.fromScan.id -ne $r.Json.toScan.id
     }
@@ -2539,13 +2589,13 @@ try {
         # first *changed* row, so two identical builds returned no rows and the
         # count silently read as zero - telling the reader that two builds sharing
         # every package had nothing in common.
-        $scans = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/scans?pageSize=200", "-b", $readJar)
+        $scans = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/scans?pageSize=200", "-b", $readJar)
         # Builds 42 and 43 posted the identical document, so their diff is empty.
         $b42 = ($scans.Json.items | Where-Object { $_.buildNumber -eq "42" }).id
         $b43 = ($scans.Json.items | Where-Object { $_.buildNumber -eq "43" }).id
         if (-not $b42 -or -not $b43) { return $false }
 
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/diff?fromScanId=$b42&toScanId=$b43", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/diff?fromScanId=$b42&toScanId=$b43", "-b", $readJar)
         Show-Body $r 200
         if ($r.Status -ne 200) { return $false }
         if ($r.Json.added.Count -ne 0 -or $r.Json.removed.Count -ne 0 -or $r.Json.changed.Count -ne 0) {
@@ -2561,24 +2611,24 @@ try {
 
     Assert-That "refuses to diff a scan against itself (400)" {
         $s = $script:ingest.scanId
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/diff?fromScanId=$s&toScanId=$s", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/diff?fromScanId=$s&toScanId=$s", "-b", $readJar)
         $r.Status -eq 400
     }
 
-    Assert-That "refuses to diff scans from two different applications (400)" {
-        # Comparing builds of unrelated applications is not a diff, it is a
+    Assert-That "refuses to diff scans from two different projects (400)" {
+        # Comparing builds of unrelated projects is not a diff, it is a
         # coincidence, and the result would be meaningless rather than empty.
-        $other = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=200", "-b", $readJar)
-        $otherApp = $other.Json.items | Where-Object { $_.id -ne $script:ingest.applicationId -and $_.latestScanId } | Select-Object -First 1
+        $other = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=200", "-b", $readJar)
+        $otherApp = $other.Json.items | Where-Object { $_.id -ne $script:ingest.projectId -and $_.latestScanId } | Select-Object -First 1
         if (-not $otherApp) { return $true }   # nothing to cross with; not a failure
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/diff?toScanId=$($otherApp.latestScanId)", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/diff?toScanId=$($otherApp.latestScanId)", "-b", $readJar)
         $r.Status -eq 400
     }
 
     Assert-That "lists packages that left the current build, with the build they were last in" {
         # The smoke app's newest scan has 4 components and an earlier one had the
         # same 4, so nothing should be missing. The contract still has to hold.
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/removed-components", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/removed-components", "-b", $readJar)
         Show-Body $r 200
         if ($r.Status -ne 200) { return $false }
         foreach ($item in $r.Json.items) {
@@ -2588,8 +2638,8 @@ try {
     }
 
     Assert-That "removed-components honours the ignoreVersion toggle" {
-        $withVersions = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/removed-components", "-b", $readJar)
-        $ignoring = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)/removed-components?ignoreVersion=true", "-b", $readJar)
+        $withVersions = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/removed-components", "-b", $readJar)
+        $ignoring = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)/removed-components?ignoreVersion=true", "-b", $readJar)
         # Ignoring versions can only ever narrow the result: a package whose
         # newer version is still present stops counting as removed.
         $withVersions.Status -eq 200 -and $ignoring.Status -eq 200 -and
@@ -2604,7 +2654,7 @@ try {
         $r = Invoke-Api @("$BaseUrl/api/v1/dashboard/stats", "-b", $readJar)
         Show-Body $r 200
         if ($r.Status -ne 200) { return $false }
-        $a = $r.Json.applications
+        $a = $r.Json.projects
         # The per-status counts must add up to the total, or one of the four
         # queries is filtering differently from the others.
         return ($a.active + $a.inactive + $a.pendingConfirmation) -eq $a.total -and
@@ -2622,7 +2672,7 @@ try {
         if ($r.Status -ne 200) { return $false }
         if (@($r.Json.components).Count -eq 0) { return $true }
         # Must come back sorted, or the "top" in the name is a lie.
-        $counts = @($r.Json.components | ForEach-Object { $_.applications })
+        $counts = @($r.Json.components | ForEach-Object { $_.projects })
         for ($i = 1; $i -lt $counts.Count; $i++) {
             if ($counts[$i] -gt $counts[$i - 1]) { return $false }
         }
@@ -2635,8 +2685,10 @@ try {
 
     $adminUrl = "$BaseUrl/api/v1/admin"
     $script:createdAppId = $null
+    $script:createdAppPath = $null
     $script:createdUserId = $null
     $script:createdAttrId = $null
+    $script:createdSquadId = $null
     $suffix = [guid]::NewGuid().ToString('N').Substring(0, 6)
 
     Assert-That "creates an attribute definition" {
@@ -2658,20 +2710,30 @@ try {
         $r.Status -ge 400 -and $r.Status -lt 500
     }
 
-    Assert-That "registers an application with attributes" {
-        $p = New-JsonFile -Name "newapp.json" -Data @{
-            name = "smoke-admin-app-$suffix"; status = "active"
-            attributes = @{ squad = "platform"; "smoke_tier_$suffix" = "gold" }
-        }
-        $r = Invoke-Api @("-X", "POST", "$adminUrl/applications", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+    Assert-That "creates a squad" {
+        # The next check names it: a project's squad has to be one that exists.
+        $p = New-JsonFile -Name "squad.json" -Data @{ name = "smoke-squad-$suffix"; email = "smoke-squad-$suffix@sbom.local" }
+        $r = Invoke-Api @("-X", "POST", "$adminUrl/squads", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         Show-Body $r 201
-        $script:createdAppId = $r.Json.application.id
-        $r.Status -eq 201 -and $r.Json.application.attributes.squad -eq "platform"
+        $script:createdSquadId = $r.Json.squad.id
+        $r.Status -eq 201 -and $null -ne $script:createdSquadId
     }
 
-    Assert-That "rejects a duplicate application name (409)" {
+    Assert-That "registers a project with attributes" {
+        $p = New-JsonFile -Name "newapp.json" -Data @{
+            name = "smoke-admin-app-$suffix"; status = "active"
+            attributes = @{ squad = "smoke-squad-$suffix"; "smoke_tier_$suffix" = "gold" }
+        }
+        $r = Invoke-Api @("-X", "POST", "$adminUrl/environments/$($script:ingest.environmentId)/projects", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        Show-Body $r 201
+        $script:createdAppId = $r.Json.project.id
+        $script:createdAppPath = "projects/$($r.Json.project.id)/environments/$($r.Json.project.environment.id)"
+        $r.Status -eq 201 -and $r.Json.project.attributes.squad -eq "smoke-squad-$suffix"
+    }
+
+    Assert-That "rejects a duplicate project name (409)" {
         $p = New-JsonFile -Name "dupapp.json" -Data @{ name = "SMOKE-ADMIN-APP-$suffix"; status = "active"; attributes = @{} }
-        $r = Invoke-Api @("-X", "POST", "$adminUrl/applications", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        $r = Invoke-Api @("-X", "POST", "$adminUrl/environments/$($script:ingest.environmentId)/projects", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         # Uppercase: names are unique case-insensitively, matching how ingest
         # resolves app_name.
         $r.Status -eq 409
@@ -2679,28 +2741,28 @@ try {
 
     Assert-That "rejects an attribute value outside its select options" {
         $p = New-JsonFile -Name "badattr.json" -Data @{ attributes = @{ "smoke_tier_$suffix" = "platinum" } }
-        $r = Invoke-Api @("-X", "PATCH", "$adminUrl/applications/$($script:createdAppId)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        $r = Invoke-Api @("-X", "PATCH", "$adminUrl/$($script:createdAppPath)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         $r.Status -eq 400 -and $r.Json.error.code -eq "validation_failed"
     }
 
     Assert-That "rejects an attribute key that is not defined" {
         $p = New-JsonFile -Name "unknownattr.json" -Data @{ attributes = @{ definitely_not_defined = "x" } }
-        $r = Invoke-Api @("-X", "PATCH", "$adminUrl/applications/$($script:createdAppId)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        $r = Invoke-Api @("-X", "PATCH", "$adminUrl/$($script:createdAppPath)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         $r.Status -eq 400
     }
 
     Assert-That "clears an attribute when it is set to null" {
         $p = New-JsonFile -Name "clearattr.json" -Data @{ attributes = @{ squad = $null } }
-        $r = Invoke-Api @("-X", "PATCH", "$adminUrl/applications/$($script:createdAppId)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        $r = Invoke-Api @("-X", "PATCH", "$adminUrl/$($script:createdAppPath)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         Show-Body $r 200
         # The key must be gone, not present-and-null: `attributes ? 'squad'`
         # drives the filter dropdown.
-        $r.Status -eq 200 -and ($r.Json.application.attributes.PSObject.Properties.Name -notcontains "squad")
+        $r.Status -eq 200 -and ($r.Json.project.attributes.PSObject.Properties.Name -notcontains "squad")
     }
 
     Assert-That "refuses to delete an attribute still in use (409 naming the count)" {
         $r = Invoke-Api @("-X", "DELETE", "$adminUrl/attribute-definitions/$($script:createdAttrId)", "-b", $readJar)
-        $r.Status -eq 409 -and $r.Json.error.details.applicationsAffected -ge 1
+        $r.Status -eq 409 -and $r.Json.error.details.projectsAffected -ge 1
     }
 
     Assert-That "deletes an in-use attribute when purge is requested" {
@@ -2763,7 +2825,7 @@ try {
     Assert-That "but is refused every data route until the password is changed" {
         # Enforced server-side, not only by the SPA redirect: the credential has
         # been seen by whoever issued it.
-        foreach ($p in @("/api/v1/applications", "/api/v1/components/search?name=x", "/api/v1/dashboard/stats")) {
+        foreach ($p in @("/api/v1/projects", "/api/v1/components/search?name=x", "/api/v1/dashboard/stats")) {
             $r = Invoke-Api @("$BaseUrl$p", "-b", $userJar)
             if ($r.Status -ne 403 -or $r.Json.error.code -ne "password_change_required") {
                 Write-Host "        $p returned $($r.Status)/$($r.Json.error.code)" -ForegroundColor DarkYellow
@@ -2795,7 +2857,7 @@ try {
         }
         $r = Invoke-Api @("-X", "POST", "$BaseUrl/api/v1/auth/change-password", "-H", $jsonCt, "--data-binary", "@$p", "-b", $userJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
-        $after = Invoke-Api @("$BaseUrl/api/v1/applications", "-b", $userJar)
+        $after = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects", "-b", $userJar)
         return $after.Status -eq 200
     }
 
@@ -2813,7 +2875,7 @@ try {
         # hooks, so that returns 400 from the parser and never reaches the admin
         # guard being tested.
         $p = New-JsonFile -Name "nonadmin-write.json" -Data @{ name = "should-not-be-created" }
-        $w = Invoke-Api @("-X", "POST", "$BaseUrl/api/v1/admin/applications", "-H", $jsonCt, "--data-binary", "@$p", "-b", $userJar)
+        $w = Invoke-Api @("-X", "POST", "$BaseUrl/api/v1/admin/environments/$($script:ingest.environmentId)/projects", "-H", $jsonCt, "--data-binary", "@$p", "-b", $userJar)
         return $w.Status -eq 403
     }
 
@@ -2936,7 +2998,7 @@ try {
         if ($r.Json.token.tokenSuffix -ne $script:readTokenSecret.Substring($script:readTokenSecret.Length - 4)) { return $false }
 
         # No cookie jar: the bearer header is the only credential here.
-        $g = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=2", "-H", "Authorization: Bearer $($script:readTokenSecret)")
+        $g = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=2", "-H", "Authorization: Bearer $($script:readTokenSecret)")
         if ($g.Status -ne 200) { Show-Body $g 200; return $false }
         return $null -ne $g.Json.items
     }
@@ -2986,14 +3048,14 @@ try {
         # which a revoked token still authenticates.
         $d = Invoke-Api @("-X", "DELETE", "$BaseUrl/api/v1/auth/api-tokens/$($script:readTokenId)", "-b", $readJar)
         if ($d.Status -ne 204) { Show-Body $d 204; return $false }
-        $g = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=1", "-H", "Authorization: Bearer $($script:readTokenSecret)")
+        $g = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=1", "-H", "Authorization: Bearer $($script:readTokenSecret)")
         return $g.Status -eq 401
     }
 
     Assert-That "an invented token is indistinguishable from a revoked one" {
         # Deliberate: a caller must not be able to use the difference to learn which of its
         # guesses was once real.
-        $g = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=1", "-H", "Authorization: Bearer sbp_not-a-real-token")
+        $g = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=1", "-H", "Authorization: Bearer sbp_not-a-real-token")
         return $g.Status -eq 401
     }
 
@@ -3044,26 +3106,26 @@ try {
     }
 
     # --- pending resolution ---------------------------------------------------
-    Assert-That "merges an unconfirmed application into an existing one, moving its scans" {
-        $before = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:createdAppId)", "-b", $readJar)
-        $p = New-JsonFile -Name "merge.json" -Data @{ targetApplicationId = $script:createdAppId; always = $true }
-        $r = Invoke-Api @("-X", "POST", "$adminUrl/applications/$($script:ingest.applicationId)/merge",
+    Assert-That "merges an unconfirmed project into an existing one, moving its scans" {
+        $before = Invoke-Api @("$BaseUrl/api/v1/$($script:createdAppPath)", "-b", $readJar)
+        $p = New-JsonFile -Name "merge.json" -Data @{ targetProjectId = $script:createdAppId; always = $true }
+        $r = Invoke-Api @("-X", "POST", "$adminUrl/$($script:ingestPath)/merge",
             "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         Show-Body $r 200
         if ($r.Status -ne 200) { return $false }
-        $after = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:createdAppId)", "-b", $readJar)
+        $after = Invoke-Api @("$BaseUrl/api/v1/$($script:createdAppPath)", "-b", $readJar)
         # Every scan moved, and the destination's counter reflects it.
         return $r.Json.scansMoved -ge 1 -and
                $after.Json.scanCount -eq ($before.Json.scanCount + $r.Json.scansMoved)
     }
 
-    Assert-That "the merged-away application is gone" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:ingest.applicationId)", "-b", $readJar)
+    Assert-That "the merged-away project is gone" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:ingestPath)", "-b", $readJar)
         $r.Status -eq 404
     }
 
     Assert-That "merge-always recorded a permanent alias" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:createdAppId)", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:createdAppPath)", "-b", $readJar)
         $r.Json.aliases -contains $appName
     }
 
@@ -3074,13 +3136,13 @@ try {
             "-F", "sbom=@$sbomPath", "-F", "app_name=$appName", "-F", "build_number=99")
         Show-Body $r 201
         $r.Status -eq 201 -and
-        $r.Json.applicationId -eq $script:createdAppId -and
+        $r.Json.projectId -eq $script:createdAppId -and
         $r.Json.redirectedFrom -eq $appName -and
         $r.Json.applicationCreated -eq $false
     }
 
     Assert-That "the merge target now has the moved scans in its history" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:createdAppId)/scans?pageSize=200", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/$($script:createdAppPath)/scans?pageSize=200", "-b", $readJar)
         # And still exactly one current scan after all that movement.
         $r.Status -eq 200 -and (@($r.Json.items | Where-Object { $_.isLatest }).Count -eq 1)
     }
@@ -3123,7 +3185,7 @@ try {
         $r = Invoke-Api @("$adminUrl/audit-log?pageSize=100", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
         $actions = @($r.Json.items | ForEach-Object { $_.action })
-        foreach ($expected in @("application.create", "application.merge_always", "user.create",
+        foreach ($expected in @("project_instance.create", "project_instance.merge_always", "user.create",
                                 "user.reset_password", "attribute_definition.create", "ingest_token.create")) {
             if ($actions -notcontains $expected) {
                 Write-Host "        missing audit entry: $expected" -ForegroundColor DarkYellow
@@ -3134,7 +3196,7 @@ try {
     }
 
     Assert-That "the merge audit entry explains where the scans went" {
-        $r = Invoke-Api @("$adminUrl/audit-log?action=application.merge_always&pageSize=5", "-b", $readJar)
+        $r = Invoke-Api @("$adminUrl/audit-log?action=project_instance.merge_always&pageSize=5", "-b", $readJar)
         $entry = $r.Json.items[0]
         # Without this, "why does this app have someone else's history" is
         # unanswerable once the source record is deleted.
@@ -3303,17 +3365,17 @@ try {
             }
         }
 
-        $distinct = ($ids | Select-Object -Unique).Count
+        $distinct = @($ids | Select-Object -Unique).Count
         if ($ids.Count -ne $total) { throw "collected $($ids.Count) rows across $pages pages but total says $total" }
         if ($distinct -ne $total) { throw "$($ids.Count - $distinct) duplicate row(s) across page boundaries" }
         return $true
     }
 
-    Assert-That "sorts applications on every declared column, both directions" {
+    Assert-That "sorts projects on every declared column, both directions" {
         $fields = @("name", "status", "platform", "componentCount", "scanCount", "lastScanAt", "createdAt")
         foreach ($f in $fields) {
-            $asc = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=100&sortDir=asc&sortBy=$f", "-b", $readJar)
-            $desc = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=100&sortDir=desc&sortBy=$f", "-b", $readJar)
+            $asc = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=100&sortDir=asc&sortBy=$f", "-b", $readJar)
+            $desc = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=100&sortDir=desc&sortBy=$f", "-b", $readJar)
             if ($asc.Status -ne 200 -or $desc.Status -ne 200) { throw "sortBy=$f rejected" }
             # Same rows either way: a sort must reorder, never filter. A direction that
             # dropped rows would be a WHERE clause wearing an ORDER BY's name.
@@ -3326,23 +3388,23 @@ try {
 
     Assert-That "rejects a sort column it does not declare" {
         # The whitelist is what keeps a client-supplied column out of the ORDER BY.
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?sortBy=id;DROP+TABLE+application", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?sortBy=id;DROP+TABLE+project", "-b", $readJar)
         $r.Status -eq 400
     }
 
-    Assert-That "sorts applications by a custom attribute" {
+    Assert-That "sorts projects by a custom attribute" {
         # The one sort whose target comes from the request. Safe because a jsonb key binds
         # as a value, not an identifier.
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?sortBy=attribute&sortAttribute=squad&sortDir=asc&pageSize=100", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?sortBy=attribute&sortAttribute=squad&sortDir=asc&pageSize=100", "-b", $readJar)
         $squads = @($r.Json.items | ForEach-Object { $_.attributes.squad } | Where-Object { $_ })
         $sorted = @($squads | Sort-Object)
         $r.Status -eq 200 -and ($squads -join ',') -eq ($sorted -join ',')
     }
 
-    Assert-That "paginates a sorted application list without losing or repeating rows" {
+    Assert-That "paginates a sorted project list without losing or repeating rows" {
         # `?x=1` is a placeholder so Test-PagedSort can append with `&`. It must not carry a
         # pageSize of its own: a repeated parameter arrives as an array and fails validation.
-        Test-PagedSort "$BaseUrl/api/v1/applications?x=1" "status" "desc" 3 "id"
+        Test-PagedSort "$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?x=1" "status" "desc" 3 "id"
     }
 
     Assert-That "paginates the audit trail sorted on a heavily tied column" {
@@ -3352,6 +3414,13 @@ try {
     }
 
     if ($script:vulnReady) {
+        # Scanning was put back as this run found it, which may be off.
+        $vulnWasOn = (Invoke-Api @("$vulnAdmin/status", "-b", $readJar)).Json.enabled
+        if (-not $vulnWasOn) {
+            $p = New-JsonFile -Name "vuln-sort.json" -Data @{ enabled = $true }
+            $null = Invoke-Api @("-X", "PATCH", "$vulnAdmin/settings", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        }
+
         Assert-That "paginates advisories sorted by severity without losing rows" {
             Test-PagedSort "$BaseUrl/api/v1/vulnerabilities?scope=all&currentOnly=false" "severity" "desc" 25 "vulnerabilityId"
         }
@@ -3359,8 +3428,13 @@ try {
         Assert-That "paginates findings sorted by severity without losing rows" {
             # Findings tie hardest: a base image contributes thousands sharing one severity,
             # and most carry no CVSS, so the secondary key ties too.
-            $url = "$BaseUrl/api/v1/applications/$($script:appId)/vulnerabilities?scope=all&includeSuppressed=true"
+            $url = "$BaseUrl/api/v1/$($script:barePath)/vulnerabilities?scope=all&includeSuppressed=true"
             Test-PagedSort $url "severity" "desc" 3 "vulnerabilityId,componentId"
+        }
+
+        if (-not $vulnWasOn) {
+            $p = New-JsonFile -Name "vuln-sort.json" -Data @{ enabled = $false }
+            $null = Invoke-Api @("-X", "PATCH", "$vulnAdmin/settings", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         }
     }
     else {
@@ -3419,19 +3493,20 @@ try {
 
     Assert-That "list search in substring mode reports how many packages each line matched" {
         $body = New-JsonFile -Name "bulk-contains.json" -Data @{
-            input = "core`nexpress`nnothing-matches-this"; scope = "all"; view = "rollup"
+            input = "es`nexpress`nnothing-matches-this"; scope = "all"; view = "rollup"
             match = "contains"; pageSize = 100
         }
         $r = Invoke-Api @("-X", "POST", "$BaseUrl/api/v1/components/bulk-search",
             "-H", "Content-Type: application/json", "--data-binary", "@$body", "-b", $readJar)
         if ($r.Status -ne 200) { throw "bulk search returned $($r.Status): $($r.Body)" }
 
-        $core = $r.Json.rollup | Where-Object { $_.name -eq "core" }
+        # "es" is in express and in requests, both in the SBOM this run uploads.
+        $many = $r.Json.rollup | Where-Object { $_.name -eq "es" }
         $miss = $r.Json.rollup | Where-Object { $_.name -eq "nothing-matches-this" }
 
         # The count is the answer for a multi-match line, and matchedNames must agree with it.
-        $core.found -and $core.matchedNameCount -ge 2 -and
-        $core.matchedNames.Count -eq $core.matchedNameCount -and
+        $many.found -and $many.matchedNameCount -ge 2 -and
+        $many.matchedNames.Count -eq $many.matchedNameCount -and
         (-not $miss.found) -and $miss.matchedNameCount -eq 0 -and
         # A miss is still reported: dropping it would turn the audit back into a search.
         $null -ne $miss
@@ -3485,12 +3560,12 @@ try {
         # header sort differently on the two screens.
         $body = New-JsonFile -Name "bulk-sorted.json" -Data @{
             input = "express"; scope = "all"; view = "matches"; pageSize = 100
-            sortBy = "applicationName"; sortDir = "desc"
+            sortBy = "projectName"; sortDir = "desc"
         }
         $r = Invoke-Api @("-X", "POST", "$BaseUrl/api/v1/components/bulk-search",
             "-H", "Content-Type: application/json", "--data-binary", "@$body", "-b", $readJar)
         if ($r.Status -ne 200) { throw "bulk search returned $($r.Status): $($r.Body)" }
-        $names = @($r.Json.matches.items | ForEach-Object { $_.applicationName })
+        $names = @($r.Json.matches.items | ForEach-Object { $_.projectName })
         $expected = @($names | Sort-Object -Descending)
         ($names -join ',') -eq ($expected -join ',')
     }
@@ -3502,11 +3577,11 @@ try {
       Everything above this point runs against one estate, so it proves the platform still
       works -- not that environments actually separate anything. This section is the only
       place that answers the question the feature exists for, and it does it the one way
-      that counts: two estates holding *deliberately colliding* data. Same application name,
+      that counts: two estates holding *deliberately colliding* data. Same project name,
       same packages, same versions. If any endpoint blends them, a count comes back doubled
       or a row appears under the wrong estate, and one of these assertions fails.
 
-      Colliding on purpose matters. Two estates holding different applications would pass
+      Colliding on purpose matters. Two estates holding different projects would pass
       these checks even if the scoping were removed entirely, because the numbers would
       differ anyway and nothing would look wrong.
     #>
@@ -3596,7 +3671,7 @@ try {
         return $script:isoTokenA -and $script:isoTokenB
     }
 
-    Assert-That "the same application name is accepted in both estates, as two applications" {
+    Assert-That "the same project name is accepted in both estates, as two projects" {
         # Neither upload names an environment. A bound token uploading to its own estate is
         # exactly what every pipeline written before environments existed does.
         $ra = Invoke-Api @("-X", "POST", $scansUrl, "-H", "Authorization: Bearer $($script:isoTokenA)",
@@ -3604,15 +3679,17 @@ try {
         Show-Body $ra 201
         if ($ra.Status -ne 201) { return $false }
         $script:isoAppAId = $ra.Json.applicationId
+        $script:isoAppAPath = "projects/$($ra.Json.projectId)/environments/$($ra.Json.environmentId)"
 
         $rb = Invoke-Api @("-X", "POST", $scansUrl, "-H", "Authorization: Bearer $($script:isoTokenB)",
             "-F", "sbom=@$sbomPath", "-F", "app_name=$isoAppName", "-F", "build_number=1")
         Show-Body $rb 201
         if ($rb.Status -ne 201) { return $false }
         $script:isoAppBId = $rb.Json.applicationId
+        $script:isoAppBPath = "projects/$($rb.Json.projectId)/environments/$($rb.Json.environmentId)"
 
         # Two ids for one name. Under the old global unique index the second upload would
-        # have been filed against the first application, and a test build would have become
+        # have been filed against the first project, and a test build would have become
         # part of production's history.
         return $script:isoAppAId -and $script:isoAppBId -and $script:isoAppAId -ne $script:isoAppBId
     }
@@ -3630,8 +3707,8 @@ try {
         return $r.Status -eq 403
     }
 
-    Assert-That "an application list scoped to one estate shows only that estate's copy" {
-        $ra = Invoke-Api @("$BaseUrl/api/v1/applications?search=$isoAppName&environment=$($script:envAId)&status=active&status=inactive&status=pending_confirmation", "-b", $readJar)
+    Assert-That "a project list scoped to one estate shows only that estate's copy" {
+        $ra = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:envAId)/projects?search=$isoAppName&status=active&status=inactive&status=pending_confirmation", "-b", $readJar)
         if ($ra.Status -ne 200) { Show-Body $ra 200; return $false }
         $namedA = @($ra.Json.items | Where-Object { $_.name -eq $isoAppName })
         if ($namedA.Count -ne 1) {
@@ -3639,7 +3716,7 @@ try {
             return $false
         }
 
-        $rb = Invoke-Api @("$BaseUrl/api/v1/applications?search=$isoAppName&environment=$($script:envBId)&status=active&status=inactive&status=pending_confirmation", "-b", $readJar)
+        $rb = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:envBId)/projects?search=$isoAppName&status=active&status=inactive&status=pending_confirmation", "-b", $readJar)
         if ($rb.Status -ne 200) { Show-Body $rb 200; return $false }
         $namedB = @($rb.Json.items | Where-Object { $_.name -eq $isoAppName })
         if ($namedB.Count -ne 1) {
@@ -3649,14 +3726,15 @@ try {
 
         # Same name, different rows. One list showing two entries, or both lists showing the
         # same id, are the two ways this can be wrong.
-        return $namedA[0].id -eq $script:isoAppAId -and $namedB[0].id -eq $script:isoAppBId
+        return "projects/$($namedA[0].id)/environments/$($namedA[0].environment.id)" -eq $script:isoAppAPath -and
+               "projects/$($namedB[0].id)/environments/$($namedB[0].environment.id)" -eq $script:isoAppBPath
     }
 
-    Assert-That "a build belongs to its own estate's application only" {
-        $ra = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:isoAppAId)", "-b", $readJar)
+    Assert-That "a build belongs to its own estate's project only" {
+        $ra = Invoke-Api @("$BaseUrl/api/v1/$($script:isoAppAPath)", "-b", $readJar)
         if ($ra.Status -ne 200) { Show-Body $ra 200; return $false }
         # One upload each. A scan history of two would mean the second upload was filed
-        # against the first application.
+        # against the first project.
         return [int]$ra.Json.scanCount -eq 1
     }
 
@@ -3665,9 +3743,9 @@ try {
         $db = Invoke-Api @("$BaseUrl/api/v1/dashboard/stats?environment=$($script:envBId)", "-b", $readJar)
         if ($da.Status -ne 200 -or $db.Status -ne 200) { return $false }
 
-        # Each estate holds exactly the one application this section put there.
-        if ([int]$da.Json.applications.total -ne 1 -or [int]$db.Json.applications.total -ne 1) {
-            Write-Host "        A total=$($da.Json.applications.total) B total=$($db.Json.applications.total), expected 1 and 1" -ForegroundColor DarkYellow
+        # Each estate holds exactly the one project this section put there.
+        if ([int]$da.Json.projects.total -ne 1 -or [int]$db.Json.projects.total -ne 1) {
+            Write-Host "        A total=$($da.Json.projects.total) B total=$($db.Json.projects.total), expected 1 and 1" -ForegroundColor DarkYellow
             return $false
         }
 
@@ -3686,33 +3764,32 @@ try {
         return $true
     }
 
-    Assert-That "a group in one estate is invisible in the other" {
+    Assert-That "a group is the same group in every environment" {
         $gp = New-JsonFile -Name "iso-group.json" -Data @{ name = "smoke-iso-group-$isoSuffix" }
-        # Created while the request names estate A, so the group belongs to A.
         $c = Invoke-Api @("-X", "POST", "$adminUrl/groups?environment=$($script:envAId)", "-H", $jsonCt, "--data-binary", "@$gp", "-b", $readJar)
         if ($c.Status -ne 201) { Show-Body $c 201; return $false }
 
         $inA = Invoke-Api @("$BaseUrl/api/v1/groups?environment=$($script:envAId)&pageSize=200", "-b", $readJar)
         $inB = Invoke-Api @("$BaseUrl/api/v1/groups?environment=$($script:envBId)&pageSize=200", "-b", $readJar)
-        $seenA = @($inA.Json.items | Where-Object { $_.name -eq "smoke-iso-group-$isoSuffix" }).Count
-        $seenB = @($inB.Json.items | Where-Object { $_.name -eq "smoke-iso-group-$isoSuffix" }).Count
+        $seenA = @($inA.Json.items | Where-Object { $_.name -eq "smoke-iso-group-$isoSuffix" })
+        $seenB = @($inB.Json.items | Where-Object { $_.name -eq "smoke-iso-group-$isoSuffix" })
+        $d = Invoke-Api @("-X", "DELETE", "$adminUrl/groups/$($c.Json.group.id)", "-b", $readJar)
 
-        # Groups organise applications, and applications never cross estates. A group offered
-        # in the other estate would be a group whose members are all unreachable.
-        return $seenA -eq 1 -and $seenB -eq 0
+        # Groups hold projects, and a project runs in several environments.
+        return $seenA.Count -eq 1 -and $seenB.Count -eq 1 -and $seenA[0].id -eq $seenB[0].id -and $d.Status -in 200, 204
     }
 
     Assert-That "package search spans estates and names the estate on every row" {
         $r = Invoke-Api @("$BaseUrl/api/v1/components/search?name=express&match=exact&scope=all&pageSize=200&environments=$($script:envAId)&environments=$($script:envBId)", "-b", $readJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
 
-        $mine = @($r.Json.items | Where-Object { $_.applicationName -eq $isoAppName })
+        $mine = @($r.Json.items | Where-Object { $_.projectName -eq $isoAppName })
         if ($mine.Count -ne 2) {
             Write-Host "        expected the package in both estates, got $($mine.Count) rows" -ForegroundColor DarkYellow
             return $false
         }
         # The label is what keeps this within the never-mix rule: the same package under the
-        # same application name in two estates is only readable because each row says which.
+        # same project name in two estates is only readable because each row says which.
         $names = @($mine.environmentName | Sort-Object -Unique)
         return $names.Count -eq 2 -and ($names -contains $envAName) -and ($names -contains $envBName)
     }
@@ -3720,7 +3797,7 @@ try {
     Assert-That "package search narrowed to one estate returns only that estate" {
         $r = Invoke-Api @("$BaseUrl/api/v1/components/search?name=express&match=exact&scope=all&pageSize=200&environments=$($script:envAId)", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
-        $mine = @($r.Json.items | Where-Object { $_.applicationName -eq $isoAppName })
+        $mine = @($r.Json.items | Where-Object { $_.projectName -eq $isoAppName })
         return $mine.Count -eq 1 -and $mine[0].environmentName -eq $envAName
     }
 
@@ -3731,8 +3808,8 @@ try {
         $a = @($r.Json.environments | Where-Object { $_.name -eq $envAName })
         $b = @($r.Json.environments | Where-Object { $_.name -eq $envBName })
         if ($a.Count -ne 1 -or $b.Count -ne 1) { return $false }
-        if ([int]$a[0].applications.total -ne 1 -or [int]$b[0].applications.total -ne 1) {
-            Write-Host "        A=$($a[0].applications.total) B=$($b[0].applications.total), expected 1 and 1" -ForegroundColor DarkYellow
+        if ([int]$a[0].projects.total -ne 1 -or [int]$b[0].projects.total -ne 1) {
+            Write-Host "        A=$($a[0].projects.total) B=$($b[0].projects.total), expected 1 and 1" -ForegroundColor DarkYellow
             return $false
         }
         # No summed field exists, and this pins that: a `total` appearing on the payload later
@@ -3748,14 +3825,14 @@ try {
 
           Written as an invariant over every row rather than as "this estate is null",
           because whether the sweep has reached these two builds yet is a matter of timing.
-          Either the block is absent, or it says how many applications it is speaking for.
+          Either the block is absent, or it says how many projects it is speaking for.
         #>
         $r = Invoke-Api @("$adminUrl/environments/comparison", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
         foreach ($row in @($r.Json.environments)) {
             if ($null -eq $row.vulnerabilities) { continue }
-            if ([int]$row.vulnerabilities.assessedApplications -lt 1) {
-                Write-Host "        $($row.name) reports figures for 0 assessed applications" -ForegroundColor DarkYellow
+            if ([int]$row.vulnerabilities.assessedProjects -lt 1) {
+                Write-Host "        $($row.name) reports figures for 0 assessed projects" -ForegroundColor DarkYellow
                 return $false
             }
         }
@@ -3767,58 +3844,51 @@ try {
       Driven as the read-only account created at the top of this section, which predates
       both estates. Everything below is what a granted-a-subset user can and cannot reach.
     #>
-    Assert-That "an account granted every estate at creation does not gain later ones" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/environments", "-b", $isoJar)
-        if ($r.Status -ne 200) { Show-Body $r 200; return $false }
-        $named = @($r.Json.environments | Where-Object { $_.name -eq $envAName -or $_.name -eq $envBName })
-        return $named.Count -eq 0
-    }
-
-    Assert-That "an admin can grant one estate to that account" {
-        $p = New-JsonFile -Name "grant-a.json" -Data @{ environmentIds = @($script:envAId) }
-        $r = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:isoUserId)/environments", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
-        Show-Body $r 200
-        if ($r.Status -ne 200) { return $false }
-
-        $back = Invoke-Api @("$adminUrl/users/$($script:isoUserId)/environments", "-b", $readJar)
-        # The complete set, not a delta: the earlier grants are gone rather than merged.
-        return $back.Status -eq 200 -and @($back.Json.environmentIds).Count -eq 1 -and $back.Json.environmentIds[0] -eq $script:envAId
-    }
-
-    Assert-That "that account now sees one estate and reads it by default" {
-        $list = Invoke-Api @("$BaseUrl/api/v1/environments", "-b", $isoJar)
-        if ($list.Status -ne 200) { return $false }
-        if (@($list.Json.environments).Count -ne 1) {
-            Write-Host "        sees $(@($list.Json.environments).Count) environments, expected 1" -ForegroundColor DarkYellow
-            return $false
+    Assert-That "a restricted account with no project reaches none, in any environment" {
+        $p = New-JsonFile -Name "iso-none.json" -Data @{ restricted = $true; groupIds = @(); projectIds = @() }
+        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:isoUserId)/project-access", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        if ($set.Status -ne 200) { Show-Body $set 200; return $false }
+        foreach ($path in @($script:isoAppAPath, $script:isoAppBPath)) {
+            # 404 rather than 403 on purpose: a 403 confirms that the project exists.
+            $r = Invoke-Api @("$BaseUrl/api/v1/$path", "-b", $isoJar)
+            if ($r.Status -ne 404) { Show-Body $r 404; return $false }
         }
-
-        # No environment named, so the request falls back to the only estate it can reach --
-        # which is what an API client written before environments existed sends.
-        $apps = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $isoJar)
-        if ($apps.Status -ne 200) { return $false }
-        $seen = @($apps.Json.items | Where-Object { $_.name -eq $isoAppName })
-        return $seen.Count -eq 1 -and $seen[0].id -eq $script:isoAppAId
+        $s = Invoke-Api @("$BaseUrl/api/v1/components/search?name=express&environments=$($script:envAId)&environments=$($script:envBId)", "-b", $isoJar)
+        return $s.Status -eq 200 -and @($s.Json.items).Count -eq 0
     }
 
-    Assert-That "an estate it was not granted reads as absent, not as forbidden" {
-        # 404 rather than 403 on purpose: a 403 confirms that an estate exists which this
-        # account is not allowed to know about.
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?environment=$($script:envBId)", "-b", $isoJar)
-        if ($r.Status -ne 404) { Show-Body $r 404 }
-        return $r.Status -eq 404
+    Assert-That "a granted project is reachable in every environment it runs in" {
+        $app = Invoke-Api @("$BaseUrl/api/v1/$($script:isoAppAPath)", "-b", $readJar)
+        if ($app.Status -ne 200) { Show-Body $app 200; return $false }
+        $script:isoProjectId = $app.Json.id
+        $p = New-JsonFile -Name "iso-one.json" -Data @{ restricted = $true; groupIds = @(); projectIds = @($script:isoProjectId) }
+        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:isoUserId)/project-access", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        if ($set.Status -ne 200) { Show-Body $set 200; return $false }
+        foreach ($path in @($script:isoAppAPath, $script:isoAppBPath)) {
+            $r = Invoke-Api @("$BaseUrl/api/v1/$path", "-b", $isoJar)
+            if ($r.Status -ne 200) { Show-Body $r 200; return $false }
+        }
+        return $true
     }
 
-    Assert-That "a cross-estate search naming an ungranted estate is refused, not trimmed" {
-        # Silently dropping it would answer a question about two estates with data from one
-        # and present it as complete -- the reader would conclude the package is not in B.
-        $r = Invoke-Api @("$BaseUrl/api/v1/components/search?name=express&environments=$($script:envAId)&environments=$($script:envBId)", "-b", $isoJar)
-        return $r.Status -eq 404
+    # --- one project in one environment -------------------------------------
+    Assert-That "a project's address opens its instance in the environment it names" {
+        foreach ($pair in @(@($script:envAId, $envAName), @($script:envBId, $envBName))) {
+            foreach ($e in $pair) {
+                $r = Invoke-Api @("$BaseUrl/api/v1/projects/$($script:isoProjectId)/environments/$e", "-b", $readJar)
+                if ($r.Status -ne 200) { Show-Body $r 200; return $false }
+                if ($r.Json.id -ne $script:isoProjectId -or $r.Json.environment.id -ne $pair[0]) { return $false }
+            }
+        }
+        $none = Invoke-Api @("$BaseUrl/api/v1/projects/$($script:isoProjectId)/environments/smoke-no-such-environment", "-b", $readJar)
+        return $none.Status -eq 404
     }
 
-    Assert-That "the other estate's application is not readable by id either" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:isoAppBId)", "-b", $isoJar)
-        return $r.Status -eq 404
+    Assert-That "an instance id leads to its project, and the addresses up to 0.7.6 are gone" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/project-instances/$($script:isoAppAId)", "-b", $readJar)
+        $old = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:isoAppAId)", "-b", $readJar)
+        return $r.Status -eq 200 -and $r.Json.projectId -eq $script:isoProjectId -and
+               $r.Json.environmentId -eq $script:envAId -and $old.Status -eq 404
     }
 
     # --- deletion -------------------------------------------------------------
@@ -3835,18 +3905,18 @@ try {
         Show-Body $r 204
         if ($r.Status -ne 204) { return $false }
 
-        # A's application is gone.
-        $gone = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:isoAppAId)", "-b", $readJar)
+        # A's project is gone.
+        $gone = Invoke-Api @("$BaseUrl/api/v1/$($script:isoAppAPath)", "-b", $readJar)
         if ($gone.Status -ne 404) {
-            Write-Host "        estate A's application survived its environment ($($gone.Status))" -ForegroundColor DarkYellow
+            Write-Host "        estate A's project survived its environment ($($gone.Status))" -ForegroundColor DarkYellow
             return $false
         }
 
         # B's is untouched, and still the only copy of that name in B. The cascade reaching
         # further than its own estate is the failure worth catching here.
-        $kept = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:isoAppBId)", "-b", $readJar)
+        $kept = Invoke-Api @("$BaseUrl/api/v1/$($script:isoAppBPath)", "-b", $readJar)
         if ($kept.Status -ne 200) {
-            Write-Host "        estate B's application was destroyed with A ($($kept.Status))" -ForegroundColor DarkYellow
+            Write-Host "        estate B's project was destroyed with A ($($kept.Status))" -ForegroundColor DarkYellow
             return $false
         }
         return $kept.Json.name -eq $isoAppName
@@ -3857,7 +3927,7 @@ try {
         $r = Invoke-Api @("$adminUrl/audit-log?action=environment.delete&pageSize=50", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
         $row = @($r.Json.items | Where-Object { $_.metadata.name -eq $envAName })
-        return $row.Count -eq 1 -and [int]$row[0].metadata.applications -eq 1
+        return $row.Count -eq 1 -and [int]$row[0].metadata.projects -eq 1
     }
 
     Assert-That "removes the second environment" {
@@ -3885,24 +3955,24 @@ try {
 
     # ======================================================================
     <#
-      Group and application access.
+      Group and project access.
 
       The API-level proof that a restricted account sees only what it was granted. Like the
       environment section above, it works by building *deliberately colliding* data: three
-      applications in one estate, all ingested from the same SBOM, so every package, version
+      projects in one estate, all ingested from the same SBOM, so every package, version
       and finding is identical across them. Nothing distinguishes them except which group
       they are in - which is exactly the distinction under test.
 
-      Colliding on purpose is what makes it a test. Three applications with different
+      Colliding on purpose is what makes it a test. Three projects with different
       packages would pass most of these assertions with the filtering removed entirely,
       because the numbers would differ anyway and nothing would look obviously wrong.
 
-      The third application is in NO group, and it carries its own assertion: CI registers
+      The third project is in NO group, and it carries its own assertion: CI registers
       every new service that way, so "invisible until granted" is the single most common
       state this feature will be in.
     #>
     Write-Host ""
-    Write-Host "Group and application access" -ForegroundColor Cyan
+    Write-Host "Group and project access" -ForegroundColor Cyan
 
     $accSuffix = [guid]::NewGuid().ToString('N').Substring(0, 6)
     $accAppA = "smoke-test-app-acc-a-$accSuffix"
@@ -3919,18 +3989,18 @@ try {
     $script:accGroupBId = $null
     $script:accUserId = $null
 
-    Assert-That "ingests three identical applications into one estate" {
+    Assert-That "ingests three identical projects into one estate" {
         $ids = @()
         foreach ($name in @($accAppA, $accAppB, $accAppNone)) {
             $r = Invoke-Api @("-X", "POST", $scansUrl, "-H", $auth,
                 "-F", "sbom=@$sbomPath", "-F", "app_name=$name", "-F", "build_number=1")
             if ($r.Status -ne 201) { Show-Body $r 201; return $false }
-            $ids += $r.Json.applicationId
+            $ids += $r.Json.projectId
         }
         $script:accAppAId = $ids[0]
         $script:accAppBId = $ids[1]
         $script:accAppNoneId = $ids[2]
-        # Three distinct applications carrying byte-identical package lists.
+        # Three distinct projects carrying byte-identical package lists.
         return (@($ids | Sort-Object -Unique).Count -eq 3)
     }
 
@@ -3942,7 +4012,7 @@ try {
             if ($c.Status -ne 201) { Show-Body $c 201; return $false }
             $groupId = $c.Json.group.id
 
-            $m = New-JsonFile -Name "accmembers-$groupId.json" -Data @{ applicationIds = @($pair[1]) }
+            $m = New-JsonFile -Name "accmembers-$groupId.json" -Data @{ projectIds = @($pair[1]) }
             $s = Invoke-Api @("-X", "PUT", "$adminUrl/groups/$groupId/members", "-H", $jsonCt, "--data-binary", "@$m", "-b", $readJar)
             if ($s.Status -ne 200) { Show-Body $s 200; return $false }
 
@@ -3961,16 +4031,16 @@ try {
         $script:accUserId = $r.Json.user.id
 
         $g = New-JsonFile -Name "acc-grant.json" -Data @{
-            restricted = $true; groupIds = @($script:accGroupAId); applicationIds = @()
+            restricted = $true; groupIds = @($script:accGroupAId); projectIds = @()
         }
-        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/application-access",
+        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/project-access",
             "-H", $jsonCt, "--data-binary", "@$g", "-b", $readJar)
         Show-Body $set 200
         if ($set.Status -ne 200) { return $false }
 
-        # The count is the figure an administrator actually needs: one group, one application.
-        if ([int]$set.Json.visibleApplicationCount -ne 1) {
-            Write-Host "        reports $($set.Json.visibleApplicationCount) visible applications, expected 1" -ForegroundColor DarkYellow
+        # The count is the figure an administrator actually needs: one group, one project.
+        if ([int]$set.Json.visibleProjectCount -ne 1) {
+            Write-Host "        reports $($set.Json.visibleProjectCount) visible projects, expected 1" -ForegroundColor DarkYellow
             return $false
         }
 
@@ -3980,22 +4050,22 @@ try {
         return $l.Status -eq 200
     }
 
-    Assert-That "the applications list shows the granted one and neither of the others" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?search=smoke-test-app-acc-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $accJar)
+    Assert-That "the projects list shows the granted one and neither of the others" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?search=smoke-test-app-acc-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $accJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
         $names = @($r.Json.items | ForEach-Object { $_.name })
 
         if ($names -notcontains $accAppA) {
-            Write-Host "        the granted application is missing" -ForegroundColor DarkYellow
+            Write-Host "        the granted project is missing" -ForegroundColor DarkYellow
             return $false
         }
         # The ungrouped one is the case CI produces constantly, so it gets its own message.
         if ($names -contains $accAppNone) {
-            Write-Host "        an ungrouped application was visible to a restricted account" -ForegroundColor DarkYellow
+            Write-Host "        an ungrouped project was visible to a restricted account" -ForegroundColor DarkYellow
             return $false
         }
         if ($names -contains $accAppB) {
-            Write-Host "        another group's application was visible" -ForegroundColor DarkYellow
+            Write-Host "        another group's project was visible" -ForegroundColor DarkYellow
             return $false
         }
         return $true
@@ -4005,40 +4075,40 @@ try {
         <#
           The assertion that matters most, and the one a naive implementation fails.
 
-          Scoping the list is the obvious half. Every aggregate behind it -- application
+          Scoping the list is the obvious half. Every aggregate behind it -- project
           totals, package counts, build counts -- runs through separate queries, and a figure
-          that still counts the whole estate is a number describing applications the reader
+          that still counts the whole estate is a number describing projects the reader
           cannot open, on a page claiming to describe theirs.
         #>
         $mine = Invoke-Api @("$BaseUrl/api/v1/dashboard/stats", "-b", $accJar)
         $all = Invoke-Api @("$BaseUrl/api/v1/dashboard/stats", "-b", $readJar)
         if ($mine.Status -ne 200 -or $all.Status -ne 200) { return $false }
 
-        if ([int]$mine.Json.applications.total -ne 1) {
-            Write-Host "        restricted dashboard counts $($mine.Json.applications.total) applications, expected 1" -ForegroundColor DarkYellow
+        if ([int]$mine.Json.projects.total -ne 1) {
+            Write-Host "        restricted dashboard counts $($mine.Json.projects.total) projects, expected 1" -ForegroundColor DarkYellow
             return $false
         }
         # And the admin's own view is unaffected, so this narrowed rather than broke.
-        if ([int]$all.Json.applications.total -lt 3) {
-            Write-Host "        the admin dashboard lost applications: $($all.Json.applications.total)" -ForegroundColor DarkYellow
+        if ([int]$all.Json.projects.total -lt 3) {
+            Write-Host "        the admin dashboard lost projects: $($all.Json.projects.total)" -ForegroundColor DarkYellow
             return $false
         }
         # Identical SBOMs, so a leak would show as a package count larger than one app's.
         return [int]$mine.Json.components.distinct -ge 1
     }
 
-    Assert-That "an application outside the grant reads as absent, not as forbidden" {
-        # 404 rather than 403 throughout: a 403 confirms that an application exists which
+    Assert-That "a project outside the grant reads as absent, not as forbidden" {
+        # 404 rather than 403 throughout: a 403 confirms that a project exists which
         # this account is not allowed to know about.
         foreach ($id in @($script:accAppBId, $script:accAppNoneId)) {
-            $r = Invoke-Api @("$BaseUrl/api/v1/applications/$id", "-b", $accJar)
+            $r = Invoke-Api @("$BaseUrl/api/v1/projects/$id/environments/$($script:ingest.environmentId)", "-b", $accJar)
             if ($r.Status -ne 404) {
-                Write-Host "        application $id returned $($r.Status), expected 404" -ForegroundColor DarkYellow
+                Write-Host "        project $id returned $($r.Status), expected 404" -ForegroundColor DarkYellow
                 return $false
             }
         }
         # The granted one still opens, or the filter is simply refusing everything.
-        $ok = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:accAppAId)", "-b", $accJar)
+        $ok = Invoke-Api @("$BaseUrl/api/v1/projects/$($script:accAppAId)/environments/$($script:ingest.environmentId)", "-b", $accJar)
         return $ok.Status -eq 200
     }
 
@@ -4063,55 +4133,55 @@ try {
     Assert-That "package search does not become a way to enumerate what is hidden" {
         <#
           The sharpest leak in the platform. Search spans estates on purpose and returns
-          application names, so an unfiltered version answers "which applications exist"
-          for anybody who can ask about a package -- and all three applications here ship
+          project names, so an unfiltered version answers "which projects exist"
+          for anybody who can ask about a package -- and all three projects here ship
           byte-identical packages, so a leak is guaranteed to show.
         #>
         $r = Invoke-Api @("$BaseUrl/api/v1/components/search?name=express&match=exact&scope=all&pageSize=200", "-b", $accJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
 
-        $mine = @($r.Json.items | Where-Object { $_.applicationName -like "smoke-test-app-acc-*" })
-        $leaked = @($mine | Where-Object { $_.applicationName -ne $accAppA })
+        $mine = @($r.Json.items | Where-Object { $_.projectName -like "smoke-test-app-acc-*" })
+        $leaked = @($mine | Where-Object { $_.projectName -ne $accAppA })
         if ($leaked.Count -gt 0) {
-            Write-Host "        search leaked: $(@($leaked | ForEach-Object { $_.applicationName }) -join ', ')" -ForegroundColor DarkYellow
+            Write-Host "        search leaked: $(@($leaked | ForEach-Object { $_.projectName }) -join ', ')" -ForegroundColor DarkYellow
             return $false
         }
         # Non-empty, or this passes vacuously against a search that found nothing at all.
         return $mine.Count -ge 1
     }
 
-    Assert-That "a build belonging to a hidden application cannot be opened by id" {
-        $scans = Invoke-Api @("$BaseUrl/api/v1/applications/$($script:accAppBId)/scans", "-b", $readJar)
+    Assert-That "a build belonging to a hidden project cannot be opened by id" {
+        $scans = Invoke-Api @("$BaseUrl/api/v1/projects/$($script:accAppBId)/environments/$($script:ingest.environmentId)/scans", "-b", $readJar)
         if ($scans.Status -ne 200) { Show-Body $scans 200; return $false }
         $scanId = $scans.Json.items[0].id
         if (-not $scanId) { return $false }
 
         # Reachable by the admin, absent for the restricted account. Scans carry no
-        # environment or group of their own -- they inherit through their application -- so
+        # environment or group of their own -- they inherit through their project -- so
         # this is where an inherited filter that was never applied would show up.
         $r = Invoke-Api @("$BaseUrl/api/v1/scans/$scanId", "-b", $accJar)
         return $r.Status -eq 404
     }
 
-    Assert-That "granting one application directly makes exactly that one visible" {
+    Assert-That "granting one project directly makes exactly that one visible" {
         # The reason direct grants exist: a newly ingested service is in no group, and
         # inventing a one-member group to share it is how a group list becomes unreadable.
         $g = New-JsonFile -Name "acc-grant2.json" -Data @{
             restricted = $true
             groupIds = @($script:accGroupAId)
-            applicationIds = @($script:accAppNoneId)
+            projectIds = @($script:accAppNoneId)
         }
-        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/application-access",
+        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/project-access",
             "-H", $jsonCt, "--data-binary", "@$g", "-b", $readJar)
         if ($set.Status -ne 200) { Show-Body $set 200; return $false }
-        if ([int]$set.Json.visibleApplicationCount -ne 2) {
-            Write-Host "        reports $($set.Json.visibleApplicationCount) visible, expected 2" -ForegroundColor DarkYellow
+        if ([int]$set.Json.visibleProjectCount -ne 2) {
+            Write-Host "        reports $($set.Json.visibleProjectCount) visible, expected 2" -ForegroundColor DarkYellow
             return $false
         }
 
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?search=smoke-test-app-acc-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $accJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?search=smoke-test-app-acc-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $accJar)
         $names = @($r.Json.items | ForEach-Object { $_.name })
-        # The direct grant reaches its application and nothing else -- group B stays hidden.
+        # The direct grant reaches its project and nothing else -- group B stays hidden.
         return ($names -contains $accAppA) -and ($names -contains $accAppNone) -and
                ($names -notcontains $accAppB)
     }
@@ -4125,39 +4195,39 @@ try {
           estate at the moment an administrator meant to narrow it to nothing.
         #>
         $g = New-JsonFile -Name "acc-grant3.json" -Data @{
-            restricted = $true; groupIds = @(); applicationIds = @()
+            restricted = $true; groupIds = @(); projectIds = @()
         }
-        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/application-access",
+        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/project-access",
             "-H", $jsonCt, "--data-binary", "@$g", "-b", $readJar)
         if ($set.Status -ne 200) { Show-Body $set 200; return $false }
-        if ([int]$set.Json.visibleApplicationCount -ne 0) { return $false }
+        if ([int]$set.Json.visibleProjectCount -ne 0) { return $false }
 
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $accJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $accJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
         if (@($r.Json.items).Count -ne 0) {
-            Write-Host "        an account granted nothing saw $(@($r.Json.items).Count) applications" -ForegroundColor DarkYellow
+            Write-Host "        an account granted nothing saw $(@($r.Json.items).Count) projects" -ForegroundColor DarkYellow
             return $false
         }
 
         $d = Invoke-Api @("$BaseUrl/api/v1/dashboard/stats", "-b", $accJar)
-        return $d.Status -eq 200 -and [int]$d.Json.applications.total -eq 0
+        return $d.Status -eq 200 -and [int]$d.Json.projects.total -eq 0
     }
 
     Assert-That "clearing the restriction restores the whole estate" {
         $g = New-JsonFile -Name "acc-grant4.json" -Data @{
-            restricted = $false; groupIds = @(); applicationIds = @()
+            restricted = $false; groupIds = @(); projectIds = @()
         }
-        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/application-access",
+        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/project-access",
             "-H", $jsonCt, "--data-binary", "@$g", "-b", $readJar)
         if ($set.Status -ne 200) { Show-Body $set 200; return $false }
         # Null rather than a number: the answer is "everything in its environments", and a
         # count there would invite comparing it against a restricted account's.
-        if ($null -ne $set.Json.visibleApplicationCount) {
+        if ($null -ne $set.Json.visibleProjectCount) {
             Write-Host "        an unrestricted account reported a visible count" -ForegroundColor DarkYellow
             return $false
         }
 
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?search=smoke-test-app-acc-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $accJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?search=smoke-test-app-acc-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $accJar)
         $names = @($r.Json.items | ForEach-Object { $_.name })
         return ($names -contains $accAppA) -and ($names -contains $accAppB) -and
                ($names -contains $accAppNone)
@@ -4169,15 +4239,15 @@ try {
         $g = New-JsonFile -Name "acc-grant5.json" -Data @{
             restricted = $true
             groupIds = @("00000000-0000-0000-0000-000000000000")
-            applicationIds = @()
+            projectIds = @()
         }
-        $r = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/application-access",
+        $r = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/project-access",
             "-H", $jsonCt, "--data-binary", "@$g", "-b", $readJar)
         return $r.Status -eq 404
     }
 
     Assert-That "the audit trail records what access was granted and how much it reaches" {
-        $r = Invoke-Api @("$adminUrl/audit-log?action=user.application_access_set&pageSize=50", "-b", $readJar)
+        $r = Invoke-Api @("$adminUrl/audit-log?action=user.project_access_set&pageSize=50", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
         $rows = @($r.Json.items | Where-Object { $_.targetId -eq $script:accUserId })
         if ($rows.Count -lt 1) { return $false }
@@ -4186,71 +4256,17 @@ try {
         return $null -ne $rows[0].metadata.visible
     }
 
-    Assert-That "a group grant reaches nothing once the estate holding it is revoked" {
-        # The two axes compose by intersection everywhere a request is served, so the figure
-        # the admin screen shows has to intersect them too. It did not: it applied the
-        # application axis alone and reported one visible application to an account holding no
-        # estate at all -- wrong in the reassuring direction, which is the worst way for an
-        # access figure to be wrong, because nobody goes looking.
-        $g = New-JsonFile -Name "acc-grant-intersect.json" -Data @{
-            restricted = $true; groupIds = @($script:accGroupAId); applicationIds = @()
+    Assert-That "the preview counts what a group reaches before anything is saved" {
+        $p = New-JsonFile -Name "acc-preview-group.json" -Data @{
+            restricted = $true; groupIds = @($script:accGroupAId); projectIds = @()
         }
-        $set = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/application-access",
-            "-H", $jsonCt, "--data-binary", "@$g", "-b", $readJar)
-        if ($set.Status -ne 200) { Show-Body $set 200; return $false }
-        if ([int]$set.Json.visibleApplicationCount -ne 1) {
-            Write-Host "        expected 1 visible before revoking the estate, got $($set.Json.visibleApplicationCount)" -ForegroundColor DarkYellow
-            return $false
-        }
-
-        $before = Invoke-Api @("$adminUrl/users/$($script:accUserId)/environments", "-b", $readJar)
-        if ($before.Status -ne 200) { Show-Body $before 200; return $false }
-        $script:accEnvIds = @($before.Json.environmentIds)
-        if ($script:accEnvIds.Count -lt 1) {
-            # Asserted rather than assumed: with no estate to revoke this test would pass
-            # while exercising nothing, which reads as coverage and is worse than no test.
-            Write-Host "        account holds no estates, so nothing could be revoked" -ForegroundColor DarkYellow
-            return $false
-        }
-
-        $e = New-JsonFile -Name "acc-env-none.json" -Data @{ environmentIds = @() }
-        $r = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/environments",
-            "-H", $jsonCt, "--data-binary", "@$e", "-b", $readJar)
-        if ($r.Status -ne 200) { Show-Body $r 200; return $false }
-
-        $a = Invoke-Api @("$adminUrl/users/$($script:accUserId)/application-access", "-b", $readJar)
-        if ($a.Status -ne 200) { Show-Body $a 200; return $false }
-        if ([int]$a.Json.visibleApplicationCount -ne 0) {
-            Write-Host "        reports $($a.Json.visibleApplicationCount) visible with no estate granted, expected 0" -ForegroundColor DarkYellow
-            return $false
-        }
-        return $true
-    }
-
-    Assert-That "the preview names the estate that is hiding a granted application" {
-        # A zero on its own reads as a broken save. Naming the estate turns it into an
-        # instruction, and is what lets the screen offer to widen the estate rather than
-        # expand the group into direct grants -- which would stop following the group.
-        $p = New-JsonFile -Name "acc-preview-gap.json" -Data @{
-            restricted = $true
-            groupIds = @($script:accGroupAId)
-            applicationIds = @()
-            environmentIds = @()
-        }
-        $r = Invoke-Api @("-X", "POST", "$adminUrl/users/$($script:accUserId)/application-access/preview",
+        $r = Invoke-Api @("-X", "POST", "$adminUrl/users/$($script:accUserId)/project-access/preview",
             "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
-        if ([int]$r.Json.reachableApplicationCount -ne 0) {
-            Write-Host "        preview reports $($r.Json.reachableApplicationCount) reachable, expected 0" -ForegroundColor DarkYellow
-            return $false
-        }
-        $gaps = @($r.Json.blockedByEnvironment)
-        if ($gaps.Count -lt 1) {
-            Write-Host "        preview named no blocked estate; expected the one holding group A" -ForegroundColor DarkYellow
-            return $false
-        }
-        return ([int]$gaps[0].applicationCount -ge 1) -and
-               (-not [string]::IsNullOrWhiteSpace($gaps[0].environmentName))
+        # A preview must not save: the account is still unrestricted from the check above.
+        $a = Invoke-Api @("$adminUrl/users/$($script:accUserId)/project-access", "-b", $readJar)
+        return [int]$r.Json.reachableProjectCount -eq 1 -and
+               $a.Status -eq 200 -and $a.Json.restricted -eq $false
     }
 
     Assert-That "the preview warns that an empty group grants nothing" {
@@ -4267,10 +4283,9 @@ try {
         $p = New-JsonFile -Name "acc-preview-empty.json" -Data @{
             restricted = $true
             groupIds = @($emptyId)
-            applicationIds = @()
-            environmentIds = @($script:accEnvIds)
+            projectIds = @()
         }
-        $r = Invoke-Api @("-X", "POST", "$adminUrl/users/$($script:accUserId)/application-access/preview",
+        $r = Invoke-Api @("-X", "POST", "$adminUrl/users/$($script:accUserId)/project-access/preview",
             "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
 
         # Removed here rather than in the section cleanup, so a failed assertion above still
@@ -4282,23 +4297,8 @@ try {
 
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
         $empties = @($r.Json.emptyGroups)
-        return ([int]$r.Json.reachableApplicationCount -eq 0) -and ($empties.Count -eq 1) -and
+        return ([int]$r.Json.reachableProjectCount -eq 0) -and ($empties.Count -eq 1) -and
                ($empties[0].groupId -eq $emptyId)
-    }
-
-    Assert-That "restores the estate grant, and the figure comes back with it" {
-        # Leaves the account as the section found it. A run that ended with every estate
-        # revoked would make the next run's first assertion fail for a reason that has nothing
-        # to do with the code under test.
-        $e = New-JsonFile -Name "acc-env-restore.json" -Data @{
-            environmentIds = @($script:accEnvIds)
-        }
-        $r = Invoke-Api @("-X", "PUT", "$adminUrl/users/$($script:accUserId)/environments",
-            "-H", $jsonCt, "--data-binary", "@$e", "-b", $readJar)
-        if ($r.Status -ne 200) { Show-Body $r 200; return $false }
-
-        $a = Invoke-Api @("$adminUrl/users/$($script:accUserId)/application-access", "-b", $readJar)
-        return ($a.Status -eq 200) -and ([int]$a.Json.visibleApplicationCount -eq 1)
     }
 
     Assert-That "removes the account this section created" {
@@ -4339,13 +4339,20 @@ try {
     $vulnUrl = "$adminUrl/vuln"
     $script:providerBefore = $null
 
-    Assert-That "reports which database is active" {
+    Assert-That "reports which scanners are switched on" {
         $r = Invoke-Api @("$vulnUrl/provider", "-b", $readJar)
         Show-Body $r 200
         if ($r.Status -ne 200) { return $false }
-        $script:providerBefore = $r.Json.provider
-        # Grype unless somebody has changed it; either is a valid answer, a missing one is not.
-        return $r.Json.provider -eq "grype" -or $r.Json.provider -eq "xray"
+        if ($null -eq $r.Json.scanners) { return $false }
+        $script:providerBefore = $r.Json.scanners | ConvertTo-Json -Compress
+        # Each scanner is on or off; which ones is the installation's choice.
+        foreach ($name in @("grype", "trivy", "osv", "xray")) {
+            if ($r.Json.scanners.$name -isnot [bool]) {
+                Write-Host "        no on/off answer for $name" -ForegroundColor DarkYellow
+                return $false
+            }
+        }
+        return $true
     }
 
     Assert-That "refuses to select JFrog Xray before a connection works" {
@@ -4354,10 +4361,13 @@ try {
           it with nothing to connect to would leave the estate reporting "not assessed"
           indefinitely, with the cause three screens away.
         #>
-        $p = New-JsonFile -Name "provider-xray.json" -Data @{ provider = "xray" }
+        $p = New-JsonFile -Name "provider-xray.json" -Data @{
+            scanners = @{ grype = $true; trivy = $true; osv = $true; xray = $true }
+        }
         $r = Invoke-Api @("-X", "PUT", "$vulnUrl/provider", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         if ($r.Status -ne 400) { Show-Body $r 400 }
-        return $r.Status -eq 400
+        # Refused because of the connection, not because the request was malformed.
+        return $r.Status -eq 400 -and $r.Json.error.code -ne "validation_failed"
     }
 
     Assert-That "accepts a plain http URL, which is how Artifactory is often published internally" {
@@ -4466,16 +4476,16 @@ try {
                $row.metadata.PSObject.Properties.Name -notcontains "token"
     }
 
-    Assert-That "the scanner status names the active database" {
+    Assert-That "the scanner status names the scanners that are on" {
         # Carried on the status payload because it changes how every figure below it reads:
         # a base-image zero means "clean" under one provider and "nobody looked" under another.
         $r = Invoke-Api @("$vulnUrl/status", "-b", $readJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
-        return $r.Json.provider.active -eq $script:providerBefore -and
+        return ($r.Json.provider.scanners | ConvertTo-Json -Compress) -eq $script:providerBefore -and
                @($r.Json.provider.uncoveredEcosystems).Count -eq 0
     }
 
-    Assert-That "leaves the active database as it found it" {
+    Assert-That "leaves the scanners as it found them" {
         <#
           The provider decides which database every figure on this platform comes from, so a
           test run that changes it and walks away leaves the estate assessed against something
@@ -4489,14 +4499,14 @@ try {
         #>
         if (-not $script:providerBefore) { return $true }
         $now = Invoke-Api @("$vulnUrl/provider", "-b", $readJar)
-        if ($now.Json.provider -eq $script:providerBefore) { return $true }
+        if (($now.Json.scanners | ConvertTo-Json -Compress) -eq $script:providerBefore) { return $true }
 
-        $p = New-JsonFile -Name "provider-restore.json" -Data @{ provider = $script:providerBefore }
+        $p = New-JsonFile -Name "provider-restore.json" -Data @{ scanners = ($script:providerBefore | ConvertFrom-Json) }
         $r = Invoke-Api @("-X", "PUT", "$vulnUrl/provider", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         if ($r.Status -ne 200) { Show-Body $r 200; return $false }
-        Write-Host "        restored the active database to $($script:providerBefore)" -ForegroundColor DarkGray
+        Write-Host "        restored the scanners to $($script:providerBefore)" -ForegroundColor DarkGray
         $after = Invoke-Api @("$vulnUrl/provider", "-b", $readJar)
-        return $after.Json.provider -eq $script:providerBefore
+        return ($after.Json.scanners | ConvertTo-Json -Compress) -eq $script:providerBefore
     }
 
     # ======================================================================
@@ -4510,7 +4520,7 @@ try {
 
     # ======================================================================
     # Clean up after ourselves, which is now possible because the admin API
-    # exists. Earlier runs of this script left a smoke-test application behind
+    # exists. Earlier runs of this script left a smoke-test project behind
     # on every invocation.
     Write-Host ""
     Write-Host "Cleanup" -ForegroundColor Cyan
@@ -4522,32 +4532,39 @@ try {
         return $r.Status -eq 204
     }
 
-    Assert-That "removes every smoke-test application, including any from earlier runs" {
+    Assert-That "removes every smoke-test project, including any from earlier runs" {
         # Sweeps by name prefix rather than only this run's ids. Runs of this
         # script from before the admin API existed had no way to clean up after
-        # themselves, so they each left an application behind; this collects
+        # themselves, so they each left a project behind; this collects
         # them. Deleting cascades to their scans and scan_component rows.
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?search=smoke-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?search=smoke-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
 
         $targets = @($r.Json.items | Where-Object { $_.name -like "smoke-test-app-*" -or $_.name -like "smoke-admin-app-*" })
         $ok = $true
         foreach ($t in $targets) {
             # Invoke-Api absorbs 429 for every call site, including this one.
-            $d = Invoke-Api @("-X", "DELETE", "$adminUrl/applications/$($t.id)", "-b", $readJar)
+            $d = Invoke-Api @("-X", "DELETE", "$adminUrl/projects/$($t.id)/environments/$($t.environment.id)", "-b", $readJar)
             if ($d.Status -ne 200) {
                 Write-Host "        could not delete $($t.name): $($d.Status) $($d.Body)" -ForegroundColor DarkYellow
                 $ok = $false
             }
         }
         if ($targets.Count -gt 0) {
-            Write-Host "        removed $($targets.Count) test application(s)" -ForegroundColor DarkGray
+            Write-Host "        removed $($targets.Count) test project(s)" -ForegroundColor DarkGray
         }
         return $ok
     }
 
+    Assert-That "removes the squad this run created" {
+        if (-not $script:createdSquadId) { return $true }
+        $r = Invoke-Api @("-X", "DELETE", "$adminUrl/squads/$($script:createdSquadId)", "-b", $readJar)
+        Show-Body $r 204
+        return $r.Status -eq 204 -or $r.Status -eq 200
+    }
+
     Assert-That "leaves no smoke-test data behind" {
-        $r = Invoke-Api @("$BaseUrl/api/v1/applications?search=smoke-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $readJar)
+        $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?search=smoke-&pageSize=200&status=active&status=inactive&status=pending_confirmation", "-b", $readJar)
         $leftovers = @($r.Json.items | Where-Object { $_.name -like "smoke-*" })
         if ($leftovers.Count -gt 0) {
             Write-Host "        left behind: $($leftovers.name -join ', ')" -ForegroundColor DarkYellow

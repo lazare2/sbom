@@ -132,7 +132,7 @@ export function BulkPackageSearch() {
     <>
       <Card className="mb-4">
         <CardHeader
-          title="Paste a package list"
+          title="Paste A Package List"
           subtitle={`One package per line, with or without a version. Accepts name@version, pip pins (django==4.2.1), purls, maven coordinates, and tab- or comma-separated columns. Up to ${formatNumber(BULK_SEARCH_MAX_ENTRIES)} packages.`}
           actions={
             <>
@@ -196,17 +196,17 @@ export function BulkPackageSearch() {
           <Checkbox
             checked={state.includeInactive}
             onChange={(v) => setState({ includeInactive: v })}
-            label="Include inactive applications"
+            label="Include inactive projects"
           />
         </div>
 
         {/*
-          Scope narrows the matching applications, not the found/not-found verdict.
+          Scope narrows the matching projects, not the found/not-found verdict.
           Said out loud because the opposite assumption would make a "not found" row
           mean something much weaker than it does.
         */}
         <p className="border-t border-border-base px-3 py-2 text-[11px] text-text-faint">
-          Usage narrows which applications are listed. Whether a package exists at all is always
+          Usage narrows which projects are listed. Whether a package exists at all is always
           reported against the full retained history, so “not found” means never seen - not merely
           absent today.{" "}
           {state.match === "exact"
@@ -217,7 +217,7 @@ export function BulkPackageSearch() {
 
       {recent.data && recent.data.length > 0 && !id ? (
         <Card className="mb-4">
-          <CardHeader title="Recent lists" subtitle="Lists searched recently, by anyone." />
+          <CardHeader title="Recent Lists" subtitle="Lists searched recently, by anyone." />
           <div className="flex flex-wrap gap-2 p-3">
             {recent.data.map((list) => (
               <Link
@@ -262,7 +262,7 @@ export function BulkPackageSearch() {
               stronger wording would overclaim.
             */}
             <Tile label="No match" value={result.summary.notFound} tone="ok" />
-            <Tile label="Applications affected" value={result.summary.applicationsAffected} />
+            <Tile label="Projects affected" value={result.summary.projectsAffected} />
           </div>
 
           <Card>
@@ -271,7 +271,7 @@ export function BulkPackageSearch() {
               subtitle={
                 state.view === "rollup"
                   ? "One row per package you submitted. Click a package to open it in the single search."
-                  : `${formatNumber(result.matches?.total ?? 0)} application - package pair${
+                  : `${formatNumber(result.matches?.total ?? 0)} project - package pair${
                       (result.matches?.total ?? 0) === 1 ? "" : "s"
                     }`
               }
@@ -290,7 +290,7 @@ export function BulkPackageSearch() {
                             : "bg-bg-raised text-text-muted hover:bg-bg-subtle hover:text-text-base"
                         }`}
                       >
-                        {view === "rollup" ? "By package" : "By application"}
+                        {view === "rollup" ? "By package" : "By project"}
                       </button>
                     ))}
                   </div>
@@ -316,8 +316,8 @@ export function BulkPackageSearch() {
                 title="No matches"
                 hint={
                   state.scope === "current"
-                    ? "No application currently ships any package on this list. Try “Previously used, not now”."
-                    : "No application matched any package on this list in this scope."
+                    ? "No project currently ships any package on this list. Try “Previously used, not now”."
+                    : "No project matched any package on this list in this scope."
                 }
               />
             ) : (
@@ -459,8 +459,8 @@ const ROLLUP_COLUMNS = {
   package: "text",
   versionAsked: "text",
   result: "text",
-  currentApplications: "number",
-  historicalApplications: "number",
+  currentProjects: "number",
+  historicalProjects: "number",
 } as const;
 
 function RollupTable({ rows, match }: { rows: readonly BulkRollupRow[]; match: NameMatchMode }) {
@@ -481,10 +481,10 @@ function RollupTable({ rows, match }: { rows: readonly BulkRollupRow[]; match: N
         */
         case "result":
           return row.found ? 3 : row.nameFound ? 2 : 1;
-        case "currentApplications":
-          return row.currentApplications;
-        case "historicalApplications":
-          return row.historicalApplications;
+        case "currentProjects":
+          return row.currentProjects;
+        case "historicalProjects":
+          return row.historicalProjects;
         case "line":
         default:
           return row.line;
@@ -509,29 +509,29 @@ function RollupTable({ rows, match }: { rows: readonly BulkRollupRow[]; match: N
               Package
             </Th>
             <Th onSort={() => sort.toggle("versionAsked")} sorted={sort.stateOf("versionAsked")} width="150px">
-              Version asked
+              Version Asked
             </Th>
             <Th onSort={() => sort.toggle("result")} sorted={sort.stateOf("result")} width="130px">
               Result
             </Th>
             {/* A list of versions, not one orderable value. */}
-            <Th>Versions present</Th>
-            {/* Application counts, deliberately not reusing the verdict words. */}
+            <Th>Versions Present</Th>
+            {/* Project counts, deliberately not reusing the verdict words. */}
             <Th
-              onSort={() => sort.toggle("currentApplications")}
-              sorted={sort.stateOf("currentApplications")}
-              width="90px"
+              onSort={() => sort.toggle("currentProjects")}
+              sorted={sort.stateOf("currentProjects")}
+              width="125px"
               align="right"
             >
-              Apps now
+              Projects Now
             </Th>
             <Th
-              onSort={() => sort.toggle("historicalApplications")}
-              sorted={sort.stateOf("historicalApplications")}
+              onSort={() => sort.toggle("historicalProjects")}
+              sorted={sort.stateOf("historicalProjects")}
               width="110px"
               align="right"
             >
-              Apps dropped
+              Projects Dropped
             </Th>
           </tr>
         </thead>
@@ -590,14 +590,14 @@ function RollupTable({ rows, match }: { rows: readonly BulkRollupRow[]; match: N
                 )}
               </Td>
               <Td align="right" className="nums">
-                {row.currentApplications > 0 ? (
-                  <span className="font-medium">{formatNumber(row.currentApplications)}</span>
+                {row.currentProjects > 0 ? (
+                  <span className="font-medium">{formatNumber(row.currentProjects)}</span>
                 ) : (
                   <span className="text-text-faint">0</span>
                 )}
               </Td>
               <Td align="right" className="nums text-text-muted">
-                {row.historicalApplications > 0 ? formatNumber(row.historicalApplications) : (
+                {row.historicalProjects > 0 ? formatNumber(row.historicalProjects) : (
                   <span className="text-text-faint">0</span>
                 )}
               </Td>
@@ -664,9 +664,9 @@ function MatchedNames({ row }: { row: BulkRollupRow }) {
  * glance.
  */
 function Verdict({ row }: { row: BulkRollupRow }) {
-  if (row.found && row.currentApplications > 0) {
+  if (row.found && row.currentProjects > 0) {
     return (
-      <Badge tone="warn" title="Present in at least one application's latest build.">
+      <Badge tone="warn" title="Present in at least one project's latest build.">
         in use
       </Badge>
     );

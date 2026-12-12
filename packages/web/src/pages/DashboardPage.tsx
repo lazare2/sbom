@@ -1,9 +1,10 @@
+import { projectHref } from "../lib/projectPaths.ts";
 import { api, toQueryString } from "../lib/api.ts";
 import { Link } from "react-router";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import { useClientSort } from "../lib/useSort.ts";
 import { usePaged } from "../lib/usePaged.ts";
-import { TopVulnerableApplicationsCard, VulnBreakdownBlock } from "../components/VulnSummary.tsx";
+import { TopVulnerableProjectsCard, VulnBreakdownBlock } from "../components/VulnSummary.tsx";
 import { MaliciousAlert } from "../components/MaliciousAlert.tsx";
 import {
   fromVulnFilter,
@@ -16,7 +17,7 @@ import {
 } from "../components/VulnFilter.tsx";
 import { useUrlState } from "../lib/useUrlState.ts";
 import { ExportTableButton, exportDate, FullListsProvider } from "../components/ExportTable.tsx";
-import { formatDate, formatNumber, formatRelative } from "../lib/format.ts";
+import { formatDate, formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
 import {
   useCoverageGaps,
   useDashboardStats,
@@ -31,7 +32,6 @@ import {
   EmptyState,
   ErrorBanner,
   LoadingBlock,
-  Mono,
   PageHeader,
   PageNumbers,
   Table,
@@ -44,7 +44,7 @@ import {
 /**
  * A tile whose whole surface is a link into a pre-filtered list.
  *
- * The number is not the point - "14 stale applications" is only useful if the
+ * The number is not the point - "14 stale projects" is only useful if the
  * next click shows you which fourteen. Every counter here that can be filtered
  * for is a link, and the ones that cannot be are rendered plainly rather than
  * as dead links that look clickable.
@@ -126,18 +126,10 @@ export function DashboardPage() {
   */
   const recentSort = useClientSort(
     recent.data,
-    { application: "text", build: "text", branch: "text", packages: "number", received: "date" } as const,
+    { project: "text", packages: "number", received: "date" } as const,
     { sortBy: "received" },
     (scan, f) =>
-      f === "application"
-        ? (scan.applicationName ?? "")
-        : f === "build"
-          ? scan.buildNumber
-          : f === "branch"
-            ? scan.branch
-            : f === "packages"
-              ? scan.componentCount
-              : scan.createdAt,
+      f === "project" ? (scan.projectName ?? "") : f === "packages" ? scan.componentCount : scan.createdAt,
     (scan) => scan.id,
   );
   const recentPaged = usePaged(recentSort.rows, 10);
@@ -186,43 +178,43 @@ export function DashboardPage() {
         }`}
       >
         <Link
-          to="/applications"
+          to="/projects"
           className="block rounded-lg border border-border-base bg-bg-raised px-4 py-3 transition-colors hover:border-border-strong hover:bg-bg-subtle"
         >
-          <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">Applications</p>
+          <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">Projects</p>
           <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
-            <span className="nums text-2xl font-semibold text-text-base">{formatNumber(s.applications.active)}</span>
+            <span className="nums text-2xl font-semibold text-text-base">{formatNumber(s.projects.active)}</span>
             <span className="text-xs text-text-muted">active</span>
-            <span className="nums ml-2 text-[15px] font-semibold text-text-muted">{formatNumber(s.applications.inactive)}</span>
+            <span className="nums ml-2 text-[15px] font-semibold text-text-muted">{formatNumber(s.projects.inactive)}</span>
             <span className="text-xs text-text-faint">inactive</span>
           </p>
-          <p className="mt-0.5 text-xs text-text-muted">{formatNumber(s.applications.total)} registered</p>
+          <p className="mt-0.5 text-xs text-text-muted">{formatNumber(s.projects.total)} registered</p>
         </Link>
         <StatTile
-          label="Packages in use"
+          label="Packages In Use"
           value={s.components.inCurrentUse}
           hint={`${formatNumber(s.components.distinct)} known across all history`}
           to="/search"
         />
         <StatTile
-          label="Stale applications"
-          value={s.applications.stale}
+          label="Stale Projects"
+          value={s.projects.stale}
           hint={`Active, but no scan in ${s.staleThresholdDays} days`}
-          tone={s.applications.stale > 0 ? "warn" : "ok"}
-          to="/applications?staleOnly=true"
+          tone={s.projects.stale > 0 ? "warn" : "ok"}
+          to="/projects?staleOnly=true"
         />
         <StatTile
-          label="Never scanned"
-          value={s.applications.neverScanned}
+          label="Never Scanned"
+          value={s.projects.neverScanned}
           hint="Registered, no SBOM received"
-          tone={s.applications.neverScanned > 0 ? "warn" : "ok"}
+          tone={s.projects.neverScanned > 0 ? "warn" : "ok"}
         />
         {isAdmin ? (
           <StatTile
-            label="Awaiting confirmation"
-            value={s.applications.pendingConfirmation}
-            hint={s.applications.pendingConfirmation > 0 ? "Scans under an unrecognised name" : "Nothing to triage"}
-            tone={s.applications.pendingConfirmation > 0 ? "warn" : undefined}
+            label="Awaiting Confirmation"
+            value={s.projects.pendingConfirmation}
+            hint={s.projects.pendingConfirmation > 0 ? "Scans under an unrecognised name" : "Nothing to triage"}
+            tone={s.projects.pendingConfirmation > 0 ? "warn" : undefined}
             to="/admin/pending"
           />
         ) : null}
@@ -249,12 +241,12 @@ export function DashboardPage() {
           />
           <VulnBreakdownBlock report={vulns.data} />
           {/*
-            Applications only. The package and advisory rankings answer "what should we fix
+            Projects only. The package and advisory rankings answer "what should we fix
             centrally", which is an analysis question and lives on the analytics page; this
             page answers "whose estate needs attention today".
           */}
           <div className="mt-4">
-            <TopVulnerableApplicationsCard report={vulns.data} />
+            <TopVulnerableProjectsCard report={vulns.data} />
           </div>
           <p className="mt-2 text-xs text-text-faint">
             <Link to="/analytics" className="text-accent hover:underline">
@@ -268,18 +260,18 @@ export function DashboardPage() {
 
       {/*
         The one ranked list the overview keeps besides vulnerabilities, because it is a work
-        queue rather than an analysis: an application nobody is scanning is invisible to
+        queue rather than an analysis: a project nobody is scanning is invisible to
         every other number on this page, and burying that on a page people open occasionally
         is how an estate quietly stops being covered.
       */}
       {/* Both are narrow, so they share a row; each pages through its own list. */}
-      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] items-start gap-4 2xl:grid-cols-2">
+      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-2">
       <NeedsAttentionCard />
 
       {/* --- recent activity ------------------------------------------------ */}
       <Card>
         <CardHeader
-          title="Recent scans"
+          title="Recent Scans"
           subtitle="The last builds to report an SBOM."
           actions={
             <ExportTableButton
@@ -287,10 +279,8 @@ export function DashboardPage() {
               filename="recent-scans"
               rows={recentSort.rows}
               columns={[
-                { header: "Application", value: (s) => s.applicationName, width: 36 },
-                { header: "Current build", value: (s) => (s.isLatest ? "yes" : "no"), width: 12 },
-                { header: "Build", value: (s) => s.buildNumber },
-                { header: "Branch", value: (s) => s.branch, width: 24 },
+                { header: "Project", value: (s) => s.projectName, width: 36 },
+                { header: "Current Build", value: (s) => (s.isLatest ? "yes" : "no"), width: 12 },
                 { header: "Packages", value: (s) => s.componentCount, width: 10 },
                 { header: "Received", value: (s) => exportDate(s.createdAt), width: 18 },
               ]}
@@ -309,21 +299,15 @@ export function DashboardPage() {
             <Table>
               <thead>
                 <tr>
-                  <Th minWidth="180px" onSort={() => recentSort.toggle("application")} sorted={recentSort.stateOf("application")}>
-                    Application
-                  </Th>
-                  <Th onSort={() => recentSort.toggle("build")} sorted={recentSort.stateOf("build")}>
-                    Build
-                  </Th>
-                  <Th onSort={() => recentSort.toggle("branch")} sorted={recentSort.stateOf("branch")}>
-                    Branch
+                  <Th minWidth="180px" onSort={() => recentSort.toggle("project")} sorted={recentSort.stateOf("project")}>
+                    Project
                   </Th>
                   <Th
                     onSort={() => recentSort.toggle("packages")}
                     sorted={recentSort.stateOf("packages")}
                     align="right"
                   >
-                    Packages
+                    <span title="Packages" className="normal-case">PKGs</span>
                   </Th>
                   <Th onSort={() => recentSort.toggle("received")} sorted={recentSort.stateOf("received")}>
                     Received
@@ -335,10 +319,10 @@ export function DashboardPage() {
                   <Tr key={scan.id}>
                     <Td>
                       <Link
-                        to={`/applications/${scan.applicationId}`}
+                        to={projectHref(scan)}
                         className="font-medium text-accent hover:underline"
                       >
-                        {scan.applicationName}
+                        {scan.projectName}
                       </Link>
                       {scan.isLatest ? (
                         <>
@@ -348,18 +332,15 @@ export function DashboardPage() {
                         </>
                       ) : null}
                     </Td>
-                    <Td>
-                      <Link to={`/scans/${scan.id}`} className="text-accent hover:underline">
-                        {scan.buildNumber ? `build ${scan.buildNumber}` : "view scan"}
-                      </Link>
-                    </Td>
-                    <Td>
-                      <Mono>{scan.branch ?? " - "}</Mono>
-                    </Td>
                     <Td align="right" className="nums">
                       {formatNumber(scan.componentCount)}
                     </Td>
-                    <Td title={scan.createdAt}>{formatRelative(scan.createdAt)}</Td>
+                    {/* The time opens the scan: it is the one thing that tells two builds of a project apart. */}
+                    <Td title={formatDateTime(scan.createdAt)}>
+                      <Link to={`/scans/${scan.id}`} className="text-accent hover:underline">
+                        {formatRelative(scan.createdAt)}
+                      </Link>
+                    </Td>
                   </Tr>
                 ))}
               </tbody>
@@ -381,10 +362,10 @@ export function DashboardPage() {
 }
 
 /**
- * Applications the inventory cannot see, plus the queue of ones it has not been told about.
+ * Projects the inventory cannot see, plus the queue of ones it has not been told about.
  *
  * Deliberately the only non-vulnerability table on this page. Every other figure here is
- * computed from applications that *do* report, so an application that stopped reporting
+ * computed from projects that *do* report, so a project that stopped reporting
  * silently improves them - this is the row that says the numbers above are incomplete.
  */
 function NeedsAttentionCard() {
@@ -396,12 +377,12 @@ function NeedsAttentionCard() {
   return (
     <Card>
       <CardHeader
-        title="Needs attention"
-        subtitle="Active applications that have gone quiet, longest-silent first. Never-scanned applications sort above stale ones."
+        title="Needs Attention"
+        subtitle="Active projects that have gone quiet, longest-silent first. Never-scanned projects sort above stale ones."
         actions={
           gaps.length > 0 ? (
             <>
-              <Link to="/applications?staleOnly=true" className="text-xs text-accent hover:underline">
+              <Link to="/projects?staleOnly=true" className="text-xs text-accent hover:underline">
                 See all
               </Link>
               <ExportTableButton
@@ -409,9 +390,9 @@ function NeedsAttentionCard() {
                 filename="needs-attention"
                 rows={gaps}
                 columns={[
-                  { header: "Application", value: (a) => a.name, width: 36 },
-                  { header: "Last build", value: (a) => exportDate(a.lastScanAt), width: 18 },
-                  { header: "Days silent", value: (a) => a.daysSinceScan, width: 12 },
+                  { header: "Project", value: (a) => a.name, width: 36 },
+                  { header: "Last Build", value: (a) => exportDate(a.lastScanAt), width: 18 },
+                  { header: "Days Silent", value: (a) => a.daysSinceScan, width: 12 },
                 ]}
               />
             </>
@@ -425,24 +406,24 @@ function NeedsAttentionCard() {
       ) : gaps.length === 0 ? (
         <EmptyState
           title="Full coverage"
-          hint="No active application is stale or unscanned."
+          hint="No active project is stale or unscanned."
         />
       ) : (
         <TableWrap>
           <Table>
             <thead>
               <tr>
-                <Th minWidth="180px">Application</Th>
-                <Th>Last build</Th>
-                <Th align="right">Silent for</Th>
+                <Th minWidth="180px">Project</Th>
+                <Th>Last Build</Th>
+                <Th align="right">Silent For</Th>
               </tr>
             </thead>
             <tbody>
               {paged.pageRows.map((a) => (
-                <Tr key={a.applicationId}>
+                <Tr key={a.instanceId}>
                   <Td>
                     <Link
-                      to={`/applications/${a.applicationId}`}
+                      to={projectHref(a)}
                       className="font-medium text-accent hover:underline"
                     >
                       {a.name}

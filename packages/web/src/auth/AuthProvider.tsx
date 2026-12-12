@@ -49,7 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutMutation = useMutation({
     mutationFn: () => api.post<void>("/auth/logout"),
     onSettled: () => {
-      // Clear everything, not just the session: cached application and component
+      // Clear everything, not just the session: cached project and component
       // data belongs to the session that fetched it and must not be visible to
       // whoever signs in next on this browser.
       queryClient.clear();
