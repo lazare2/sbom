@@ -7,8 +7,8 @@ Two ways in, same compose file:
 
 | | You need on the target | Use when |
 |---|---|---|
-| [**Pull from a registry**](#option-1--pull-from-a-registry) | `docker-compose.yml` + `.env` | The machine can reach your registry |
-| [**Offline bundle**](#option-2--offline-bundle) | This whole folder, including `images.tar` | No internet, or no registry |
+| [**Pull from a registry**](#option-1---pull-from-a-registry) | `docker-compose.yml` + `.env` | The machine can reach your registry |
+| [**Offline bundle**](#option-2---offline-bundle) | This whole folder, including `images.tar` | No internet, or no registry |
 
 ---
 
@@ -239,7 +239,7 @@ machines sharing a session-signing key.
 | Back up | see [Backups](#backups) |
 
 Never add `-v` to `docker compose down`: it deletes the volumes, that is every scan,
-every application and every stored SBOM, with no undo. Upgrades never need it.
+every project and every stored SBOM, with no undo. Upgrades never need it.
 
 ---
 
@@ -264,8 +264,8 @@ curl -f -X POST http://<this-machine>:8080/api/v1/scans \
 are designed around. Only `sbom` and `app_name` are required.
 
 An `app_name` the platform has never seen is **not** an error: it creates the
-application as *awaiting confirmation* and stores the scan. An admin resolves it
-later under **Admin → Awaiting confirmation**. Losing a build's SBOM because
+project as *awaiting confirmation* and stores the scan. An admin resolves it
+later under **Admin → Projects → Awaiting confirmation**. Losing a build's SBOM because
 nobody pre-registered the repo would be the worse outcome.
 
 ---
@@ -383,13 +383,13 @@ everything else:
 
 Your own systems, if you connect them: single sign-on (for Microsoft Entra ID,
 `login.microsoftonline.com` and `graph.microsoft.com`), the mail relay, JFrog Xray, and your
-Active Directory domain controllers (**LDAPS, TCP 636**, Administration → Directory). LDAPS is
+Active Directory domain controllers (**LDAPS, TCP 636**, Admin → People & access → Directory). LDAPS is
 not web traffic: it does not go through `HTTPS_PROXY`, so the firewall must let the platform
 reach the domain controllers directly. On Windows Server that is the platform's virtual machine.
 
 Nothing else. No package registries, no Docker Hub, no telemetry. With none of these
 addresses open the platform still works fully; the databases are then installed by
-uploading them in **Administration** (see [Vulnerability scanning](#vulnerability-scanning)).
+uploading them under **Admin → Scanning** (see [Vulnerability scanning](#vulnerability-scanning)).
 
 Inbound, people need only the web port (`SBOM_PORT`, 8080 by default) and CI servers the
 same port for `POST /api/v1/scans`.
@@ -409,7 +409,7 @@ the new team's, and someone who leaves or is disabled loses them. People still s
 single sign-on; AD only decides which squads they are in. The platform only reads AD, and
 changes nothing there.
 
-It is the **Directory** module, off until you switch it on (Administration → Directory).
+It is the **Directory** module, off until you switch it on (Admin → People & access → Directory).
 
 ### What to ask IT for
 
@@ -428,7 +428,7 @@ It is the **Directory** module, off until you switch it on (Administration → D
 
 ### Setting it up
 
-1. **Administration → Directory**: fill in the connection, **Save connection**, then **Test
+1. **Admin → People & access → Directory**: fill in the connection, **Save connection**, then **Test
    connection**. A failure names the step: server unreachable, certificate not trusted, wrong
    password, wrong base DN.
 2. Switch **Directory module on**.
@@ -474,7 +474,7 @@ Two Docker volumes hold everything:
 
 | Volume | Contents | Back up |
 |---|---|---|
-| `sbom-platform_db-data` | Applications, scans, components, users, audit trail | **yes** |
+| `sbom-platform_db-data` | Projects, scans, components, users, audit trail | **yes** |
 | `sbom-platform_sbom-blobs` | The original CycloneDX files, gzipped | **yes** |
 | `sbom-platform_grype-db` | Grype's vulnerability database | no - reproducible, and stale within a day |
 | `sbom-platform_trivy-db` | Trivy's vulnerability database | no - re-downloaded from `mirror.gcr.io` |
@@ -549,7 +549,7 @@ this by default).
 
 **Forgotten admin password** - there is no self-service reset; user emails are
 login identifiers, not mailboxes. Another admin can reset it under
-**Admin → Access → Users**. If no admin is reachable at all, the account can be given a
+**Admin → People & access → Users**. If no admin is reachable at all, the account can be given a
 fresh password directly:
 
 ```sh

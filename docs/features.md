@@ -1,0 +1,640 @@
+# What every page does
+
+The menu on the left has three parts: **Your Work**, **Estate** and **Reports**, with **Admin**
+below them for administrators. The environment is chosen at the top and applies to every page
+except the two that compare environments. The search box beside it finds a project, a package or a
+CVE.
+
+Every filter, sort order and page number is kept in the address bar, so a link you send opens the
+same view.
+
+## Your Work
+
+**My Projects** lists the projects a person works on, each with a status in words:
+
+| Status | Meaning |
+|---|---|
+| Fix now | A fix exists, and the vulnerability is used in real attacks, or is critical and can be attacked over the network |
+| Fix soon | A fix exists for something critical or high |
+| No recent build | Nothing uploaded for longer than the limit |
+| Nothing to do | None of the above |
+
+**My Teams** is for squad leads, tribe managers and administrators. For each squad it shows the
+projects by urgency, actions past their target date, accepted risks (those ending soon first) and the
+last four weeks. It downloads as a PDF. Target dates are set under **Admin → System →
+Configuration**.
+
+## Environments
+
+**Environments Overview** shows every project on one row with a column per environment: which build
+runs there, and whether it is behind, missing or stale. Numbers are never added up across
+environments.
+
+The **project page** (`/projects/:id`) shows one project in all its environments, and every open
+finding once with where it stands. Findings already fixed in an earlier environment are listed
+first: deploying that build is the cheapest fix.
+
+**Deploy** compares the build of one environment with another: what deploying it would fix, what it
+would bring in, and which packages change.
+
+Environments, their order and which one is production are set under **Admin → Projects →
+Environments**.
+
+## The main pages
+
+**Overview** is the first page after signing in. It shows tiles (projects, packages in use, stale,
+never scanned, and awaiting confirmation for administrators), the vulnerability figures, every
+project ranked by its findings, the projects that need attention, and recent scans.
+
+**Projects** lists the projects of the chosen environment with filters for name, squad, tribe, owner,
+operating system, runtime, status and staleness. Unconfirmed projects are shown to everyone with a
+badge; inactive ones are hidden until asked for.
+
+**Package search** has two modes behind one toggle. *One package* answers who
+ships X - one row per package, opening into where it is used - now or at any point
+in history. *A list* checks a whole pasted list at
+once and reports a verdict per package - see
+[Searching a list of packages](#searching-a-list-of-packages).
+
+**Inventory** answers *what is the estate made of?* The application dependencies in
+the most projects and the ones with the most critical and high advisories against
+the versions in use (distinct advisories, accepted risks left out), the base images by
+how many projects run them with those projects' base-image findings and the
+average per project, language runtimes, the ecosystem mix, version fragmentation,
+and the largest projects by package count (a size ranking, not a risk one).
+Base-image packages appear only in the base-image table: ranked beside
+dependencies they would take every row. Everything describes current builds of the
+projects the reader can see in the selected environment, and can be narrowed to
+some squads, tribes or groups (`?squad=…&tribe=…&group=…`, by name).
+
+**Analytics** answers *how is it moving?* Its **Report** tab is the management report:
+where vulnerabilities stand at the end of a period, what was added and fixed, new and
+removed projects, the top projects, packages, CVEs, squads and tribes, against a few earlier
+periods - downloadable as a PDF, which is also what the monthly email carries. Its **Team
+detail** tab shows which projects are fixing more than they introduce, how often each one
+builds, which need attention and why, what each build did to the findings of the build
+before it, and which packages to upgrade first. See
+[Analytics and the PDF report](#analytics-and-the-pdf-report).
+
+The overview and analytics split along *who acts on it*. The overview ranks
+**projects**, because that is who gets chased; analytics ranks **packages and
+advisories**, because that is what gets fixed - usually once, centrally, clearing
+several projects at a stroke.
+
+**A project in one environment** (`/projects/:id/environments/:environment`) has these tabs:
+
+| Tab | What it shows |
+|---|---|
+| Action plan | What to do now, one line per action, most urgent first. "Upgrade the base image" is one action even when it clears forty findings |
+| Current components | The latest build's dependencies |
+| Latest build changes | Removed / version-changed / added against the previous build |
+| Vulnerabilities | *Findings* (opens on all packages; narrow to application dependencies or base image) and *Recommendations* - one upgrade target per package, see [Fix recommendations](scanning.md#fix-recommendations). Shown only while scanning is on |
+| No longer used | Everything ever shipped that the current build does not contain, each with the build it was last seen in |
+| Scan history | Every build that submitted an SBOM, with its application and image vulnerabilities as Critical / High / Medium / Low (see below), plus **Upload SBOM** and, for admins, per-build **Delete** |
+
+Any historical build opens its own page with that build's component list and
+provenance - commit, branch, image, Syft version, and the SBOM SHA-256, so a
+downloaded SBOM can be verified against what was uploaded. "Compare with previous"
+opens a diff of any two builds, with the pair in the URL.
+
+**Vulnerabilities per build.** Each row of the Scan history tab shows the build's own
+dependencies (*Application vulns*) and its base image (*Image vulns*) separately, each as
+Critical / High / Medium / Low. A replaced build shows two lines: **Today**, counted
+against the current vulnerability database and moving with every update, and
+**Replaced**, the count saved at the moment a newer build became current and never
+changed afterwards. Together they separate "this build got worse because new CVEs were
+published" from "it was already this bad when it shipped". Builds replaced before
+this was recorded show `Replaced: -`; deleting the current build makes the one before it
+current again and clears its replaced figure.
+
+**Upload SBOM** on the Scan history tab takes a CycloneDX file and processes it
+exactly as a pipeline's - it becomes the project's current build. The dialog
+says so before you submit, because that is the consequence someone needs to know
+about rather than discover. Rows uploaded this way carry a `manual` badge whose
+tooltip names the uploader, and the build page shows *Uploaded by* where a CI scan
+shows its ingest token, along with the reason given. CI scans are not badged: the
+overwhelming default labelled on every row is noise, but a hand-uploaded build
+that looked identical to a pipeline's would misrepresent where the data came from.
+
+**Delete** appears on each history row for administrators, and on a build's own
+page. It is admin-only while upload is open to every signed-in user, and the
+asymmetry is deliberate: upload is append-only - a wrong SBOM is corrected by
+uploading the right one, with the wrong one still visible and attributed - whereas
+deletion destroys a record that diffs, the *No longer used* view and past reports
+point at, and nothing brings it back.
+
+Deleting the **current build is allowed**, and is the case the feature mostly
+exists for: an SBOM uploaded against the wrong project becomes its current
+state immediately, and the fix has to be able to reach it. The build before it is
+promoted, and the project's component list, findings and its contribution to
+every dashboard and analytics figure revert with it. The confirmation says which
+of those is about to happen - it reads differently for a current build, an older
+one, and a project's only build - because the history table cannot show it.
+Full contract in
+[`POST /api/v1/projects/:id/environments/:environment/scans`](api.md#post-apiv1projectsidenvironmentsenvironmentscans).
+
+*Latest build changes* folds a version bump into a single `changed` row rather
+than reporting it as one removal plus one addition. On a typical build almost
+every difference is an upgrade, and without that folding the genuine adds and
+drops are buried. Where the pairing is ambiguous - two versions added, one removed
+- the rows stay unpaired rather than being matched arbitrarily.
+
+**Package search** answers the cross-project question, package first. Each
+row is one package (its name within an ecosystem, once per environment - a total summed
+across estates would mix them) with the projects that use it now, the projects
+that dropped it, how many versions are in use, and - with scanning on - the distinct
+advisories against the versions in current builds and how many of those projects
+are affected. Accepted risks are left out, as everywhere else. Opening a row lists every
+version with its own counts and every project that uses or used the package,
+vulnerable or not, each linked to the build it was last seen in.
+
+An upgrade is not a removal: a project that moved from 1.0 to 1.1 still uses the
+package. The usage selector decides which packages are listed:
+
+| Scope | Question it answers |
+|---|---|
+| Currently used | Which packages does some project ship today, in any version? |
+| Previously used, not now | Which packages did some project *drop* entirely - and in which build was it last seen? |
+| Both | Everything, with both counts on every row |
+
+The second scope is why full scan history is retained. *Export every project*
+still produces the flat project × version list for a spreadsheet.
+
+All filter and pagination state lives in the URL, so a filtered view can be pasted
+into a ticket and opens the same way for the next person.
+
+## Admin
+
+Visible only to administrators, at `/admin`. The home page lists what is waiting for an
+administrator, most urgent first.
+
+| Section | Page | What it is for |
+|---|---|---|
+| **Projects** | Projects | Register, edit, delete. Deleting destroys the scan history; set a project to *inactive* when it is only no longer built |
+| | Awaiting confirmation | Projects a build created because its name matched nothing. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete |
+| | Attributes | The fields a project has, and which are required. See [Squad and tribe attributes](access.md#squad-and-tribe-attributes) |
+| | Environments | Create, order, mark as production |
+| **People & access** | Users, Squads, Tribes, Groups, Directory, Roles, Sign-in | See [Accounts, roles and access](access.md) |
+| **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners, accepted risks. See [scanning](scanning.md) |
+| | Modules | Switch whole parts of the platform on or off. Their data is kept |
+| **Integrations** | CI tokens | Create, revoke and delete the tokens pipelines upload with. Tokens set in the server's environment are listed too |
+| | Monthly Report | Generate, switch sending on or off, see what was sent. See [the monthly report](#the-monthly-management-report) |
+| **System** | Configuration | Values set once: see below |
+| | Audit log | Every administrative change, kept forever. It explains, for example, why a project has another one's builds after a merge |
+| | Error log | Requests that failed |
+
+The last active administrator cannot be demoted, deactivated or deleted, and nobody can do that to
+their own account. Old admin addresses redirect to the new ones.
+
+## The Configuration tab
+
+**Admin → System → Configuration** holds the values set during setup and rarely touched again: when
+a project counts as stale, target dates, the "needs attention" rules, how often to check for a newer
+vulnerability database, and the monthly report's mail server, recipients, schedule and text. Each
+card saves on its own.
+
+On/off switches are not here. They stay beside the information needed to decide: scanning on its own
+page, report sending beside its history.
+
+## Runtime platform
+
+Every SBOM already says what the image is built on, and the platform reads it out:
+the OS distribution from the `operating-system` component's `syft:distro:*`
+properties, and language runtimes from Syft's binary classifier. It surfaces as
+`Alpine 3.20.3 · Node.js 22.11.0` in these places:
+
+| Where | What |
+|---|---|
+| **Inventory → Base Images / Language Runtimes** | Project counts per OS and per runtime; every row links to the filtered list |
+| **Projects list → "Runs on"** | Per-project chips, plus **Operating system** and **Runtime** filters |
+| **Project detail → Runs on** | The current build's platform; chips link to "what else runs this" |
+| **Scan detail → Build provenance** | That build's platform, so a base-image bump is visible between two scans |
+
+The filters are the point: `?runtime=node&runtimeVersion=18.20.5` answers "which
+projects are still on Node 18".
+
+Two things this deliberately does not claim:
+
+- **It is not the base image name.** An SBOM describes a flattened filesystem,
+  not layer ancestry, so nothing here can report that the Dockerfile said
+  `FROM node:22-alpine` - only that Alpine and Node 22 files are present. Two
+  images from different bases with identical contents produce identical SBOMs.
+- **Only a closed list of runtimes counts.** A container has dozens of binaries;
+  reporting `busybox` and `bash` as "the runtime" would bury the one fact worth
+  surfacing. A library merely *named* `node` is not the interpreter either - only
+  binary-cataloged components are considered.
+
+`component.kind` records whether a row is a `library`, the `os`, or a `runtime`.
+All three stay searchable - "which images carry nginx" is a real question - but
+the OS and runtimes are excluded from the dependency aggregates, because ranking
+`alpine` alongside `log4j-core` would make the blast-radius list useless.
+
+Scans ingested before this existed show no platform. Because the raw SBOMs are
+retained, they can be filled in rather than lost:
+
+```bash
+npm run db:backfill:platform
+```
+
+That re-parses every stored blob, is idempotent, and is resumable if interrupted.
+
+## Exact or substring name matching
+
+Both searches take an **Exact name match** checkbox, and they default the opposite way on
+purpose.
+
+The single search defaults to **substring**, because you usually do not know the whole
+name - searching `log4j` should find `log4j-core`. The cost is that a search for `react`
+returns `reactive-element` and `reactor`, and if `react` itself is not deployed it returns
+nothing that looks like an answer. Ticking the box switches to a case-insensitive
+whole-name comparison; the two run genuinely different queries against different indexes
+(`component_name_lower_idx` for exact, the pg_trgm GIN index for substring), so this is a
+mode rather than a filter applied afterwards.
+
+The list search defaults to **exact**, because a pasted list is an audit: 200 names in,
+200 verdicts out. Substring matching there is available but changes what a row means - one
+line can match many packages, so the row reports the count and expands to name them, and
+each line is capped at 50 packages with the row saying when it hit the cap. The cap counts
+packages rather than (name, version) rows; `libc6` alone ships five versions here, so a
+row-based cap would let one deb package exhaust an entry's whole budget and then report
+"1 package matched (partial)".
+
+Exact is also the default the other way round for a practical reason: every list anyone has
+already saved and shared was run under exact matching, and re-opening one must not silently
+return a different answer.
+
+## Counts that open
+
+Any table cell showing a project count expands to name the projects: widely deployed
+packages, ecosystem mix, operating systems, language runtimes, vulnerable packages, and both
+counts on an advisory row. One cell component, so "click the number to see who" is learned
+once instead of per table.
+
+Every one of those lists is produced by the **same aggregate, under the same WHERE clause and
+the same FILTER, as the number it opens from**. That is a correctness constraint rather than a
+convenience. The app/base-image split is a shared SQL predicate rather than a column, so a
+list fetched from a separate endpoint could not be narrowed to the count's scope, and a
+scoped count of 3 above an unscoped list of 8 is a contradiction the reader cannot resolve.
+Entries are keyed to match what the count counts - name *and* version for packages, because
+eight vulnerable versions of `openssl` is one name and eight rows, and the difference is the
+whole finding.
+
+Lists are capped at `EXPANDABLE_LIST_CAP` and a row says so when it stops. Truncation is
+derived as `count > list.length` rather than carried as a flag, so it cannot drift out of step
+with the list. A count of **zero renders as a plain number**, not an expandable one: a control
+that opens onto an empty box is worse than the number it replaced.
+
+## Sorting any table
+
+Every table column that has a meaningful order is sortable by clicking its header. The
+caret cycles `↕` → the column's **natural** direction → the reverse, and alternates from
+there. There is no third click back to unsorted, because a table is always in some order;
+the neutral caret means "not sorting by this column".
+
+Natural direction comes from the column's type, declared once per table in
+`packages/shared/src/schemas/sort.ts` and consumed by both ends: text opens A→Z, counts and
+dates open at the largest and newest. That is the click that answers the question the column
+is usually opened for.
+
+Two things are deliberately not sortable. The `critical → low` severity breakdowns already
+carry their meaning in their order, and reordering one destroys the thing it is showing.
+Free-text and composite cells - an audit entry's jsonb detail, a list of versions, a
+`name + version` tool cell - have no single value to order by.
+
+A ranking that holds only the worst N rows says so in its title or subtitle, because sorting it
+reorders those N and nothing else. Read upwards it shows the least vulnerable *of the worst N*, not
+the safest projects. **Vulnerable Projects** on the Overview holds every project, ten per page.
+
+Underneath, the split matters more than the arrows. A **paginated** table must sort
+server-side: reordering the 50 rows on screen while the other 4,000 stay put is a control
+that looks like it works and answers a different question. So sort state lives in the URL
+alongside the filters, and every ORDER BY ends in a **unique** column. Without that last
+part, sorting on a column with duplicate values leaves tied rows in whatever order the plan
+chooses, and offset pagination then genuinely loses data - the same row appearing on two
+pages while another appears on none. It needs ties *and* a page boundary inside them to
+reproduce, and it reads as a data bug rather than a sorting one. `scripts/smoke-test.ps1`
+pages through several sorted lists with a page size of 3 and asserts the collected rows are
+exactly the total, with no duplicates.
+
+Sort columns are never interpolated from the request: each service maps its validated
+`sortBy` through a `switch` over literals. The one exception is sorting the projects
+list by a custom attribute, where the target is administrator-defined and cannot be a fixed
+enum - safe because a jsonb key is a *value* (`attributes->>$1`) and binds as an ordinary
+parameter.
+
+## Resizing columns
+
+Every table's columns can be resized by dragging the right edge of a heading; double-clicking
+an edge puts the table back to its default layout. Widths are remembered in the browser,
+keyed by the table's column headings, so the same list keeps its layout across projects.
+Columns that name a project start at a 280px minimum (`NAME_COLUMN_MIN_WIDTH`) so the
+name does not wrap beside fixed-width neighbours.
+
+The first drag measures every column and switches the table to fixed layout. Under automatic
+layout, widening one column makes the browser quietly redistribute all the others, which reads
+as the control not working.
+
+## Exporting a table
+
+Every table on a page has an **Export table** button that downloads it as an Excel workbook:
+the rows as the table currently shows them, under its current filters and in its current sort
+order. For a paginated table that means every matching page, not the page on screen; the
+browser walks the same API call the table makes, 200 rows per request, and stops at 50,000
+rows. A second sheet records what was exported, when, from which view, and whether the cap
+cut it short.
+
+- **Same data, same permissions.** The rows come from the reader's own session and
+  environment, so an export never holds anything its reader could not already see.
+- **Columns are declared per table, not scraped from the screen.** A severity breakdown
+  becomes four sortable columns, dates are real Excel dates, and lists that open on screen
+  (project names behind a count) are written out in full.
+- **Built in the browser.** The workbook is written by `packages/shared/src/xlsx.ts`, a small
+  dependency-free writer. Every string is an inline-string cell, so a value such as
+  `=HYPERLINK(...)` in a branch name stays text and is never evaluated.
+
+The SBOM download on project, build and group pages is now labelled **Export SBOM…** so
+the two are not confused. Package-list search keeps its own multi-sheet **Download Excel**.
+
+## Searching a list of packages
+
+**Package search → A list** takes a pasted list and checks all of it against the
+estate at once. A different question from the single search, and the difference
+shapes the output: "who ships log4j" wants projects, but "of these 40 packages
+from an advisory, which are we exposed to" wants a verdict on all 40 -
+**including the misses**, because if three are present the answer is mostly about
+the other thirty-seven.
+
+One package per line, with or without a version. The parser accepts the forms
+people actually have on their clipboard:
+
+| Input | Read as |
+|---|---|
+| `express` | every version of express |
+| `express@4.19.2` | that exact version |
+| `@wb-track/shared-front@2.1.0` | scoped npm name, split on the **last** `@` |
+| `django==4.2.1` | pip pin |
+| `django >= 4.2` | range - **specifier dropped**, name matched across all versions |
+| `express 4.19.2` | whitespace, tab or comma separated |
+| `pkg:npm/keyv@6.0.0` | purl; the ecosystem constrains the match |
+| `com.fasterxml…:jackson-databind:2.17.2` | maven coordinate, matched on the artifact id |
+| `# note` | ignored |
+
+Parsing is **server-side** so the rules are one testable contract, `curl
+--data-binary @list.txt` works, and the response can echo back how every line was
+read. That echo is the point: silently misreading one line of a 200-line audit is
+the failure nobody notices. Lines that parse as nothing are reported as *not
+searched* rather than dropped.
+
+Four verdicts per package, not two:
+
+| Verdict | Meaning |
+|---|---|
+| **in use** | in at least one project's current build |
+| **removed** | shipped once, no current build has it |
+| **other version** | the package is deployed, but not at the version you asked for - the versions that *are* present are listed |
+| not found | never seen in any scan |
+
+"Other version" has to be its own answer. `express@4.0.0` being absent while
+express runs at 4.19.2 in four projects is a different and far more useful
+result than a bare "not found", and collapsing them would answer a security
+question wrongly.
+
+Three properties worth knowing:
+
+- **Every list gets a shareable URL.** The list travels in a POST body - several
+  hundred packages will not fit in a request line - so it is persisted and the
+  results live at `/search/list/:id`. Content-addressed, so resubmitting the same
+  list (reordered, re-cased, differently commented) returns the same link instead
+  of accumulating rows. Only the *question* is stored: results are recomputed on
+  every open, because a cached answer behind a permanent link would be stale data
+  wearing a current URL.
+- **Excel, not CSV.** `GET /components/bulk-search/:id/export.xlsx` returns a real
+  `.xlsx` - which earns its place by carrying four sheets in one file: provenance
+  and totals, the per-package verdict, the flat package × project matrix, and
+  the lines that could not be parsed. Headers are frozen and filtered, because the
+  first thing anyone does with a 200-row audit is filter it to the misses.
+- **Scope narrows the projects, not the verdict.** Whether a package exists at
+  all is always answered against full retained history, so "not found" means never
+  seen - not merely absent today.
+
+The list is capped at 1000 entries, and going over says so rather than silently
+reporting on a prefix. The query passes the parsed list to Postgres as arrays and
+`unnest`s them, which keeps it to four bind parameters regardless of length (a
+generated `IN (…)` list would hit the 65535-parameter ceiling) and gives every
+input line a row that a `LEFT JOIN` preserves even when nothing matches.
+
+Submitting persists a row as a signed-in user, which makes this the one read-scope
+route that writes. Rows are a few KB, bounded by the global rate limit, and
+`package_query.last_accessed_at` is indexed so a retention sweep can be added
+without a migration.
+
+## Analytics and the PDF report
+
+**Analytics** in the main nav has two tabs: **Report** (the default), the management report,
+and **Team detail**, the project-level view squads work from. Each has a **Download PDF**.
+
+### Report
+
+Where vulnerabilities stand at the end of a period, what changed during it, and how it
+compares with the periods before - written to be sent to management, and short enough to be
+read: four PDF pages.
+
+| Page | Contents |
+|---|---|
+| **Overview** | Projects scanned, new projects, open critical / high / medium / low with the change over the period, findings known to be exploited; the **what changed** table; open, added and fixed per severity for each period |
+| **Projects** | Top 10 projects by critical + high (with squad, tribe and exploited count); projects with exploited vulnerabilities and their CVEs |
+| **Packages and CVEs** | Top 10 packages by critical and high CVEs, with versions in use, projects and the fixed version; top 10 CVEs by how many projects have them |
+| **Teams** | Top 10 squads by critical + high, with how many of their projects have any; every tribe with its squads, projects and critical / high; the 5 squads with the most fixes and the 5 with the fewest |
+
+Settings, all URL state and carried by the PDF link: the **period** (last full month - the
+default -, last 2 weeks, last 90 days, or custom dates), the **history** (how many periods of
+the same length to show, 4 by default, the report's own included), and the squad / tribe /
+group filter.
+
+How the figures are made:
+
+- **End of day.** Every figure is the state at the end of a day in the report time zone,
+  from each project's latest build, read from the nightly vulnerability history (below). A
+  finished period reads the same whenever the report is opened.
+- **What changed** runs from the end of the day before the period to the end of its last day.
+  Added and fixed count only projects present at both ends; projects that first appear during
+  the period, and projects deleted or deactivated during it, get their own lines. So the
+  table always adds up - start + added - fixed + new projects - removed projects = end - and a
+  wave of newly onboarded projects is never read as findings added.
+- **Fixed** in that table is anything that left an existing project; the line under it says
+  how many were real fixes, accepted risks or advisories the database withdrew. The squad fix
+  rankings count real fixes only.
+- **One finding** is one advisory on one package in one project, whatever number of versions
+  of the package the project carries. The Vulnerabilities page counts per version, so its
+  totals can be higher.
+- **Packages built from one source** (libssl3, libcrypto3 and openssl from openssl) are one
+  row in the package table, named after the source, with the installed names under it.
+- Critical, high, medium and low only; accepted risks are left out everywhere.
+
+`GET /api/v1/analytics/management` returns the report as JSON and
+`GET /api/v1/analytics/management.pdf` as a PDF; both take `period`, `from`, `to`, `history`,
+`squad`, `tribe` and `group`.
+
+### The vulnerability history
+
+A background job records, once a night just after midnight in the report time zone, each
+project's open findings at the end of the day (`vuln_snapshot_day`) and when each finding
+appeared and left (`vuln_finding_span`, written only when something changes). A missed night
+is caught up at the next start; a day with no record reads as the one before it.
+
+The first time it runs - a couple of minutes after the first start of a version that has it -
+it rebuilds the past from each project's build history, judged by today's vulnerability
+database and today's accepted risks. Those days are marked as rebuilt, and the report says so
+for any period that reaches into them. Deleting a project does not change the history: past
+reports keep it.
+
+### Team detail
+
+Each tab and its PDF are rendered from one call. That is deliberate: a printed report and a
+screen that disagree about the same figure is the failure that destroys trust in a reporting
+tool, and the only reliable prevention is for them to be two renderings of one payload rather
+than two query paths that happen to be written similarly.
+
+Team detail is about movement per project - what the inventory looks like is the Inventory
+page. Every section describes the projects the reader can see in
+the selected environment, never inactive ones, and can be narrowed to squads, tribes or
+groups (`?squad=...&tribe=...&group=...`); the narrowing reaches every section. Its PDF is
+`GET /api/v1/analytics/report.pdf?periodDays=30`.
+
+| Section | What it measures |
+|---|---|
+| **Projects that need attention** | Projects with at least one flag, each with the sentence that explains it: an open known-exploited advisory; a critical finding with a fix open longer than the configured days; a build overdue against the project's own pace (or a fixed limit); builds in the window that introduced more findings than they fixed |
+| **Progress** | Per project, squad or tribe (a toggle): findings fixed and introduced by builds in the window, the net, open critical / high now and the change since the start of the window, builds in the window, the average days between builds, and the mean days a critical or high finding stayed before a build removed it |
+| **Build to build** | What each build did to the findings of the build before it - fixed, introduced and unchanged, with critical and high apart - averaged per build over the window and for the latest build, application dependencies and base image separately |
+| **Packages to upgrade first** | Application dependencies with critical or known-exploited advisories that have a fix, by how many projects one upgrade clears |
+| **Fragmentation getting worse** | Dependencies now run in more versions than at the start of the window |
+| **Dependency churn**, **New to the estate**, **Coverage gaps** | As before: package churn against each project's last build before the window, the supply-chain review queue, and the longest-silent projects |
+
+Three rules decide what the vulnerability figures mean:
+
+- **Today's knowledge.** Every build is compared using today's database, so "introduced"
+  means a change to a project's dependencies or base image brought a finding in. An
+  advisory published between two builds appears in both and counts as unchanged.
+- **Finding identity** is a package name within its ecosystem plus an advisory, so an
+  upgrade from one affected version to another is unchanged rather than one fixed and one
+  introduced.
+- **Identical rebuilds** - an SBOM byte-identical to the build before - are skipped in the
+  comparisons, since they changed nothing. They still count as builds for the build pace.
+
+Accepted risks are excluded everywhere. With scanning switched off the page shows build
+activity only, never zeros.
+
+The flag thresholds live under **Admin → System → Configuration → Needs Attention**. Build
+overdue has two modes: a **fixed** number of days for every project, or each project's
+**average** days between builds over a recent window (90 days by default), with an optional
+multiplier for slack (1.5× by default) and a floor (7 days) so a project that builds several
+times a day is not flagged after a quiet afternoon. A project with too few builds in that
+window (fewer than 3 by default) falls back to the fixed limit, and its flag says so. The
+critical-fix age (30 days by default) is set in the same place.
+
+The window (7 / 30 / 90 / 365 days) and the filter are URL state, and the PDF link carries
+both, so what you print is what you were looking at.
+
+## The monthly management report
+
+**Admin → Integrations → Monthly Report**, with its delivery settings under
+**Admin → System → Configuration**. The monthly report *is* the management report: the
+same payload and the same four-page PDF as **Analytics → Report → Download PDF**, generated
+for one environment over the month that just finished, with four months of history, and
+emailed with the headline figures in the body. One document, so what management is sent
+never disagrees with what the screen shows.
+
+Each run stores the report it was generated from alongside its PDF, so a report re-read a
+year later says exactly what it said when it was sent - live data and the vulnerability
+database will have moved on. The PDF is cached in the blob store, so the emailed
+attachment and a later download are the same bytes.
+
+Reports filed with the earlier analytics report keep rendering in that layout. Reports filed
+before that format (which compared monthly snapshots and attributed each change to a cause)
+keep their stored PDFs and remain downloadable from the history. Their
+snapshots were dropped by migration `0027`; the project count they were filed with is
+kept, and the figures they did not measure show as blank rather than zero.
+
+**Generate now** produces the report for the month so far, up to yesterday (on the first of
+the month, for the month before). It is not emailed and never stands in for the scheduled
+monthly report.
+
+### Scheduling and delivery
+
+Sent on the **first working day of each month** (weekends skipped) at an hour and timezone
+set in the panel, covering the month that has just finished. If the service is down at that
+hour it sends when it comes back.
+
+It cannot send the same month twice. That guarantee lives in the database - a unique index
+on `(environment, kind, period_start)` and a conditional claim on `sent_at` - not in application logic,
+because a process that is restarting is precisely the process that cannot be trusted to
+remember what it already did.
+
+Mail settings (server, port, encryption, sender, recipients, subject and body template) are
+edited in the panel rather than the environment. That is a deliberate exception to this
+project's rule that configuration belongs to whoever deploys: a relay address is not a
+credential or an executable path, and correcting it should not need a redeploy.
+
+The exception stops at credentials. **There is no password field**, and the host is
+validated as a bare hostname - `smtp://user:pass@host:25/` pasted into that box is rejected
+rather than interpreted. If your relay needs authenticating, that belongs in the
+environment with everything else secret.
+
+Template placeholders (`{{period}}`, `{{findings}}`, `{{critical}}`, `{{exploited}}`,
+`{{newProjects}}`, and the rest listed in the panel) are substituted literally.
+`{{attention}}` belongs to the earlier report and reads `n/a` in the current one. No expressions, no property access: the body is
+authored through a web form and rendered by the server. An unknown placeholder is left
+visible, so a typo arrives as `{{aplications}}` rather than as a blank.
+
+### Filtering the vulnerability figures
+
+The overview has one filter: **scope** (application dependencies
+/ base image / both) and **severity** (Critical, High, Medium, Low, Other). It is URL
+state (`?scope=app&severity=critical,high`), so a filtered dashboard can be pasted into a
+ticket, and the unfiltered totals are printed alongside as the reference point.
+
+Four properties are load-bearing, each pinned by a test:
+
+- **It narrows the vulnerability section only.** Severity means nothing for coverage,
+  churn, fragmentation or platform mix, so those always describe the whole estate. The
+  control sits inside the section rather than in the page toolbar for that reason.
+- **It recounts rather than filtering rows.** Under `severity=critical`, a project's
+  findings count *is* its critical count, and the rankings reorder accordingly - so "worst
+  on criticals" is answerable, not just "which projects have a critical".
+- **An excluded scope reads as excluded, never as zero.** `app` and `baseImage` come back
+  `null`, the base-image exposure section is dropped rather than shown empty, and the page
+  says "nothing here was counted, so this is not a statement that there are none". Same
+  rule as the feature flag, one level down.
+- **Rankings never use the combined total.** Application dependencies unless the filter
+  asks for base image alone. See [Application dependencies vs base image](scanning.md#application-dependencies-vs-base-image).
+
+`Other` folds negligible together with advisories no upstream feed has rated, so the five
+visible buckets always sum to the total. Unrated is a real answer rather than missing
+data - promoting it to Low would invent an assessment nobody made.
+
+Selecting every severity bucket is normalised back to selecting none, so "everything" has
+one representation. Without that the page would advertise a filter that excludes nothing,
+and the service would take the slow exact path to compute an answer the pre-aggregated
+snapshot already had.
+
+Three details worth knowing, because each is a number that would otherwise be
+quietly wrong:
+
+- **Churn is counted by package name, not by exact version.** A patch bump is one
+  upgrade, not one addition plus one removal. Counting identities would render a
+  routine dependency-update round as thousands added and thousands removed -
+  true, and useless.
+- **Projects with no build before the window are excluded from churn** and
+  reported separately, because every package in a first build would otherwise
+  register as an addition and swamp the real churn. A third count covers
+  projects that did not build inside the window at all, so the three buckets
+  account for every scanned project.
+- **The activity chart reconciles with the scans-in-window figure.** Buckets are
+  day- or week-aligned, so the first one starts earlier than the window; its lower
+  bound is clamped, or the bars would total more than the number printed beside
+  them.
+
+The PDF is generated server-side with `pdfkit` - vector text in a ~12 KB file, no
+headless browser in the API image, and a curl-able URL a scheduled job can archive
+monthly. `Cache-Control: no-store`, because the response embeds its own generation
+time and a cached copy would misreport its freshness.

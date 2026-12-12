@@ -1,0 +1,309 @@
+# API
+
+Everything is under `/api/v1`. The running server describes every address at `/api/v1/docs`, and as
+an OpenAPI document at `/api/v1/openapi.json`. That list is generated from the code, so trust it
+over the tables below.
+
+| Who calls | Signs in with |
+|---|---|
+| A pipeline uploading an SBOM | An ingest token, from **Admin → Integrations → CI tokens** |
+| A script | A personal token, from the **API Access** page |
+| The web app | A session cookie |
+
+## Ingestion API
+
+### `POST /api/v1/scans`
+
+`multipart/form-data`, authenticated with `Authorization: Bearer <ingest-token>`.
+
+| Field | Required | Notes |
+|---|---|---|
+| `sbom` | yes | CycloneDX JSON file from `syft -o cyclonedx-json` |
+| `app_name` | yes | Matched case-insensitively against project names, then aliases |
+| `commit_sha` | no | |
+| `build_number` | no | |
+| `pipeline_id` | no | |
+| `image_ref` | no | Falls back to the SBOM's `metadata.component` name |
+| `branch` | no | |
+| `environment` | depends | Name of the environment; see below |
+
+**Which environment a build goes to.** A token made for one environment always uploads there, and
+naming a different one is refused (403). A token made for any environment must be sent with
+`environment` (400 without it). Tokens from the server's `INGEST_TOKENS` setting use the default
+environment when none is named.
+
+```bash
+curl -f -H "Authorization: Bearer $SBOM_TOKEN" \
+  -F sbom=@sbom.json \
+  -F app_name=payments-api \
+  -F commit_sha=$GIT_COMMIT \
+  -F build_number=$BUILD_NUMBER \
+  -F image_ref=registry.example.com/payments/api:1.42.0 \
+  -F branch=main \
+  https://sbom.internal.example.com/api/v1/scans
+```
+
+Status codes are the contract, because pipelines call this with `curl -f`:
+
+| Code | Meaning |
+|---|---|
+| 201 | Scan committed and queryable |
+| 400 | Malformed request (missing/empty `sbom`, invalid `app_name`) - retrying won't help |
+| 401 | Bad or revoked ingest token |
+| 413 | SBOM exceeds `INGEST_MAX_SBOM_BYTES` |
+| 415 | Not `multipart/form-data` |
+| 422 | File is not a CycloneDX SBOM |
+| 5xx | Transient - safe to retry |
+
+**An unknown `app_name` is not an error.** It auto-creates a project with
+status `pending_confirmation` and ingests the scan against it. Losing a build's
+SBOM because nobody pre-registered the repo would be worse than giving an admin a
+queue to resolve.
+
+### `POST /api/v1/projects/:id/environments/:environment/scans`
+
+The same ingestion, reached by a signed-in person instead of a pipeline. Used by
+the **Upload SBOM** button on a project's Scan history tab, for the case
+where a pipeline is not wired up yet - or not wired up at all - and someone has a
+CycloneDX file in hand.
+
+`multipart/form-data`, authenticated with the **session cookie**. An ingest token
+does *not* work here, and that is deliberate: the two auth mechanisms live in
+separate plugin scopes so they cannot cross over, and a CI token able to post
+against an arbitrary project id would bypass `app_name` resolution, aliasing
+and pending auto-creation entirely.
+
+| Field | Required | Notes |
+|---|---|---|
+| `sbom` | yes | CycloneDX JSON, same parser and same `INGEST_MAX_SBOM_BYTES` limit |
+| `commit_sha` | no | |
+| `build_number` | no | |
+| `image_ref` | no | Falls back to the SBOM's `metadata.component` name |
+| `branch` | no | |
+| `note` | no | Why this was uploaded by hand; shown on the scan detail page |
+| `allow_duplicate` | no | `true` to store an SBOM this project already holds |
+
+**The resulting scan is a normal scan.** It becomes the project's current
+build, its packages are searchable across the estate, and it appears in diffs, the
+dashboard and the analytics report. This is enforced structurally rather than by
+convention: the route calls `IngestionService.ingestManual()`, which shares one
+private `store()` with the CI path, so the two cannot drift.
+
+Four differences from the CI endpoint, each because a human is on the other end
+rather than a `curl -f`:
+
+1. **The project comes from the URL.** Nothing is auto-created; an unknown id
+   is a 404. Someone uploading from a page they navigated to has already chosen
+   the target, and letting the SBOM's contents redirect it elsewhere would be a
+   surprise, not a convenience.
+2. **A byte-identical re-upload is a 409**, whose `error.details` names the
+   existing scan so the UI can link to it. A double-clicked button is far more
+   likely than a genuine need for the duplicate. Serialised by a per-project
+   advisory lock, so the check is a guarantee rather than a race. The CI endpoint
+   keeps the old behaviour - a pipeline re-scanning an unchanged artifact produces
+   identical bytes legitimately, and failing that would break builds over a
+   non-problem.
+3. **The uploader is recorded** on the scan (`source`, `uploaded_by_user_id`,
+   `uploaded_by_email`) and on the admin audit log as `scan.manual_upload`.
+4. **20 requests/minute**, against the CI endpoint's 600. Nobody uploads SBOMs by
+   hand at pipeline speed.
+
+```bash
+curl -f -b cookies.txt \
+  -F sbom=@sbom.json \
+  -F build_number=402 \
+  -F branch=main \
+  -F 'note=pipeline not wired up yet' \
+  https://sbom.internal.example.com/api/v1/projects/$PROJECT_ID/environments/$ENVIRONMENT/scans
+```
+
+**Any authenticated user may upload, not only admins.** This matches the trust
+level of the path it mirrors: CI ingest is authenticated by a token shared across
+pipelines, auto-creates projects with no human approval, and is usable by any
+pipeline author. Restricting the *named, audited* equivalent to admins while
+leaving the anonymous-by-design one open would be backwards, and it would block
+the case the feature exists for. The write is also append-only - history is never
+overwritten, and a wrong upload is corrected by uploading the right one. To make
+it admin-only, change the single `fastify.requireAuth` hook in
+`manual-upload.routes.ts` to `fastify.requireAdmin`.
+
+### Ingest tokens
+
+Tokens attest "a trusted CI system is calling", not which project is
+reporting - project identity comes entirely from `app_name`. Configure them
+two ways:
+
+- `INGEST_TOKENS=jenkins:<token>,gitlab:<token>` in the environment (also the
+  break-glass path if every DB token is revoked)
+- Named rows in `ingest_token`, created through the admin API, individually
+  revocable
+
+Only SHA-256 hashes are stored. A leaked token can write a scan under any
+project name; named tokens exist so the blast radius can be scoped and
+rotated per environment.
+
+### `scripts/scan_images.py` - scanning images without a pipeline
+
+For images that no pipeline builds: a vendor appliance, a base image tracked on
+its own, a project whose CI is not wired up yet. It holds a dictionary of
+project name to image reference, and for each entry runs `docker pull`, then
+`syft`, then posts the SBOM to `POST /api/v1/scans`.
+
+```python
+IMAGES = {
+    "checkout-web":   "registry.example.com/checkout/web:1.4.2",
+    "payments-api":   "docker pull registry.example.com/payments/api:3.0.1",
+}
+```
+
+The value can be a bare reference or the whole `docker pull ...` command, so a list
+pasted from a runbook works unedited. Flags survive and reach the pull -
+`docker pull --platform linux/amd64 nginx:1.27` does what it reads as - while the
+reference alone is what gets scanned and recorded on the build, because
+`--platform` describes how the image was fetched, not which image it is. The
+reference must be the last word, which is where docker wants it anyway.
+
+```bash
+export SBOM_API_URL=https://sbom.example.com
+export SBOM_INGEST_TOKEN=<from Admin -> Ingest tokens>
+python scripts/scan_images.py
+```
+
+Standard library only - no `pip install` - so it runs on a locked-down machine.
+It needs Python 3.8+, `docker`, and `syft` on PATH.
+
+| Flag | Effect |
+|---|---|
+| `--only NAME` | Process one entry. Repeatable |
+| `--no-pull` | Scan the local copy instead of pulling |
+| `--dry-run` | Pull and scan, but upload nothing |
+| `--no-proxy` | Ignore `HTTP_PROXY`/`HTTPS_PROXY` when uploading |
+| `--branch`, `--build-number` | Recorded on every scan in the run |
+
+The results are ordinary scans, indistinguishable from a pipeline's: current-build
+components, a diff against the previous run, vulnerability findings, and inclusion
+in the dashboard and reports. Re-running is the intended usage - each run adds a
+build, and the CI endpoint accepts an unchanged SBOM without complaint, so an image
+that has not moved records another build rather than failing.
+
+**A key that names no existing project creates one**, as `pending_confirmation`
+in Admin → Pending. That is how onboarding is meant to work, but it also means a
+typo makes a second project instead of an error - worth checking that queue
+after a first run. Names match case-insensitively, so `Checkout-Web` and
+`checkout-web` are one project.
+
+One image failing does not stop the rest; the run reports what failed and exits
+non-zero, so a scheduled invocation is visibly broken rather than quietly
+half-done. Only 5xx and transport errors are retried - a 4xx means the request
+itself is wrong and will be wrong again.
+
+**If an upload dies with the connection closed and no reply**, the API is rarely
+the culprit: it accepts up to `INGEST_MAX_SBOM_BYTES` (64 MB by default) and
+answers an oversized body with a 413. Silence means something in between hung up
+instead - a reverse proxy's `client_max_body_size` (the bundled nginx sets `1g`,
+but a proxy in front of it may not), or a corporate proxy. The script names any
+proxy it is using in its header line, and `--no-proxy` bypasses it. To tell the
+script apart from the network path, post the same file by hand:
+
+```bash
+curl -f -H "Authorization: Bearer $SBOM_INGEST_TOKEN"   -F sbom=@sbom.json -F app_name=my-service   "$SBOM_API_URL/api/v1/scans"
+```
+
+---
+
+## The rest of the API
+
+All under `/api/v1`, with the session cookie or a personal token. Read routes need any
+signed-in user; everything under `/admin` needs `role = admin`.
+
+### Read
+
+A project in one environment is addressed as `/projects/:id/environments/:environment`, where the
+environment is its id or its name. Rows about one project in one environment also carry an
+`instanceId`; `GET /project-instances/:id` says which project and environment that is.
+
+Up to 0.7.6 this was called an *application*, at `/applications/:id`, with `applicationId` and
+`applicationName` in the answers. **Those addresses and fields are gone.** The one exception is the CI
+upload, `POST /scans`: it takes `app_name` and answers with `applicationId`, `applicationName`,
+`applicationStatus` and `applicationCreated` as before, so no pipeline has to change. In the web
+app, bookmarks to the old pages still lead to the project.
+
+Access is given by project and covers every environment it runs in: see [access](access.md).
+
+| Route | Purpose |
+|---|---|
+| `GET /projects`, `GET /projects/:id` | Projects, and one project across its environments |
+| `GET /projects/:id/deploy-diff` | What deploying one environment's build to another would change |
+| `GET /environments/overview` | Every project with its build in each environment |
+| `GET /my-projects`, `GET /my-teams` | A person's own projects, and the squads they lead |
+| `GET /projects/:id/environments/:environment/action-plan` | What to do in this project |
+| `GET /find` | The header search: projects, packages, CVEs |
+| `GET /exports/projects/:id/environments/:environment` | SBOM download (CycloneDX or SPDX); add `/vex` for a VEX document. Also for scans and groups |
+| `GET /environments/:environment/projects` | List with search, attribute filters (`squad` and `tribe` match assignments), staleness, sorting |
+| `GET /projects/:id/environments/:environment` | Detail, including CI aliases |
+| `GET /projects/:id/environments/:environment/components` | Current build's packages |
+| `GET /projects/:id/environments/:environment/scans` | Scan history, each row carrying `source`, `uploadedByEmail` and `vulnerabilities` (`today`, `whenReplaced`, `replacedAt`) |
+| `POST /projects/:id/environments/:environment/scans` | Manual SBOM upload - see the ingestion section above |
+| `GET /projects/:id/environments/:environment/removed-components` | Ever shipped, not in the current build, with last-seen build |
+| `GET /projects/:id/environments/:environment/diff` | Compare two builds; defaults to latest vs. previous |
+| `GET /scans/:id` | Build provenance, with previous/next ids |
+| `GET /scans/:id/components` | That build's packages |
+| `GET /scans/:id/raw` | The original CycloneDX bytes, as uploaded |
+| `GET /components/packages` | Package-first search: one row per package per environment, with usage and advisory counts |
+| `GET /components/packages/detail` | One package in one environment: its versions and every project that uses or used it |
+| `GET /components/search` | Cross-project package search, one row per project and version (`scope=current\|historical\|all`) |
+| `POST /components/bulk-search` | Search a pasted package list; returns a verdict per line and a saved-list id |
+| `GET /components/bulk-search/:id` | Re-run a saved list, with its original text |
+| `GET /components/bulk-search/:id/export.xlsx` | The results as a four-sheet Excel workbook |
+| `GET /components/bulk-search` | Recently searched lists |
+| `GET /dashboard/stats` | Estate counters |
+| `GET /dashboard/top-components` | Packages by project count |
+| `GET /dashboard/platforms` | OS and runtime counts; also the filter options |
+| `GET /inventory/report` | Most-used and most-vulnerable packages, base images, runtimes, ecosystems, fragmentation (`?squad=&tribe=&group=&limit=`) |
+| `GET /analytics/management` | The management report as JSON (`?period=last_month\|last_2_weeks\|last_90_days\|custom&from=&to=&history=`, plus `squad`, `tribe`, `group`) |
+| `GET /analytics/management.pdf` | The same report as a four-page PDF |
+| `GET /analytics/report` | The team detail report as JSON (`?periodDays=7\|30\|90\|365`, plus the vulnerability filter) |
+| `GET /analytics/report.pdf` | The same report as a PDF, curl-able and date-stamped. Accepts the same filter, and prints it |
+| `GET /vuln-status` | Whether scanning is enabled, database age, sweep coverage. Readable when disabled |
+| `GET /vulnerabilities` | Estate-wide advisory search - "who is affected by CVE-X". 409 when disabled |
+| `GET /vulnerabilities/:id` | One advisory's blast radius: projects and the packages carrying it |
+| `GET /projects/:id/environments/:environment/vulnerabilities` | Findings for a project's current build, with the app/base-image split |
+| `GET /projects/:id/environments/:environment/vulnerabilities/recommendations` | One upgrade target per vulnerable package (`scope=all\|app\|os`, `verify=true\|false`) |
+| `GET /scans/:id/vulnerabilities` | Findings for one build, evaluated against today's database |
+| `GET /malicious` | Malicious-package findings. **409** `malicious_detection_disabled` when off |
+| `GET /malicious/:id` | One report, with every project it ever reached |
+| `GET /malicious-status` | Feature state. Readable in every condition, including disabled |
+| `GET /dashboard/malicious` | Estate summary. `null` when off or no feed installed |
+| `GET /dashboard/vulnerabilities` | Estate posture for the overview. `null` when disabled. `?scope=app\|os\|all&severity=critical,high,…` |
+
+### Admin
+
+| Route | Purpose |
+|---|---|
+| `POST/PATCH/DELETE /admin/projects/:id/environments/:environment` (register: `POST /admin/environments/:environment/projects`) | Register, edit, delete |
+| `POST /admin/projects/:id/environments/:environment/confirm` | Resolve a pending project |
+| `POST /admin/projects/:id/environments/:environment/merge` | Merge into another, optionally aliasing |
+| `POST/DELETE /admin/projects/:id/environments/:environment/aliases` | Manage CI name aliases |
+| `DELETE /admin/scans/:id` | Remove one build from a project's history |
+| `GET/PATCH /admin/malicious/settings` | Enable detection, interval, feed URL, alert recipients |
+| `POST /admin/malicious/update` | Fetch the feed now. 200 with `unreachable` when offline |
+| `GET /admin/malicious/history` | Feed refresh attempts, successful or not |
+| `POST/DELETE /admin/malicious/acknowledgements[/:id]` | Record or withdraw a decision |
+| `GET/POST/PATCH/DELETE /admin/users[/:id]` | Account management |
+| `POST /admin/users/:id/reset-password` | Issue a new password, returned once |
+| `POST/PATCH/DELETE /admin/attribute-definitions[/:id]` | Attribute schema |
+| `GET/POST/DELETE /admin/ingest-tokens[/:id]` | CI credentials. DELETE revokes; `?permanent=true` deletes and frees the name |
+| `GET/POST/PATCH/DELETE /admin/squads[/:id]` | Squads |
+| `PUT /admin/squads/:id/members`, `PUT /admin/squads/:id/access` | A squad's members, and its granted groups and projects |
+| `GET/PUT /admin/users/:id/squads` | One account's squads |
+| `GET/PUT /admin/squads/settings` | Whether every squad must belong to a tribe |
+| `GET/POST/PATCH/DELETE /admin/tribes[/:id]` | Tribes |
+| `PUT /admin/tribes/:id/squads`, `PUT /admin/tribes/:id/projects` | A tribe's squads, and the projects assigned to it |
+| `GET /admin/vuln/status` | Scanner, database, schedule and coverage, reported separately |
+| `PATCH /admin/vuln/settings` | Enable/disable scanning; set the check interval |
+| `POST /admin/vuln/update` | Update the database now. 200 with `unreachable` when offline |
+| `POST /admin/vuln/import` | Install a database from an uploaded archive (air-gapped) |
+| `POST /admin/vuln/sweep` | Match any pending packages now |
+| `GET /admin/vuln/history` | Every update attempt, including the ones with no route to the internet |
+| `GET/POST/DELETE /admin/vuln/suppressions[/:id]` | Accepted risks |
+| `GET /admin/audit-log` | Administrative history |

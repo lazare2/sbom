@@ -1,0 +1,560 @@
+# Vulnerability and malicious-package checks
+
+Two separate features, each with its own switch under **Admin → Scanning**, both off at first.
+
+## Vulnerability scanning
+
+Built in, using [Grype](https://github.com/anchore/grype), Trivy and OSV.dev together, and
+**off by default**.
+Enable it under **Admin → Scanning → Vulnerabilities**; the update interval is under
+**Admin → System → Configuration**.
+
+Grype ships inside the container image (`COPY --from=anchore/grype:v0.122.1`), pinned so
+findings are reproducible - results shift between releases, and the database schema is
+tied to the binary version. On a native install, `npm run grype:install` fetches the same
+pinned build into `var/bin/` after verifying its SHA-256 against a checksum committed in
+the script. Binaries already on `PATH` are used as-is.
+
+The **vulnerability database is not in the image.** It is ~141 MB compressed, expands to
+~1.9 GB, and Anchore rebuilds it about daily, so a baked copy would arrive stale and
+triple the image size. It lives on a volume and is fetched at runtime when an
+administrator asks for it. A fresh `docker compose up` downloads nothing.
+
+### Several scanners, one set of findings
+
+Every package is matched against **Grype, Trivy and OSV.dev**, and their findings are
+merged. **JFrog Xray** can be added from the same screen, and is off until an administrator
+ticks it. The switches are under **Admin → Scanning → Vulnerabilities**.
+
+No single database is complete. CVE-2026-47892 against spring-webflux 6.2.0 shows why:
+
+- **Grype** reported it with no fix. That is not a gap in Grype. GitHub's advisory records
+  the 6.2 line as "last affected 6.2.19" because the 6.2.20 fix is an *Enterprise
+  support only* Spring release that never reached Maven Central.
+- **Trivy and OSV** both report the open-source fix on the next release line, **7.0.9**.
+- The merged finding says "fixed in 7.0.9 · newer release line", and its hover text shows
+  what each scanner said.
+
+How it works:
+
+- **One finding per flaw.** Findings on the same package are the same finding when they
+  share a name: Grype's GHSA with a CVE alias, Trivy's CVE with the GHSA as a vendor id,
+  OSV's GHSA or distro id with the CVE upstream. A CVE links findings only when it is the
+  one CVE a finding is about, so a Debian bulletin that covers eight CVEs cannot chain eight
+  findings into one. Two ids from the *same* scanner stay two findings, except when Grype
+  reports one flaw under both its CVE and its GitHub advisory: those merge when that
+  advisory is the only one for the CVE on the package and neither names another CVE.
+- **Stable ids.** The merged finding keeps an id whose risk was accepted, else the id the
+  platform already stores for it, so accepted risks, history and links carry over. Otherwise it takes Grype's id, then a GHSA,
+  then a CVE.
+- **What it says.** Severity is the highest any scanner gave. Fix versions are every fix any
+  of them named that is newer than the installed version, lowest first. Descriptions,
+  aliases, CWEs and references are combined. `component_vulnerability.found_by` records
+  which scanners reported it, and `source_details` records what each one said: its own
+  id, severity, fix state and versions, and the version range it matched.
+- **"No fix yet", "fix unknown" and "won't fix" are three different answers** and are shown
+  as such. They used to render identically.
+- **Run the ones that work.** A scanner that is switched on but cannot run (binary missing,
+  database not downloaded, address not yet allowed through the firewall) is left out of
+  the sweep, and the admin screen says why. The sweep's watermark is the moment the set of
+  usable scanners or any of their databases last changed, so a database update, a scanner
+  switched on or off, or one that comes back all re-queue the estate. A scanner that fails
+  mid-match sits out for 30 minutes rather than blocking everything.
+- **Everything matches locally.** Each scanner downloads its database through the service's
+  proxy settings and matches offline. Nothing about the estate leaves the network except,
+  for OSV, the names of the ecosystems in use. Firewall openings needed:
+
+| Scanner | Downloads from | Volume |
+|---|---|---|
+| Grype | `grype.anchore.io` | `/data/grype-db`, ~4 GB |
+| Trivy | `mirror.gcr.io` (an OCI registry; set `TRIVY_DB_REPOSITORY` to use an internal mirror) | `/data/trivy-db`, ~2 GB |
+| OSV.dev | `osv-vulnerabilities.storage.googleapis.com` (one archive per ecosystem; not the malicious-package feed's address, which is GitHub) | `/data/osv-db`, ~1 GB |
+| JFrog Xray | your Xray server | none |
+
+Two measured exclusions keep the merged set fast and honest:
+
+- **Ubuntu is not sent to OSV** (`OSV_SKIP_DISTROS`). OSV's Ubuntu archive is about 800 MB,
+  and osv-scanner took 291 seconds just to load it for a single package, so every batch
+  holding one Ubuntu package timed out. The data is Canonical's own security notices, which
+  Grype and Trivy both read directly, so Ubuntu packages are still covered twice. With it
+  skipped, all three scanners assess this estate's 1,692 packages in about 100 seconds.
+- **Kernel header packages** (`linux-libc-dev`, `linux-headers-*`, `kernel-headers`) are not
+  sent to Trivy or OSV. Grype already ignores them by default: their source package is the
+  kernel, so every kernel CVE matches them, but a container runs on its host's kernel. On
+  this estate they were 1,601 of the 1,734 findings Trivy reported that Grype did not. The
+  other 133 are real coverage Grype lacked.
+
+Trivy has two quirks the adapter handles. It refuses an SBOM that mixes OS package types,
+and it matches Debian packages only by their *source* package. So each batch is split per
+distribution, and the source name is taken from Syft's `upstream` purl qualifier. OSV
+matches Debian by source package too.
+
+Trivy (`aquasec/trivy:0.76.2`) and osv-scanner (2.7.1, SHA-256-checked) ship in the API
+image beside Grype. On a native install, `npm run scanners:install` fetches both into
+`var/bin/`, checksum-verified. **Import from file** accepts Grype's `.tar.zst` or Trivy's
+`db.tar.gz`. OSV's databases can only be downloaded.
+
+### How findings are stored, and why it matters
+
+Findings are keyed on the **component**, not the scan - `component_vulnerability` joins a
+package version to an advisory. Three things follow:
+
+- **Re-evaluating the whole estate after a database update is one pass over distinct
+  packages.** Measured: 50,000 components in ~1m41s, against ~9s *per project* if each
+  build were scanned separately. That is what makes "rescan everything when the database
+  changes" cheap enough to do on every update.
+- **Every retained build is re-evaluated for free.** Opening a release from six months ago
+  shows what is known *today*, so a CVE published this morning immediately lists the
+  projects that have been shipping the affected version for months.
+- **Unconfirmed projects are covered with no special handling.** An SBOM whose
+  `app_name` matched nothing still auto-creates a `pending_confirmation` project, its
+  components are matched like any others, and its vulnerabilities are visible immediately.
+
+There is no job queue. The work list is derived from two columns:
+
+```sql
+WHERE vuln_scanned_at IS NULL
+   OR vuln_db_built_at IS NULL
+   OR vuln_db_built_at < <installed database build>
+```
+
+Installing a database moves the build timestamp, which makes every package pending again.
+The same expression covers a newly ingested package, the first time scanning is enabled, a
+new database, and a sweep killed halfway - so a restart needs no recovery logic, because
+there was never a queue to lose.
+
+### Application dependencies vs base image
+
+Every count is reported in two groups. Measured on a realistic container SBOM: **2,845
+findings, 2,817 of them (99%) from base-image OS packages.**
+
+The dashboards show a combined total *and* the split, with the split given the visual
+weight - the combined figure is the one that gets quoted in a meeting, and on a typical
+estate it is mostly a statement about base-image age. **No ranking is ever computed on the
+combined figure**: **Vulnerable Projects** ranks on application dependencies (or on
+base image alone, if the filter excludes dependencies), because ranking on the sum would
+order projects by base-image age and bury the handful of findings a team actually chose
+and can act on. Each row shows both halves in one column - `38 / 28` - so the pair reads as
+a pair rather than as two numbers to add up.
+
+### Where a package actually is
+
+Every finding - a CVE or a malicious package - carries the paths where the package was found
+in that build, and a label saying whether it belongs to the application or to the image
+underneath it.
+
+The data was already arriving and being thrown away. Syft records locations in the CycloneDX
+`properties` array as `syft:location:N:path` and `syft:location:N:layerID`; the parser read
+those properties only for the package type and discarded the rest. Nothing about how anyone
+scans had to change.
+
+**Paths live on the scan, not on the package.** `component` is a global, content-addressed
+row shared by every project that ships that exact package - one `lodash@4.17.21` row
+that a hundred scans point at - and the path is different in each of them. So the columns
+hang off `scan_component`, the per-scan join row.
+
+**OS packages deliberately store no path.** For `apk`, `deb` and `rpm`, the location Syft
+records is the *package manager's database*, not the package:
+
+```
+apk   /lib/apk/db/installed          identical for all 18 apk packages in an image
+deb   /var/lib/dpkg/info/<pkg>.list  185 of these in python:3.12-slim
+deb   /var/lib/dpkg/status           87 more
+```
+
+One deb package carried 81 such locations, none of which tell you where its files are.
+Showing them would send the reader to the wrong file, so they are dropped and the finding is
+labelled *Base image (OS package)* instead. That also removes nearly all the storage cost,
+since OS packages are the overwhelming majority of components in a container image.
+
+#### The four origins
+
+| Origin | How it is decided |
+|---|---|
+| **Base image (OS package)** | The ecosystem is a distro package manager. Certain, not inferred. |
+| **Image** | The path is under a system prefix - `/usr/lib`, `/usr/local/lib`, `/opt`, … |
+| **Application** | Anything else, including `/app` and `/usr/src/app`. |
+| **Unknown** | No location was recorded. Never rendered as either of the two above. |
+
+The middle two rest on a prefix list, which is the only heuristic in the feature. Two things
+make it acceptable: the list is small and auditable, and **the label is never shown without
+the path beside it** - a reader who sees *Image* above `/usr/src/app/node_modules/evil` can
+see instantly that the label is wrong and the path is right.
+
+Note what the list deliberately omits: a bare `/usr/` prefix. `/usr/src/app` is one of the
+most common WORKDIRs there is, and folding it into "image" would misfile the application's
+own dependencies in exactly the deployments most likely to be checking.
+
+#### Why not image layers
+
+The obvious rule - *a layer containing distro packages is the base image* - was measured
+against real images and does not work:
+
+```
+node:20-alpine     layer A {npm: 203, binary: 1}    layer B {apk: 18, npm: 1}
+python:3.12-slim   all three of its layers contain deb packages
+```
+
+On the first, the rule calls Node's 203 global npm packages "application" - but to anyone
+whose Dockerfile says `FROM node:20-alpine`, those are base image. On the second it has no
+discriminating power at all. The layer digest is still recorded, as ground truth to check
+against when the derived label looks wrong.
+
+#### Duplicates are merged, not dropped
+
+Syft emits the same package twice when it finds it in two layers or via two catalogers, and
+the parser collapses duplicates on identity hash. Those duplicate entries are precisely the
+ones carrying a location the first entry did not have. Collapsing without merging discards
+multi-location data on exactly the packages installed in more than one place - measured on
+`node:20-alpine`, merging raised the maximum locations on a single package from 1 to 5.
+
+Stored paths are capped at three per package per scan, with the true total kept alongside so
+a truncated list reads "Showing 3 of 81" rather than implying it is complete.
+
+#### Builds ingested before this existed
+
+`scan.locations_extracted_at` records whether anyone has looked. That is what keeps "this
+SBOM has no locations in it" distinct from "nobody has extracted this SBOM's locations yet" -
+without it both would render as the same blank cell.
+
+Older builds are recovered from the raw SBOMs already in the blob store, on the
+**Configuration** tab under *Package Provenance*. It runs in batches and reports what is
+left; each batch commits as it goes, so an interrupted run loses nothing. The card is not
+shown at all once nothing is pending. A build whose raw SBOM has since been pruned is
+reported as unreadable and left unmarked rather than being stamped as looked-at.
+
+### CVE first
+
+The same flaw can have a CVE, a GitHub id (GHSA) and distribution ids. Every list, report and
+comparison shows the **CVE**, with the others behind a "+N". An advisory shows its own id only when no
+CVE is known for it.
+
+This is display only. Links, accepted risks and files meant for other tools keep the id the platform
+stores. The rule is one function, `preferCve` in `packages/shared/src/advisory-id.ts`; the web app
+shows it with `<AdvisoryId>`.
+
+### One row per advisory
+
+The estate advisory table on the vulnerabilities tab answers the other direction: not "how
+bad is this project" but "how far does this CVE reach". One row per advisory, with the
+packages it affects and the projects running them now. Choose **Also older builds** to add advisories
+from older builds.
+
+The package cell is a **count that expands to the packages behind it**, and the reason it is
+a count at all is that one advisory affects many packages - there is no single name to put in
+the cell. The list travels on the row rather than being fetched when opened, which is a
+correctness constraint rather than an optimisation: the app/base-image split is a shared SQL
+predicate rather than a column, so a list fetched from the per-advisory endpoint could not be
+narrowed to the same scope, and a scoped count of 3 above an unscoped list of 8 is a
+contradiction the reader cannot resolve. One query, one WHERE clause, no disagreement
+possible. Entries are keyed on name **and** version to match what the count counts - eight
+vulnerable versions of `openssl` is one name and eight rows, and the difference is the whole
+finding.
+
+The project count opens the same way.
+
+Both halves report the same figures, including fix availability and known-exploited counts.
+That symmetry is why `scan_vuln_summary` carries `os_fixable` and `os_known_exploited`: "is
+a rebuild going to fix this" is the first question a reader has when they select base image
+as a scope, and it cannot be answered from a severity breakdown.
+
+The split is by **ecosystem**, not by `component.kind`, and that distinction is subtle
+enough to be worth stating: only the distro *marker* (`alpine 3.20`) is stored as
+`kind = 'os'`. The ~1,500 individual `pkg:deb/debian/...` entries in a real Syft SBOM are
+ordinary CycloneDX `library` components. Splitting on `kind` looks right on synthetic data
+and silently files the entire base image under "application dependencies" on real data.
+One definition lives in `modules/vulnerabilities/scope.ts` and every query uses it.
+
+### Filtering the advisory list
+
+**Vulnerabilities** has a filter panel over its one-row-per-advisory table:
+
+| Group | Filters |
+|---|---|
+| Where it ships | project, squad, tribe, group (each several at once), owner |
+| What it is | severity, package type, minimum CVSS, weakness (CWE), known exploited |
+| Fix and risk | fix state (available / no fix / unknown / won't fix), minimum EPSS, scanners that found it, first seen between two dates |
+| Also | CVE / GHSA / package search, package scope, current or also older builds, findings only one scanner reported, accepted risks |
+
+Every filter narrows the rows the counts are taken from rather than hiding advisories
+afterwards. An advisory in nine projects, filtered to squad Payments, shows the two
+Payments projects and their packages. **Export table** downloads exactly that, with
+the affected projects' squads and tribes as columns. CVSS and EPSS are sortable. The
+filters live in the URL (`?squad=payments&cvssMin=7&fixState=fixed`), and the API takes
+the same parameters on `GET /vulnerabilities`. Squads and tribes mean direct assignment,
+as on the Projects list.
+
+### What an advisory says
+
+For a library package, Grype's primary record is usually a GitHub advisory, and its
+`description` is only the advisory's title ("Spring Framework Header Predicate Bypass in
+WebFlux Functional Endpoints"). The paragraph that explains the flaw and lists the affected
+release lines arrives on the same match as a related NVD record. The parser now keeps both:
+the longest text becomes `description`, and the shorter title becomes `summary`. It also
+reads the CWE weakness ids, and takes CVSS, EPSS and reference links from the NVD record
+when the primary record lacks them. Measured on spring-webflux 6.2.0, the NVD text was the
+longer of the two for all fourteen advisories.
+
+The advisory page shows the title, the full write-up, a plain-language reading of the CVSS
+vector ("exploitable over the network, without any privileges…"), the EPSS probability and
+percentile, the weakness class with its name, and the references grouped into advisories,
+fixes and reports. Everything comes from data already in the database. Nothing is fetched
+or generated. The findings table shows each advisory's title under its id, and the enriched
+CycloneDX export carries the title as `description`, the full text as `detail` and the CWE
+numbers as `cwes`.
+
+Existing advisories pick up the fuller text the next time they are matched. Every database
+update re-queues the estate, so that happens within a day without any backfill.
+
+### Ingest stays fast
+
+`POST /api/v1/scans` returns **201 as soon as the SBOM is stored**, exactly as before.
+Matching happens in a background worker and findings appear seconds later. Synchronous
+matching would put Grype's runtime on every build (~9s for a 3,000-package image) and would
+force an impossible choice when Grype fails: fail a build whose SBOM stored perfectly, or
+return 201 while silently recording no vulnerabilities.
+
+Two settings are forced on every Grype invocation. `GRYPE_DB_AUTO_UPDATE=false` because
+Grype otherwise downloads a database mid-scan - measured at **96s versus 1.8s** for the
+same match - which on the ingest path would stall a CI request and on an air-gapped host
+would fail it. `GRYPE_DB_VALIDATE_AGE=false` because Grype refuses to match against a
+database older than five days, and a stale database still produces useful findings; the
+age is reported prominently instead.
+
+### Database updates
+
+Automatic on a schedule (**default 3 hours**, editable in the panel, bounded 30 minutes to
+7 days) and on demand with **Update now**. Both check the listing URL first, so an offline
+deployment gets a precise answer:
+
+```
+No internet connection to https://grype.anchore.io/databases/v6/latest.json
+```
+
+That is reported as a **state, not a failure**: HTTP 200 with `outcome: "unreachable"`, the
+previously installed database untouched, and nothing else in the platform affected.
+Ingestion, search, the dashboards and the report all continue exactly as normal. A
+permanently offline server does not log an error every three hours - the staleness warning
+in the panel is the signal.
+
+An update and a sweep are **mutually exclusive**, and the exclusion runs in both
+directions. Installing a database means deleting the old file, and a sweep holds that file
+open through the grype process it spawns. On Windows the unlink then fails - and it fails
+*after* grype has removed `import.json`, so a working installation is left
+present-but-invalid by an update that never landed. POSIX unlink-while-open hides the
+symptom, but a sweep matching against a file being swapped underneath it would attribute
+its findings to the wrong database build, so both orderings are refused everywhere:
+`outcome: "busy"`, nothing written to the history table, and the scheduler retries on its
+next tick. See `packages/api/test/unit/vuln-db-exclusion.test.ts`.
+
+Installing by hand, for a host with no route to the listing at all: fetch
+`latest.json`, take its **`path`** field - a filename, not a link - prepend the base URL,
+and upload the `.tar.zst` under **Admin → Scanning → Vulnerabilities**. The upload ceiling is
+`GRYPE_DB_MAX_UPLOAD_BYTES` (1 GiB), deliberately separate from `INGEST_MAX_SBOM_BYTES`:
+they differ by more than an order of magnitude, and sharing one limit meant tightening the
+ingest limit silently broke the only install path an air-gapped deployment has.
+
+Anchore rebuilds roughly daily, so a 3-hour check is a small listing request that usually
+transfers nothing, not eight 141 MB downloads a day.
+
+For an air-gapped machine, **Import from file** takes the `.tar.zst` archive through
+`grype db import`, with no network involved.
+
+### The status the pages show
+
+Every page asks whether scanning works. Starting the scanner programs takes seconds, so the server
+remembers the last answer and refreshes it in the background once it is a minute old. It is dropped
+when a database, the scanners or the switch changes. The admin page always asks for real.
+
+### What the admin panel shows
+
+Scanner and database are reported **separately**, because they fail independently and need
+different fixes. When the binary is missing, every resolution rule that was tried is listed
+with the reason it failed - "not found" alone tells nobody where to put it.
+
+There is deliberately **no field for the binary path.** A web form that sets an executable
+the server then runs is a remote-code-execution primitive, and this project is meant to be
+published; a default-on field like that becomes every deployer's vulnerability. The path is
+`GRYPE_PATH` in the environment, where changing it needs deployment access.
+
+### Accepted risks
+
+An administrator can accept a finding as a risk, with a required reason, for one package
+version, one project, or everything. Squad leads and tribe managers can accept one on a single
+project of theirs, with a reason and an end date. On a project it covers every environment. Accepted findings are **excluded from every
+count and ranking but never deleted** - a dashboard that only grows is one people stop
+reading, and a silently dropped finding is one nobody can audit later. They stay listed
+under Accepted risks with who accepted them and why.
+
+### Fix recommendations
+
+Each finding carries its own *fixed in*, so a package with five advisories offers five
+versions. The **Recommendations** view on a project's Vulnerabilities tab turns
+those into one target per package (grouped by ecosystem and name, across every version
+the build ships):
+
+1. **Minimum** - for each advisory, the lowest fix above the installed version; the
+   target is the highest of those, and never below a version already shipped. Three
+   advisories fixed in 1.2, 2.3 and 1.8 give *at least 2.3*.
+2. **Checked** - that version is put to the scanner as if it were a package (its purl
+   with the version substituted, qualifiers such as `distro=` kept). If it is itself
+   affected and a later fix exists, the next version is checked, up to five rounds. The
+   row then reads *2.8 - no known vulnerabilities*, with *not 2.3 - it is affected too*
+   beneath it, and **Why** shows the chain.
+
+Statuses: *no known vulnerabilities*, *N unfixed remain* (the best version still carries
+advisories with no fix), *not checked*, and *no fix published*. Packages with no fix are
+hidden behind a toggle, since on a base image they are usually most of the list. The
+scope filter (show all / application dependencies / base image) is shared with the
+Findings view, and accepted risks are excluded as everywhere else.
+
+The table is drawn first from stored findings, then the checked answer replaces it.
+Checks are cached in `fix_candidate_check`, keyed on the purl and the database
+watermark, so a new database re-checks and an unchanged one answers instantly. The first
+check of a large base image costs a scanner run per round (about 45 s for 76 Debian
+packages here); at most 400 packages are checked per request. A check holds the database
+open, so a database replacement waits for it, exactly as for a sweep.
+
+Version ordering is a cross-ecosystem heuristic (numeric runs, pre-release words, Debian
+`~` and epochs); the scanner check is what catches its mistakes. These are
+recommendations about vulnerabilities, not about compatibility.
+
+### Disabled means "not assessed", never "zero"
+
+The one invariant worth stating on its own. With scanning off:
+
+- Read endpoints answer **409 `vuln_scanning_disabled`**, not an empty list.
+- `analytics/report` and `dashboard/vulnerabilities` return `vulnerabilities: null`, not a
+  zero-filled object.
+- The nav item, the project tab and the dashboard cards are **absent**.
+- The PDF prints "Not assessed … the absence of findings below is not a clean result -
+  nothing was checked", and its methodology note tracks the flag.
+
+An empty findings list means the packages were checked and are clean. Rendering an
+unassessed estate the same way would be the most damaging thing this feature could do, so
+the two are distinguished at the status-code level and the client has to handle it
+explicitly rather than being able to fall into a plausible-looking zero.
+
+The same rule applies to the dashboard filter, one level down. A scope the filter excluded
+comes back as `null` rather than as zeros, the base-image exposure section is dropped rather
+than rendered empty, and the panel says *"nothing here was counted, so this is not a
+statement that there are none"*. Nullable types are what enforce it: a consumer cannot read
+`app.counts.critical` without first deciding what to do when `app` is absent.
+
+### Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GRYPE_PATH` | unset | Explicit binary path. Highest-priority resolution rule. |
+| `GRYPE_DB_CACHE_DIR` | `./var/grype-db` | Where the ~1.9 GB database lives. **Must be a volume in a container.** |
+| `GRYPE_DB_UPDATE_URL` | `https://grype.anchore.io/databases` | Point at an internal mirror to keep traffic inside the network. |
+| `GRYPE_DB_CA_CERT` | unset | CA for a mirror behind a TLS-inspecting proxy. |
+| `GRYPE_BATCH_SIZE` | `5000` | Packages per Grype invocation. Bounds memory and gives the sweep resume points. |
+| `GRYPE_SCAN_TIMEOUT_MS` | `600000` | Per-batch match timeout. |
+| `GRYPE_DB_UPDATE_TIMEOUT_MS` | `1800000` | Download timeout - 141 MB on a slow link. |
+| `GRYPE_REACHABILITY_TIMEOUT_MS` | `8000` | Listing probe. Short: it only answers "is there a route". |
+| `TRIVY_PATH` | unset | Explicit Trivy binary path; otherwise `var/bin`, then `PATH`. |
+| `TRIVY_CACHE_DIR` | `./var/trivy-db` | Trivy's ~1.7 GB database. **A volume in a container.** |
+| `TRIVY_DB_REPOSITORY` | `mirror.gcr.io/aquasec/trivy-db:2` | Where Trivy pulls its database. Point at an internal registry mirror if needed. |
+| `OSV_SCANNER_PATH` | unset | Explicit osv-scanner binary path. |
+| `OSV_DB_DIR` | `./var/osv-db` | The per-ecosystem OSV archives. **A volume in a container.** |
+| `OSV_SKIP_DISTROS` | `ubuntu` | Distributions not sent to OSV (or downloaded for it). See below. |
+
+The timeouts and the CA directory (`GRYPE_DB_CA_DIR`) apply to all three local scanners.
+
+Whether scanning is **on**, and the check interval, are not here - they are admin-editable
+rows in `setting`, because they are runtime decisions rather than deployment ones.
+
+Plan **~4 GB** for the database volume: 1.9 GB installed, plus the archive and its
+expansion during a replacement.
+
+---
+
+## Malicious packages
+
+A different problem from vulnerabilities, and treated as one throughout. A CVE is a flaw in a
+package you chose deliberately, fixed by upgrading. A malicious package **is** the attack:
+
+| | CVE | Malicious package |
+|---|---|---|
+| What is wrong | A legitimate package has a flaw | The package exists to attack you |
+| Fix | Upgrade | Remove it, **then rotate every credential the installing machine could read** |
+| Severity | CVSS 0-10 | Binary. There is no medium malware |
+| When the harm happens | When the vulnerable path runs | **At install time**, before anyone looked |
+
+That last row drives everything else. `npm install` runs `postinstall`; `pip install` runs
+`setup.py`. The payload executed on developer laptops and CI runners before the package was ever
+reported, so removing it does not undo the damage - the credentials on those machines are gone.
+
+### Current *and* historical, always
+
+Registries delete malicious packages once they are found; npm replaces them with a stub literally
+described as a "security holding package". So the registry no longer proves you ever had it, and
+neither does a lockfile whose version has moved on. **The retained scan history is the only
+surviving record**, and this feature is built around that.
+
+Every finding therefore carries two counts that are never collapsed:
+
+- **In current builds** - what can be removed today by rebuilding.
+- **Ever shipped** - every project that has ever contained it, in any retained build. This
+  number does not fall when the package is removed, because the payload already ran. It is the set
+  of pipelines whose secrets must be rotated.
+
+A finding with **0 current and 4 ever** is not a clean result. It is four pipelines that nobody has
+cleaned up, and a tool reporting only current builds would call that estate healthy.
+
+### The feed
+
+[OpenSSF `malicious-packages`](https://github.com/ossf/malicious-packages) - Apache-2.0, no account
+and no API key, pooled from GitHub, Amazon Inspector, Checkmarx, Datadog and others in OSV format.
+Roughly **236,000 reports**, overwhelmingly npm and PyPI, in a single ~41 MB archive.
+
+Chosen over querying OSV.dev per package (one request per component, unusable at estate scale) and
+over OSV's bulk archives, whose npm bundle is 220 MB because it carries every advisory rather than
+only the malicious ones.
+
+Matching needs no scanner binary and no multi-gigabyte database - it is a name lookup and a version
+test - so it refreshes every 6 hours by default and re-checks the whole component set in seconds.
+That speed is the point: a malicious release is usually pulled from its registry within a day, so a
+check that waited for a nightly scan would frequently be looking after the fact.
+
+Reports specify versions three ways, and all three are matched exactly:
+
+| Shape | Share of feed | Meaning |
+|---|---|---|
+| Every version | 89.7% | A typosquat or dependency-confusion stub. The **name** is the signal |
+| Explicit versions | 13.6% | A real package whose maintainer account was compromised. Only those releases |
+| Version range | 0.7% | Compared; when versions cannot be ordered the match is **reported**, not dropped |
+
+Withdrawn reports stop producing findings immediately - roughly 350 are retracted at any time - but
+the row is retained, because somebody may already have acted on it.
+
+### Acknowledging a finding
+
+Findings are never hidden. An admin records a decision - *investigating*, *remediated*, *not
+affected*, *false positive* - with a **mandatory note**, and the finding stays on the list carrying
+that label. There is deliberately no "accept the risk": that is a reasonable thing to say about a
+medium CVE in a library nobody calls, and not about a package whose purpose is to exfiltrate
+credentials.
+
+### Alerts
+
+Off by default. When enabled, an email goes to a configured list as soon as a finding appears, once
+per package per project - a package reaching a *second* project is news; the same pair
+re-detected every sweep is not. It reuses the SMTP relay configured for the monthly report, with its
+own recipient list, because the people who want a management summary monthly are rarely the people
+who should be interrupted for this.
+
+### What this is not
+
+**Not heuristic.** There is no install-script analysis, obfuscation scoring or typosquat
+edit-distance. One false "this looks malicious" against an internal package would destroy trust in
+the whole feature, and the tuning never ends. Everything here is a named report from a public
+database, with its reporters and a link to the original, so a claim can be checked before anyone
+starts revoking keys.
+
+**Not proof of safety.** These feeds are reactive. A package published in the last few hours may not
+be reported yet, so an empty result renders as *"no known malicious packages, as of ‹feed date›"* -
+never as a clean bill of health.
+
+**Not a build gate.** Ingest never rejects a scan because of what is in it.

@@ -1,0 +1,145 @@
+# Accounts, roles and access
+
+## In short
+
+- Access is given **by project**, and covers every environment the project runs in.
+- **Administrators** see and change everything.
+- Everyone else sees the projects they were given: directly, through a group, through a squad they
+  are on, or through a tribe above one of their squads.
+- An account an administrator creates **sees every project to begin with**. To limit it, open
+  **Admin → People & access → Users**, find the person and use **Edit Access**.
+- An account created by single sign-on sees **nothing** until it is given a project or a squad.
+
+## The four roles
+
+| Role | Sees | Can also |
+|---|---|---|
+| Administrator | Everything | Change every setting, person and team; accept risks anywhere |
+| Tribe manager | Every project of the tribes they manage | Use My Teams for every squad in them; accept risks on those projects |
+| Squad lead | The projects of the squads they lead | Use My Teams for those squads; accept risks on those projects |
+| Member | The projects of the squads they are on | Use My Projects and each project's action plan |
+
+**Admin → People & access → Roles** can rename a role and change its description. What a role may
+do is fixed. In the database the account is only `admin` or `user`; *squad lead* is a mark on a
+squad membership and *tribe manager* a mark on a tribe.
+
+Signing in works with a password, or with single sign-on (OpenID Connect, such as Microsoft Entra),
+set up under **Admin → People & access → Sign-in**.
+
+Squad members can also come from **Active Directory**: link a squad to a directory group under
+**Admin → People & access → Directory**, and it is updated every night and at sign-in. Setting it up
+is described in [deploy/README.md](../deploy/README.md#connecting-active-directory).
+
+For scripts, every person can create a personal token on the **API Access** page. It can do what its
+owner can, or only read.
+
+## Accounts and passwords
+
+User "emails" are **login identifiers, not mailboxes**. Nothing is ever sent to an
+account's address - no invites, no notifications, no reset links - so `admin@localhost`
+is a perfectly valid account.
+
+The platform mails only the monthly report and the malicious-package alert, each to a
+recipient list set on purpose that has nothing to do with account addresses. A deployment
+that configures neither never opens an SMTP connection at all.
+
+That makes password recovery entirely admin-driven:
+
+1. An admin creates the account, or resets an existing one, in the admin panel.
+2. The password is generated (or typed) and shown **once**. Only its argon2 hash
+   is stored; it cannot be retrieved again. If it is lost, reset again.
+3. The account is flagged `must_change_password`. The user can sign in and read
+   their own identity, but every other route returns
+   `403 password_change_required` until they choose their own password.
+
+Step 3 is enforced server-side, not just by the client redirect: an admin-issued
+password has by construction been seen by someone other than its owner, often via
+a chat message. Re-entering the issued password as the "new" one is rejected for
+the same reason. Resetting a password also revokes every live session for that
+account immediately - which is why sessions are Postgres-backed rather than JWTs.
+
+## Accounts created by single sign-on
+
+With **Create an account the first time somebody signs in** ticked on the
+**Admin → People & access → Sign-in** page (the default), a person your identity provider authenticates who
+has no account here gets one on the spot: a read-only `user` that
+reaches no project. They can sign in and are told they have no access yet; nothing is
+visible until an admin grants projects or adds them to a squad. First and last
+name come from the `given_name`/`family_name` claims, or are split from `name` when
+the provider sends only that (Entra's default), and are filled only while empty, so a
+correction typed by an admin is never overwritten. The creation is audited as
+`user.provision` with no actor.
+
+An optional domain list limits which addresses get an account; anything outside it,
+or a token with no address, goes to the access-request queue as before. An address
+already held by a *password* account is refused (`local_account`) rather than taken
+over - converting it is an admin decision. With the box unticked, the old
+pre-provisioning behaviour applies unchanged.
+
+## Squads
+
+A squad is a team of people with a name, an optional team email and a set of granted
+groups and projects. Every member reaches what the squad is granted **in addition
+to** their own grants, in every environment those projects run in.
+Adding or removing a member is the whole change; no project has to be
+re-ticked. Group grants follow the group, so a project added to it later is
+visible to every member.
+
+Squads are managed under **Admin → People & access → Squads**, or from the person's side in
+their *Edit Access* dialog, whose preview names the squad (and tribe) each project
+is reached through. The team email is stored for reporting about the squad's
+projects; nothing is sent to it yet. A squad can sit under several tribes; the
+*Every squad must belong to a tribe* switch on the Squads tab (off by default) makes
+choosing at least one mandatory when a squad is created or its tribes are edited.
+
+On **Admin → People & access → Users** an account's squads take at most one line: the first two
+alphabetically, then a **+N more** badge that opens the full list (searchable from ten
+squads up). The **Squad** filter beside the role and access filters lists the members of
+one squad, or the accounts on no squad at all (`GET /admin/users?squad=<id>|none`).
+
+In *Edit Access*, squads are picked from a searchable list rather than a block of
+checkboxes. The search matches squad **and tribe** names, so "commerce" lists every squad
+in that tribe. Each row shows the squad's tribes, how many projects it reaches and
+how many members it has. The current squads sit above the list as chips with a remove
+button, so they stay visible while the list is filtered. **Selected only** and
+**Select shown** cover the bulk cases.
+
+## Tribes
+
+Tribe → squad → user. A tribe has a name, an optional email and description, the
+squads under it, and projects assigned to it directly. It has no members of its own:
+its people are the members of its squads, and the tribe managers set on it. Every member of every squad in a tribe sees
+the tribe's projects, in every environment they run in, on top of what their own squads
+reach. Managed under
+**Admin → People & access → Tribes**.
+
+## Squad and tribe attributes
+
+A project's **Squad** and **Tribe** attributes are the squads and tribes it is assigned
+to directly, kept in step with those assignments in both directions:
+
+- Granting a squad a project (Squads → *Members & access*), or assigning a project to
+  a tribe, writes the name into the project's attribute. Removing the grant, renaming
+  the squad or tribe, or deleting it updates every attribute that named it.
+- Typing names into the attribute - on the edit form, through the API, or with
+  `scripts/set_project_attribute.py` - assigns the project to exactly those squads or
+  tribes, comma-separated (`payments, storefront`). A name that does not exist is
+  refused (`400`, naming each unknown one); the edit form flags it and offers
+  **Create squad** / **Create tribe** with the name filled in.
+- Only direct assignments are listed. A squad that reaches a project through a group
+  grant still has access but does not appear in the attribute.
+
+Filtering the Projects list by squad or tribe matches on the assignments, so a
+project on two squads appears under both. On upgrade, migration `0023` turns every
+value already in a `squad` (or `tribe`) attribute into a squad (or tribe) with no
+members and assigns the project to it - nobody gains access from that until members
+are added. Names differing only in case become one squad, spelled the way most
+projects spelled it. Squad and tribe names cannot contain commas.
+
+## Required attributes
+
+Any attribute can be marked **Required** on the Attributes tab. A required attribute
+must have a value when an administrator creates or confirms a project, and cannot be
+cleared on an edit; the forms say which ones are missing before saving. CI uploads are
+never refused over one - losing a build's SBOM over a missing label would lose the one
+thing that cannot be recovered later.
