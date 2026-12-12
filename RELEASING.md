@@ -6,7 +6,9 @@ problem on a real server.
 ## 1. Code
 
 1. Merge the release branch into `main`; `npm run typecheck`, `npm test` and `npm run build` pass.
-2. Set the version in `package.json` (and the two root entries of `package-lock.json`), commit
+2. In `CHANGELOG.md`, rename *Not released yet* to the new version and date. The release notes are
+   written from it.
+3. Set the version in `package.json` (and the two root entries of `package-lock.json`), commit
    `Release X.Y.Z`, tag `vX.Y.Z`, push `main` and the tag.
 
 ## 1b. Images and packages up to date

@@ -1,0 +1,163 @@
+# How the platform is built
+
+Read this before changing code. The first half explains the parts, the second half says which
+files to touch for common changes.
+
+## The three packages
+
+| Package | What it is |
+|---|---|
+| `packages/shared` | Zod schemas and types for every request and answer, plus small rules both sides need (severity names, which advisory id to show). The API validates with them and the web app is typed by them. |
+| `packages/api` | The Fastify server: HTTP API, background jobs, database, scanners. |
+| `packages/web` | The React app. In production nginx serves it and passes `/api/` and `/health` to the API. |
+
+`api` and `web` import `@sbom/shared` from its **built output**. After changing `shared`, run
+`npm run build --workspace=@sbom/shared`, or the other two keep seeing the old version.
+
+## What happens to an SBOM
+
+1. CI sends `POST /api/v1/scans` with the file, an `app_name` and optionally an `environment`.
+   The ingest token decides or checks the environment.
+2. `modules/ingestion` parses the CycloneDX file. The project is found by name, then by alias. An
+   unknown name creates a project marked *awaiting confirmation*; the upload is never refused.
+3. The raw file goes to the blob store first, then one transaction writes the scan, links its
+   packages and makes it the instance's current build.
+4. The API answers 201. Vulnerability matching happens afterwards, in a background worker.
+5. The worker runs the scanners on packages that were never checked, or were checked against an
+   older database. Results are stored per package, so every build with that package is updated
+   at once, old builds included.
+
+A person uploading by hand on the project page goes through the same code.
+
+## The main tables
+
+```
+project ──< project_instance >── environment
+                  │
+                  └──< scan ──< scan_component >── component ──< component_vulnerability >── vulnerability
+```
+
+| Table | Holds |
+|---|---|
+| `project` | The project and its name. Access, accepted risks and group membership point here. |
+| `project_instance` | The project in one environment: status, attributes, current build (`latest_scan_id`). |
+| `environment` | Name, order on the way to production, which one is production. |
+| `scan` | One build: commit, branch, image, who uploaded it. |
+| `component` | One exact package version, identified by its purl. |
+| `scan_component` | Which packages a build has, and where in the image each one was found. |
+| `vulnerability`, `component_vulnerability` | Advisories, and which packages have them. |
+| `scan_vuln_summary` | Ready-made severity counts per build, for lists and rankings. |
+| `vulnerability_suppression` | Accepted risks. |
+| `vuln_snapshot_day`, `vuln_finding_span` | Nightly history behind the Analytics report. |
+| `user`, `squad`, `tribe`, `project_group` and their link tables | People and what they can reach. |
+| `setting` | Everything an administrator can change at runtime. |
+
+The full schema is `packages/api/src/db/schema.ts`; migrations are in `packages/api/drizzle`.
+
+## How the API is put together
+
+| File or folder in `packages/api/src` | Role |
+|---|---|
+| `config.ts` | The only place environment variables are read |
+| `context.ts` | Builds every service and connects them. Reached as `ctx` |
+| `app.ts` | Security, hooks and routes |
+| `server.ts` | Starts the server and the background jobs |
+| `modules/<name>` | One folder per subject: routes, services, SQL |
+| `modules/platform` | The module frame (next section) |
+| `modules/projects/project-address.ts` | Turns `/projects/:id/environments/:environment` into the instance the services work with |
+| `modules/environments/scope.ts` | Works out what the caller may read |
+| `services/scanner` | Grype, Trivy, OSV and Xray, and the code that merges their answers |
+| `services/blob-store` | Raw SBOM files, on disk or S3 |
+
+### Modules
+
+Optional parts are modules an administrator can switch off under **Admin → Scanning → Modules**.
+Switching one off hides it and pauses its jobs. Its data stays.
+
+| Id | Adds | Can be switched off |
+|---|---|---|
+| `developer` | My Projects, My Teams, the action plan, the search box in the header | no |
+| `vulnerabilities` | Scanners, findings, recommendations, accepted risks | yes, off at first |
+| `malicious` | The malicious-package feed and its alerts | yes, off at first |
+| `reports` | Inventory, Analytics, the monthly report, the nightly history | yes |
+| `organisation` | Groups | yes |
+| `directory` | Squad members from Active Directory | yes, off at first |
+
+The server's list is `modules/platform/index.ts`; the web app's list, with the same ids, is
+`packages/web/src/modules/index.tsx`. Menus, routes and admin pages are built from them.
+
+### Who may read what
+
+Two things limit every read: the **environment** chosen in the header, and the **projects** the
+person was given. Both travel in one value, a `ReadScope`, which only `requireScope(request)` can
+create. Services take it as a parameter, and their SQL uses `instanceInScope(...)`. A new query
+that lists project data must do the same; `read-scope-leaks.test.ts` guards it.
+
+Administrators see everything. Routes under `/admin` are protected as a whole.
+
+## How the web app is put together
+
+| File or folder in `packages/web/src` | Role |
+|---|---|
+| `main.tsx` | All page addresses |
+| `modules/index.tsx` | Pages and menu entries that belong to modules |
+| `pages`, `pages/admin` | One file per page |
+| `components/ui.tsx` | Buttons, tables, popups, badges: use these before making new ones |
+| `components/ExportTable.tsx` | The Export table button |
+| `components/AdvisoryId.tsx` | Shows an advisory, CVE first |
+| `lib/queries.ts`, `lib/mutations.ts` | Every call to the API |
+| `lib/api.ts` | The request itself; adds the chosen environment to each one |
+| `lib/projectPaths.ts` | The only place project addresses are spelled |
+| `lib/useUrlState.ts` | Filters, sorting and page numbers, kept in the address bar |
+
+## Rules that hold everywhere
+
+1. **Never add numbers up across environments.** Test and Production are different things.
+   Package search shows several, but one row each.
+2. **"Not checked" is never shown as zero.** With scanning off, the API answers 409 or `null`.
+3. **Application dependencies and base image are counted apart**, and rankings never use the sum.
+4. **CVE first.** Show an advisory by its CVE and keep the other ids behind it, with `preferCve`
+   or `<AdvisoryId>`. Links, accepted risks and exports use the id the platform stores.
+5. **Different findings are never merged.** Two scanners' records become one only when they are
+   clearly the same flaw.
+6. **No risk score of our own.** Show severity, CVSS, EPSS and "used in attacks" as published.
+7. **Screen, PDF and export come from the same service call**, so they cannot disagree.
+8. **Accepted risks leave every count but stay on record.**
+9. **Account emails are only user names.** Never send mail to them.
+
+## Where to change things
+
+**A field in an existing answer**
+1. Add it to the schema in `packages/shared/src/schemas`, and build `shared`.
+2. Fill it in the service in `packages/api/src/modules`.
+3. Show it on the page, and add it to the table's export columns if it has them.
+
+**A new API address**
+1. Put the schema in `shared`, the route in the module's `*.routes.ts`, the SQL in its service.
+2. Describe it in `modules/openapi/route-catalog.ts`, or in the module's `routeDocs`. A test fails
+   if you forget.
+3. For one project, register it with `projectRoute(...)` so the address and access check are right.
+4. Add it to `lib/queries.ts` or `lib/mutations.ts`.
+
+**A new page**
+1. Create it in `packages/web/src/pages`.
+2. Add the address in `main.tsx`, or in `modules/index.tsx` if it belongs to a module.
+3. Keep its filters in the address bar with `useUrlState`.
+4. Add a step to `scripts/ui-drive.mjs`.
+
+**A database change**
+1. Edit `packages/api/src/db/schema.ts`.
+2. Run `npm run db:generate`, then read the SQL it wrote. Prefer adding over changing or deleting:
+   servers upgrade with real data.
+3. Run `npm run db:migrate`.
+
+**A setting an administrator can change**: `modules/settings/settings.service.ts`, a route under
+`/admin`, and a card in `AdminConfigurationPage.tsx`. Use an environment variable only for what the
+person installing the platform decides: secrets, addresses, file paths.
+
+**A new module**: a `PlatformModule` in its own folder, listed in `modules/platform/index.ts`, and a
+`WebModule` with the same id in `packages/web/src/modules/index.tsx`.
+
+**Another scanner**: an adapter in `services/scanner`, added to the list in
+`modules/vulnerabilities/services.ts`.
+`merge.ts` combines the answers.
