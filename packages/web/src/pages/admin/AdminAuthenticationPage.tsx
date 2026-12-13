@@ -33,7 +33,7 @@ export function AdminAuthenticationPage() {
     <div className="space-y-4">
       <PageHeader
         title="Authentication"
-        subtitle="Let people sign in with their organisation account, alongside local passwords."
+        subtitle="Let people sign in with their organization account, alongside local passwords."
       />
       <SingleSignOnCard />
     </div>
@@ -212,7 +212,7 @@ function SingleSignOnCard() {
               checked={enabled}
               onChange={setEnabled}
               disabled={!complete}
-              label="Offer the organisation sign-in button"
+              label="Offer the organization sign-in button"
             />
             {!complete ? (
               <p className="mt-1 text-xs text-text-faint">

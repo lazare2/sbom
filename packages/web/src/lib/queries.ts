@@ -671,7 +671,7 @@ export function useEnvironments() {
 }
 
 /**
- * Whether the organisation sign-in button should be offered. Readable without a session.
+ * Whether the organization sign-in button should be offered. Readable without a session.
  *
  * A boolean and nothing else, which is why it is safe to call from the sign-in page before
  * anybody is authenticated.

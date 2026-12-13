@@ -218,7 +218,7 @@ export interface PlatformSettings {
   /**
    * Days without a scan before a project is called stale.
    *
-   * Editable because the right answer is a property of how often an organisation builds, not
+   * Editable because the right answer is a property of how often an organization builds, not
    * of the software. A team on weekly releases and one on quarterly releases disagree about
    * this by an order of magnitude, and both are right.
    */

@@ -15,14 +15,14 @@ import { useOidcEnabled } from "../lib/queries.ts";
 const SSO_FAILURES: Record<string, string> = {
   disabled: "Single sign-on is not switched on for this deployment.",
   provider_unreachable:
-    "This server could not reach your organisation's sign-in service. An administrator can see why on the Authentication page.",
-  provider_refused: "Your organisation's sign-in service refused the request.",
+    "This server could not reach your organization's sign-in service. An administrator can see why on the Authentication page.",
+  provider_refused: "Your organization's sign-in service refused the request.",
   expired: "That sign-in attempt timed out. Try again.",
   bad_state: "That sign-in could not be matched to this browser. Try again.",
-  no_code: "Your organisation's sign-in service did not complete the sign-in.",
+  no_code: "Your organization's sign-in service did not complete the sign-in.",
   exchange_failed:
-    "Your organisation's sign-in service would not complete the exchange. An administrator can see why on the Authentication page.",
-  token_rejected: "The response from your organisation's sign-in service could not be trusted.",
+    "Your organization's sign-in service would not complete the exchange. An administrator can see why on the Authentication page.",
+  token_rejected: "The response from your organization's sign-in service could not be trusted.",
   /*
     Two wordings for one refusal, and the difference is a promise.
 
@@ -38,7 +38,7 @@ const SSO_FAILURES: Record<string, string> = {
   identity_conflict:
     "An account exists for your address but is already linked to a different identity. Contact an administrator.",
   local_account:
-    "An account exists for your address, but it signs in with a password. Use the password sign-in, or ask an administrator to switch it to your organisation account.",
+    "An account exists for your address, but it signs in with a password. Use the password sign-in, or ask an administrator to switch it to your organization account.",
 };
 
 /** Which of the two ways in is on screen. */
@@ -110,7 +110,7 @@ export function LoginPage() {
   /*
     Tabs exist only where there is a second way in.
 
-    With no connection configured, an "organisation account" tab would lead to a button that
+    With no connection configured, an "organization account" tab would lead to a button that
     bounces straight back with `?sso=disabled`, so a deployment without a directory gets the
     plain password form it has always had and no tabs at all.
   */
@@ -213,7 +213,7 @@ export function LoginPage() {
  */
 function MethodTabs({ method, onPick }: { method: Method; onPick: (m: Method) => void }) {
   const tabs: { id: Method; label: string }[] = [
-    { id: "directory", label: "Organisation account" },
+    { id: "directory", label: "Organization account" },
     { id: "local", label: "Local account" },
   ];
   const refs = useRef<Record<Method, HTMLButtonElement | null>>({ directory: null, local: null });
@@ -283,7 +283,7 @@ function DirectoryPanel({ failure }: { failure: string | null }) {
         href="/api/v1/auth/oidc/start"
         className="flex w-full items-center justify-center rounded-md bg-accent px-3 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
       >
-        Sign in with your organisation account
+        Sign in with your organization account
       </a>
 
       <p className="mt-3 text-xs text-text-muted">

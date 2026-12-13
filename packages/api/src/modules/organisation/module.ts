@@ -3,7 +3,7 @@ import type { PlatformModule } from "../platform/module.js";
 import { settingToggle } from "../platform/toggles.js";
 
 /**
- * Organisation: the Groups pages - named sets of projects to read together.
+ * Organization: the Groups pages - named sets of projects to read together.
  *
  * Off: the Groups menu entry and pages say "not enabled". Deliberately NOT affected: squads,
  * tribes and every grant, including grants made through a group. Those decide who may see what,
@@ -11,7 +11,7 @@ import { settingToggle } from "../platform/toggles.js";
  */
 export const organisationModule: PlatformModule = {
   id: "organisation",
-  name: "Organisation",
+  name: "Organization",
   description: "The Groups pages: named sets of projects, with their combined vulnerabilities. Access granted through groups is not affected by this switch.",
 
   toggle: settingToggle("organisation", "/admin/access/groups"),

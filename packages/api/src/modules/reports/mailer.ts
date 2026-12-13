@@ -9,7 +9,7 @@ import type { FastifyBaseLogger } from "fastify";
  * of a binary attachment, line-ending rules and STARTTLS negotiation are all places where a
  * hand-rolled implementation is wrong in ways that only show up against one particular relay.
  *
- * No authentication is configured. The organisation's relay accepts mail from inside the
+ * No authentication is configured. The organization's relay accepts mail from inside the
  * network, and a password held in a database row that every administrator can read and that
  * gets written to an audit entry when changed would be worse than no feature at all. If
  * credentials are ever required they belong in the environment, and this is the one place

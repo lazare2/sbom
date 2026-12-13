@@ -9,7 +9,7 @@ import { z } from "zod";
  * is neither. It is an operational detail an administrator is expected to correct without
  * waiting for a redeploy, and getting it wrong fails visibly and harmlessly.
  *
- * There is no password field, and that is not an oversight. The organisation's relay accepts
+ * There is no password field, and that is not an oversight. The organization's relay accepts
  * mail from inside the network without authenticating it. If credentials are ever needed they
  * belong in the environment with everything else secret, because a password stored here would
  * be readable by every administrator and written to the audit log the moment someone changed

@@ -8,14 +8,14 @@ import type { VexDocument } from "./export.types.js";
  * ## Why this is not just a field on the SBOM export
  *
  * A VEX document has a different lifecycle from the inventory it describes. The packages in a
- * build never change; what the organisation believes about them changes as people investigate.
+ * build never change; what the organization believes about them changes as people investigate.
  * Keeping them separate means an updated assessment can be republished without reissuing the
  * SBOM, which is the arrangement the format was designed for.
  *
  * ## Every statement is somebody's, and says so
  *
  * `detail` carries the administrator's own words and the analysis records who wrote them and
- * when. A VEX statement is an assertion made to people outside the organisation who cannot
+ * when. A VEX statement is an assertion made to people outside the organization who cannot
  * check it; an anonymous one asks them to trust a document rather than a decision, and the
  * first question anybody asks about an inconvenient "not affected" is who decided that.
  */

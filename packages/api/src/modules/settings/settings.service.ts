@@ -427,7 +427,7 @@ export class SettingsService {
   }
 
   /**
-   * The switch of a module that has no setting of its own (Reports and analytics, Organisation).
+   * The switch of a module that has no setting of its own (Reports and analytics, Organization).
    * Stored as `module.<id>` = { enabled }. A module nobody has switched is on: an upgraded server
    * keeps showing what it showed before.
    */

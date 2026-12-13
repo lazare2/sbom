@@ -299,7 +299,7 @@ export function DashboardPage() {
             <Table>
               <thead>
                 <tr>
-                  <Th minWidth="180px" onSort={() => recentSort.toggle("project")} sorted={recentSort.stateOf("project")}>
+                  <Th onSort={() => recentSort.toggle("project")} sorted={recentSort.stateOf("project")}>
                     Project
                   </Th>
                   <Th
@@ -413,7 +413,7 @@ function NeedsAttentionCard() {
           <Table>
             <thead>
               <tr>
-                <Th minWidth="180px">Project</Th>
+                <Th>Project</Th>
                 <Th>Last Build</Th>
                 <Th align="right">Silent For</Th>
               </tr>

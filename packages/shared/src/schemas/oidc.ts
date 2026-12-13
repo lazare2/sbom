@@ -6,7 +6,7 @@ import { z } from "zod";
  * Configured by issuer URL rather than by vendor, and every endpoint is read from that
  * issuer's discovery document at `/.well-known/openid-configuration`. Entra ID was the
  * deployment this was written for, and hardcoding its endpoints would have made the second
- * organisation to adopt this platform a code change rather than a settings change - the same
+ * organization to adopt this platform a code change rather than a settings change - the same
  * reasoning that keeps the provider enum's value `oidc` instead of a vendor name.
  *
  * ## Why this is a settings row and not environment variables

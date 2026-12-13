@@ -29,6 +29,15 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
   addresses and the `applicationId` / `applicationName` fields are gone. **CI uploads are not
   affected**: `POST /scans` takes and answers the same as before. Old web bookmarks still work.
 - The New account form no longer shows environment checkboxes. The server ignored them.
+- **Table columns size to their content, up to 200px each.** Longer text ends in "…". No column
+  (such as a long project name) takes the room the others need any more. Spare room is shared out
+  evenly, and the buttons column always shows its buttons in full.
+- **Admin → Environments** shows the Environments table first, the side-by-side comparison under it.
+- **"Organization"** with a z everywhere it is shown (the Modules page, sign-in, help texts). The
+  module's stored id stays `organisation`, so saved module switches keep working.
+- **Package Search popups.** A project row's popup shows the package and its version ("openssl
+  1.1.1f-1ubuntu2.8") on the right, above Vulnerabilities. A package row's popup has Environment ·
+  Ecosystem on the left above Advisories; the right side holds only Versions In Use and Vulnerabilities.
 
 ### Fixed
 
@@ -37,6 +46,10 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 - Update History stayed on "running" after an update had finished.
 - `/health/ready` returned the web page instead of the health status.
 - Help texts named menus that no longer exist.
+- On Admin → Projects (and other tables with buttons in the last column) Edit and Delete could
+  sit partly outside the table, so you had to scroll sideways.
+- Dragging a column edge: the edge now stays under the pointer, and the table no longer grows past
+  the screen when a column is widened.
 
 ### Before upgrading a server to this version
 

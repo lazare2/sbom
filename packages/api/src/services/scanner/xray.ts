@@ -14,7 +14,7 @@ import type {
 } from "./types.js";
 
 /**
- * The `VulnerabilityScanner` port, backed by an organisation's own JFrog Xray.
+ * The `VulnerabilityScanner` port, backed by an organization's own JFrog Xray.
  *
  * Everything upstream - the sweep, the frozen per-scan summaries, every dashboard figure -
  * is written against this port and cannot tell which implementation answered. That is the

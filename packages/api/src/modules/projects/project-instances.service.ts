@@ -465,7 +465,7 @@ export class ProjectInstancesService {
     if (query.search) {
       // A single scan is a bounded set (thousands, not millions), so a plain
       // ILIKE is the right tool here - the trigram index exists for the global
-      // search that spans every component in the organisation.
+      // search that spans every component in the organization.
       conditions.push(sql`c.name ILIKE ${"%" + query.search + "%"}`);
     }
     if (query.ecosystem) {

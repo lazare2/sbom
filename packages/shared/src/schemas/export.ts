@@ -58,7 +58,7 @@ export const EXPORT_FLAVOUR_LABELS: Record<ExportFlavour, string> = {
 };
 
 export const EXPORT_FLAVOUR_HINTS: Record<ExportFlavour, string> = {
-  inventory: "Packages and versions. Safe to send outside the organisation.",
+  inventory: "Packages and versions. Safe to send outside the organization.",
   enriched:
     "Adds vulnerabilities, malicious-package matches and where each package came from. Internal use.",
 };

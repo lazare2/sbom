@@ -343,7 +343,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
    *
    * A PATCH rather than part of the create body, because these rows already exist and their
    * authors are not necessarily around. Whoever classifies one is making a claim to people
-   * outside the organisation, which is why the transition is audited with both ends recorded.
+   * outside the organization, which is why the transition is audited with both ends recorded.
    */
   fastify.patch("/suppressions/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");

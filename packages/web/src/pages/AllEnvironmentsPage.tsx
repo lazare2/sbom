@@ -9,7 +9,6 @@ import {
   EmptyState,
   ErrorBanner,
   LoadingBlock,
-  NAME_COLUMN_MIN_WIDTH,
   PageHeader,
   Table,
   TableWrap,
@@ -265,14 +264,13 @@ export function AllEnvironmentsPage() {
                   <thead>
                     <tr>
                       <Th
-                        minWidth={NAME_COLUMN_MIN_WIDTH}
                         sorted={nameOrder}
                         onSort={() => setNameOrder((o) => (o === "asc" ? "desc" : "asc"))}
                       >
                         Project
                       </Th>
                       {environments.map((env, i) => (
-                        <Th key={env.id} minWidth="230px" className="border-l border-border-base">
+                        <Th key={env.id} className="border-l border-border-base">
                           <span className="inline-flex items-center gap-1.5">
                             <span className="text-text-faint nums">{i + 1}.</span>
                             {env.name}

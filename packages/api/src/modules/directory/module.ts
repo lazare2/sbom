@@ -8,7 +8,7 @@ import type { PlatformModule } from "../platform/module.js";
 import { directoryAdminRoutes } from "./directory-admin.routes.js";
 
 /**
- * Directory: squad membership read from the organisation's directory (Active Directory first).
+ * Directory: squad membership read from the organization's directory (Active Directory first).
  *
  * Off on a fresh install, unlike most modules: it reaches another system with a service account,
  * which nobody should get without deciding to. Switching it on needs a saved connection. Off,
@@ -18,7 +18,7 @@ export const directoryModule: PlatformModule = {
   id: "directory",
   name: "Directory",
   description:
-    "Reads squad membership from your organisation's directory (Active Directory), so access follows people's teams.",
+    "Reads squad membership from your organization's directory (Active Directory), so access follows people's teams.",
 
   toggle: {
     enabled: (ctx) => ctx.directory.enabled(),

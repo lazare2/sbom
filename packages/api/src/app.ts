@@ -66,7 +66,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     },
     // Sits behind nginx in the compose deployment, so trust the proxy's
     // X-Forwarded-* headers - otherwise every client IP logs as the proxy's and
-    // rate limiting buckets the whole organisation together.
+    // rate limiting buckets the whole organization together.
     trustProxy: true,
     // Ingest SBOMs are large; the multipart plugin enforces the real limit per
     // file, this is the JSON-body ceiling for the rest of the API.

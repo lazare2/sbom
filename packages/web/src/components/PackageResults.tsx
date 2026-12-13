@@ -21,7 +21,6 @@ import {
   EcosystemBadge,
   ErrorBanner,
   LoadingBlock,
-  NAME_COLUMN_MIN_WIDTH,
   StatusBadge,
   Table,
   TableWrap,
@@ -102,7 +101,7 @@ export function PackagesTable({
       <Table>
         <thead>
           <tr>
-            <Th minWidth="240px" onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
+            <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
               Package
             </Th>
             <Th width="110px" onSort={() => sort.toggle("ecosystem")} sorted={sort.stateOf("ecosystem")}>
@@ -163,8 +162,8 @@ export function PackagesTable({
                       </span>
                     ) : null}
                   </Td>
-                  {/* In the popup, environment and ecosystem are one tile. */}
-                  <Td detail="right" detailLabel={showEnvironment ? "Environment · Ecosystem" : "Ecosystem"}>
+                  {/* In the popup, environment and ecosystem are one tile, on the left above the advisories. */}
+                  <Td detail="left" detailLabel={showEnvironment ? "Environment · Ecosystem" : "Ecosystem"}>
                     {showEnvironment ? (
                       <span data-detail-only="" hidden className="mr-2 text-sm font-medium">
                         {row.environmentName}
@@ -536,7 +535,6 @@ export function PackageDetailPanel({
             <thead>
               <tr>
                 <Th
-                  minWidth={NAME_COLUMN_MIN_WIDTH}
                   onSort={() => appSort.toggle("projectName")}
                   sorted={appSort.stateOf("projectName")}
                 >
@@ -570,9 +568,9 @@ export function PackageDetailPanel({
                         <StatusBadge status={a.projectStatus} />
                       </span>
                     ) : null}
-                    {/* Popup only: the advisories, then usage and version under them; severities on the right. */}
+                    {/* Popup only: the advisories, then usage under them; the package and version, then severities, on the right. */}
                     {a.vulnerabilities ? (
-                      <span data-detail-part="left" data-detail-label="Advisories" hidden>
+                      <span data-detail-part="left" data-detail-label="Advisories" data-detail-columns="" hidden>
                         {a.advisoryList.length > 0 ? (
                           <span className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] items-center gap-x-4 gap-y-1.5">
                             {a.advisoryList.map(advisoryEntry)}
@@ -582,15 +580,17 @@ export function PackageDetailPanel({
                         )}
                       </span>
                     ) : null}
-                    <span data-detail-part="left" data-detail-label="Version" hidden>
-                      {versionsText(a.versions)}
-                    </span>
                     <span data-detail-part="left" data-detail-label="Usage · Last Seen In" hidden>
                       <span className="inline-flex items-center gap-2">
                         <UsageBadge usage={a.usage} />
                         <span>
                           <LastSeen entry={a} />
                         </span>
+                      </span>
+                    </span>
+                    <span data-detail-part="right" data-detail-label="Package" hidden>
+                      <span className="font-mono">
+                        {name} <span className="text-text-muted">{versionsText(a.versions)}</span>
                       </span>
                     </span>
                     {a.vulnerabilities ? (

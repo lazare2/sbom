@@ -253,7 +253,7 @@ export class DashboardService {
    *
    * The blast-radius list: when a package turns out to be a problem, this is
    * the number that decides whether it is one team's afternoon or an
-   * organisation-wide exercise. Inactive projects are excluded - counting
+   * organization-wide exercise. Inactive projects are excluded - counting
    * decommissioned services would inflate exactly the figure being used to
    * judge urgency.
    */

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * The organisation's directory, read so squad membership can follow it (Active Directory first).
+ * The organization's directory, read so squad membership can follow it (Active Directory first).
  *
  * Read only, ever: the platform searches groups and people and never writes. Sign-in stays single
  * sign-on; the directory decides which squads a person is in, not whether they may sign in.

@@ -32,7 +32,6 @@ import {
   TextInput,
   Th,
   Tr,
-  NAME_COLUMN_MIN_WIDTH,
 } from "../../components/ui.tsx";
 
 /**
@@ -115,7 +114,7 @@ export function AdminPendingPage() {
             <Table>
               <thead>
                 <tr>
-                  <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
+                  <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
                     Name Reported By CI
                   </Th>
                   <Th onSort={() => sort.toggle("scanCount")} sorted={sort.stateOf("scanCount")} align="right">

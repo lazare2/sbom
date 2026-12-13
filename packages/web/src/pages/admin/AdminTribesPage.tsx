@@ -91,7 +91,7 @@ export function AdminTribesPage() {
         ) : all.length === 0 ? (
           <EmptyState
             title="No tribes yet"
-            hint="Create one per tribe in the organisation, put its squads under it, and assign the projects that belong to the tribe as a whole."
+            hint="Create one per tribe in the organization, put its squads under it, and assign the projects that belong to the tribe as a whole."
           />
         ) : list.length === 0 ? (
           <EmptyState title="No tribe matches that search" hint={`Nothing is named like "${search.trim()}".`} />
