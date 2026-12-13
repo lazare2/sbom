@@ -365,9 +365,9 @@ interface Layout {
  * - A column with no heading holds the row's buttons: it gets its full width, never cut.
  * - A heading given a `width` starts at it (up to the cap), and grows and shrinks like the rest.
  * - Every other column gets what its content needs, up to `MAX_COLUMN_PX`.
- * - Room left over goes to the buttons column (its buttons stay at the right edge), or to the last
- *   column, so no text column grows huge. Room missing comes out of the text columns, down to
- *   `SQUEEZE_FLOOR_PX`, before the table scrolls.
+ * - Room left over is shared evenly by the content columns: first up to the cap, then past it,
+ *   so no one column becomes a wide empty strip.
+ * - Room missing comes out of the text columns, down to `SQUEEZE_FLOOR_PX`, before the table scrolls.
  */
 function measureLayout(table: HTMLTableElement, saved: number[] | null): Layout | null {
   const row = columnRow(table);
@@ -433,6 +433,16 @@ function measureLayout(table: HTMLTableElement, saved: number[] | null): Layout 
         spare -= add;
         if (widths[i]! < MAX_COLUMN_PX) open++;
       });
+    }
+    /*
+      Room still left once every column is at the cap is shared evenly by the content columns, so
+      no single column (the last one, or the buttons column) becomes one wide empty strip. The
+      buttons column keeps the width its buttons need.
+    */
+    const content = widths.map((_, i) => !buttons[i]);
+    if (spare > 1 && content.some(Boolean)) {
+      const count = content.filter(Boolean).length;
+      widths.forEach((w, i) => (widths[i] = content[i] ? w + spare / count : w));
     }
     widths.forEach((w, i) => (widths[i] = Math.floor(w)));
     widths[slack]! += container - widths.reduce((sum, w) => sum + w, 0);
