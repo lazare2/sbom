@@ -334,13 +334,15 @@ parameter.
 
 Every table sizes its columns the same way (`measureLayout` in `components/ui.tsx`):
 
-- A column is as wide as its content needs, but never wider than **200px** (`MAX_COLUMN_PX`).
+- A column is as wide as its content needs, up to **200px** (`MAX_COLUMN_PX`). Only spare room on a
+  wide screen (below) takes it past that.
   Longer text ends in "…"; the full text shows on hover and in the row popup.
 - A column with no heading holds the row's buttons (Edit, Delete). It always gets its full
   width, so buttons are never cut or pushed off the table.
 - A heading given a `width` starts at it (up to 200px) and then grows and shrinks like the rest.
-- Spare room is shared evenly by the text columns, none past 200px; what is left goes to the
-  buttons column (or the last column), so the buttons stay at the right edge.
+- Spare room is shared evenly by the text columns: first up to 200px each, then, on a wide screen
+  where every column is already at 200px, evenly past it. No single column (the last one, say)
+  becomes one wide empty strip. The buttons column keeps the width its buttons need, at the right edge.
 - When the table does not fit, text columns shrink: first to 90px, then to 48px. Only then does it scroll.
 
 Drag the right edge of a heading to resize a column. The edge follows the pointer; the room comes

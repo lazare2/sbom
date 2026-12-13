@@ -31,7 +31,9 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 - The New account form no longer shows environment checkboxes. The server ignored them.
 - **Table columns size to their content, up to 200px each.** Longer text ends in "…". No column
   (such as a long project name) takes the room the others need any more. Spare room is shared out
-  evenly, and the buttons column always shows its buttons in full.
+  evenly, also past 200px on a wide screen, so the last column (Production on the Environments
+  Overview, for example) no longer becomes one wide empty strip. The buttons column always shows its
+  buttons in full.
 - **Admin → Environments** shows the Environments table first, the side-by-side comparison under it.
 - **"Organization"** with a z everywhere it is shown (the Modules page, sign-in, help texts). The
   module's stored id stays `organisation`, so saved module switches keep working.

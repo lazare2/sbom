@@ -41,7 +41,7 @@ receive (`app_name`, `applicationId`), which must not change.
 - Title Case for page titles, headings, popup titles and the side menu. Sentence case elsewhere.
 - Write help texts in plain, short English.
 - American spelling in visible text ("organization"). Stored ids keep their old spelling (`organisation`).
-- Tables size their own columns (content width, at most 200px, `MAX_COLUMN_PX`). Do not give a `<Th>`
+- Tables size their own columns (content width up to 200px, `MAX_COLUMN_PX`; spare room shared evenly). Do not give a `<Th>`
   a large `width`; a column with no heading holds the row buttons and is never cut.
 
 ## Commands
