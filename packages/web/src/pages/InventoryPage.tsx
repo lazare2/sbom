@@ -370,7 +370,7 @@ function PackagesCard({
             <Table>
               <thead>
                 <tr>
-                  <Th minWidth="180px" onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
+                  <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
                     Package
                   </Th>
                   {variant === "usage" ? (
@@ -579,7 +579,7 @@ function OperatingSystemsCard({ rows, showVulns }: { rows: InventoryOsEntry[]; s
           <Table>
             <thead>
               <tr>
-                <Th minWidth="200px" onSort={() => sort.toggle("os")} sorted={sort.stateOf("os")}>
+                <Th onSort={() => sort.toggle("os")} sorted={sort.stateOf("os")}>
                   Distribution
                 </Th>
                 <Th align="right" width="90px" onSort={() => sort.toggle("projects")} sorted={sort.stateOf("projects")}>

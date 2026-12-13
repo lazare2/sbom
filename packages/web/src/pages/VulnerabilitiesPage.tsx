@@ -54,7 +54,6 @@ import {
   TextInput,
   Th,
   Tr,
-  NAME_COLUMN_MIN_WIDTH,
 } from "../components/ui.tsx";
 
 const SCOPES = ["app", "os", "all"] as const;
@@ -236,7 +235,6 @@ export function VulnerabilitiesPage() {
                     <Th
                       onSort={() => sort.toggle("vulnerability")}
                       sorted={sort.stateOf("vulnerability")}
-                      minWidth="150px"
                     >
                       Advisory
                     </Th>
@@ -503,7 +501,7 @@ function ImpactTable({
           <Table>
             <thead>
               <tr>
-                <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Project</Th>
+                <Th>Project</Th>
                 <Th width="110px">Status</Th>
                 <Th>Affected Packages</Th>
                 <Th width="160px">Fixed In</Th>

@@ -53,7 +53,7 @@ export async function exportRoutes(fastify: FastifyInstance): Promise<void> {
 
   /*
     VEX is its own document rather than a format option, because it answers a different
-    question. The SBOM says what is in the product; the VEX says what the organisation
+    question. The SBOM says what is in the product; the VEX says what the organization
     believes about it. They are published together and updated on different schedules -- an
     assessment changes when somebody investigates, an inventory only when the build changes --
     which is exactly the arrangement the format was designed for.

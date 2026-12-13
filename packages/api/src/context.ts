@@ -160,7 +160,7 @@ export interface AppContext {
   roles: RolesService;
   adminScans: ScansAdminService;
   adminMalicious: MaliciousAdminService;
-  /** The organisation's directory (Active Directory): connection, test, and a connector. */
+  /** The organization's directory (Active Directory): connection, test, and a connector. */
   directory: DirectoryService;
   /** Which squad takes its members from which directory group. */
   directoryLinks: DirectoryLinksService;
@@ -332,7 +332,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const { maliciousFeed, maliciousMatch, maliciousAlerts, malicious, maliciousWorker, adminMalicious } =
     buildMaliciousServices({ db, config, settings, logger, mailer, audit });
 
-  // The organisation's directory: its module (directory/module.ts) switches and configures it.
+  // The organization's directory: its module (directory/module.ts) switches and configures it.
   const directory = new DirectoryService({ db, config, audit });
   const directoryLinks = new DirectoryLinksService({ db, audit, directory });
   const directorySync = new DirectorySyncService({ db, audit, directory, sessions, logger });

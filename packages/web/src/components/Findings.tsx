@@ -586,7 +586,7 @@ function AcceptRiskModal({
     No default. The three statuses are not degrees of the same thing -- "the scanner was
     wrong" and "this is real and we accept it" are opposite claims -- and a pre-selected one
     would be accepted by whoever is in a hurry, which is most people most of the time. What
-    gets published to other organisations should not have a path of least resistance.
+    gets published to other organizations should not have a path of least resistance.
   */
   const [vexStatus, setVexStatus] = useState<VexStatus | "">("");
   const [justification, setJustification] = useState<VexJustification | "">("");

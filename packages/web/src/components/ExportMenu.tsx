@@ -96,7 +96,7 @@ export function ExportMenu({
             A left rule rather than a full bordered box. Boxed, sunken and full-width, this
             read as a disabled text input sitting between two real ones -- which is exactly
             the wrong signal for the sentence that says whether the file is safe to send
-            outside the organisation.
+            outside the organization.
           */}
           <p className="border-l-2 border-border-strong pl-3 text-xs text-text-muted">
             {EXPORT_FLAVOUR_HINTS[flavour]}

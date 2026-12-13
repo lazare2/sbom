@@ -1104,7 +1104,7 @@ export function useCreateSuppression() {
  *
  * Separate from creating one because these rows already exist: somebody is going back over
  * decisions that may not be theirs and saying what each one actually claims, so it can be
- * published to people outside the organisation.
+ * published to people outside the organization.
  */
 export function useClassifySuppression() {
   const qc = useQueryClient();

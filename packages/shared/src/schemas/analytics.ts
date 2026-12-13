@@ -399,7 +399,7 @@ export interface VulnerabilityReport {
 
 /**
  * When a project is flagged as needing attention. Administrator-owned, because the right
- * thresholds are a property of how an organisation builds and patches, not of the software.
+ * thresholds are a property of how an organization builds and patches, not of the software.
  *
  * Build overdue has two modes. `fixed` flags every project the same number of days after its
  * last build. `average` judges each project against its own rhythm: a service built every two

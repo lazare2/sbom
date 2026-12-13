@@ -50,70 +50,70 @@ export function AdminEnvironmentsPage() {
 
   return (
     <>
-      <ComparisonCard />
+      <Card>
+        <CardHeader
+          title="Environments"
+          subtitle="Each environment keeps its own builds and findings. A project with the same name in several is one project, and access to it covers all of them. Stage order sets the columns of the Environments overview and which stage a build is deployed from."
+          actions={
+            <ExportTableButton
+              title="Environments"
+              filename="environments"
+              rows={environments.data?.environments ?? []}
+              columns={[
+                { header: "Environment", value: (e) => e.name, width: 20 },
+                { header: "Stage", value: (e) => e.stageOrder, width: 8 },
+                { header: "Production", value: (e) => (e.isProduction ? "yes" : "no"), width: 10 },
+                { header: "Description", value: (e) => e.description, width: 40 },
+                { header: "Projects", value: (e) => e.projectCount, width: 12 },
+                { header: "Builds", value: (e) => e.scanCount, width: 10 },
+                { header: "Created", value: (e) => exportDate(e.createdAt), width: 18 },
+              ]}
+            />
+          }
+        />
+
+        {environments.error ? (
+          <ErrorBanner error={environments.error} onRetry={environments.refetch} />
+        ) : environments.isLoading ? (
+          <LoadingBlock />
+        ) : !environments.data || environments.data.environments.length === 0 ? (
+          <EmptyState title="No environments" hint="Create one to start receiving SBOMs." />
+        ) : (
+          <TableWrap>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Environment</Th>
+                  <Th align="right" width="70px">Stage</Th>
+                  <Th align="right">Projects</Th>
+                  <Th align="right">Builds</Th>
+                  <Th>Created</Th>
+                  <Th width="200px">Actions</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {environments.data.environments.map((environment) => (
+                  <EnvironmentRow
+                    key={environment.id}
+                    environment={environment}
+                    onEdit={() => setEditing(environment)}
+                    onDelete={() => setDeleting(environment)}
+                  />
+                ))}
+              </tbody>
+            </Table>
+          </TableWrap>
+        )}
+
+        <div className="border-t border-border-base p-3">
+          <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
+            New environment
+          </Button>
+        </div>
+      </Card>
 
       <div className="mt-5">
-        <Card>
-          <CardHeader
-            title="Environments"
-            subtitle="Each environment keeps its own builds and findings. A project with the same name in several is one project, and access to it covers all of them. Stage order sets the columns of the Environments overview and which stage a build is deployed from."
-            actions={
-              <ExportTableButton
-                title="Environments"
-                filename="environments"
-                rows={environments.data?.environments ?? []}
-                columns={[
-                  { header: "Environment", value: (e) => e.name, width: 20 },
-                  { header: "Stage", value: (e) => e.stageOrder, width: 8 },
-                  { header: "Production", value: (e) => (e.isProduction ? "yes" : "no"), width: 10 },
-                  { header: "Description", value: (e) => e.description, width: 40 },
-                  { header: "Projects", value: (e) => e.projectCount, width: 12 },
-                  { header: "Builds", value: (e) => e.scanCount, width: 10 },
-                  { header: "Created", value: (e) => exportDate(e.createdAt), width: 18 },
-                ]}
-              />
-            }
-          />
-
-          {environments.error ? (
-            <ErrorBanner error={environments.error} onRetry={environments.refetch} />
-          ) : environments.isLoading ? (
-            <LoadingBlock />
-          ) : !environments.data || environments.data.environments.length === 0 ? (
-            <EmptyState title="No environments" hint="Create one to start receiving SBOMs." />
-          ) : (
-            <TableWrap>
-              <Table>
-                <thead>
-                  <tr>
-                    <Th>Environment</Th>
-                    <Th align="right" width="70px">Stage</Th>
-                    <Th align="right">Projects</Th>
-                    <Th align="right">Builds</Th>
-                    <Th>Created</Th>
-                    <Th width="200px">Actions</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {environments.data.environments.map((environment) => (
-                    <EnvironmentRow
-                      key={environment.id}
-                      environment={environment}
-                      onEdit={() => setEditing(environment)}
-                      onDelete={() => setDeleting(environment)}
-                    />
-                  ))}
-                </tbody>
-              </Table>
-            </TableWrap>
-          )}
-
-          <div className="border-t border-border-base p-3">
-            <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
-              New environment
-            </Button>
-          </div>
-        </Card>
+        <ComparisonCard />
       </div>
 
       {creating ? <EnvironmentModal onClose={() => setCreating(false)} /> : null}

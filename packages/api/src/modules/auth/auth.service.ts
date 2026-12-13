@@ -92,7 +92,7 @@ export class AuthService {
       /** Where a provisioned account is recorded. Optional for the same reason. */
       audit?: Pick<AuditService, "record">;
       /**
-       * The person's squads from the organisation's directory, at single sign-on (the directory
+       * The person's squads from the organization's directory, at single sign-on (the directory
        * module). A thunk, because the directory services are built after this one. "disabled"
        * means the directory has the person switched off and the account was deactivated.
        */
@@ -161,7 +161,7 @@ export class AuthService {
   /**
    * Starts a session for an identity the directory has already authenticated.
    *
-   * An identity the provider vouches for is a person who works at the organisation; it is not a
+   * An identity the provider vouches for is a person who works at the organization; it is not a
    * person who should see this platform's data, and that difference is the whole access model.
    * So when provisioning is on and nobody has an account for them, one is created that *reaches
    * nothing*: a read-only role, narrowed to no projects, in no environment. They are in, and

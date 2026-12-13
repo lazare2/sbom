@@ -80,7 +80,7 @@ Switching one off hides it and pauses its jobs. Its data stays.
 | `vulnerabilities` | Scanners, findings, recommendations, accepted risks | yes, off at first |
 | `malicious` | The malicious-package feed and its alerts | yes, off at first |
 | `reports` | Inventory, Analytics, the monthly report, the nightly history | yes |
-| `organisation` | Groups | yes |
+| `organisation` | Groups (shown as "Organization"; the id keeps the old spelling because servers store it) | yes |
 | `directory` | Squad members from Active Directory | yes, off at first |
 
 The server's list is `modules/platform/index.ts`; the web app's list, with the same ids, is

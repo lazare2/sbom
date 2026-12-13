@@ -38,7 +38,8 @@ first: deploying that build is the cheapest fix.
 would bring in, and which packages change.
 
 Environments, their order and which one is production are set under **Admin → Projects →
-Environments**.
+Environments**. That page shows the Environments table first and, under it, **Side By Side**: each
+environment's figures in its own column, never totalled.
 
 ## The main pages
 
@@ -148,6 +149,13 @@ are affected. Accepted risks are left out, as everywhere else. Opening a row lis
 version with its own counts and every project that uses or used the package,
 vulnerable or not, each linked to the build it was last seen in.
 
+Clicking a row opens its popup (see [Clicking a row](#clicking-a-row)):
+
+| Row | Left | Right |
+|---|---|---|
+| A package | Environment · Ecosystem, Advisories, Vulnerable Projects | Versions In Use, Vulnerabilities |
+| A project under an opened package | Advisories, Usage · Last Seen In | Package (name and the version this project uses, e.g. `openssl 1.1.1f-1ubuntu2.8`), Vulnerabilities |
+
 An upgrade is not a removal: a project that moved from 1.0 to 1.1 still uses the
 package. The usage selector decides which packages are listed:
 
@@ -173,10 +181,10 @@ administrator, most urgent first.
 | **Projects** | Projects | Register, edit, delete. Deleting destroys the scan history; set a project to *inactive* when it is only no longer built |
 | | Awaiting confirmation | Projects a build created because its name matched nothing. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete |
 | | Attributes | The fields a project has, and which are required. See [Squad and tribe attributes](access.md#squad-and-tribe-attributes) |
-| | Environments | Create, order, mark as production |
+| | Environments | Create, order, mark as production. Under the table, Side By Side compares the environments |
 | **People & access** | Users, Squads, Tribes, Groups, Directory, Roles, Sign-in | See [Accounts, roles and access](access.md) |
 | **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners, accepted risks. See [scanning](scanning.md) |
-| | Modules | Switch whole parts of the platform on or off. Their data is kept |
+| | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory). Their data is kept |
 | **Integrations** | CI tokens | Create, revoke and delete the tokens pipelines upload with. Tokens set in the server's environment are listed too |
 | | Monthly Report | Generate, switch sending on or off, see what was sent. See [the monthly report](#the-monthly-management-report) |
 | **System** | Configuration | Values set once: see below |
@@ -322,17 +330,38 @@ list by a custom attribute, where the target is administrator-defined and cannot
 enum - safe because a jsonb key is a *value* (`attributes->>$1`) and binds as an ordinary
 parameter.
 
-## Resizing columns
+## Column widths and resizing
 
-Every table's columns can be resized by dragging the right edge of a heading; double-clicking
-an edge puts the table back to its default layout. Widths are remembered in the browser,
-keyed by the table's column headings, so the same list keeps its layout across projects.
-Columns that name a project start at a 280px minimum (`NAME_COLUMN_MIN_WIDTH`) so the
-name does not wrap beside fixed-width neighbours.
+Every table sizes its columns the same way (`measureLayout` in `components/ui.tsx`):
 
-The first drag measures every column and switches the table to fixed layout. Under automatic
-layout, widening one column makes the browser quietly redistribute all the others, which reads
-as the control not working.
+- A column is as wide as its content needs, but never wider than **200px** (`MAX_COLUMN_PX`).
+  Longer text ends in "…"; the full text shows on hover and in the row popup.
+- A column with no heading holds the row's buttons (Edit, Delete). It always gets its full
+  width, so buttons are never cut or pushed off the table.
+- A heading given a `width` starts at it (up to 200px) and then grows and shrinks like the rest.
+- Spare room is shared evenly by the text columns, none past 200px; what is left goes to the
+  buttons column (or the last column), so the buttons stay at the right edge.
+- When the table does not fit, text columns shrink: first to 90px, then to 48px. Only then does it scroll.
+
+Drag the right edge of a heading to resize a column. The edge follows the pointer; the room comes
+from the columns to its right that have more than they need, so the table keeps fitting its box.
+Double-click an edge to go back to the default layout. Dragged widths are remembered in the
+browser, keyed by the table's column headings, so the same list keeps its layout across projects.
+
+The table measures its content once and then uses fixed layout. Under automatic layout the
+browser hands spare room to whichever column has the longest text (a long project name took half
+the table and pushed the buttons out), and widening one column made it reshuffle all the others.
+
+## Clicking a row
+
+Table rows stay one line high, so clicking a row opens a popup with every column in full. Links
+and buttons in the popup do what they do in the table. Most popups list the columns in pairs;
+a table can instead place each cell on the left (lists, long text) or the right (short facts) with
+`detail="left" | "right" | "skip"` on `<Td>`, and add popup-only tiles with
+`data-detail-part="left|right"` and `data-detail-label`. With as many tiles on each side they
+line up in pairs; `data-detail-columns` on any element of the row makes each side stack on its
+own instead, so a long list on the left does not push the right side down. The code is
+`readRowDetails` and `SidedDetails` in `components/ui.tsx`.
 
 ## Exporting a table
 

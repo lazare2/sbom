@@ -96,7 +96,7 @@ export const user = pgTable(
      */
     authSubject: text("auth_subject"),
     /**
-     * The person's permanent id in the organisation's directory (Active Directory: objectGUID),
+     * The person's permanent id in the organization's directory (Active Directory: objectGUID),
      * once they have been matched to it by email. Followed from then on, so a changed address
      * updates this account and a reused address can never reach it. Null until matched.
      */
@@ -455,7 +455,7 @@ export const userProject = pgTable(
 );
 
 /**
- * A group of squads: the level above the team in the organisation.
+ * A group of squads: the level above the team in the organization.
  *
  * Tribe -> squad -> user. A tribe has no members of its own; the people in it are the members
  * of its squads. What a tribe adds is a place to put projects that belong to the tribe as a
@@ -926,7 +926,7 @@ export const scan = pgTable(
 
 /**
  * Deduplicated package identity. One row per distinct package across the whole
- * organisation, referenced by every scan that contains it.
+ * organization, referenced by every scan that contains it.
  *
  * `id` is a bigserial rather than a uuid on purpose: it is the foreign key in
  * `scanComponent`, by far the largest table, and 8 bytes per row instead of 16

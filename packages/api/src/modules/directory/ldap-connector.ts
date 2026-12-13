@@ -11,7 +11,7 @@ import { DirectoryError, type DirectoryConnector } from "./connector.js";
  * - TLS always (ldaps://, port 636 by default). A service-account password never crosses the
  *   network in the clear, so plain LDAP on 389 is not offered at all.
  * - Trusts the usual public authorities, the installation's own CA certificates (ca/, mounted
- *   at /certs - where the organisation's root goes for a TLS-inspecting proxy too), and an
+ *   at /certs - where the organization's root goes for a TLS-inspecting proxy too), and an
  *   optional certificate pasted on the screen. Never "accept any certificate".
  * - objectGUID is the permanent id of people and groups: names and even DNs change on a rename
  *   or a move between OUs, the GUID does not.
@@ -139,7 +139,7 @@ const HINTS: Record<DirectoryDiagnosis["code"], string | null> = {
   unreachable:
     "Check the server name and port (LDAPS is 636), and that the firewall lets this installation reach it. On Windows Server the request comes from the platform's virtual machine.",
   tls_untrusted:
-    "Put your organisation's root CA certificate in the installation's ca folder (or paste it here), and use the name the certificate was issued for.",
+    "Put your organization's root CA certificate in the installation's ca folder (or paste it here), and use the name the certificate was issued for.",
   tls_failed: "The server may not offer LDAPS on this port. Ask for LDAPS (636) to be enabled on the domain controllers.",
   bind_rejected:
     "Check the account (user@domain, DOMAIN\\name or its DN) and the password. An expired or locked password is refused the same way.",

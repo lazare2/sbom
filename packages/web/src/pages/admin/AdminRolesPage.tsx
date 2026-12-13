@@ -14,7 +14,7 @@ const HOLDERS_LINK: Record<RoleOverview["key"], string> = {
 };
 
 /**
- * The four roles: rename them and describe them in your organisation's words. What each role
+ * The four roles: rename them and describe them in your organization's words. What each role
  * may do is fixed and listed beside it, so a new name never grants more.
  */
 export function AdminRolesPage() {
@@ -23,7 +23,7 @@ export function AdminRolesPage() {
     <Card>
       <CardHeader
         title="Roles"
-        subtitle="Rename the roles and describe them in your organisation's words. The new names show everywhere in the platform. What each role may do stays the same. Give someone a role from Users → Roles."
+        subtitle="Rename the roles and describe them in your organization's words. The new names show everywhere in the platform. What each role may do stays the same. Give someone a role from Users → Roles."
       />
       {roles.isLoading ? (
         <LoadingBlock label="Loading roles" />

@@ -106,7 +106,7 @@ export interface ExportDocument {
 }
 
 /**
- * A VEX document: what the organisation asserts about vulnerabilities in a subject.
+ * A VEX document: what the organization asserts about vulnerabilities in a subject.
  *
  * Scoped to the same subject as an SBOM export, and that is the point of it. A VEX document
  * is meant to travel beside a specific SBOM, and the component references here are the same

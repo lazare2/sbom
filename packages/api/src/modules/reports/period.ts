@@ -1,10 +1,10 @@
 /**
- * Calendar arithmetic for the monthly report, in the organisation's timezone.
+ * Calendar arithmetic for the monthly report, in the organization's timezone.
  *
  * All of this exists because the report's period is a *local* calendar month while every
  * timestamp in the database is UTC. Tbilisi is UTC+4, so a report generated at 09:00 local
  * on 1 September is 05:00 UTC - and a naive `new Date().getUTCMonth()` on a server running
- * in UTC would still agree, right up until the organisation moves to a timezone west of
+ * in UTC would still agree, right up until the organization moves to a timezone west of
  * Greenwich or someone runs the job just after midnight. Getting this wrong shifts a whole
  * month of findings into the neighbouring report, which is invisible in testing and obvious
  * to management.

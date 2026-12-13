@@ -111,7 +111,7 @@ export function AdminVulnerabilitiesPage() {
 // ---------------------------------------------------------------------------
 
 /**
- * Choosing between the local Grype database and the organisation's own JFrog Xray.
+ * Choosing between the local Grype database and the organization's own JFrog Xray.
  *
  * First on the page, above the switch that enables scanning at all, because it decides what
  * every card below it is describing: the database card is about a local file under Grype and
@@ -130,7 +130,7 @@ const SCANNER_DESCRIPTIONS: Record<VulnScanner, string> = {
   grype: "Anchore's database: GitHub advisories, NVD and every major Linux distribution's security feed.",
   trivy: "Aqua Security's database: the same upstream feeds assembled independently, with vendor fix data for many more releases.",
   osv: "OSV.dev, Google's open vulnerability database, matched locally from downloaded copies.",
-  xray: "Your organisation's JFrog Xray, queried over the network. Off unless you switch it on.",
+  xray: "Your organization's JFrog Xray, queried over the network. Off unless you switch it on.",
 };
 
 function ProviderCard({ status }: { status: VulnScanStatus }) {
@@ -1010,7 +1010,7 @@ function SuppressionsCard() {
                 {/* Free text written by whoever accepted the risk. */}
                 <Th>Reason</Th>
                 {/*
-                  What this suppression says to anybody outside the organisation. Internally
+                  What this suppression says to anybody outside the organization. Internally
                   all three read the same -- the finding is excluded either way -- so this
                   column exists to make the published claim visible to the people responsible
                   for it.
@@ -1172,7 +1172,7 @@ function ClassifySuppressionModal({
 
         <p className="text-xs text-text-muted">
           This changes nothing about what is counted - the finding is already excluded. It
-          decides what a VEX document tells other organisations about it.
+          decides what a VEX document tells other organizations about it.
         </p>
 
         <FormRow label="What does this claim?" htmlFor="classify-status">

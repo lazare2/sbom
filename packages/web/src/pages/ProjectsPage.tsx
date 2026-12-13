@@ -392,7 +392,7 @@ export function ProjectsPage() {
               <Table>
                 <thead>
                   <tr>
-                    <Th minWidth="190px" onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
+                    <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
                       Project
                     </Th>
                     <Th onSort={() => sortByAttribute("squad")} sorted={attributeSortState("squad")} width="150px">
@@ -408,7 +408,7 @@ export function ProjectsPage() {
                     >
                       {labelFor("severity")}
                     </Th>
-                    <Th onSort={() => sort.toggle("platform")} sorted={sort.stateOf("platform")} width="240px" minWidth="180px">
+                    <Th onSort={() => sort.toggle("platform")} sorted={sort.stateOf("platform")} width="240px">
                       Runs On
                     </Th>
                     <Th

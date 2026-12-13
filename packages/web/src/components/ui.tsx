@@ -268,13 +268,14 @@ export function TableWrap({ children }: { children: ReactNode }) {
 }
 
 /**
- * The default minimum for a column that names a project.
- *
- * A minimum rather than a width: these columns had no width at all and were squeezed by
- * their fixed-width neighbours until every name wrapped. A fixed 280px would fix that and
- * also cap the column in a table that used to give names more room.
+ * Widest a column is by default. Text that needs more ends in "…" (full text on hover and in the
+ * row popup); dragging the column edge makes it wider. One number for every table, so no single
+ * column (a long project name, say) takes the width the other columns need.
  */
-export const NAME_COLUMN_MIN_WIDTH = "280px";
+export const MAX_COLUMN_PX = 200;
+
+/** When a table does not fit its box, text columns give up width down to this first, then down to the drag minimum. */
+const SQUEEZE_FLOOR_PX = 90;
 
 /** Narrowest a column can be dragged to. Below this the header text is unreadable. */
 const MIN_RESIZED_COLUMN_PX = 48;
@@ -287,17 +288,6 @@ interface ColumnResize {
 const ColumnResizeContext = createContext<ColumnResize | null>(null);
 
 /**
- * The key a table's widths are remembered under: its column headings.
- *
- * Derived rather than passed so that every table gets resizing without each call site
- * inventing an id. The headings identify a table well, and two tables that share every
- * heading are the same table as far as a reader's column preferences go - the same list on
- * two different projects, for instance. A table that shows or hides a column gets a
- * separate entry per layout, which is correct: the stored widths are positional.
- *
- * The sort carets are stripped because they change on every click.
- */
-/**
  * The header row that names the columns: the last one. Rows above it only group columns
  * ("App", "Runtime image") with colspans, so they say nothing about single column widths.
  */
@@ -306,6 +296,15 @@ function columnRow(table: HTMLTableElement): HTMLTableRowElement | undefined {
   return rows?.[rows.length - 1];
 }
 
+/**
+ * The key a table's dragged widths are remembered under: its column headings.
+ *
+ * Derived rather than passed so that every table gets resizing without each call site
+ * inventing an id. Two tables that share every heading are the same table as far as a
+ * reader's column preferences go - the same list on two different projects, for instance. A
+ * table that shows or hides a column gets a separate entry per layout, which is correct: the
+ * stored widths are positional. The sort carets are stripped because they change on every click.
+ */
 function columnKey(table: HTMLTableElement): string | null {
   const row = columnRow(table);
   if (!row) return null;
@@ -340,39 +339,220 @@ function writeWidths(key: string, widths: number[] | null) {
   }
 }
 
+/** A heading's own `width` in pixels, when it was given one in px or rem. */
+function explicitWidth(th: HTMLTableCellElement): number | null {
+  const w = th.style.width;
+  if (w.endsWith("px")) return parseFloat(w);
+  if (w.endsWith("rem")) return parseFloat(w) * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+  return null;
+}
+
+interface Layout {
+  /** The widths applied, spare room included. */
+  widths: number[];
+  /** The same before the spare room was added: what each column needs. */
+  base: number[];
+  /** The column that takes the spare room: the buttons column, else the last one. */
+  slack: number;
+}
+
 /**
- * A table whose columns can be resized by dragging the edge of any heading.
+ * Works out every column's width from its content.
  *
- * The browser lays the table out as before until somebody drags. At that moment every
- * column's rendered width is measured and frozen into a `<colgroup>` under fixed layout, so
- * widening one column does not make the browser quietly reshuffle all the others - which is
- * what automatic layout would do, and what makes resizing feel broken.
+ * For a moment the table is laid out at its natural size (every cell at full length, nothing
+ * cut), each column is measured, and the old layout is put back - all before the browser paints.
  *
- * Widths are remembered per browser (see `columnKey`). Double-clicking any handle returns the
- * table to its default layout.
+ * - A column with no heading holds the row's buttons: it gets its full width, never cut.
+ * - A heading given a `width` starts at it (up to the cap), and grows and shrinks like the rest.
+ * - Every other column gets what its content needs, up to `MAX_COLUMN_PX`.
+ * - Room left over goes to the buttons column (its buttons stay at the right edge), or to the last
+ *   column, so no text column grows huge. Room missing comes out of the text columns, down to
+ *   `SQUEEZE_FLOOR_PX`, before the table scrolls.
+ */
+function measureLayout(table: HTMLTableElement, saved: number[] | null): Layout | null {
+  const row = columnRow(table);
+  const container = table.parentElement?.clientWidth ?? 0;
+  if (!row || container <= 0) return null;
+  const cells = Array.from(row.cells);
+
+  // Natural widths: no fixed layout, no width, rows that span columns hidden (they would spread
+  // their own width over the columns), and badges that were hidden for room shown again.
+  const restore: Array<() => void> = [];
+  const setStyle = (el: HTMLElement, prop: "display" | "width" | "tableLayout" | "minWidth", value: string) => {
+    const old = el.style[prop];
+    el.style[prop] = value;
+    restore.push(() => (el.style[prop] = old));
+  };
+  table.setAttribute("data-measuring", "");
+  setStyle(table, "tableLayout", "auto");
+  setStyle(table, "width", "max-content");
+  setStyle(table, "minWidth", "0");
+  table.querySelectorAll<HTMLElement>(":scope > colgroup > col").forEach((col) => setStyle(col, "width", ""));
+  for (const r of Array.from(table.rows)) {
+    if (r !== row && Array.from(r.cells).some((c) => c.colSpan > 1)) setStyle(r, "display", "none");
+  }
+  table.querySelectorAll<HTMLElement>("tbody [data-chip-more]").forEach((more) => {
+    setStyle(more, "display", "none");
+    Array.from(more.parentElement?.children ?? []).forEach((k) => k !== more && setStyle(k as HTMLElement, "display", ""));
+  });
+  const natural = cells.map((c) => Math.ceil(c.getBoundingClientRect().width));
+  table.removeAttribute("data-measuring");
+  restore.reverse().forEach((undo) => undo());
+
+  const buttons = cells.map((c) => (c.textContent ?? "").replace(/[↕▲▼]/g, "").trim() === "");
+  const fixed = cells.map(explicitWidth);
+  // Columns holding a button or a dropdown (a role picker, say) never shrink below what that needs.
+  const controls = cells.map(() => false);
+  for (const r of Array.from(table.tBodies[0]?.rows ?? [])) {
+    if (Array.from(r.cells).some((c) => c.colSpan > 1)) continue;
+    Array.from(r.cells).forEach((c, i) => {
+      if (i < controls.length && c.querySelector("button, select, input")) controls[i] = true;
+    });
+  }
+  const base = cells.map((_, i) =>
+    Math.max(
+      MIN_RESIZED_COLUMN_PX,
+      buttons[i] && fixed[i] === null ? natural[i]! : Math.min(fixed[i] ?? natural[i]!, MAX_COLUMN_PX),
+    ),
+  );
+  const widths = saved ? saved.slice() : base.slice();
+
+  const lastButtons = buttons.lastIndexOf(true);
+  const slack = lastButtons >= 0 ? lastButtons : cells.length - 1;
+  const total = widths.reduce((sum, w) => sum + w, 0);
+  if (total < container && !saved) {
+    // Spare room is shared evenly by the content columns, none past the cap; the rest goes to the slack column.
+    let spare = container - total;
+    for (let open = widths.filter((w, i) => !buttons[i] && w < MAX_COLUMN_PX).length; spare > 1 && open > 0; ) {
+      const share = spare / open;
+      open = 0;
+      widths.forEach((w, i) => {
+        if (buttons[i] || w >= MAX_COLUMN_PX) return;
+        const add = Math.min(share, MAX_COLUMN_PX - w);
+        widths[i] = w + add;
+        spare -= add;
+        if (widths[i]! < MAX_COLUMN_PX) open++;
+      });
+    }
+    widths.forEach((w, i) => (widths[i] = Math.floor(w)));
+    widths[slack]! += container - widths.reduce((sum, w) => sum + w, 0);
+  } else if (saved) {
+    fitToBox(widths, base, null, container, slack);
+  } else if (total > container) {
+    // First down to a readable width, then (pages never scroll sideways if it can be helped) further.
+    for (const floor of [SQUEEZE_FLOOR_PX, MIN_RESIZED_COLUMN_PX]) {
+      const over = widths.reduce((sum, w) => sum + w, 0) - container;
+      if (over <= 0) break;
+      const squeezable = widths.map((w, i) => (!buttons[i] && !controls[i] ? Math.max(0, w - floor) : 0));
+      const room = squeezable.reduce((sum, w) => sum + w, 0);
+      const share = room > 0 ? Math.min(1, over / room) : 0;
+      widths.forEach((w, i) => (widths[i] = Math.floor(w - squeezable[i]! * share)));
+    }
+    // Rounding down can leave the table a few pixels short of its box.
+    const short = container - widths.reduce((sum, w) => sum + w, 0);
+    if (short > 0) widths[slack]! += short;
+  }
+  return { widths, base, slack };
+}
+
+/**
+ * The rows' text, which tells the table its rows changed. Leaves out the "+N" badge counters:
+ * those are written by the table itself after layout and would otherwise trigger a new layout.
+ */
+function rowsText(table: HTMLTableElement): string {
+  const body = table.tBodies[0];
+  if (!body) return "";
+  const parts: string[] = [String(body.rows.length)];
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.parentElement?.closest("[data-chip-more]")) parts.push(node.nodeValue ?? "");
+  }
+  return parts.join("\u0001");
+}
+
+/**
+ * Makes `widths` fill the box after a column changed: width over the box comes out of the columns
+ * holding more than they need (`base`), in proportion, and width short of it goes to the slack
+ * column. `pinned` (the column being dragged) is left alone. Only when no column has room to give
+ * does the table get wider than the box and scroll.
+ */
+function fitToBox(widths: number[], base: number[], pinned: number | null, container: number, slack: number) {
+  let total = widths.reduce((sum, w) => sum + w, 0);
+  // Columns right of the dragged one give first, so the dragged edge stays under the pointer.
+  const sides = pinned === null ? [() => true] : [(i: number) => i > pinned, (i: number) => i < pinned];
+  for (const side of sides) {
+    if (total <= container) break;
+    const room = widths.map((w, i) => (i !== pinned && side(i) ? Math.max(0, w - (base[i] ?? w)) : 0));
+    const available = room.reduce((sum, r) => sum + r, 0);
+    const share = available > 0 ? Math.min(1, (total - container) / available) : 0;
+    widths.forEach((w, i) => (widths[i] = Math.floor(w - room[i]! * share)));
+    total = widths.reduce((sum, w) => sum + w, 0);
+  }
+  if (total < container && slack !== pinned) widths[slack]! += container - total;
+}
+
+/**
+ * A table whose columns size themselves to their content (see `measureLayout`) and can be
+ * resized by dragging the edge of any heading.
+ *
+ * Dragging moves that column's edge with the pointer. A wider column takes its room from the
+ * columns that have more than they need, a narrower one gives it to the spare-room column, so the
+ * table keeps fitting its box. Dragged widths are
+ * remembered per browser (see `columnKey`). Double-clicking any handle returns the table to its
+ * default layout.
  */
 export function Table({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLTableElement>(null);
-  const [layout, setLayout] = useState<{ key: string; widths: number[] | null } | null>(null);
-  /** The current frozen widths, for the drag handlers, which are created once. */
-  const widthsRef = useRef<number[] | null>(null);
-  /** Column widths in the default layout, measured at the first drag: how far the slack column may shrink back. */
-  const defaults = useRef<number[] | null>(null);
+  const fullText = useContext(FullTextContext);
+  const [layout, setLayout] = useState<(Layout & { key: string }) | null>(null);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  /** What the current layout was measured for; a new measurement only when it changes. */
+  const measuredFor = useRef("");
+  const dragging = useRef(false);
+  const [, setResized] = useState(0);
 
   /*
-    Runs after every render rather than once: a table can gain or lose a column (findings
-    appear when scanning is switched on), and that is a different layout with its own key.
-    It only sets state when the key actually changed, so it settles after one pass.
+    Runs after every render, but measures only when something that decides the widths changed:
+    the columns, the box width, or the rows. A table inside <FullTextTables> (the printed report)
+    keeps the browser's layout until somebody drags.
   */
   useLayoutEffect(() => {
     const table = ref.current;
-    if (!table) return;
+    if (!table || dragging.current) return;
     const key = columnKey(table);
-    if (!key || key === layout?.key) return;
+    if (!key) return;
     const columns = columnRow(table)?.cells.length ?? 0;
-    defaults.current = null;
-    setLayout({ key, widths: readWidths(key, columns) });
+    const saved = readWidths(key, columns);
+    if (fullText && !saved) {
+      if (layoutRef.current) setLayout(null);
+      measuredFor.current = "";
+      return;
+    }
+    const signature = `${key}\u0000${table.parentElement?.clientWidth ?? 0}\u0000${saved?.join(",") ?? ""}\u0000${rowsText(table)}`;
+    if (signature === measuredFor.current) return;
+    measuredFor.current = signature;
+    const next = measureLayout(table, saved);
+    const old = layoutRef.current;
+    // Same widths: no new state, so no render, so no loop with the "+N" badge counting below.
+    if (next && old && old.key === key && old.widths.join() === next.widths.join() && old.slack === next.slack) return;
+    setLayout(next ? { ...next, key } : null);
   });
+
+  // A wider or narrower box (window resized, side menu folded) needs a new layout.
+  useEffect(() => {
+    const box = ref.current?.parentElement;
+    if (!box) return;
+    let width = box.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      setResized((n) => n + 1);
+    });
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+
 
   const resize = useMemo<ColumnResize>(
     () => ({
@@ -388,33 +568,17 @@ export function Table({ children }: { children: ReactNode }) {
         const index = th.cellIndex;
         const originX = event.clientX;
         const container = table.parentElement?.clientWidth ?? 0;
-        /*
-          The column that takes up the slack, so the dragged edge follows the pointer and
-          every other column stays where it is. Without one, a narrower column left the table
-          short of its container and the browser spread the gap across all the columns -
-          the edge drifted off the pointer and the whole table jumped.
-
-          The table's flexible column (a heading given no width) when it is not the one
-          being dragged; otherwise the neighbour.
-        */
-        const flex = Array.from(row.cells).findIndex((cell, i) => i !== index && cell.hasAttribute("data-flex"));
-        const absorber = flex >= 0 ? flex : index + 1 < start.length ? index + 1 : index - 1;
-        // The absorber gives width back down to its default size, then the table scrolls.
-        const floor = absorber >= 0 ? Math.max(MIN_RESIZED_COLUMN_PX, defaults.current?.[absorber] ?? start[absorber]!) : 0;
-        if (!widthsRef.current) defaults.current = start;
-        let current = start;
-        setLayout({ key, widths: start });
+        const current = layoutRef.current;
+        const slack = current?.key === key ? current.slack : start.length - 1;
+        const base = current?.key === key ? current.base : start;
+        let widths = start;
+        dragging.current = true;
 
         const move = (e: PointerEvent) => {
-          const dx = e.clientX - originX;
-          current = start.slice();
-          current[index] = Math.max(MIN_RESIZED_COLUMN_PX, start[index]! + dx);
-          if (absorber >= 0) {
-            const total = current.reduce((sum, w) => sum + w, 0);
-            if (total < container) current[absorber]! += container - total;
-            else if (dx > 0) current[absorber] = Math.max(Math.min(floor, start[absorber]!), current[absorber]! - (total - container));
-          }
-          setLayout({ key, widths: current });
+          widths = start.slice();
+          widths[index] = Math.max(MIN_RESIZED_COLUMN_PX, start[index]! + e.clientX - originX);
+          fitToBox(widths, base, index, container, slack);
+          setLayout({ key, widths, base, slack });
         };
         const end = () => {
           window.removeEventListener("pointermove", move);
@@ -422,7 +586,10 @@ export function Table({ children }: { children: ReactNode }) {
           window.removeEventListener("pointercancel", end);
           document.body.style.removeProperty("cursor");
           document.body.style.removeProperty("user-select");
-          writeWidths(key, current);
+          dragging.current = false;
+          writeWidths(key, widths);
+          measuredFor.current = "";
+          setResized((n) => n + 1);
         };
         document.body.style.cursor = "col-resize";
         document.body.style.userSelect = "none";
@@ -435,15 +602,14 @@ export function Table({ children }: { children: ReactNode }) {
         const key = table ? columnKey(table) : null;
         if (!key) return;
         writeWidths(key, null);
-        setLayout({ key, widths: null });
+        measuredFor.current = "";
+        setResized((n) => n + 1);
       },
     }),
     [],
   );
 
   const widths = layout?.widths ?? null;
-  widthsRef.current = widths;
-  const fullText = useContext(FullTextContext);
 
   // Rows of badges ([data-chips]) show only the badges that fit whole, then "+N".
   useLayoutEffect(() => {
@@ -470,15 +636,7 @@ export function Table({ children }: { children: ReactNode }) {
               }
         }
         className={`border-collapse text-sm ${widths ? "" : "w-full"} ${fullText ? "" : "[&_tbody_tr]:cursor-pointer"}`}
-        style={
-          widths
-            ? {
-                tableLayout: "fixed",
-                width: `${widths.reduce((sum, w) => sum + w, 0)}px`,
-                minWidth: "100%",
-              }
-            : undefined
-        }
+        style={widths ? { tableLayout: "fixed", width: `${widths.reduce((sum, w) => sum + w, 0)}px` } : undefined}
       >
         {widths ? (
           <colgroup>
@@ -554,6 +712,8 @@ interface RowDetails {
   title: HTMLElement;
   badges: HTMLElement[];
   parts: DetailPart[];
+  /** Each side stacks on its own, never in left-right pairs: a long list on one side must not push the other down. */
+  columns?: boolean;
   open: HTMLElement | null;
   actions: HTMLElement[];
   linked: Linked;
@@ -607,6 +767,7 @@ function readRowDetails(e: React.MouseEvent<HTMLTableElement>): RowDetails | nul
   const titleAt = Math.max(0, heads.findIndex((h, i) => !STATUS_HEADER.test(h) && !ROW_NUMBER_HEADER.test(h) && !!(tr.cells[i]?.textContent ?? "").trim()));
   const d: RowDetails = { kind: heads[titleAt] || "Details", title: document.createElement("span"), badges: [], parts: [], open: null, actions: [], linked };
 
+  if (tr.querySelector("[data-detail-columns]")) d.columns = true;
   const later: DetailPart[] = []; // extras the table hides (Projects groups) go after its columns
   [...tr.cells].forEach((td, i) => {
     const label = td.dataset.detailLabel ?? heads[i] ?? "";
@@ -796,7 +957,7 @@ function SidedDetails({ details: d, onClose }: { details: RowDetails; onClose: (
     share one height. Otherwise each side is its own column, so a long list on one side does
     not stretch a short tile on the other.
   */
-  const paired = left.length === right.length;
+  const paired = !d.columns && left.length === right.length;
   const rows = Math.max(left.length, right.length);
   const place = (side: DetailPart[], col: number, i: number): CSSProperties =>
     ({
@@ -856,7 +1017,6 @@ export function Th({
   children,
   align = "left",
   width,
-  minWidth,
   onSort,
   sorted,
   className = "",
@@ -866,12 +1026,8 @@ export function Th({
   /** Optional: a spacer column for row actions has no visible header text. */
   children?: ReactNode;
   align?: "left" | "right" | "center";
+  /** A set width (capped at MAX_COLUMN_PX). Without one the column sizes to its content. */
   width?: string;
-  /**
-   * A floor for the column under automatic layout, which can still grow past it. Use
-   * `NAME_COLUMN_MIN_WIDTH` for project names.
-   */
-  minWidth?: string;
   onSort?: () => void;
   sorted?: "asc" | "desc" | false;
 }) {
@@ -899,8 +1055,6 @@ export function Th({
   return (
     <th
       style={width ? { width } : undefined}
-      // A heading with no width is the table's flexible column: it absorbs the slack when another column is resized.
-      data-flex={width ? undefined : ""}
       /*
         `aria-sort` belongs on the header cell, not on the button inside it. It is only
         defined for `columnheader`/`rowheader`, so on a `<button>` it is invalid ARIA that
@@ -918,7 +1072,7 @@ export function Th({
       // One line: a long name ends in "…" (full name on hover), so tables side by side keep one header height.
       className={`group/th sticky top-0 z-10 border-b border-border-base bg-bg-subtle px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted ${fullText ? "" : "overflow-hidden text-ellipsis whitespace-nowrap"} ${alignClass} ${className}`}
     >
-      {minWidth ? <div style={{ minWidth }}>{label}</div> : label}
+      {label}
       {resize ? (
         <span
           // A pointer convenience; the layout it changes is not information a screen reader lacks.
@@ -945,7 +1099,8 @@ export function Th({
   Cells that deliberately carry a second line (name over a sub-line) keep both lines, each cut.
 */
 const ONE_LINE_CELL =
-  "max-w-0 overflow-hidden text-ellipsis whitespace-nowrap [&_*]:whitespace-nowrap " +
+  // max-w-0 lets the column decide the width; lifted while the table measures what its content needs
+  "max-w-0 [[data-measuring]_&]:max-w-none overflow-hidden text-ellipsis whitespace-nowrap [&_*]:whitespace-nowrap " +
   // stacked parts (name over a sub-line, a column of badges) sit side by side on the one line
   "[&_:is(div,p,ul,ol,li):not(.flex,.inline-flex,[hidden])]:inline [&_.flex:not([hidden])]:inline-flex [&_.flex-col]:!flex-row [&_.flex-col]:!items-center [&_.flex-wrap]:flex-nowrap " +
   "[&_:is(div,p,li)+:is(div,p,ul,li)]:ml-1.5 [&_:is(div,p,ul,li)]:!mt-0 [&_:is(div,p)]:align-middle";

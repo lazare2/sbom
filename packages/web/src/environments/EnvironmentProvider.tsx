@@ -141,7 +141,7 @@ export function EnvironmentProvider({ children }: { children: ReactNode }) {
         <Card>
           {/*
             Worded for the person most likely to land here now: somebody whose account was
-            created by their first organisation sign-in and who has been given nothing yet.
+            created by their first organization sign-in and who has been given nothing yet.
             Telling them they are in, and what happens next, beats a bare "no environments".
           */}
           <EmptyState

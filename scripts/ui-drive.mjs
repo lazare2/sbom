@@ -322,7 +322,7 @@ await shot("projects-list");
 
 // --- 4. dashboard ----------------------------------------------------------
 log("4. dashboard overview");
-await page.getByRole("link", { name: "Overview" }).click();
+await page.getByRole("link", { name: "Overview", exact: true }).click();
 await page.waitForURL(`${BASE}/`, { timeout: 10000 });
 await settled();
 await expectText("Never scanned", "the estate tiles");
@@ -2065,9 +2065,9 @@ log("22c. export dialog");
 
   await expectText("Format", "the export format field");
   await expectText("Assessments (VEX)", "the VEX section of the export dialog");
-  // The disclosure wording, not just the label. "Safe to send outside the organisation" is
+  // The disclosure wording, not just the label. "Safe to send outside the organization" is
   // the sentence that stops somebody handing over an enriched export by accident.
-  await expectText("Safe to send outside the organisation", "the inventory disclosure hint");
+  await expectText("Safe to send outside the organization", "the inventory disclosure hint");
 
   const sbomHref = await page
     .locator('a[href*="/api/v1/exports/projects/"]')
@@ -2492,7 +2492,7 @@ await expectText("Single sign-on", "the authentication tab");
 await expectText("/api/v1/auth/oidc/callback", "the redirect URI to register");
 
 {
-  const enable = page.getByRole("checkbox", { name: /Offer the organisation sign-in button/ });
+  const enable = page.getByRole("checkbox", { name: /Offer the organization sign-in button/ });
   if (await enable.isEnabled()) {
     problems.push("the sign-on switch was offered with no connection configured");
   } else {

@@ -39,7 +39,6 @@ import {
   Td,
   Th,
   Tr,
-  NAME_COLUMN_MIN_WIDTH,
 } from "./ui.tsx";
 
 /**
@@ -551,7 +550,7 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
                 </tr>
                 <tr>
                   <Th width="48px">#</Th>
-                  <Th minWidth="180px" onSort={() => sort.toggle("project")} sorted={sort.stateOf("project")}>
+                  <Th onSort={() => sort.toggle("project")} sorted={sort.stateOf("project")}>
                     Project
                   </Th>
                   <Th width="120px" onSort={() => sort.toggle("squad")} sorted={sort.stateOf("squad")}>

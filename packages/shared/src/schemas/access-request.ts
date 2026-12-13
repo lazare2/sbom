@@ -6,7 +6,7 @@ import { uuidSchema } from "./common.js";
  *
  * Accounts are created by an administrator before anyone can use them, which is the whole
  * security posture of this platform - but it leaves a gap it took a real deployment to notice.
- * A colleague clicks "sign in with your organisation account", authenticates perfectly against
+ * A colleague clicks "sign in with your organization account", authenticates perfectly against
  * the directory, and is refused. Nothing records that it happened. They are told to ask an
  * administrator, and whether they do is up to them.
  *
@@ -18,7 +18,7 @@ import { uuidSchema } from "./common.js";
  *
  * By the time a directory sign-in is refused, this platform holds an id token signed by the
  * provider with its issuer, audience and nonce all verified. The address and name below are
- * facts the organisation's directory asserted about one of its own members.
+ * facts the organization's directory asserted about one of its own members.
  *
  * A failed password login establishes none of that. The address would be a string typed into a
  * box by somebody who proved nothing, which would make this table an unauthenticated write

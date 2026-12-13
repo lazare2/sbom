@@ -28,7 +28,6 @@ import {
   TextInput,
   Th,
   Tr,
-  NAME_COLUMN_MIN_WIDTH,
 } from "../../components/ui.tsx";
 import { ProjectFormModal } from "./ProjectFormModal.tsx";
 
@@ -174,7 +173,7 @@ export function AdminProjectsPage() {
               <Table>
                 <thead>
                   <tr>
-                    <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
+                    <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
                       Name
                     </Th>
                     <Th onSort={() => sort.toggle("status")} sorted={sort.stateOf("status")}>

@@ -11,8 +11,8 @@ import type { OidcDiagnosis, OidcDiagnosisCode } from "@sbom/shared";
  *
  * Endpoints and signing keys come from `<issuer>/.well-known/openid-configuration`. Writing
  * Entra ID's URLs in here would have worked for exactly one deployment and made the second
- * organisation a code change - and this platform is already shipped as an offline bundle to
- * organisations that configure it themselves.
+ * organization a code change - and this platform is already shipped as an offline bundle to
+ * organizations that configure it themselves.
  *
  * ## Two things that break against corporate infrastructure
  *

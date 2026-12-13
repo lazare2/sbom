@@ -68,7 +68,7 @@ export class GrypeScanner implements VulnerabilityScanner {
    * three, each of which fails with the same opaque TLS error.
    *
    * Several files are bundled rather than one being picked. A Windows trust store typically
-   * holds a handful of certificates named for the organisation, only one of which signed the
+   * holds a handful of certificates named for the organization, only one of which signed the
    * proxy, and choosing between them by eye is guesswork; Go reads a bundle and tries all of
    * them. Bundling also means a chain -- root plus intermediate -- works by just dropping
    * both files in.

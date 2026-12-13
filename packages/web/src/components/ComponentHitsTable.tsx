@@ -4,7 +4,7 @@ import type { ComponentSearchHit, componentSearchSort } from "@sbom/shared";
 import { formatDateTime, formatRelative } from "../lib/format.ts";
 import type { SortControl } from "../lib/useSort.ts";
 import { exportDate, type ExportColumn } from "./ExportTable.tsx";
-import { Badge, EcosystemBadge, StatusBadge, Table, TableWrap, Td, Th, Tr , NAME_COLUMN_MIN_WIDTH } from "./ui.tsx";
+import { Badge, EcosystemBadge, StatusBadge, Table, TableWrap, Td, Th, Tr } from "./ui.tsx";
 
 type HitSortField = (typeof componentSearchSort)["fields"][number];
 
@@ -57,7 +57,7 @@ export function ComponentHitsTable({
       <Table>
         <thead>
           <tr>
-            <Th minWidth={NAME_COLUMN_MIN_WIDTH} onSort={on("projectName")} sorted={at("projectName")}>
+            <Th onSort={on("projectName")} sorted={at("projectName")}>
               Project
             </Th>
             <Th onSort={on("projectStatus")} sorted={at("projectStatus")} width="120px">

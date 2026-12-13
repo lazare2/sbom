@@ -179,7 +179,7 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
 
         But it has to be written down somewhere, and for a long time it was not. This refusal
         was the one failure on the whole sign-on path that left no trace at all: the browser
-        showed "this server could not reach your organisation's sign-in service" and an
+        showed "this server could not reach your organization's sign-in service" and an
         administrator opening the error log found nothing, because nothing had been recorded.
         Diagnosing it meant reproducing it by hand from inside the container. The Authentication
         tab's test button produces a fuller account on demand; this is the line that says it

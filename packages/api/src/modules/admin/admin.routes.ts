@@ -720,7 +720,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   /*
     Separate from /vuln/settings, which owns the scanning switches. This is for values that
     describe the estate rather than the scanner -- currently the staleness threshold, which
-    is a property of how often an organisation builds rather than of the software, and so
+    is a property of how often an organization builds rather than of the software, and so
     belongs to whoever runs it rather than to whoever deployed it.
   */
   fastify.get("/settings", async (_request, reply) => {

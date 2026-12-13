@@ -23,7 +23,7 @@ export async function attributeRoutes(fastify: FastifyInstance): Promise<void> {
     );
 
     // Deactivated definitions are hidden by default: a reader filtering the
-    // project list should not be offered an attribute the organisation has
+    // project list should not be offered an attribute the organization has
     // retired. The admin panel asks for them explicitly.
     return reply.send({
       definitions: await attributeDefinitions.list(query.includeInactive === "true"),

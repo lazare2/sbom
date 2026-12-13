@@ -149,7 +149,7 @@ export function AdminUsersPage() {
   function onCreated(created: { id: string; email: string; hadPassword: boolean }) {
     if (!created.hadPassword) {
       setNotice(
-        `Created ${created.email}. They sign in with their organisation account, so there is no password to hand over.`,
+        `Created ${created.email}. They sign in with their organization account, so there is no password to hand over.`,
       );
     }
     if (createFrom) {
@@ -336,7 +336,7 @@ export function AdminUsersPage() {
                       Created
                     </Th>
                     {/* Not sortable: the grants are per user and not part of the list query. */}
-                    <Th minWidth="200px">Access</Th>
+                    <Th>Access</Th>
                     {/* Sized to its buttons: unsized, automatic layout squeezes it to nothing and they spill off the edge. */}
                     <Th width="150px" className="sticky right-0 z-10" />
                   </tr>
@@ -369,7 +369,7 @@ export function AdminUsersPage() {
                             title={
                               u.authProvider === "local"
                                 ? "Signs in with a password issued here."
-                                : "Signs in through the organisation directory. No password is held."
+                                : "Signs in through the organization directory. No password is held."
                             }
                           >
                             {u.authProvider === "local" ? "password" : "SSO"}
@@ -558,7 +558,7 @@ export function AdminUsersPage() {
         onConverted={(email, method) =>
           setNotice(
             method === "directory"
-              ? `${email} now signs in with their organisation account. Their password no longer works and their sessions have been ended.`
+              ? `${email} now signs in with their organization account. Their password no longer works and their sessions have been ended.`
               : `${email} now signs in with a password. Hand over the one shown in the dialog.`,
           )
         }
@@ -808,13 +808,13 @@ function CreateUserModal({
                 onChange={(e) => setDirectory(e.target.checked)}
                 className="size-3.5 accent-[var(--accent)]"
               />
-              Signs in with their organisation account
+              Signs in with their organization account
             </label>
           ) : null}
 
           {directory ? (
             <p className="text-xs text-text-faint">
-              No password is created. They sign in through the organisation provider, and the
+              No password is created. They sign in through the organization provider, and the
               account is matched to their identity the first time they do. Grant projects as
               usual afterwards.
             </p>
@@ -934,7 +934,7 @@ function SignInMethodModal({
               {convert.isPending
                 ? "Changing…"
                 : toDirectory
-                  ? "Switch to organisation account"
+                  ? "Switch to organization account"
                   : "Switch to a password"}
             </Button>
           </>
@@ -955,13 +955,13 @@ function SignInMethodModal({
 
           <p>
             <strong className="text-text-base">{target?.email}</strong> currently signs in{" "}
-            {toDirectory ? "with a password issued here." : "through the organisation directory."}
+            {toDirectory ? "with a password issued here." : "through the organization directory."}
           </p>
 
           {toDirectory ? (
             <>
               <p>
-                Switching to the organisation account{" "}
+                Switching to the organization account{" "}
                 <strong className="text-text-base">discards their password</strong>. They sign in
                 through the provider from then on, and the account is matched to their directory
                 identity the first time they do - by the address above, so it has to be the one
@@ -1278,7 +1278,7 @@ function AccessRequestsCard({
         title={
           pending.length > 0 ? `Access requests (${pending.length})` : "Access requests"
         }
-        subtitle="Recorded when somebody signs in through your organisation's directory and no account could be made for them - automatic account creation is off, their address is outside the allowed domains, or the directory sent no address."
+        subtitle="Recorded when somebody signs in through your organization's directory and no account could be made for them - automatic account creation is off, their address is outside the allowed domains, or the directory sent no address."
         actions={
           pending.length > 0 ? (
             <ExportTableButton

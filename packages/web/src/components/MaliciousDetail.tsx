@@ -34,7 +34,6 @@ import {
   Td,
   Th,
   Tr,
-  NAME_COLUMN_MIN_WIDTH,
 } from "./ui.tsx";
 
 /**
@@ -250,7 +249,7 @@ function ImpactTable({
         <Table>
           <thead>
             <tr>
-              <Th minWidth={NAME_COLUMN_MIN_WIDTH}>Project</Th>
+              <Th>Project</Th>
               <Th width="300px">Where It Is</Th>
               <Th width="120px">Versions</Th>
               <Th align="right" width="80px">

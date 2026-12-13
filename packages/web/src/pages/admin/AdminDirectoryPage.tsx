@@ -33,7 +33,7 @@ import {
 } from "../../components/ui.tsx";
 
 /**
- * Administration > Directory: the organisation's Active Directory, read so squad membership can
+ * Administration > Directory: the organization's Active Directory, read so squad membership can
  * follow it. Read only: the platform searches, it never writes to the directory.
  *
  * Set up and tested here while the module is off; switched on here once the test passes.
@@ -187,7 +187,7 @@ function ConnectionCard() {
         <FormRow
           label="CA certificate (optional)"
           htmlFor="dir-ca"
-          hint="The certificates in the installation's ca folder are trusted already - your organisation's root usually belongs there. Paste one here only if it is not."
+          hint="The certificates in the installation's ca folder are trusted already - your organization's root usually belongs there. Paste one here only if it is not."
         >
           <Textarea id="dir-ca" value={caCertificate} onChange={setCaCertificate} rows={3} placeholder="-----BEGIN CERTIFICATE-----" />
         </FormRow>
