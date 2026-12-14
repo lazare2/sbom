@@ -499,3 +499,41 @@ describe("linking squads to directory groups", () => {
     await expect(svc.link("s1", group.id, actor)).rejects.toThrow(/already feeds the squad "Ledger"/);
   });
 });
+
+describe("signing in with the AD password: the switch", () => {
+  it("is off by default, and works once on with the module on", async () => {
+    const { svc, audit } = service({ secretsKey: KEY });
+    await svc.save(input, actor);
+    expect((await svc.settings()).passwordSignIn).toMatchObject({ enabled: false, working: false, blockedBy: null });
+    const on = await svc.setPasswordSignIn({ enabled: true, plainConfirmed: false }, actor);
+    expect(on.passwordSignIn).toMatchObject({ enabled: true, working: false, blockedBy: "module_off" });
+    await svc.setEnabled(true, actor);
+    expect(await svc.passwordSignInWorking()).toBe(true);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: "directory.password_sign_in" }));
+  });
+
+  it("needs a saved connection", async () => {
+    const { svc } = service({ secretsKey: KEY });
+    await expect(svc.setPasswordSignIn({ enabled: true, plainConfirmed: false }, actor)).rejects.toThrow(/connection first/);
+  });
+
+  it("on a plain connection, needs the administrator to accept unencrypted passwords", async () => {
+    const { svc } = service({ secretsKey: KEY });
+    await svc.save({ ...input, security: "plain", allowUnencrypted: true }, actor);
+    await svc.setEnabled(true, actor);
+    await expect(svc.setPasswordSignIn({ enabled: true, plainConfirmed: false }, actor)).rejects.toThrow(/unencrypted/);
+    await svc.setPasswordSignIn({ enabled: true, plainConfirmed: true }, actor);
+    expect(await svc.passwordSignInWorking()).toBe(true);
+  });
+
+  it("stops working when the connection is later made plain without that consent", async () => {
+    const { svc } = service({ secretsKey: KEY });
+    await svc.save(input, actor);
+    await svc.setEnabled(true, actor);
+    await svc.setPasswordSignIn({ enabled: true, plainConfirmed: false }, actor);
+    await svc.save({ ...input, security: "plain", allowUnencrypted: true }, actor);
+    expect(await svc.passwordSignInWorking()).toBe(false);
+    expect((await svc.settings()).passwordSignIn.blockedBy).toBe("plain_not_confirmed");
+  });
+});
+

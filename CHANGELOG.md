@@ -8,6 +8,12 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 
 ### New
 
+- **Sign in with the AD password** (Directory → Sign In With AD Password, off by default). The login
+  form takes `alice`, `CORP\alice` or the email with the AD password, and reaches the same account as
+  single sign-on. Squad members with no account get one; others wait for approval. Plain 389 needs
+  an explicit tick. Five wrong passwords pause a person for 15 minutes. Accounts with a platform
+  password keep it.
+
 - **Accounts for AD squad members at first sign-in.** Someone AD puts in a linked squad gets an
   account when they first sign in by single sign-on, already on that squad and seeing its projects,
   without waiting for approval and whatever the general account-creation setting says.
@@ -81,6 +87,9 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
   Ecosystem on the left above Advisories; the right side holds only Versions In Use and Vulnerabilities.
 
 ### Fixed
+
+- **A password sign-in to an account made by single sign-on** gave a server error; it now gets the
+  usual "Invalid email or password" (or goes to AD when AD password sign-in is on).
 
 - **My Teams for administrators** no longer errors: it lists every squad (those they lead first) and
   loads each squad's report when it is opened, instead of building every squad's report at once.

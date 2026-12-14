@@ -40,7 +40,7 @@ describe("password sign-ins in the log", () => {
         update: () => ({ set: () => ({ where: async () => [] }) }),
       } as never,
       config: {} as never,
-      providers: { require: () => provider, provisioningProviders: () => [] } as never,
+      providers: { require: () => provider, get: () => provider, provisioningProviders: () => [] } as never,
       sessions: { create: async () => ({ token: "t", expiresAt: new Date() }) } as never,
       accessRequests: {} as never,
       logger: { warn: vi.fn(), error: vi.fn() },

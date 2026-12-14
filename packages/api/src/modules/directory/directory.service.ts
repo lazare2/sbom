@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { DirectoryConnection, DirectoryDiagnosis, DirectoryGroup, DirectorySettings } from "@sbom/shared";
+import type { DirectoryConnection, DirectoryDiagnosis, DirectoryGroup, DirectoryPasswordSignIn, DirectorySettings } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { setting } from "../../db/schema.js";
@@ -47,8 +47,10 @@ interface Stored {
   /** The service account's password, sealed with SECRETS_KEY. Never returned in any form. */
   passwordEnvelope: string | null;
   lastTest: DirectoryDiagnosis | null;
+  /** Signing in with the AD password on the login form. Absent before 0.7.7: off. */
+  passwordSignIn: DirectoryPasswordSignIn;
 }
-const EMPTY: Stored = { enabled: false, connection: null, passwordEnvelope: null, lastTest: null };
+const EMPTY: Stored = { enabled: false, connection: null, passwordEnvelope: null, lastTest: null, passwordSignIn: { enabled: false, plainConfirmed: false } };
 
 /**
  * The directory connection: stored, read back without its password, tested, and turned into a
@@ -88,6 +90,10 @@ export class DirectoryService {
           : null,
       passwordEnvelope: typeof v.passwordEnvelope === "string" ? v.passwordEnvelope : null,
       lastTest: v.lastTest && typeof v.lastTest === "object" ? (v.lastTest as DirectoryDiagnosis) : null,
+      passwordSignIn: {
+        enabled: v.passwordSignIn?.enabled === true,
+        plainConfirmed: v.passwordSignIn?.plainConfirmed === true,
+      },
     };
   }
 
@@ -105,11 +111,45 @@ export class DirectoryService {
   /** What the admin screen reads. Never the password, only whether one is stored. */
   async settings(): Promise<DirectorySettings> {
     const s = await this.read();
+    const blockedBy = blockedBy_(s);
     return {
       enabled: s.enabled,
       connection: s.connection ? { ...s.connection, passwordConfigured: s.passwordEnvelope !== null } : null,
       lastTest: s.lastTest,
+      passwordSignIn: { ...s.passwordSignIn, working: s.passwordSignIn.enabled && blockedBy === null, blockedBy: s.passwordSignIn.enabled ? blockedBy : null },
     };
+  }
+
+  /** Whether the login form takes AD passwords right now. */
+  async passwordSignInWorking(): Promise<boolean> {
+    const s = await this.read();
+    return s.passwordSignIn.enabled && blockedBy_(s) === null;
+  }
+
+  /**
+   * Switches AD password sign-in. On a plain connection it can only be switched on with the
+   * administrator's confirmation that passwords then cross the network readable.
+   */
+  async setPasswordSignIn(input: DirectoryPasswordSignIn, actor: Actor): Promise<DirectorySettings> {
+    const current = await this.read();
+    if (input.enabled) {
+      if (!current.connection) throw new BadRequestError("Set up and save the AD connection first.");
+      if ((current.connection.security ?? "ldaps") === "plain" && !input.plainConfirmed) {
+        throw new BadRequestError(
+          "The AD connection is plain (unencrypted), so passwords would cross the network readable. Tick the box to accept that, or switch the connection to StartTLS or LDAPS.",
+        );
+      }
+    }
+    const next = { enabled: input.enabled, plainConfirmed: input.plainConfirmed };
+    await this.write({ ...current, passwordSignIn: next });
+    await this.deps.audit.record({
+      actor,
+      action: "directory.password_sign_in",
+      targetType: "setting",
+      targetId: DIRECTORY_SETTING_KEY,
+      metadata: { from: current.passwordSignIn, to: next, security: current.connection?.security ?? null },
+    });
+    return this.settings();
   }
 
   /**
@@ -246,4 +286,12 @@ export class DirectoryService {
   async findGroups(query: string): Promise<DirectoryGroup[]> {
     return (await this.connector()).findGroups(query);
   }
+}
+
+/** Why AD password sign-in, though switched on, does not work now; null when it does. */
+function blockedBy_(s: Stored): DirectorySettings["passwordSignIn"]["blockedBy"] {
+  if (!s.enabled) return "module_off";
+  if (!s.connection || !s.passwordEnvelope) return "no_connection";
+  if ((s.connection.security ?? "ldaps") === "plain" && !s.passwordSignIn.plainConfirmed) return "plain_not_confirmed";
+  return null;
 }

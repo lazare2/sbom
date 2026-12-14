@@ -115,6 +115,8 @@ export function LoginPage() {
     plain password form it has always had and no tabs at all.
   */
   const hasDirectory = sso.data?.enabled === true;
+  // The password form also takes an AD user name and password.
+  const adPassword = sso.data?.adPassword === true;
 
   /*
     An `sso=` parameter overrides both the remembered tab and anything picked since.
@@ -167,7 +169,7 @@ export function LoginPage() {
             <LoadingBlock label="Checking sign-in options" />
           ) : (
             <>
-              {hasDirectory ? <MethodTabs method={method} onPick={pick} /> : null}
+              {hasDirectory ? <MethodTabs method={method} onPick={pick} adPassword={adPassword} /> : null}
 
               {method === "directory" ? (
                 <DirectoryPanel failure={ssoFailure} />
@@ -188,6 +190,7 @@ export function LoginPage() {
                      selected the tab would immediately hand focus to a text field, leaving no
                      way to arrow back. */
                   autoFocusEmail={chosen === null}
+                  adPassword={adPassword}
                 />
               )}
             </>
@@ -195,9 +198,9 @@ export function LoginPage() {
         </div>
 
         <p className="mt-4 text-center text-xs text-text-faint">
-          Accounts are created by an administrator, and so are password resets - there is no
-          self-service signup or recovery. If you are locked out, ask an administrator to issue you
-          a new password.
+          {adPassword
+            ? "Forgot your Windows password? Ask IT. For an account made here, ask an administrator for a new password."
+            : "Accounts are created by an administrator, and so are password resets - there is no self-service signup or recovery. If you are locked out, ask an administrator to issue you a new password."}
         </p>
       </div>
     </div>
@@ -211,10 +214,10 @@ export function LoginPage() {
  * what a screen reader announces as available the moment `role="tab"` appears - and offering it
  * without implementing it is worse than not claiming it at all.
  */
-function MethodTabs({ method, onPick }: { method: Method; onPick: (m: Method) => void }) {
+function MethodTabs({ method, onPick, adPassword }: { method: Method; onPick: (m: Method) => void; adPassword: boolean }) {
   const tabs: { id: Method; label: string }[] = [
     { id: "directory", label: "Organization account" },
-    { id: "local", label: "Local account" },
+    { id: "local", label: adPassword ? "User name and password" : "Local account" },
   ];
   const refs = useRef<Record<Method, HTMLButtonElement | null>>({ directory: null, local: null });
 
@@ -300,12 +303,15 @@ function LocalPanel({
   isLoggingIn,
   ssoFailure,
   autoFocusEmail,
+  adPassword,
 }: {
   login: (email: string, password: string) => Promise<unknown>;
   loginError: unknown;
   isLoggingIn: boolean;
   ssoFailure: string | null;
   autoFocusEmail: boolean;
+  /** The form also takes an AD user name (alice, CORP\alice or an email) and AD password. */
+  adPassword: boolean;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -357,7 +363,7 @@ function LocalPanel({
         <div className="space-y-3">
           <div>
             <label htmlFor="email" className="mb-1 block text-xs font-medium text-text-muted">
-              Email
+              {adPassword ? "Email or AD user name" : "Email"}
             </label>
             {/*
               `type="text"`, not `type="email"`. These identifiers are
@@ -373,7 +379,7 @@ function LocalPanel({
               autoComplete="username"
               required
               autoFocus={autoFocusEmail}
-              placeholder="you@example.com"
+              placeholder={adPassword ? "you@example.com or your Windows user name" : "you@example.com"}
             />
           </div>
 
@@ -391,6 +397,12 @@ function LocalPanel({
             />
           </div>
         </div>
+
+        {adPassword ? (
+          <p className="mt-3 text-xs text-text-muted">
+            Use your Windows user name and password, or the email and password of an account made for you here.
+          </p>
+        ) : null}
 
         <div className="mt-5">
           <Button type="submit" variant="primary" disabled={isLoggingIn || !email || !password}>

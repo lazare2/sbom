@@ -274,6 +274,13 @@
       "when": 1797246577399,
       "tag": "0038_sign_in_events",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797248386337,
+      "tag": "0039_sign_in_directory_id",
+      "breakpoints": true
     }
   ]
 }

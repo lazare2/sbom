@@ -11,6 +11,8 @@ export interface SignInRecord {
   outcome: SignInOutcome;
   accountCreated?: boolean;
   squadsAdded?: readonly string[];
+  /** For AD password attempts: the AD person, once found. */
+  directoryId?: string | null;
 }
 
 /** Longest stored login and browser text: a refused attempt's login is whatever was typed. */
@@ -30,13 +32,37 @@ export class SignInLogService {
     try {
       const squads = [...(entry.squadsAdded ?? [])];
       await this.deps.db.execute(sql`
-        INSERT INTO sign_in_event (user_id, login, method, outcome, account_created, squads_added, ip_address, user_agent)
+        INSERT INTO sign_in_event (user_id, login, method, outcome, account_created, squads_added, ip_address, user_agent, directory_id)
         VALUES (${entry.userId ?? null}, ${cut(entry.login.trim().toLowerCase()) ?? ""}, ${entry.method}, ${entry.outcome},
-                ${entry.accountCreated === true}, ${sql.param(squads)}::text[], ${cut(ctx.ipAddress)}, ${cut(ctx.userAgent)})
+                ${entry.accountCreated === true}, ${sql.param(squads)}::text[], ${cut(ctx.ipAddress)}, ${cut(ctx.userAgent)},
+                ${entry.directoryId ?? null})
       `);
       await this.deps.db.execute(sql`DELETE FROM sign_in_event WHERE at < now() - make_interval(days => ${SIGN_IN_LOG_DAYS})`);
     } catch (error) {
       this.deps.logger.warn({ err: error }, "could not write the sign-in log");
+    }
+  }
+
+  /**
+   * Wrong AD passwords for one AD person in the last `minutes`, since their last successful AD
+   * sign-in. Whatever name was typed, it is the same person. A failure to read counts as none:
+   * AD's own lockout still applies.
+   */
+  async recentAdFailures(directoryId: string, minutes: number): Promise<number> {
+    try {
+      const rows = rowsOf(
+        await this.deps.db.execute<Row<{ n: number | string }>>(sql`
+          SELECT count(*) AS n FROM sign_in_event f
+           WHERE f.directory_id = ${directoryId} AND f.method = 'ad' AND f.outcome = 'wrong_password'
+             AND f.at > now() - make_interval(mins => ${minutes})
+             AND f.at > coalesce((SELECT max(o.at) FROM sign_in_event o
+                                   WHERE o.directory_id = ${directoryId} AND o.method = 'ad' AND o.outcome = 'ok'), '-infinity'::timestamptz)
+        `),
+      );
+      return Number(rows[0]?.n ?? 0);
+    } catch (error) {
+      this.deps.logger.warn({ err: error }, "could not count recent AD sign-in failures");
+      return 0;
     }
   }
 

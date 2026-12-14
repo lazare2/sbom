@@ -1,6 +1,7 @@
 import {
   approveDirectoryGroupSchema,
   directoryConnectionInputSchema,
+  directoryPasswordSignInSchema,
   directoryRulePreviewSchema,
   directoryTestRequestSchema,
   directorySyncRequestSchema,
@@ -46,6 +47,15 @@ export const directoryModule: PlatformModule = {
       tag: "Directory",
       auth: "admin",
       notes: "Includes the result of the last connection test, which any change to the connection clears.",
+    },
+    "PUT /api/v1/admin/directory/password-sign-in": {
+      summary: "Switches signing in with the AD user name and password on the login form.",
+      tag: "Directory",
+      auth: "admin",
+      body: directoryPasswordSignInSchema,
+      notes:
+        "On a plain (unencrypted) connection it needs plainConfirmed: true, else 400. It checks the AD password " +
+        "only, so single sign-on's two-step check does not apply. Accounts with a platform password keep it.",
     },
     "PUT /api/v1/admin/directory": {
       summary: "Saves the directory connection (Active Directory over LDAPS, StartTLS or plain LDAP).",

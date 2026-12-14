@@ -135,7 +135,32 @@ export interface DirectorySettings {
   enabled: boolean;
   connection: (Omit<DirectoryConnection, "bindPassword"> & { passwordConfigured: boolean }) | null;
   lastTest: DirectoryDiagnosis | null;
+  passwordSignIn: DirectoryPasswordSignIn & {
+    /** Whether the login form takes AD passwords right now: switched on, module on, and allowed over this connection. */
+    working: boolean;
+    /** Why not, when switched on but not working. */
+    blockedBy: "module_off" | "no_connection" | "plain_not_confirmed" | null;
+  };
 }
+
+/**
+ * Signing in with the AD user name and password on the login form. Off by default. It checks the
+ * password against AD only, so the two-step check of single sign-on does not apply.
+ */
+export const directoryPasswordSignInSchema = z.object({
+  enabled: z.boolean(),
+  /**
+   * The administrator accepts that over a plain (port 389, unencrypted) connection passwords
+   * cross the network readable. Needed for AD sign-in on a plain connection; ignored otherwise.
+   */
+  plainConfirmed: z.boolean().default(false),
+});
+export type DirectoryPasswordSignIn = z.output<typeof directoryPasswordSignInSchema>;
+
+/** Failed AD passwords for one user name before the form refuses it for a while. */
+export const AD_SIGN_IN_MAX_FAILURES = 5;
+/** How long, in minutes, the failures count and the refusal lasts. */
+export const AD_SIGN_IN_LOCK_MINUTES = 15;
 
 /** A group as the directory names it. `id` is permanent (AD: objectGUID); the name may change. */
 export interface DirectoryGroup {

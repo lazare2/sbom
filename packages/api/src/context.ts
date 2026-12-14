@@ -3,6 +3,7 @@ import { getConfig, type Config } from "./config.js";
 import { getDb, type Database } from "./db/client.js";
 import { AccessRequestService } from "./modules/auth/access-request.service.js";
 import { SignInLogService } from "./modules/auth/sign-in-log.service.js";
+import { DirectoryPasswordSignInService } from "./modules/directory/password-sign-in.js";
 
 import { ApiTokenService } from "./modules/auth/api-token.service.js";
 import { AuthService } from "./modules/auth/auth.service.js";
@@ -84,6 +85,7 @@ export interface AppContext {
   auth: AuthService;
   accessRequests: AccessRequestService;
   signInLog: SignInLogService;
+  directoryPassword: DirectoryPasswordSignInService;
 
   apiTokens: ApiTokenService;
   ingestTokens: IngestTokenService;
@@ -248,6 +250,8 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     provisioning: () => settings.oidcProvisioning(),
     // Built further down with the directory module's services; only called on a sign-in.
     directoryMembership: () => directorySync,
+    // Built further down with the directory module; only called on a sign-in.
+    directoryPassword: () => directoryPassword,
   });
 
   const ingestTokens = new IngestTokenService({ db, config });
@@ -341,6 +345,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   // The organization's directory: its module (directory/module.ts) switches and configures it.
   const directory = new DirectoryService({ db, config, audit });
   const directorySync = new DirectorySyncService({ db, audit, directory, sessions, logger });
+  const directoryPassword = new DirectoryPasswordSignInService({ directory, logger });
   const directoryLinks = new DirectoryLinksService({ db, audit, directory, sync: directorySync });
 
   // Write side. (`audit` is built above, with the auth service that also writes to it.)
@@ -367,6 +372,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     auth,
     accessRequests,
     signInLog,
+    directoryPassword,
     apiTokens,
     ingestTokens,
     ingestion,
