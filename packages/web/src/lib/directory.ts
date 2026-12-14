@@ -3,6 +3,9 @@ import type {
   ApproveDirectoryGroup,
   DirectoryConnectionInput,
   DirectoryGroupCandidate,
+  DirectoryGroupDetail,
+  DirectoryPersonDetail,
+  DirectorySearchResult,
   DirectoryRulePreview,
   DirectoryRulePreviewInput,
   DirectoryDiagnosis,
@@ -151,5 +154,36 @@ export function useDismissCandidate() {
     mutationFn: ({ groupId, restore }: { groupId: string; restore?: boolean }) =>
       api.post(`/admin/directory/candidates/${groupId}/${restore ? "restore" : "dismiss"}`, {}),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin", "directory", "candidates"] }),
+  });
+}
+
+/** People and groups in the directory whose names contain `q` (two characters or more). */
+export function useDirectorySearch(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ["admin", "directory", "search", term],
+    queryFn: async () => api.get<DirectorySearchResult>(`/admin/directory/search?q=${encodeURIComponent(term)}`),
+    enabled: term.length >= 2,
+    retry: false,
+  });
+}
+
+/** One directory person: their groups, and their squads here. */
+export function useDirectoryPerson(id: string | null) {
+  return useQuery({
+    queryKey: ["admin", "directory", "person", id],
+    queryFn: async () => api.get<DirectoryPersonDetail>(`/admin/directory/people/${id}`),
+    enabled: id !== null,
+    retry: false,
+  });
+}
+
+/** One directory group: its members, and its squad here. */
+export function useDirectoryGroup(id: string | null) {
+  return useQuery({
+    queryKey: ["admin", "directory", "group", id],
+    queryFn: async () => api.get<DirectoryGroupDetail>(`/admin/directory/groups/${id}`),
+    enabled: id !== null,
+    retry: false,
   });
 }

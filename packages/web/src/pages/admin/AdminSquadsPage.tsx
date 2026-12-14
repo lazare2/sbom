@@ -1,4 +1,6 @@
 import { ExportTableButton, exportDate, exportList } from "../../components/ExportTable.tsx";
+import { SquadDirectoryTab } from "../../components/SquadDirectoryTab.tsx";
+import { useDirectorySettings } from "../../lib/directory.ts";
 import { useMemo, useState } from "react";
 import type { SquadDetail, SquadSummary, UserSummary } from "@sbom/shared";
 import { displayName, formatNumber } from "../../lib/format.ts";
@@ -141,7 +143,7 @@ export function AdminSquadsPage() {
                         <span className="ml-2 text-xs text-text-faint">AD: {squad.directoryLink.groupName}</span>
                       ) : null}
                       {squad.description ? (
-                        <div className="text-xs text-text-muted">{squad.description}</div>
+                        <span className="ml-2 text-xs text-text-muted">{squad.description}</span>
                       ) : null}
                     </Td>
                     <Td>
@@ -306,6 +308,8 @@ interface Person {
   admin: boolean;
   /** On the squad through its AD group: removed only in AD. */
   fromDirectory: boolean;
+  /** Has an account but has never signed in to it. */
+  neverSignedIn: boolean;
 }
 
 function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => void }) {
@@ -313,7 +317,10 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
   const saveLead = useSetSquadLead();
   const saveAccess = useSetSquadAccess();
   const roleName = useRoleName();
-  const [tab, setTab] = useState<"members" | "access">("members");
+  const [tab, setTab] = useState<"members" | "access" | "directory">("members");
+  // The AD Group tab, once a directory is set up (or the squad is still linked to one).
+  const directory = useDirectorySettings();
+  const showDirectory = !!directory.data?.connection || !!squad.directoryLink;
   const [seg, setSeg] = useState<"groups" | "projects">("groups");
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search, 250);
@@ -325,6 +332,7 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
     lead: m.isLead,
     admin: m.role === "admin",
     fromDirectory: m.source === "directory",
+    neverSignedIn: m.lastLoginAt === null,
   }));
   const [people, setPeople] = useState<Person[]>(savedPeople);
   const [groups, setGroups] = useState(squad.groups);
@@ -375,6 +383,7 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
       tabs={[
         { id: "members", label: `Members (${people.length})` },
         { id: "access", label: `Access (${groups.length + apps.length})` },
+        ...(showDirectory ? [{ id: "directory", label: "AD Group" }] : []),
       ]}
       tab={tab}
       onTab={(t) => {
@@ -387,18 +396,33 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
       onSave={() => void save()}
       onClose={onClose}
     >
-      {tab === "members" ? (
+      {tab === "directory" ? (
+        <SquadDirectoryTab squad={squad} enabled={directory.data?.enabled ?? false} />
+      ) : tab === "members" ? (
         <TwoPane
           leftTitle="Members"
           headers={["Person", "Role", ""]}
           leftPlaceholder="Search members…"
           emptyLeft="Nobody is on this squad yet."
-          rows={people.map((p) => ({
+          leftCount={
+            squad.directoryOnly.length
+              ? `${people.length} on the squad · ${squad.directoryOnly.length} more in AD`
+              : undefined
+          }
+          rows={[
+            ...people.map((p) => ({
             id: p.id,
             name: p.name,
             sub: p.email,
             isNew: !savedIds.includes(p.id),
-            third: [link ? (p.fromDirectory ? "from AD" : "added by hand") : null, p.admin ? "admin" : null].filter(Boolean).join(" · ") || undefined,
+            third:
+              [
+                link ? (p.fromDirectory ? "from AD" : "added by hand") : null,
+                p.neverSignedIn && savedIds.includes(p.id) ? "never signed in" : null,
+                p.admin ? "admin" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || undefined,
             middle: (
               <Select
                 ariaLabel={`Role of ${p.name}`}
@@ -412,7 +436,21 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
             ),
             // Somebody the AD group brought can only leave through AD; the next sync would add them back.
             onRemove: link && p.fromDirectory ? undefined : () => setPeople((l) => l.filter((x) => x.id !== p.id)),
-          }))}
+            })),
+            // In the AD group, not on the squad: they join when they first sign in (or at the next sync).
+            ...squad.directoryOnly.map((d) => ({
+              id: `ad:${d.directoryId}`,
+              name: d.name ?? d.email ?? d.login ?? d.directoryId,
+              sub: [d.email ?? "no email in AD", d.login].filter(Boolean).join(" · "),
+              middle: <span className="text-xs text-text-faint">In AD only</span>,
+              third:
+                d.reason === "no_account"
+                  ? "never signed in"
+                  : d.reason === "pending"
+                    ? "joins at next sync"
+                    : "email taken",
+            })),
+          ]}
           rightTitle="Add people"
           search={search}
           onSearch={setSearch}
@@ -427,12 +465,20 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
               onAdd: () =>
                 setPeople((l) => [
                   ...l,
-                  { id: u.id, email: u.email, name: displayName(u) || u.email, lead: false, admin: u.role === "admin", fromDirectory: false },
+                  {
+                    id: u.id,
+                    email: u.email,
+                    name: displayName(u) || u.email,
+                    lead: false,
+                    admin: u.role === "admin",
+                    fromDirectory: false,
+                    neverSignedIn: false,
+                  },
                 ]),
             }))}
           rightHint={
             link
-              ? `Members come from the AD group ${link.groupName}; remove those in AD. People you add here stay until you remove them, whatever the group says.`
+              ? `Members come from the AD group ${link.groupName}; remove those in AD. People you add here stay until you remove them, whatever the group says. People in the group who are not on the squad are listed at the end: most join when they first sign in. "Email taken" means an account here has their email but belongs to another AD person; see the sync plan.`
               : `Added people get this squad's access when you save. A ${roleName("squad_lead").toLowerCase()} may also accept a risk on its projects.`
           }
         />

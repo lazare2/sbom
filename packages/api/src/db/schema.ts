@@ -414,6 +414,28 @@ export const squadDirectoryLink = pgTable(
 );
 
 /**
+ * A linked squad's directory group as the last sync read it: everybody in it, with or without an
+ * account here. Lets a squad show the people who will join it when they first sign in. Replaced
+ * for each squad on every sync that could read its group; kept as it was while the group is gone.
+ */
+export const squadDirectoryMember = pgTable(
+  "squad_directory_member",
+  {
+    squadId: uuid("squad_id")
+      .notNull()
+      .references(() => squad.id, { onDelete: "cascade" }),
+    /** The person's permanent id (AD: objectGUID). */
+    directoryId: text("directory_id").notNull(),
+    email: text("email"),
+    name: text("name"),
+    login: text("login"),
+    enabled: boolean("enabled").notNull().default(true),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "squad_directory_member_pkey", columns: [t.squadId, t.directoryId] })],
+);
+
+/**
  * Directory groups the squad-group rule found that no squad is linked to yet: they wait here
  * for an administrator to make each a squad, link it to an existing squad, or dismiss it.
  * Refreshed by every sync. A dismissed group stays dismissed, also if it disappears and returns.

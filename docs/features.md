@@ -8,6 +8,10 @@ CVE.
 Every filter, sort order and page number is kept in the address bar, so a link you send opens the
 same view.
 
+Lists with many filters show a search and a few main filters above the list and the rest behind
+**More filters**. That panel holds every filter, the search and main filters included: they are the
+same controls, so a value set in either place shows in both.
+
 ## Your Work
 
 **My Projects** lists the projects a person works on, each with a status in words:
@@ -21,7 +25,9 @@ same view.
 
 **My Teams** is for squad leads, tribe managers and administrators. For each squad it shows the
 projects by urgency, actions past their target date, accepted risks (those ending soon first) and the
-last four weeks. It downloads as a PDF. Target dates are set under **Admin → System →
+last four weeks. Leads see the squads they lead; administrators see every squad, the ones they lead
+first. Each squad is a section that loads when opened, so the page stays quick with many squads.
+It downloads as a PDF. Target dates are set under **Admin → System →
 Configuration**.
 
 ## Environments
@@ -49,7 +55,10 @@ project ranked by its findings, the projects that need attention, and recent sca
 
 **Projects** lists the projects of the chosen environment with filters for name, squad, tribe, owner,
 operating system, runtime, status and staleness. Unconfirmed projects are shown to everyone with a
-badge; inactive ones are hidden until asked for.
+badge; inactive ones are hidden until asked for. The severity columns (**C, H**, plus **M, L** when
+an administrator shows Medium and Low) count the current build's findings per severity, application dependencies and base image together, and sort; "-"
+means not checked. A row's popup shows each severity in all, in the application and in the base
+image.
 
 **Package search** has two modes behind one toggle. *One package* answers who
 ships X - one row per package, opening into where it is used - now or at any point
@@ -345,10 +354,12 @@ Every table sizes its columns the same way (`measureLayout` in `components/ui.ts
   becomes one wide empty strip. The buttons column keeps the width its buttons need, at the right edge.
 - When the table does not fit, text columns shrink: first to 90px, then to 48px. Only then does it scroll.
 
-Drag the right edge of a heading to resize a column. The edge follows the pointer; the room comes
-from the columns to its right that have more than they need, so the table keeps fitting its box.
-Double-click an edge to go back to the default layout. Dragged widths are remembered in the
-browser, keyed by the table's column headings, so the same list keeps its layout across projects.
+Drag the right edge of a heading to resize a column, to any width down to 5px. The edge follows the
+pointer; the room comes from the columns to its right that have more than they need, so the table
+keeps fitting its box where it can. A dragged column keeps its width: it is remembered in the
+browser, keyed by the table's column headings (so the same list keeps its layout across projects),
+and after a reload or a window resize the other columns size themselves around it. Double-click
+an edge to go back to the default layout.
 
 The table measures its content once and then uses fixed layout. Under automatic layout the
 browser hands spare room to whichever column has the longest text (a long project name took half

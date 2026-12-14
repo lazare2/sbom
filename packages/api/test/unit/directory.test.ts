@@ -313,7 +313,7 @@ describe("the directory service", () => {
 describe("approving a waiting group", () => {
   const group = { id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301", name: "adm-payments", dn: "CN=adm-payments,DC=corp,DC=example", description: "Payments team" };
 
-  async function approval(opts: { waiting?: boolean; squadNameTaken?: boolean; existingSquad?: boolean } = {}) {
+  async function approval(opts: { waiting?: boolean; squadNameTaken?: boolean; existingSquad?: boolean; linkStatus?: string } = {}) {
     const { DirectoryLinksService } = await import("../../src/modules/directory/links.service.js");
     const audit = { record: vi.fn(async () => {}) };
     const statements: string[] = [];
@@ -325,7 +325,10 @@ describe("approving a waiting group", () => {
         if (opts.squadNameTaken) throw { cause: { code: "23505" } };
         return { rows: [{ id: "new-squad" }] };
       }
-      if (text.includes("SELECT name FROM squad WHERE id")) return { rows: opts.existingSquad === false ? [] : [{ name: "Payments" }] };
+      if (text.includes("SELECT squad_id FROM squad_directory_link WHERE")) return { rows: opts.linkStatus ? [{ squad_id: "s" }] : [] };
+      if (text.includes("AS link_status")) {
+        return { rows: opts.existingSquad === false ? [] : [{ name: "Payments", link_status: opts.linkStatus ?? null }] };
+      }
       if (text.includes("FROM squad_directory_link l JOIN squad s")) {
         return { rows: [{ squad_id: "new-squad", squad_name: "adm-payments", member_count: 2, group_id: group.id, group_name: group.name, group_dn: group.dn, linked_at: new Date(), origin: "rule", status: "ok", status_since: null }] };
       }
@@ -370,9 +373,70 @@ describe("approving a waiting group", () => {
     expect(all).toContain("SET source = 'directory'");
   });
 
+  it("lets a squad whose group is gone take the waiting group, but not one whose group works", async () => {
+    const gone = await approval({ linkStatus: "gone" });
+    await gone.svc.approve(group.id, { squadId: "5d2c6a0e-0000-4000-8000-000000000001" }, actor);
+    expect(gone.statements.join(" ")).toContain("ON CONFLICT (squad_id) DO UPDATE");
+    // People added by hand stay so; only a first link hands everybody to the group.
+    expect(gone.statements.join(" ")).not.toContain("SET source = 'directory'");
+    const ok = await approval({ linkStatus: "ok" });
+    await ok.svc.approve(group.id, { squadId: "5d2c6a0e-0000-4000-8000-000000000001" }, actor);
+    expect(ok.statements.join(" ")).not.toContain("ON CONFLICT (squad_id) DO UPDATE");
+  });
+
   it("refuses a group that is not waiting", async () => {
     const { svc } = await approval({ waiting: false });
     await expect(svc.approve(group.id, {}, actor)).rejects.toMatchObject({ statusCode: 404 });
+  });
+});
+
+describe("searching the directory", () => {
+  async function searching(users: Array<{ id: string; email: string; directory_id: string | null }>) {
+    const { DirectoryLinksService } = await import("../../src/modules/directory/links.service.js");
+    const execute = vi.fn(async (query: unknown) => {
+      const text = JSON.stringify(query);
+      if (text.includes('FROM \\"user\\"')) return { rows: users.map((u) => ({ ...u, last_login_at: null, is_active: true })) };
+      if (text.includes("FROM squad_directory_link l JOIN squad s")) return { rows: [{ group_id: "g1", squad_id: "s1", name: "Payments", status: "ok" }] };
+      if (text.includes("FROM directory_group_candidate")) return { rows: [{ group_id: "g2", dismissed: false }] };
+      return { rows: [] };
+    });
+    const connector = {
+      findPeople: async () => [
+        { id: "ad-alice", email: "alice@corp.example", name: "Alice", enabled: true, login: "alice" },
+        { id: "ad-bob", email: "bob@corp.example", name: "Bob", enabled: true, login: "bob" },
+        { id: "ad-new", email: "new@corp.example", name: "New", enabled: true, login: "new" },
+      ],
+      findGroups: async () => [
+        { id: "g1", name: "adm-payments", dn: "CN=adm-payments", description: null },
+        { id: "g2", name: "adm-ledger", dn: "CN=adm-ledger", description: null },
+      ],
+    };
+    const directory = { enabled: async () => true, connector: async () => connector };
+    return new DirectoryLinksService({ db: { execute } as never, audit: {} as never, directory: directory as never, sync: {} as never });
+  }
+
+  it("matches people to accounts by directory id, else by an email nobody else holds", async () => {
+    const svc = await searching([
+      { id: "u-alice", email: "alice@corp.example", directory_id: "ad-alice" },
+      // This address's account belongs to a different directory person: not Bob's.
+      { id: "u-other", email: "bob@corp.example", directory_id: "ad-someone-else" },
+    ]);
+    const { people } = await svc.search("corp");
+    expect(people.map((p) => [p.login, p.account?.id ?? null])).toEqual([
+      ["alice", "u-alice"],
+      ["bob", null],
+      ["new", null],
+    ]);
+    expect(people.map((p) => p.addressTaken)).toEqual([false, true, false]);
+  });
+
+  it("gives each group its squad, or its place on the waiting list", async () => {
+    const svc = await searching([]);
+    const { groups } = await svc.search("adm");
+    expect(groups.map((g) => [g.name, g.squad?.name ?? null, g.waiting])).toEqual([
+      ["adm-payments", "Payments", null],
+      ["adm-ledger", null, "waiting"],
+    ]);
   });
 });
 

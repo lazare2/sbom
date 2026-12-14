@@ -48,6 +48,10 @@ describe("project vulnerability counts", () => {
       // critical; which half it came from is what app and os are for.
       critical: 43,
       high: 205,
+      // This row carries no per-severity counts, so medium and low are not known.
+      medium: null,
+      low: null,
+      bySide: null,
     });
   });
 
@@ -101,5 +105,30 @@ describe("project vulnerability counts", () => {
     );
 
     expect(counts?.total).toBe(2829);
+  });
+});
+
+describe("medium and low", () => {
+  const counts = {
+    app: { critical: 3, high: 5, medium: 7, low: 1, negligible: 0, unknown: 0 },
+    os: { critical: 40, high: 200, medium: 900, low: 300, negligible: 50, unknown: 2 },
+  };
+
+  it("are added up over both halves, and each half is kept apart", () => {
+    const c = toVulnCounts({ ...summaryRow(), vuln_counts: counts }, true)!;
+    expect(c.medium).toBe(907);
+    expect(c.low).toBe(301);
+    expect(c.bySide).toEqual({
+      app: { critical: 3, high: 5, medium: 7, low: 1 },
+      os: { critical: 40, high: 200, medium: 900, low: 300 },
+    });
+  });
+
+  it("are not known, never zero, on a summary written before they were stored", () => {
+    const c = toVulnCounts({ ...summaryRow(), vuln_counts: null }, true)!;
+    expect(c.critical).toBe(43);
+    expect(c.medium).toBeNull();
+    expect(c.low).toBeNull();
+    expect(c.bySide).toBeNull();
   });
 });

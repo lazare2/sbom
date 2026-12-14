@@ -71,6 +71,17 @@ async function developerRoutes(fastify: FastifyInstance): Promise<void> {
     return reply.send(await teams.myTeams({ id: user.id, role: user.role }, await requireScope(request), await readAccess(request)));
   });
 
+  fastify.get("/my-teams/squads", async (request, reply) => {
+    const user = getUser(request);
+    return reply.send(await teams.squads({ id: user.id, role: user.role }, await requireScope(request)));
+  });
+
+  fastify.get("/my-teams/squads/:id", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const user = getUser(request);
+    return reply.send(await teams.squadReport({ id: user.id, role: user.role }, id, await requireScope(request), await readAccess(request)));
+  });
+
   fastify.get("/my-teams/pdf", async (request, reply) => {
     const user = getUser(request);
     const report = await teams.myTeams({ id: user.id, role: user.role }, await requireScope(request), await readAccess(request));
@@ -176,9 +187,21 @@ export const developerModule: PlatformModule = {
       tag: "Developer view",
       auth: "user",
       notes:
-        "Only squads the caller leads; an administrator who leads none sees every squad. Projects are " +
+        "Squads the caller leads; an administrator sees every squad, those they lead first. Projects are " +
         "limited to the selected environment and what the caller may read. Numbers match My projects " +
         "and each project's action plan.",
+    },
+    "GET /api/v1/my-teams/squads": {
+      summary: "The squads My Teams shows, each with its project count in the selected environment. Light: no reports.",
+      tag: "Developer view",
+      auth: "user",
+      notes: "Squads the caller leads; an administrator gets every squad, those they lead first (led: true).",
+    },
+    "GET /api/v1/my-teams/squads/:id": {
+      summary: "One squad's My Teams report: projects by status, late actions, accepted risks and the four-week trend.",
+      tag: "Developer view",
+      auth: "user",
+      notes: "404 for a squad the caller does not see on My Teams.",
     },
     "GET /api/v1/my-teams/pdf": {
       summary: "The same as a PDF.",

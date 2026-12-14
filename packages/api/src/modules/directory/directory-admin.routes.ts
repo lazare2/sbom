@@ -4,6 +4,7 @@ import {
   approveDirectoryGroupSchema,
   directoryConnectionInputSchema,
   directoryRulePreviewSchema,
+  directorySearchSchema,
   directoryGroupSearchSchema,
   directorySyncRequestSchema,
   directorySyncSettingsSchema,
@@ -22,7 +23,10 @@ function actorOf(request: FastifyRequest): Actor {
   return { id: user.id, email: user.email, ...(request.apiToken ? { viaToken: request.apiToken.name } : {}) };
 }
 
-const groupParamSchema = z.object({ groupId: z.string().trim().regex(/^[0-9a-fA-F-]{32,36}$/, "a directory group id") });
+/** A directory id (AD objectGUID) in the path. */
+const DIRECTORY_ID = z.string().trim().regex(/^[0-9a-fA-F-]{32,36}$/, "a directory id");
+const groupParamSchema = z.object({ groupId: DIRECTORY_ID });
+const directoryIdParamSchema = z.object({ id: DIRECTORY_ID });
 const candidatesQuerySchema = z.object({ dismissed: z.enum(["true", "false"]).optional() });
 
 /**
@@ -56,6 +60,24 @@ export async function directoryAdminRoutes(fastify: FastifyInstance): Promise<vo
       }
       throw error;
     }
+  });
+
+  /** People and groups whose names contain q, each with its account or squad here. */
+  fastify.get("/search", async (request, reply) => {
+    const { q } = parseOrThrow(directorySearchSchema, request.query, "Query");
+    return reply.send(await directoryLinks.search(q));
+  });
+
+  /** One person: their groups in the directory and their squads here. */
+  fastify.get("/people/:id", async (request, reply) => {
+    const { id } = parseOrThrow(directoryIdParamSchema, request.params, "Params");
+    return reply.send(await directoryLinks.personDetail(id));
+  });
+
+  /** One group: its members, nested groups included, and its squad here. */
+  fastify.get("/groups/:id", async (request, reply) => {
+    const { id } = parseOrThrow(directoryIdParamSchema, request.params, "Params");
+    return reply.send(await directoryLinks.groupDetail(id));
   });
 
   /** Every squad that takes its members from a directory group. */

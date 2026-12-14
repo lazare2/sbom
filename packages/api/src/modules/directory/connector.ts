@@ -27,6 +27,12 @@ export interface DirectoryConnector {
   personByEmail(email: string): Promise<DirectoryPerson | null>;
   /** Ids of every group the person is in, directly or through nested groups. */
   groupsOf(personId: string): Promise<string[]>;
+  /** Every group the person is in, directly or through nested groups. */
+  memberOf(personId: string): Promise<DirectoryGroup[]>;
+  /** One person by their permanent id, or null. */
+  person(id: string): Promise<DirectoryPerson | null>;
+  /** People whose name, email or sign-in name contains `query`, at most `limit`. */
+  findPeople(query: string, limit?: number): Promise<DirectoryPerson[]>;
 }
 
 /** Raised for a failure the screen can explain; `code` says which step failed. */

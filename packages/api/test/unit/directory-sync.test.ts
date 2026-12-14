@@ -414,3 +414,23 @@ describe("the squad-group rule", () => {
     expect((await svc.preview()).squads[0]!.skipped).toBeNull();
   });
 });
+
+describe("who is in each group", () => {
+  it("is stored for every squad whose group was read, people without an account included", async () => {
+    const { svc, txStatements } = setup({
+      links: [payments, ledger],
+      users: [],
+      members: [],
+      groups: { [G_PAY]: [ad("ad-new", "new@corp.example")], [G_LED]: "missing" },
+      applied: true,
+    });
+    const run = await svc.run("manual", admin);
+    expect(run.plan!.notInPlatform.map((p) => p.email)).toEqual(["new@corp.example"]);
+    const all = txStatements.join(" ");
+    expect(all).toContain("INSERT INTO squad_directory_member");
+    // Replaced for Payments only: Ledger's group is gone, so what was last read stays.
+    const deletes = txStatements.filter((t) => t.includes("DELETE FROM squad_directory_member"));
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]).toContain("sq-pay");
+  });
+});

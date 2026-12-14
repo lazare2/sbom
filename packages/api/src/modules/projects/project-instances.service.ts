@@ -237,7 +237,7 @@ export class ProjectInstancesService {
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
         vs.app_findings, vs.os_findings,
         vs.app_critical, vs.os_critical,
-        vs.app_high, vs.os_high,
+        vs.app_high, vs.os_high, vs.counts AS vuln_counts,
         (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}) AS is_stale,
         count(*) OVER () AS total
       FROM project_instance a
@@ -316,6 +316,19 @@ export class ProjectInstancesService {
           millions. A ranking over the whole findings table must still use the index.
         */
         return orderBy([sql`(vs.app_findings + vs.os_findings) ${nulls}`, byName], sql`a.id`);
+      case "critical":
+        return orderBy([sql`(vs.app_critical + vs.os_critical) ${nulls}`, byName], sql`a.id`);
+      case "high":
+        return orderBy([sql`(vs.app_high + vs.os_high) ${nulls}`, byName], sql`a.id`);
+      case "medium":
+      case "low": {
+        // From the per-severity counts; null (sorted last) on summaries written before them.
+        const key = sql.param(sortBy);
+        return orderBy(
+          [sql`((vs.counts->'app'->>${key})::int + (vs.counts->'os'->>${key})::int) ${nulls}`, byName],
+          sql`a.id`,
+        );
+      }
       case "scanCount":
         return orderBy([sql`a.scan_count ${dir_}`, byName], sql`a.id`);
       case "name":
@@ -359,7 +372,7 @@ export class ProjectInstancesService {
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
         vs.app_findings, vs.os_findings,
         vs.app_critical, vs.os_critical,
-        vs.app_high, vs.os_high,
+        vs.app_high, vs.os_high, vs.counts AS vuln_counts,
         (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}) AS is_stale,
         COALESCE(
           (SELECT array_agg(al.alias_name ORDER BY al.alias_name)
@@ -609,6 +622,8 @@ interface ProjectListRow extends PlatformRow {
   os_critical: number | string | null;
   app_high: number | string | null;
   os_high: number | string | null;
+  /** Every severity per half; null on summaries written before it was stored. */
+  vuln_counts?: { app?: Partial<Record<string, number>>; os?: Partial<Record<string, number>> } | null;
   is_stale: boolean;
   total?: number | string;
 }
@@ -650,7 +665,7 @@ function toIso(value: Date | string | null): string | null {
 export function toVulnCounts(
   row: Pick<
     ProjectListRow,
-    "app_findings" | "os_findings" | "app_critical" | "os_critical" | "app_high" | "os_high"
+    "app_findings" | "os_findings" | "app_critical" | "os_critical" | "app_high" | "os_high" | "vuln_counts"
   >,
   vulnEnabled: boolean,
 ): ProjectVulnCounts | null {
@@ -660,6 +675,7 @@ export function toVulnCounts(
 
   const app = Number(row.app_findings);
   const os = Number(row.os_findings ?? 0);
+  const side = sides(row);
 
   return {
     total: app + os,
@@ -669,7 +685,26 @@ export function toVulnCounts(
     // critical; which half it came from is what `app` and `os` are for.
     critical: Number(row.app_critical ?? 0) + Number(row.os_critical ?? 0),
     high: Number(row.app_high ?? 0) + Number(row.os_high ?? 0),
+    medium: side ? side.app.medium + side.os.medium : null,
+    low: side ? side.app.low + side.os.low : null,
+    bySide: side,
   };
+}
+
+/** The per-severity counts of each half, or null when the summary predates them. */
+function sides(
+  row: Pick<ProjectListRow, "app_critical" | "os_critical" | "app_high" | "os_high" | "vuln_counts">,
+): ProjectVulnCounts["bySide"] {
+  const c = row.vuln_counts;
+  if (!c?.app || !c?.os) return null;
+  const half = (h: Partial<Record<string, number>>, critical: unknown, high: unknown) => ({
+    // The columns are what the rest of the list shows; the JSON adds medium and low.
+    critical: Number(critical ?? h.critical ?? 0),
+    high: Number(high ?? h.high ?? 0),
+    medium: Number(h.medium ?? 0),
+    low: Number(h.low ?? 0),
+  });
+  return { app: half(c.app, row.app_critical, row.app_high), os: half(c.os, row.os_critical, row.os_high) };
 }
 
 function toProjectInstanceSummary(row: ProjectListRow, vulnEnabled: boolean): ProjectInstanceSummary {

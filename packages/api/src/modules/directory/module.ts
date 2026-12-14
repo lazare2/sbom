@@ -74,6 +74,27 @@ export const directoryModule: PlatformModule = {
       auth: "admin",
       notes: "Each group has its permanent id (AD objectGUID). 502 with code directory_<step> when the directory cannot answer.",
     },
+    "GET /api/v1/admin/directory/search": {
+      summary: "Searches the directory's people (name, email, sign-in name) and groups (name), q at least two characters.",
+      tag: "Directory",
+      auth: "admin",
+      notes:
+        "Up to 25 of each. A person comes with the account here it matches (by directory id, else email) and " +
+        "when that account last signed in; a group with the squad it feeds and whether it waits for approval. " +
+        "502 with code directory_<step> when the directory cannot answer.",
+    },
+    "GET /api/v1/admin/directory/people/:id": {
+      summary: "One directory person: every group they are in (nested included), and their squads here and how they got there.",
+      tag: "Directory",
+      auth: "admin",
+      notes: "The path takes the person's directory id. 404 when the directory no longer has them.",
+    },
+    "GET /api/v1/admin/directory/groups/:id": {
+      summary: "One directory group: everybody in it (nested groups included), each with their account here, and its squad.",
+      tag: "Directory",
+      auth: "admin",
+      notes: "404 when the directory no longer has it.",
+    },
     "GET /api/v1/admin/directory/squad-links": {
       summary: "Every squad that takes its members from a directory group, with the group as last seen.",
       tag: "Directory",

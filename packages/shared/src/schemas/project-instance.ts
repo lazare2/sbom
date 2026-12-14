@@ -82,6 +82,11 @@ export const projectSort = defineSortTable(
      * in both directions - see `directionNullsLast` at the query site.
      */
     vulnFindings: "number",
+    /** One severity of the current build, both halves together, as the C, H, M and L columns show. */
+    critical: "number",
+    high: "number",
+    medium: "number",
+    low: "number",
     scanCount: "number",
     lastScanAt: "date",
     createdAt: "date",
@@ -180,6 +185,17 @@ export interface ProjectVulnCounts {
   os: number;
   critical: number;
   high: number;
+  /**
+   * Null for a build summarised before per-severity counts were stored: not known, never zero.
+   * Like `critical` and `high`, these span both halves.
+   */
+  medium: number | null;
+  low: number | null;
+  /** Each severity in the project's own dependencies and in the base image, apart. Null as above. */
+  bySide: {
+    app: { critical: number; high: number; medium: number; low: number };
+    os: { critical: number; high: number; medium: number; low: number };
+  } | null;
 }
 
 export interface ProjectInstanceSummary {

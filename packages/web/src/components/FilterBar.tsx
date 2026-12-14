@@ -8,6 +8,9 @@ import { Button } from "./ui.tsx";
  * The pattern of the large design systems (GitHub Primer, IBM Carbon, Atlassian): the results
  * start right under one line of controls, nothing applied is ever out of sight, and the long
  * tail of filters is one click away rather than always on screen.
+ *
+ * The panel holds every filter: the search and the main filters appear at its top as well. They
+ * are the same controls on the same state, so a value set in one place shows in the other.
  */
 
 /** One filter in force, shown as a removable chip. */
@@ -29,6 +32,7 @@ export function FilterBar({
   panelCount,
   views,
   resultLabel,
+  quickInPanel = true,
 }: {
   /** The search box, the widest control. */
   search: ReactNode;
@@ -44,6 +48,8 @@ export function FilterBar({
   views?: ReactNode;
   /** "1,204 advisories", shown in the panel so its effect is visible while choosing. */
   resultLabel?: string;
+  /** False when `quick` holds no filters (a count, say), so the panel repeats only the search. */
+  quickInPanel?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -82,7 +88,16 @@ export function FilterBar({
           </button>
         </div>
       ) : null}
-      <SidePanel open={open} onClose={() => setOpen(false)} title="More filters" footerNote={resultLabel}>
+      <SidePanel open={open} onClose={() => setOpen(false)} title="Filters" footerNote={resultLabel}>
+        <section className="border-b border-border-base px-5 py-4">
+          <h3 className="text-[11px] font-semibold tracking-wide text-text-faint uppercase">Search and main filters</h3>
+          <p className="mt-0.5 text-xs text-text-muted">The same as above the list: a change here shows there too.</p>
+          {/* Stretched: in the bar they have fixed widths. */}
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 [&>[role=group]]:!w-auto">
+            <div className="sm:col-span-2">{search}</div>
+            {quickInPanel ? quick : null}
+          </div>
+        </section>
         {panel}
       </SidePanel>
     </section>
