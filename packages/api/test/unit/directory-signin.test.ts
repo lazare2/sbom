@@ -23,6 +23,9 @@ function setup(opts: {
   const db = {
     execute: vi.fn(async (q: unknown) => {
       const t = JSON.stringify(q);
+      if (t.includes("SELECT l.group_id, s.name FROM squad_directory_link")) {
+        return { rows: [{ group_id: G_PAY, name: "Payments" }, { group_id: G_LED, name: "Ledger" }] };
+      }
       if (t.includes("SELECT squad_id, group_id FROM squad_directory_link")) {
         return { rows: [{ squad_id: "sq-pay", group_id: G_PAY }, { squad_id: "sq-led", group_id: G_LED }] };
       }
@@ -143,3 +146,28 @@ describe("squads at sign-in", () => {
     vi.useRealTimers();
   });
 });
+
+describe("an account from AD squads, for someone with none", () => {
+  it("names the linked squads AD puts them in", async () => {
+    const { svc } = setup({ groups: [G_PAY, "g-other"] });
+    expect(await svc.accountFromSquads("Alice@corp.example")).toEqual({ personId: "ad-alice", squads: ["Payments"] });
+  });
+
+  it("is refused outside every linked squad, switched off in AD, not in AD, or with the module off", async () => {
+    expect(await setup({ groups: ["g-other"] }).svc.accountFromSquads("alice@corp.example")).toBeNull();
+    expect(
+      await setup({ groups: [G_PAY], person: { id: "ad-alice", email: "alice@corp.example", name: "Alice", enabled: false } }).svc.accountFromSquads(
+        "alice@corp.example",
+      ),
+    ).toBeNull();
+    expect(await setup({ person: null }).svc.accountFromSquads("alice@corp.example")).toBeNull();
+    expect(await setup({ groups: [G_PAY], enabled: false }).svc.accountFromSquads("alice@corp.example")).toBeNull();
+  });
+
+  it("never throws when AD fails: no account, the sign-in goes on", async () => {
+    const { svc, logger } = setup({ failWith: new DirectoryError("unreachable", "down") });
+    expect(await svc.accountFromSquads("alice@corp.example")).toBeNull();
+    expect(logger.warn).toHaveBeenCalled();
+  });
+});
+

@@ -8,6 +8,12 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 
 ### New
 
+- **Accounts for AD squad members at first sign-in.** Someone AD puts in a linked squad gets an
+  account when they first sign in by single sign-on, already on that squad and seeing its projects,
+  without waiting for approval and whatever the general account-creation setting says.
+- **Admin → Users → Sign-ins**: every sign-in attempt of the last 90 days (when, who, how, result,
+  account created, squads added, IP address), with filters and export.
+
 - **Directory: squads found by a rule.** A regular expression on AD group names (`^adm`), and
   optionally an OU, finds the team groups. Matching groups wait for an administrator, who makes
   each a squad, hands it to an existing squad, or dismisses it. A pattern starting with fixed

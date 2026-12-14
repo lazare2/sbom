@@ -20,6 +20,7 @@ import {
   idParamSchema,
   listApiErrorsQuerySchema,
   listAccessRequestsQuerySchema,
+  signInQuerySchema,
   listAuditLogQuerySchema,
   listUsersQuerySchema,
   mergeProjectRequestSchema,
@@ -102,6 +103,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   const {
     adminUsers,
     accessRequests,
+    signInLog,
     apiTokens,
     environments,
     projectAccess,
@@ -961,6 +963,12 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   // -------------------------------------------------------------------------
   // Access requests
   // -------------------------------------------------------------------------
+
+  /** Every sign-in attempt of the last 90 days, newest first: who, when, how and what came of it. */
+  fastify.get("/sign-ins", async (request, reply) => {
+    const query = parseOrThrow(signInQuerySchema, request.query, "Query");
+    return reply.send(await signInLog.list(query));
+  });
 
   /**
    * People the directory authenticated who have no account here.

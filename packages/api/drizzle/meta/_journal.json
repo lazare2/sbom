@@ -267,6 +267,13 @@
       "when": 1797241016772,
       "tag": "0037_directory_members",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797246577399,
+      "tag": "0038_sign_in_events",
+      "breakpoints": true
     }
   ]
 }

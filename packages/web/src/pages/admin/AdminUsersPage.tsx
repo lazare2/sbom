@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router";
+import { SignInsTab } from "./SignInsTab.tsx";
 import type { AccessRequest, UserSummary } from "@sbom/shared";
 import { sortDirections, userSort } from "@sbom/shared";
 import { useServerSort } from "../../lib/useSort.ts";
@@ -74,7 +76,43 @@ const spec = {
   }),
 };
 
+/**
+ * Admin > Users: the accounts, and the sign-in log. The tab is in the address, so a link to the
+ * sign-ins opens them; switching tabs drops the other tab's filters.
+ */
 export function AdminUsersPage() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "sign-ins" ? "sign-ins" : "accounts";
+  const go = (next: "accounts" | "sign-ins") => setParams(next === "accounts" ? {} : { tab: next });
+  return (
+    <>
+      <div role="tablist" aria-label="Users views" className="mb-4 flex gap-1 border-b border-border-base">
+        {(
+          [
+            ["accounts", "Accounts"],
+            ["sign-ins", "Sign-ins"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => go(key)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm transition-colors ${
+              tab === key ? "border-accent font-medium text-accent" : "border-transparent text-text-muted hover:text-text-base"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "sign-ins" ? <SignInsTab /> : <AccountsTab />}
+    </>
+  );
+}
+
+function AccountsTab() {
   const { user: me } = useAuth();
   const { state, setState } = useUrlState(spec);
 

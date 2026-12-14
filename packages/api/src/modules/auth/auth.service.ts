@@ -1,5 +1,5 @@
 import { eq, sql } from "drizzle-orm";
-import { emailDomainAllowed, type SessionUser } from "@sbom/shared";
+import { emailDomainAllowed, type SessionUser, type SignInMethod, type SignInOutcome } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { user, type UserRow } from "../../db/schema.js";
@@ -10,6 +10,8 @@ import type { IssuedSession, SessionService } from "./session.service.js";
 import type { VerifiedIdentity } from "../../services/auth/id-token.js";
 import type { AccessRequestService } from "./access-request.service.js";
 import type { AuditService } from "../admin/audit.service.js";
+import type { SignInLogService } from "./sign-in-log.service.js";
+import { rowsOf, type Row } from "../projects/project-instances.service.js";
 
 export interface LoginOutcome {
   user: UserRow;
@@ -65,6 +67,13 @@ export type DirectorySignIn =
    */
   | { ok: false; reason: "inactive" | "identity_conflict" | "local_account" };
 
+/** What a single sign-on did, for the sign-in log. */
+interface SignInTrace {
+  userId: string | null;
+  accountCreated: boolean;
+  squadsAdded: string[];
+}
+
 export class AuthService {
   constructor(
     private readonly deps: {
@@ -96,7 +105,16 @@ export class AuthService {
        * module). A thunk, because the directory services are built after this one. "disabled"
        * means the directory has the person switched off and the account was deactivated.
        */
-      directoryMembership?: () => { applyForSignIn(userId: string): Promise<"applied" | "unchanged" | "skipped" | "disabled"> };
+      directoryMembership?: () => {
+        applyForSignIn(userId: string): Promise<"applied" | "unchanged" | "skipped" | "disabled">;
+        /**
+         * For someone signing in with no account: their AD person, when they are enabled in AD
+         * and in at least one linked squad's group. Such a person gets an account at once.
+         */
+        accountFromSquads?(email: string): Promise<{ personId: string; squads: string[] } | null>;
+      };
+      /** Where every attempt is written, for Admin > Users > Sign-ins. Optional in tests. */
+      signInLog?: Pick<SignInLogService, "record">;
     },
   ) {}
 
@@ -111,10 +129,12 @@ export class AuthService {
     const { db, providers, sessions } = this.deps;
 
     const [existing] = await db
-      .select({ authProvider: user.authProvider })
+      .select({ id: user.id, authProvider: user.authProvider })
       .from(user)
       .where(sql`lower(${user.email}) = ${credentials.email}`)
       .limit(1);
+    const log = (outcome: SignInOutcome, method: SignInMethod, userId?: string) =>
+      this.deps.signInLog?.record({ userId: userId ?? existing?.id ?? null, login: credentials.email, method, outcome }, ctx);
 
     // An existing row's provider column decides who handles it. Only when there
     // is no row do we offer the attempt to providers that can provision.
@@ -124,6 +144,7 @@ export class AuthService {
 
     for (const provider of candidates) {
       const result = await provider.authenticate(credentials, ctx);
+      const method: SignInMethod = provider.name === "ldap" ? "ad" : "password";
 
       if (result.ok) {
         const session = await sessions.create(result.user.id, ctx);
@@ -131,9 +152,22 @@ export class AuthService {
           .update(user)
           .set({ lastLoginAt: new Date() })
           .where(eq(user.id, result.user.id));
+        await log("ok", method, result.user.id);
         return { user: result.user, session };
       }
 
+      if (result.reason !== "not_handled") {
+        await log(
+          result.reason === "account_inactive"
+            ? "inactive"
+            : result.reason === "password_not_set"
+              ? "no_password"
+              : result.reason === "provider_unavailable"
+                ? "unavailable"
+                : "wrong_password",
+          method,
+        );
+      }
       switch (result.reason) {
         case "not_handled":
           continue;
@@ -155,6 +189,7 @@ export class AuthService {
     }
 
     // No provider claimed the identity. Same message as a wrong password.
+    await log("wrong_password", "password");
     throw new UnauthorizedError("Invalid email or password");
   }
 
@@ -182,10 +217,24 @@ export class AuthService {
    * address was given to a new joiner -- and silently admitting the new holder to the old
    * account is the worst available outcome.
    */
-  async signInWithDirectory(
-    identity: VerifiedIdentity,
-    ctx: AuthContext,
-  ): Promise<DirectorySignIn> {
+  async signInWithDirectory(identity: VerifiedIdentity, ctx: AuthContext): Promise<DirectorySignIn> {
+    const trace: SignInTrace = { userId: null, accountCreated: false, squadsAdded: [] };
+    const result = await this.directorySignIn(identity, ctx, trace);
+    await this.deps.signInLog?.record(
+      {
+        userId: result.ok ? result.user.id : trace.userId,
+        login: identity.email ?? identity.subject,
+        method: "sso",
+        outcome: result.ok ? "ok" : result.reason,
+        accountCreated: trace.accountCreated,
+        squadsAdded: trace.squadsAdded,
+      },
+      ctx,
+    );
+    return result;
+  }
+
+  private async directorySignIn(identity: VerifiedIdentity, ctx: AuthContext, trace: SignInTrace): Promise<DirectorySignIn> {
     const { db, sessions, accessRequests } = this.deps;
 
     const [bySubject] = await db
@@ -230,9 +279,20 @@ export class AuthService {
     }
 
     if (!account) {
+      // In a squad that AD fills: an account at once, seeing that squad's projects.
+      const fromSquads = await this.accountFromSquads(identity);
+      if (fromSquads) {
+        account = fromSquads;
+        trace.accountCreated = true;
+      }
+    }
+
+    if (!account) {
       const provisioned = await this.provision(identity);
-      if (provisioned.outcome === "created") account = provisioned.account;
-      else if (provisioned.outcome === "local_account") return { ok: false, reason: "local_account" };
+      if (provisioned.outcome === "created") {
+        account = provisioned.account;
+        trace.accountCreated = true;
+      } else if (provisioned.outcome === "local_account") return { ok: false, reason: "local_account" };
     }
 
     if (!account) {
@@ -259,9 +319,15 @@ export class AuthService {
       its team's projects, and somebody switched off in the directory is stopped here. Never
       throws; an unreachable directory leaves the squads as they were.
     */
+    trace.userId = account.id;
     if (account.isActive && this.deps.directoryMembership) {
+      const before = await this.squadNames(account.id);
       const verdict = await this.deps.directoryMembership().applyForSignIn(account.id);
       if (verdict === "disabled") return { ok: false, reason: "inactive" };
+      if (verdict === "applied") {
+        const had = new Set(before);
+        trace.squadsAdded = (await this.squadNames(account.id)).filter((n) => !had.has(n));
+      }
     }
     if (!account.isActive) return { ok: false, reason: "inactive" };
 
@@ -296,6 +362,62 @@ export class AuthService {
     });
 
     return { ok: true, user: account, session };
+  }
+
+  /** The names of the squads an account is on, for what a sign-in added. */
+  private async squadNames(userId: string): Promise<string[]> {
+    const result = await this.deps.db.execute<Row<{ name: string }>>(sql`
+      SELECT s.name FROM squad_member sm JOIN squad s ON s.id = sm.squad_id WHERE sm.user_id = ${userId}::uuid ORDER BY lower(s.name)
+    `);
+    return rowsOf(result).map((r) => r.name);
+  }
+
+  /**
+   * Creates the account of someone AD puts in a linked squad, at their first sign-in.
+   *
+   * Not held to the provisioning setting or its domains: an administrator approved the squad's
+   * group, and that is the decision. A Member limited to what it is given, so it sees its
+   * squads' projects (added by the directory right after) and nothing else. Tied to the AD
+   * person at once, so a later sign-in by password or AD reaches the same account.
+   */
+  private async accountFromSquads(identity: VerifiedIdentity): Promise<UserRow | null> {
+    const { db, audit, logger, directoryMembership } = this.deps;
+    const lookup = directoryMembership?.().accountFromSquads;
+    if (!identity.email || !lookup) return null;
+    const found = await lookup.call(directoryMembership!(), identity.email);
+    if (!found) return null;
+
+    const inserted = await db
+      .insert(user)
+      .values({
+        email: identity.email,
+        firstName: identity.givenName,
+        lastName: identity.familyName,
+        role: "user",
+        authProvider: "oidc",
+        authSubject: identity.subject,
+        directoryId: found.personId,
+        passwordHash: null,
+        mustChangePassword: false,
+        projectAccessRestricted: true,
+      })
+      .onConflictDoNothing()
+      .returning();
+    const created = inserted[0];
+    // Taken meanwhile (a second tab), or the AD person already has an account: the usual path decides.
+    if (!created) return null;
+    try {
+      await audit?.record({
+        actor: null,
+        action: "user.provision",
+        targetType: "user",
+        targetId: created.id,
+        metadata: { email: created.email, provider: "oidc", restricted: true, via: "directory squads", squads: found.squads },
+      });
+    } catch (error) {
+      logger.warn({ err: error }, "could not audit an account created from directory squads");
+    }
+    return created;
   }
 
   /**

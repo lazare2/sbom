@@ -191,7 +191,7 @@ administrator, most urgent first.
 | | Awaiting confirmation | Projects a build created because its name matched nothing. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete |
 | | Attributes | The fields a project has, and which are required. See [Squad and tribe attributes](access.md#squad-and-tribe-attributes) |
 | | Environments | Create, order, mark as production. Under the table, Side By Side compares the environments |
-| **People & access** | Users, Squads, Tribes, Groups, Directory, Roles, Sign-in | See [Accounts, roles and access](access.md) |
+| **People & access** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Directory, Roles, Sign-in | See [Accounts, roles and access](access.md) |
 | **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners, accepted risks. See [scanning](scanning.md) |
 | | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory). Their data is kept |
 | **Integrations** | CI tokens | Create, revoke and delete the tokens pipelines upload with. Tokens set in the server's environment are listed too |

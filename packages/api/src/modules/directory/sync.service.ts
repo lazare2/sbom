@@ -656,6 +656,42 @@ export class DirectorySyncService {
    * sign-on (not an administrator) is then deactivated, as the sync would, and the caller
    * refuses the sign-in.
    */
+  /**
+   * For someone signing in who has no account yet: their AD person and the linked squads AD puts
+   * them in, or null when they are not in AD, switched off there, or in no linked squad's group.
+   * Never throws: an unreachable directory means no account, and the sign-in goes on as before.
+   */
+  async accountFromSquads(email: string): Promise<{ personId: string; squads: string[] } | null> {
+    try {
+      if (!(await this.deps.directory.enabled())) return null;
+      const links = rowsOf(
+        await this.deps.db.execute<Row<{ group_id: string; name: string }>>(sql`
+          SELECT l.group_id, s.name FROM squad_directory_link l JOIN squad s ON s.id = l.squad_id WHERE l.status = 'ok'
+        `),
+      );
+      if (links.length === 0) return null;
+      const connector = await this.deps.directory.connector();
+      const facts = await withTimeout(
+        (async () => {
+          const person = await connector.personByEmail(email.toLowerCase());
+          if (!person?.enabled) return null;
+          return { person, groups: new Set(await connector.groupsOf(person.id)) };
+        })(),
+        SIGN_IN_TIMEOUT_MS,
+      );
+      if (facts === "timeout") {
+        this.deps.logger.warn({}, "directory did not answer in time at a first sign-in; no account created from squads");
+        return null;
+      }
+      if (!facts) return null;
+      const squads = [...new Set(links.filter((l) => facts.groups.has(l.group_id)).map((l) => l.name))];
+      return squads.length > 0 ? { personId: facts.person.id, squads } : null;
+    } catch (error) {
+      this.deps.logger.warn({ err: error }, "directory lookup at a first sign-in failed; no account created from squads");
+      return null;
+    }
+  }
+
   async applyForSignIn(userId: string): Promise<"applied" | "unchanged" | "skipped" | "disabled"> {
     try {
       if (!(await this.deps.directory.enabled())) return "skipped";

@@ -31,8 +31,14 @@ function harness(opts: {
   lookups: unknown[][];
   insertReturns?: unknown[];
   provisioning?: { enabled: boolean; allowedEmailDomains: string[] } | null;
-  membership?: { applyForSignIn(userId: string): Promise<"applied" | "unchanged" | "skipped" | "disabled"> };
+  membership?: {
+    applyForSignIn(userId: string): Promise<"applied" | "unchanged" | "skipped" | "disabled">;
+    accountFromSquads?(email: string): Promise<{ personId: string; squads: string[] } | null>;
+  };
+  /** Squad names the account is on, answered in turn by each read. */
+  squadReads?: string[][];
 }) {
+  const squadReads = [...(opts.squadReads ?? [])];
   const queue = [...opts.lookups];
   let inserted: Record<string, unknown> | null = null;
   const db = {
@@ -50,11 +56,13 @@ function harness(opts: {
       },
     }),
     update: () => ({ set: () => ({ where: async () => [], returning: async () => [] }) }),
+    execute: async () => ({ rows: (squadReads.shift() ?? []).map((name) => ({ name })) }),
   } as unknown as Database;
 
   const record = vi.fn(async () => true);
   const resolveOnSignIn = vi.fn(async () => undefined);
   const auditRecord = vi.fn(async () => undefined);
+  const signInRecord = vi.fn(async () => undefined);
 
   const service = new AuthService({
     db,
@@ -66,6 +74,7 @@ function harness(opts: {
     accessRequests: { record, resolveOnSignIn } as never,
     logger: { warn: vi.fn(), error: vi.fn() },
     audit: { record: auditRecord },
+    signInLog: { record: signInRecord },
     ...(opts.membership ? { directoryMembership: () => opts.membership! } : {}),
     ...(opts.provisioning === null
       ? {}
@@ -75,7 +84,7 @@ function harness(opts: {
         }),
   });
 
-  return { service, record, auditRecord, inserted: () => inserted };
+  return { service, record, auditRecord, signInRecord, inserted: () => inserted };
 }
 
 describe("an identity with no account, when provisioning is on", () => {
@@ -239,3 +248,40 @@ describe("squads from the directory at sign-in", () => {
     expect((await h.service.signInWithDirectory(IDENTITY, {})).ok).toBe(true);
   });
 });
+
+describe("an account from AD squads at the first sign-in", () => {
+  const inSquads = async () => ({ personId: "guid-nino", squads: ["Payments"] });
+
+  it("is created even with provisioning off, tied to the AD person and limited to its squads", async () => {
+    const h = harness({
+      lookups: [[], []],
+      provisioning: { enabled: false, allowedEmailDomains: [] },
+      membership: { applyForSignIn: async () => "applied" as const, accountFromSquads: inSquads },
+      squadReads: [[], ["Payments"]],
+    });
+    const outcome = await h.service.signInWithDirectory(IDENTITY, { ipAddress: "10.0.0.5" });
+    expect(outcome.ok).toBe(true);
+    expect(h.inserted()).toMatchObject({ role: "user", directoryId: "guid-nino", projectAccessRestricted: true, passwordHash: null });
+    expect(h.auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "user.provision", metadata: expect.objectContaining({ via: "directory squads", squads: ["Payments"] }) }),
+    );
+    expect(h.record).not.toHaveBeenCalled();
+    expect(h.signInRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ method: "sso", outcome: "ok", accountCreated: true, squadsAdded: ["Payments"], userId: "new-user" }),
+      { ipAddress: "10.0.0.5" },
+    );
+  });
+
+  it("is not created for someone in no linked squad: they wait for approval as before", async () => {
+    const h = harness({
+      lookups: [[], []],
+      provisioning: { enabled: false, allowedEmailDomains: [] },
+      membership: { applyForSignIn: async () => "unchanged" as const, accountFromSquads: async () => null },
+    });
+    expect(await h.service.signInWithDirectory(IDENTITY, {})).toMatchObject({ ok: false, reason: "no_account" });
+    expect(h.inserted()).toBeNull();
+    expect(h.record).toHaveBeenCalled();
+    expect(h.signInRecord).toHaveBeenCalledWith(expect.objectContaining({ outcome: "no_account", accountCreated: false, userId: null }), {});
+  });
+});
+
