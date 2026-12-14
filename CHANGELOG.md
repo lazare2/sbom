@@ -2,9 +2,9 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Not released yet (after 0.7.6)
+## 0.8.0 (2026-12-14)
 
-On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
+Upgrades from 0.7.6 (and earlier 0.7.x). The database changes; see *Before upgrading a server* below.
 
 ### New
 
@@ -86,8 +86,6 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
   1.1.1f-1ubuntu2.8") on the right, above Vulnerabilities. A package row's popup has Environment ·
   Ecosystem on the left above Advisories; the right side holds only Versions In Use and Vulnerabilities.
 
-### Changed
-
 - **Projects table.** Laid out like the overview's vulnerable-projects table: squad, tribe, then
   the project's own dependencies (App) and its runtime image apart, each with packages, the shown
   severities and exploited findings, and the last scan at the end. Every column sorts; the
@@ -98,6 +96,7 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
   there; each project's action plan still shows them. The My Teams PDF has the same cards and
   table (without the squad and tribe columns, for room), and opening a squad is faster: it no
   longer reads every late project's action plan.
+- **Updated** Trivy 0.77.0 and the npm packages (fastify, nodemailer, argon2, vite, react-router and others) to their newest patch releases.
 
 ### Fixed
 
@@ -137,8 +136,3 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 - Scripts that call `/applications/...` must be changed.
 - If outgoing traffic is filtered, allow the scanners' addresses: see *Network access* in
   [deploy/README.md](deploy/README.md#network-access).
-
-### Still to do before a release
-
-- Run the upgrade rehearsal (`scripts/upgrade-rehearsal.ps1`) with the updated smoke test.
-- Try the upgrade on a copy of real data.
