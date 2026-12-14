@@ -240,8 +240,8 @@ export class LdapConnector implements DirectoryConnector {
     throw last ?? new DirectoryError("not_configured", "No server is configured.");
   }
 
-  private async search(client: Client, filter: string | Filter, attributes: string[], sizeLimit = 0): Promise<Entry[]> {
-    const { searchEntries } = await client.search(this.conn.baseDn, {
+  private async search(client: Client, filter: string | Filter, attributes: string[], sizeLimit = 0, base = this.conn.baseDn): Promise<Entry[]> {
+    const { searchEntries } = await client.search(base, {
       scope: "sub",
       filter,
       attributes,
@@ -319,6 +319,19 @@ export class LdapConnector implements DirectoryConnector {
         .map((e) => this.toGroup(e))
         .filter((g): g is DirectoryGroup => g !== null)
         .sort((a, b) => a.name.localeCompare(b.name)),
+    ).catch((error) => {
+      throw explain(error);
+    });
+  }
+
+  async listGroups(options: { searchBase?: string | null; nameStartsWith?: string | null }): Promise<DirectoryGroup[]> {
+    const start = options.nameStartsWith?.trim();
+    const filter = start ? `(&${GROUP}(cn=${escapeFilterValue(start)}*))` : GROUP;
+    const base = options.searchBase?.trim() || this.conn.baseDn;
+    return this.session(async (client) =>
+      (await this.search(client, filter, this.groupAttributes, 0, base))
+        .map((e) => this.toGroup(e))
+        .filter((g): g is DirectoryGroup => g !== null),
     ).catch((error) => {
       throw explain(error);
     });

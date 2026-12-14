@@ -14,6 +14,11 @@ export interface DirectoryConnector {
   test(): Promise<DirectoryDiagnosis>;
   /** Groups whose name contains `query`, at most `limit`. */
   findGroups(query: string, limit?: number): Promise<DirectoryGroup[]>;
+  /**
+   * Every group under `searchBase` (the connection's base DN when null), or only those whose
+   * name starts with `nameStartsWith`, whatever its case. Unsorted, unlimited.
+   */
+  listGroups(options: { searchBase?: string | null; nameStartsWith?: string | null }): Promise<DirectoryGroup[]>;
   /** One group by its permanent id, or null when it no longer exists. */
   group(id: string): Promise<DirectoryGroup | null>;
   /** Everyone in the group, including through groups nested inside it. */

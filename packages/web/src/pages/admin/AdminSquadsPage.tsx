@@ -137,6 +137,9 @@ export function AdminSquadsPage() {
                   <Tr key={squad.id}>
                     <Td>
                       <span className="font-medium text-text-base">{squad.name}</span>
+                      {squad.directoryLink && squad.directoryLink.groupName !== squad.name ? (
+                        <span className="ml-2 text-xs text-text-faint">AD: {squad.directoryLink.groupName}</span>
+                      ) : null}
                       {squad.description ? (
                         <div className="text-xs text-text-muted">{squad.description}</div>
                       ) : null}
@@ -159,7 +162,16 @@ export function AdminSquadsPage() {
                     </Td>
                     <Td align="right" className="nums">
                       {squad.directoryLink ? (
-                        <Badge tone="info" title={`Members come from the directory group "${squad.directoryLink.groupName}"`}>
+                        <Badge
+                          tone={squad.directoryLink.status === "ok" ? "info" : "warn"}
+                          title={
+                            squad.directoryLink.status === "gone"
+                              ? `The AD group "${squad.directoryLink.groupName}" no longer exists; the squad is left as it is`
+                              : squad.directoryLink.status === "unmatched"
+                                ? `The AD group "${squad.directoryLink.groupName}" no longer matches the squad-group rule; the squad is left as it is`
+                                : `Members come from the AD group "${squad.directoryLink.groupName}"`
+                          }
+                        >
                           AD
                         </Badge>
                       ) : null}{" "}
@@ -292,6 +304,8 @@ interface Person {
   name: string;
   lead: boolean;
   admin: boolean;
+  /** On the squad through its AD group: removed only in AD. */
+  fromDirectory: boolean;
 }
 
 function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => void }) {
@@ -310,6 +324,7 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
     name: displayName(m) || m.email,
     lead: m.isLead,
     admin: m.role === "admin",
+    fromDirectory: m.source === "directory",
   }));
   const [people, setPeople] = useState<Person[]>(savedPeople);
   const [groups, setGroups] = useState(squad.groups);
@@ -351,7 +366,12 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
     <ManageDialog
       kind="Squad"
       title={squad.name}
-      subtitle={[squad.tribes.length ? `Tribe: ${squad.tribes.map((t) => t.name).join(", ")}` : "In no tribe", link ? `Members follow the directory group ${link.groupName}` : null].filter(Boolean).join(" · ")}
+      subtitle={[
+        squad.tribes.length ? `Tribe: ${squad.tribes.map((t) => t.name).join(", ")}` : "In no tribe",
+        link ? `Members from AD group ${link.groupName}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
       tabs={[
         { id: "members", label: `Members (${people.length})` },
         { id: "access", label: `Access (${groups.length + apps.length})` },
@@ -378,7 +398,7 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
             name: p.name,
             sub: p.email,
             isNew: !savedIds.includes(p.id),
-            third: p.admin ? "admin" : undefined,
+            third: [link ? (p.fromDirectory ? "from AD" : "added by hand") : null, p.admin ? "admin" : null].filter(Boolean).join(" · ") || undefined,
             middle: (
               <Select
                 ariaLabel={`Role of ${p.name}`}
@@ -390,7 +410,8 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
                 ]}
               />
             ),
-            onRemove: link ? undefined : () => setPeople((l) => l.filter((x) => x.id !== p.id)),
+            // Somebody the AD group brought can only leave through AD; the next sync would add them back.
+            onRemove: link && p.fromDirectory ? undefined : () => setPeople((l) => l.filter((x) => x.id !== p.id)),
           }))}
           rightTitle="Add people"
           search={search}
@@ -404,17 +425,16 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
               name: displayName(u) || u.email,
               sub: u.email,
               onAdd: () =>
-                setPeople((l) => [...l, { id: u.id, email: u.email, name: displayName(u) || u.email, lead: false, admin: u.role === "admin" }]),
+                setPeople((l) => [
+                  ...l,
+                  { id: u.id, email: u.email, name: displayName(u) || u.email, lead: false, admin: u.role === "admin", fromDirectory: false },
+                ]),
             }))}
-          rightReplacement={
-            link ? (
-              <p className="rounded-md border border-info/40 bg-info-subtle p-3 text-xs text-text-base">
-                Members come from the directory group <strong>{link.groupName}</strong>: add or remove people there. Roles can
-                still be set on the left. To set members by hand, unlink the squad under Directory.
-              </p>
-            ) : undefined
+          rightHint={
+            link
+              ? `Members come from the AD group ${link.groupName}; remove those in AD. People you add here stay until you remove them, whatever the group says.`
+              : `Added people get this squad's access when you save. A ${roleName("squad_lead").toLowerCase()} may also accept a risk on its projects.`
           }
-          rightHint={`Added people get this squad's access when you save. A ${roleName("squad_lead").toLowerCase()} may also accept a risk on its projects.`}
         />
       ) : (
         <TwoPane

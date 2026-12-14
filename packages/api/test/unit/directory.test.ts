@@ -17,7 +17,39 @@ import {
   trustedCertificates,
 } from "../../src/modules/directory/ldap-connector.js";
 
-/** Reading squad membership from Active Directory: step 1, the connection. */
+import { compileRule, literalPrefix } from "../../src/modules/directory/rule.js";
+
+/** Reading squad membership from Active Directory: the connection, and linking squads. */
+
+describe("the squad-group rule", () => {
+  it("reads only groups starting with the pattern's fixed letters, when it has them", () => {
+    expect(literalPrefix("^adm")).toBe("adm");
+    expect(literalPrefix("^adm-")).toBe("adm-");
+    expect(literalPrefix("^adm\\.team")).toBe("adm.team");
+    expect(literalPrefix("^adm[-_]")).toBe("adm");
+    expect(literalPrefix("^adm.*squad$")).toBe("adm");
+  });
+
+  it("gives no prefix when a match could start otherwise", () => {
+    expect(literalPrefix("adm")).toBeNull(); // not anchored: adm anywhere in the name
+    expect(literalPrefix("^adm|^ops")).toBeNull();
+    expect(literalPrefix("^(adm|ops)")).toBeNull();
+    expect(literalPrefix("^[a-z]")).toBeNull();
+    expect(literalPrefix("^a?dm")).toBeNull();
+  });
+
+  it("drops a letter the pattern makes optional", () => {
+    expect(literalPrefix("^adms?")).toBe("adm");
+    expect(literalPrefix("^admx*")).toBe("adm");
+    expect(literalPrefix("^admx{0,2}")).toBe("adm");
+  });
+
+  it("matches without case by default, as AD compares names", () => {
+    expect(compileRule("^adm", true)("ADM-Payments")).toBe(true);
+    expect(compileRule("^adm", false)("ADM-Payments")).toBe(false);
+    expect(compileRule("^adm-[a-z]+$", true)("adm-payments-old2")).toBe(false);
+  });
+});
 
 describe("LDAP filter safety", () => {
   it("escapes the five characters that change a filter (RFC 4515)", () => {
@@ -278,6 +310,72 @@ describe("the directory service", () => {
   });
 });
 
+describe("approving a waiting group", () => {
+  const group = { id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301", name: "adm-payments", dn: "CN=adm-payments,DC=corp,DC=example", description: "Payments team" };
+
+  async function approval(opts: { waiting?: boolean; squadNameTaken?: boolean; existingSquad?: boolean } = {}) {
+    const { DirectoryLinksService } = await import("../../src/modules/directory/links.service.js");
+    const audit = { record: vi.fn(async () => {}) };
+    const statements: string[] = [];
+    const execute = vi.fn(async (query: unknown) => {
+      const text = JSON.stringify(query);
+      statements.push(text);
+      if (text.includes("SELECT group_id FROM directory_group_candidate")) return { rows: opts.waiting === false ? [] : [{ group_id: group.id }] };
+      if (text.includes("INSERT INTO squad (name")) {
+        if (opts.squadNameTaken) throw { cause: { code: "23505" } };
+        return { rows: [{ id: "new-squad" }] };
+      }
+      if (text.includes("SELECT name FROM squad WHERE id")) return { rows: opts.existingSquad === false ? [] : [{ name: "Payments" }] };
+      if (text.includes("FROM squad_directory_link l JOIN squad s")) {
+        return { rows: [{ squad_id: "new-squad", squad_name: "adm-payments", member_count: 2, group_id: group.id, group_name: group.name, group_dn: group.dn, linked_at: new Date(), origin: "rule", status: "ok", status_since: null }] };
+      }
+      return { rows: [] };
+    });
+    const transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({ execute }));
+    const sync = { fillSquad: vi.fn(async () => 2) };
+    const directory = { enabled: async () => true, connector: async () => ({ group: async () => group }) };
+    const svc = new DirectoryLinksService({ db: { execute, transaction } as never, audit: audit as never, directory: directory as never, sync: sync as never });
+    return { svc, statements, sync, audit };
+  }
+
+  it("makes a new squad named after the group, links it from the rule and fills it at once", async () => {
+    const { svc, statements, sync, audit } = await approval();
+    const link = await svc.approve(group.id, {}, actor);
+    expect(link.origin).toBe("rule");
+    const all = statements.join(" ");
+    expect(all).toContain("INSERT INTO squad (name, description)");
+    expect(all).toContain("adm-payments");
+    expect(all).toMatch(/INSERT INTO squad_directory_link.*rule/);
+    expect(all).toContain("DELETE FROM directory_group_candidate");
+    expect(sync.fillSquad).toHaveBeenCalledWith("new-squad", actor);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: "directory.group_approved", metadata: expect.objectContaining({ membersAdded: 2 }) }));
+  });
+
+  it("uses the name the administrator gives", async () => {
+    const { svc, statements } = await approval();
+    await svc.approve(group.id, { name: "Payments Team" }, actor);
+    expect(statements.find((t) => t.includes("INSERT INTO squad (name"))).toContain("Payments Team");
+  });
+
+  it("says so when a squad already has the name", async () => {
+    const { svc } = await approval({ squadNameTaken: true });
+    await expect(svc.approve(group.id, {}, actor)).rejects.toThrow(/A squad named "adm-payments" already exists/);
+  });
+
+  it("can hand an existing squad to the group instead", async () => {
+    const { svc, statements } = await approval();
+    await svc.approve(group.id, { squadId: "5d2c6a0e-0000-4000-8000-000000000001" }, actor);
+    const all = statements.join(" ");
+    expect(all).not.toContain("INSERT INTO squad (name");
+    expect(all).toContain("SET source = 'directory'");
+  });
+
+  it("refuses a group that is not waiting", async () => {
+    const { svc } = await approval({ waiting: false });
+    await expect(svc.approve(group.id, {}, actor)).rejects.toMatchObject({ statusCode: 404 });
+  });
+});
+
 describe("linking squads to directory groups", () => {
   const group = { id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301", name: "Squad Payments", dn: "CN=Squad Payments,DC=corp,DC=example", description: null };
 
@@ -291,7 +389,7 @@ describe("linking squads to directory groups", () => {
         if (opts.insertError) throw opts.insertError;
         return { rows: [] };
       }
-      if (text.includes("WHERE l.group_id")) return { rows: [{ name: "Ledger" }] };
+      if (text.includes("WHERE l.group_id")) return { rows: [{ name: "Ledger", group_id: group.id }] };
       if (text.includes("FROM squad_directory_link l JOIN squad s")) {
         return { rows: [{ squad_id: "s1", squad_name: "Payments", member_count: 0, group_id: group.id, group_name: group.name, group_dn: group.dn, linked_at: new Date() }] };
       }
@@ -301,14 +399,25 @@ describe("linking squads to directory groups", () => {
       enabled: async () => opts.enabled !== false,
       connector: async () => ({ group: async () => (opts.found === false ? null : group) }),
     };
-    return { svc: new DirectoryLinksService({ db: { execute } as never, audit: audit as never, directory: directory as never }), audit, execute };
+    const transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({ execute }));
+    const sync = { fillSquad: vi.fn(async () => 2) };
+    return {
+      svc: new DirectoryLinksService({ db: { execute, transaction } as never, audit: audit as never, directory: directory as never, sync: sync as never }),
+      audit,
+      execute,
+      sync,
+    };
   }
 
   it("links when the module is on and the group exists, and audits it", async () => {
-    const { svc, audit } = await links({});
+    const { svc, audit, execute } = await links({});
     const link = await svc.link("s1", group.id, actor);
     expect(link.groupName).toBe("Squad Payments");
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: "squad.directory_link" }));
+    const all = execute.mock.calls.map((c) => JSON.stringify(c[0])).join(" ");
+    // The squad's members are handed to the group, and the group leaves the waiting list.
+    expect(all).toContain("SET source = 'directory'");
+    expect(all).toContain("DELETE FROM directory_group_candidate");
   });
 
   it("refuses while the module is off", async () => {

@@ -9,6 +9,7 @@ import type {
   SquadSummary,
   TeamRef,
   UpdateSquad,
+  SquadDirectoryLink,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { squad } from "../../db/schema.js";
@@ -75,9 +76,10 @@ export class SquadsService {
           role: "admin" | "user";
           is_active: boolean;
           is_lead: boolean;
+          source: "directory" | "manual";
         }>
       >(sql`
-        SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.is_active, sm.is_lead
+        SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.is_active, sm.is_lead, sm.source
           FROM squad_member sm JOIN "user" u ON u.id = sm.user_id
          WHERE sm.squad_id = ${id}::uuid
          ORDER BY lower(coalesce(u.last_name, '')), lower(coalesce(u.first_name, '')), lower(u.email)
@@ -109,6 +111,7 @@ export class SquadsService {
           role: m.role,
           isActive: m.is_active,
           isLead: m.is_lead === true,
+          source: m.source === "directory" ? "directory" : "manual",
         }),
       ),
       groups: rowsOf(groups).map(toGrant),
@@ -260,9 +263,9 @@ export class SquadsService {
    */
   async setMembers(id: string, userIds: string[], actor: Actor): Promise<SquadDetail> {
     await this.require(id);
-    await this.assertNotLinked([id]);
     await this.assertKnown("user", userIds);
     const before = await this.memberIds(id);
+    await this.assertKeepsDirectoryMembers(before.filter((u) => !userIds.includes(u)).map((userId) => ({ squadId: id, userId })));
 
     await this.deps.db.transaction(async (tx) => {
       await tx.execute(sql`
@@ -390,10 +393,7 @@ export class SquadsService {
   async setForUser(userId: string, squadIds: string[], actor: Actor): Promise<void> {
     await this.assertKnown("squad", squadIds);
     const before = (await this.forUser(userId)).map((s) => s.id);
-    await this.assertNotLinked([
-      ...squadIds.filter((s) => !before.includes(s)),
-      ...before.filter((s) => !squadIds.includes(s)),
-    ]);
+    await this.assertKeepsDirectoryMembers(before.filter((s) => !squadIds.includes(s)).map((squadId) => ({ squadId, userId })));
 
     await this.deps.db.transaction(async (tx) => {
       await tx.execute(sql`
@@ -463,21 +463,29 @@ export class SquadsService {
   }
 
   /**
-   * Refuses a hand edit of a squad whose members come from a directory group: the next sync
-   * would undo it, and nobody would know why their change vanished. Unlink to edit by hand.
+   * Refuses to remove by hand somebody who is on a linked squad through its directory group: the
+   * next sync would put them back, and nobody would know why the change vanished. People added
+   * by hand, also to a linked squad, can be removed freely.
    */
-  private async assertNotLinked(squadIds: readonly string[]): Promise<void> {
-    if (squadIds.length === 0) return;
-    const rows = await this.deps.db.execute<Row<{ name: string; group_name: string }>>(sql`
-      SELECT s.name, l.group_name FROM squad_directory_link l JOIN squad s ON s.id = l.squad_id
-       WHERE l.squad_id = ANY(${sql.param([...squadIds])}::uuid[])
-       ORDER BY lower(s.name)
+  private async assertKeepsDirectoryMembers(removals: ReadonlyArray<{ squadId: string; userId: string }>): Promise<void> {
+    if (removals.length === 0) return;
+    const rows = await this.deps.db.execute<Row<{ name: string; group_name: string; email: string }>>(sql`
+      SELECT s.name, l.group_name, u.email
+        FROM squad_member sm
+        JOIN squad_directory_link l ON l.squad_id = sm.squad_id
+        JOIN squad s ON s.id = sm.squad_id
+        JOIN "user" u ON u.id = sm.user_id
+       WHERE sm.source = 'directory'
+         AND (sm.squad_id, sm.user_id) IN (
+           SELECT * FROM unnest(${sql.param(removals.map((r) => r.squadId))}::uuid[], ${sql.param(removals.map((r) => r.userId))}::uuid[])
+         )
+       ORDER BY lower(s.name), lower(u.email)
     `);
-    const linked = rowsOf(rows);
-    if (linked.length > 0) {
+    const blocked = rowsOf(rows);
+    if (blocked.length > 0) {
       throw new ConflictError(
-        linked.map((r) => `"${r.name}" takes its members from the directory group "${r.group_name}"`).join("; ") +
-          ". Change them in the directory, or unlink the squad under Administration > Directory first.",
+        blocked.map((r) => `${r.email} is on "${r.name}" through the directory group "${r.group_name}"`).join("; ") +
+          ". Remove them from the group in the directory, or unlink the squad under Administration > Directory.",
       );
     }
   }
@@ -556,7 +564,8 @@ const SUMMARY_COLUMNS = sql`
   )::int AS reachable_project_count,
   (
     SELECT json_build_object('groupId', l.group_id, 'groupName', l.group_name, 'groupDn', l.group_dn,
-                             'linkedAt', l.linked_at)
+                             'linkedAt', l.linked_at, 'origin', l.origin, 'status', l.status,
+                             'statusSince', l.status_since)
       FROM squad_directory_link l WHERE l.squad_id = s.id
   ) AS directory_link`;
 
@@ -572,7 +581,7 @@ interface SquadRowQuery {
   group_count: number | string;
   project_count: number | string;
   reachable_project_count: number | string;
-  directory_link: { groupId: string; groupName: string; groupDn: string; linkedAt: string } | null;
+  directory_link: SquadDirectoryLink | null;
 }
 
 interface GrantRow {
@@ -592,7 +601,11 @@ function toSummary(row: SquadRowQuery): SquadSummary {
     projectCount: Number(row.project_count),
     reachableProjectCount: Number(row.reachable_project_count),
     directoryLink: row.directory_link
-      ? { ...row.directory_link, linkedAt: toIso(row.directory_link.linkedAt)! }
+      ? {
+          ...row.directory_link,
+          linkedAt: toIso(row.directory_link.linkedAt)!,
+          statusSince: toIso(row.directory_link.statusSince ?? null),
+        }
       : null,
     createdAt: toIso(row.created_at)!,
     updatedAt: toIso(row.updated_at)!,

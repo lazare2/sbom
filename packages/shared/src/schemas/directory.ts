@@ -195,6 +195,20 @@ export interface DirectorySyncPlan {
   conflicts: Array<{ email: string; reason: string }>;
   /** Why this plan waits for an administrator, empty when it may run on its own. */
   holdReasons: string[];
+  /**
+   * What the squad-group rule found. Applied on every run, held or not: it only lists groups and
+   * marks squads, and changes nobody's access. Null when no rule is set.
+   */
+  discovery: DirectoryDiscovery | null;
+}
+
+export interface DirectoryDiscovery {
+  /** Groups matching the rule, linked or not. */
+  matched: number;
+  /** Matching groups no squad is linked to, now waiting for approval (dismissed ones not counted). */
+  waiting: number;
+  /** Of those, found for the first time in this run. */
+  newlyWaiting: string[];
 }
 
 export const directorySyncStatuses = ["applied", "held", "failed", "nothing_to_do"] as const;
@@ -202,16 +216,42 @@ export type DirectorySyncStatus = (typeof directorySyncStatuses)[number];
 
 export interface DirectorySyncRun {
   at: string;
-  trigger: "nightly" | "manual" | "approval";
+  /** "nightly" only in runs recorded by 0.7.6 and earlier; now "scheduled". */
+  trigger: "scheduled" | "nightly" | "manual" | "approval";
   status: DirectorySyncStatus;
   plan: DirectorySyncPlan | null;
   /** Why it failed; nothing was changed. */
   error: string | null;
 }
 
+/** A JavaScript regular expression, refused when it does not compile. */
+const patternSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine((v) => {
+    try {
+      new RegExp(v);
+      return true;
+    } catch {
+      return false;
+    }
+  }, "not a valid regular expression");
+
 export const directorySyncSettingsSchema = z.object({
-  /** Hour of the nightly sync, in the server's time zone. */
-  hour: z.number().int().min(0).max(23).default(3),
+  /** Hours between syncs, 1 to 24. Everyone is also brought up to date when they sign in. */
+  everyHours: z.number().int().min(1).max(24).default(1),
+  /**
+   * Which directory groups are squads: a regular expression on the group's name, e.g. ^adm.
+   * Matching groups wait for an administrator to approve them. Null: no rule, squads are linked
+   * by hand only.
+   */
+  groupPattern: patternSchema.nullable().default(null),
+  /** Match the pattern whatever the case. AD itself compares names without case. */
+  groupPatternIgnoreCase: z.boolean().default(true),
+  /** Look for squad groups only here (an OU's DN). Null: the whole base DN. */
+  groupSearchBase: z.string().trim().min(3).max(500).nullable().default(null),
   /** A sync removing more people than this, across all squads, waits for approval. */
   maxRemovals: z.number().int().min(0).max(100_000).default(10),
   /** A sync removing more than this share of one squad's members waits for approval. */
@@ -226,12 +266,61 @@ export const directorySyncRequestSchema = z.object({
 
 export interface DirectorySyncState {
   settings: DirectorySyncSettings;
-  /** The server's time zone, which the nightly hour is in. */
+  /** The server's time zone. */
   timeZone: string;
   running: boolean;
   lastRun: DirectorySyncRun | null;
   /** When a sync last changed anything; null before the first. */
   lastAppliedAt: string | null;
-  /** When the next nightly sync is due, so a screen can show it in the viewer's own time. */
+  /** When the next scheduled sync is due, so a screen can show it in the viewer's own time. */
   nextRunAt: string;
 }
+
+// ---------------------------------------------------------------------------------------------
+// The squad-group rule and the groups waiting for approval
+// ---------------------------------------------------------------------------------------------
+
+/** Tries a rule on the directory before saving it. */
+export const directoryRulePreviewSchema = z.object({
+  pattern: patternSchema,
+  ignoreCase: z.boolean().default(true),
+  searchBase: z.string().trim().min(3).max(500).nullable().default(null),
+});
+export type DirectoryRulePreviewInput = z.input<typeof directoryRulePreviewSchema>;
+
+export interface DirectoryRulePreview {
+  /** Matching groups, by name, at most `limit`. */
+  groups: Array<DirectoryGroup & { squadName: string | null }>;
+  /** How many match in all. */
+  matched: number;
+  /** How many groups were read from the directory and tried. */
+  scanned: number;
+  /**
+   * The fixed start of the pattern, if it has one (^adm gives "adm"): only groups starting with it
+   * are read from the directory, which is much faster in a big one.
+   */
+  prefix: string | null;
+}
+
+/** A group the rule found that no squad is linked to. */
+export interface DirectoryGroupCandidate {
+  groupId: string;
+  groupName: string;
+  groupDn: string;
+  description: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  dismissedAt: string | null;
+}
+
+/**
+ * Approves a waiting group: a new squad (named `name`, the group's name when omitted), or the
+ * existing squad `squadId`, which then also takes its members from the group.
+ */
+export const approveDirectoryGroupSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200).optional(),
+    squadId: z.string().uuid().optional(),
+  })
+  .refine((v) => !(v.name && v.squadId), "either a name for a new squad or an existing squad, not both");
+export type ApproveDirectoryGroup = z.infer<typeof approveDirectoryGroupSchema>;

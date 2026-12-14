@@ -167,6 +167,8 @@ export interface SquadMember {
   isActive: boolean;
   /** Team lead of this squad: may accept a risk on the squad's projects. */
   isLead: boolean;
+  /** "directory": through the squad's directory group, kept by the sync. "manual": added by hand. */
+  source: "directory" | "manual";
 }
 
 /** One tick box on a squad's member list. */
@@ -188,9 +190,15 @@ export interface SquadDetail extends SquadSummary {
 /** A squad's directory group, as last seen: `groupId` is followed, the name and DN are for show. */
 export interface SquadDirectoryLink {
   groupId: string;
+  /** The group's name in the directory now. The squad's own name may differ: it can be renamed. */
   groupName: string;
   groupDn: string;
   linkedAt: string;
+  /** "rule": approved from the groups the rule found. "manual": linked by hand. */
+  origin: "manual" | "rule";
+  /** "gone": no longer in the directory. "unmatched": no longer matches the rule. Either way the squad is left as it is. */
+  status: "ok" | "gone" | "unmatched";
+  statusSince: string | null;
 }
 
 export const linkSquadToDirectorySchema = z.object({

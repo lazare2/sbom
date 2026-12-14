@@ -1,6 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  ApproveDirectoryGroup,
   DirectoryConnectionInput,
+  DirectoryGroupCandidate,
+  DirectoryRulePreview,
+  DirectoryRulePreviewInput,
   DirectoryDiagnosis,
   DirectoryGroup,
   DirectorySettings,
@@ -109,5 +113,43 @@ export function useSaveSyncSettings() {
     mutationFn: async (settings: DirectorySyncSettings) =>
       (await api.put<{ sync: DirectorySyncState }>("/admin/directory/sync/settings", settings)).sync,
     onSuccess: (sync) => qc.setQueryData(SYNC_KEY, sync),
+  });
+}
+
+/** Tries a squad-group rule on the directory before saving it. */
+export function useRulePreview() {
+  return useMutation({
+    mutationFn: async (rule: DirectoryRulePreviewInput) =>
+      (await api.post<{ preview: DirectoryRulePreview }>("/admin/directory/rule/preview", rule)).preview,
+  });
+}
+
+/** Groups the rule found that no squad is linked to; with `dismissed`, the dismissed ones. */
+export function useCandidates(dismissed = false, enabled = true) {
+  return useQuery({
+    queryKey: ["admin", "directory", "candidates", dismissed],
+    queryFn: async () =>
+      (await api.get<{ candidates: DirectoryGroupCandidate[] }>(`/admin/directory/candidates?dismissed=${dismissed}`)).candidates,
+    enabled,
+  });
+}
+
+/** Makes a waiting group a squad, new or existing. Squads, links and the list all change. */
+export function useApproveCandidate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ groupId, body }: { groupId: string; body: ApproveDirectoryGroup }) =>
+      api.post(`/admin/directory/candidates/${groupId}/approve`, body),
+    onSuccess: () => void qc.invalidateQueries(),
+  });
+}
+
+/** Dismisses a waiting group, or (restore) puts it back. */
+export function useDismissCandidate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ groupId, restore }: { groupId: string; restore?: boolean }) =>
+      api.post(`/admin/directory/candidates/${groupId}/${restore ? "restore" : "dismiss"}`, {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin", "directory", "candidates"] }),
   });
 }

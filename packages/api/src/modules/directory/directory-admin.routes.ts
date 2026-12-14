@@ -1,6 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
 import {
+  approveDirectoryGroupSchema,
   directoryConnectionInputSchema,
+  directoryRulePreviewSchema,
   directoryGroupSearchSchema,
   directorySyncRequestSchema,
   directorySyncSettingsSchema,
@@ -18,6 +21,9 @@ function actorOf(request: FastifyRequest): Actor {
   const user = getUser(request);
   return { id: user.id, email: user.email, ...(request.apiToken ? { viaToken: request.apiToken.name } : {}) };
 }
+
+const groupParamSchema = z.object({ groupId: z.string().trim().regex(/^[0-9a-fA-F-]{32,36}$/, "a directory group id") });
+const candidatesQuerySchema = z.object({ dismissed: z.enum(["true", "false"]).optional() });
 
 /**
  * Administration > Directory. Usable while the module is off, on purpose: the connection is set
@@ -66,6 +72,37 @@ export async function directoryAdminRoutes(fastify: FastifyInstance): Promise<vo
   fastify.delete("/squad-links/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     await directoryLinks.unlink(id, actorOf(request));
+    return reply.status(204).send();
+  });
+
+  /** Tries a squad-group rule on the directory before it is saved. 502 when the directory cannot answer. */
+  fastify.post("/rule/preview", async (request, reply) => {
+    const body = parseOrThrow(directoryRulePreviewSchema, request.body);
+    return reply.send({ preview: await directoryLinks.previewRule(body) });
+  });
+
+  /** Groups the rule found that no squad is linked to. ?dismissed=true: the dismissed ones. */
+  fastify.get("/candidates", async (request, reply) => {
+    const { dismissed } = parseOrThrow(candidatesQuerySchema, request.query, "Query");
+    return reply.send({ candidates: await directoryLinks.candidates(dismissed === "true") });
+  });
+
+  /** Makes a waiting group a squad, new or existing, and fills it from the group. */
+  fastify.post("/candidates/:groupId/approve", async (request, reply) => {
+    const { groupId } = parseOrThrow(groupParamSchema, request.params, "Params");
+    const body = parseOrThrow(approveDirectoryGroupSchema, request.body ?? {});
+    return reply.send({ link: await directoryLinks.approve(groupId, body, actorOf(request)) });
+  });
+
+  fastify.post("/candidates/:groupId/dismiss", async (request, reply) => {
+    const { groupId } = parseOrThrow(groupParamSchema, request.params, "Params");
+    await directoryLinks.dismiss(groupId, actorOf(request), true);
+    return reply.status(204).send();
+  });
+
+  fastify.post("/candidates/:groupId/restore", async (request, reply) => {
+    const { groupId } = parseOrThrow(groupParamSchema, request.params, "Params");
+    await directoryLinks.dismiss(groupId, actorOf(request), false);
     return reply.status(204).send();
   });
 

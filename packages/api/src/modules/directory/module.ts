@@ -1,5 +1,7 @@
 import {
+  approveDirectoryGroupSchema,
   directoryConnectionInputSchema,
+  directoryRulePreviewSchema,
   directoryTestRequestSchema,
   directorySyncRequestSchema,
   directorySyncSettingsSchema,
@@ -84,26 +86,65 @@ export const directoryModule: PlatformModule = {
       body: linkSquadToDirectorySchema,
       notes:
         "The group is checked in the directory now. One group feeds one squad (409 otherwise). Needs the " +
-        "module on (409 module_disabled). Linked, the squad's members cannot be changed by hand; the " +
-        "team-lead mark can. Audited as squad.directory_link.",
+        "module on (409 module_disabled). The squad's present members are handed to the group: the next sync " +
+        "keeps those in it and removes the others, within the limits. People can still be added by hand; " +
+        "those the group brought can only be removed in the directory. Audited as squad.directory_link.",
     },
     "DELETE /api/v1/admin/directory/squad-links/:id": {
-      summary: "Unlinks a squad. Its members stay as they are, hand-managed again.",
+      summary: "Unlinks a squad. Its members stay, as hand-added members.",
       tag: "Directory",
       auth: "admin",
       notes: "Allowed while the module is off. Audited as squad.directory_unlink.",
     },
     "GET /api/v1/admin/directory/sync": {
-      summary: "The sync's settings (nightly hour, removal limits), the server's time zone, and the last run with its plan.",
+      summary: "The sync's settings (hours between runs, squad-group rule, removal limits), the server's time zone, and the last run with its plan.",
       tag: "Directory",
       auth: "admin",
     },
     "PUT /api/v1/admin/directory/sync/settings": {
-      summary: "Sets the nightly hour and the limits above which a sync waits for approval.",
+      summary: "Sets the hours between syncs, the squad-group rule and the limits above which a sync waits for approval.",
       tag: "Directory",
       auth: "admin",
       body: directorySyncSettingsSchema,
-      notes: "Audited as directory.sync_settings.",
+      notes:
+        "groupPattern is a regular expression on group names (^adm); matching groups with no squad wait for " +
+        "approval. A pattern starting with fixed letters reads only groups starting with them. Audited as " +
+        "directory.sync_settings.",
+    },
+    "POST /api/v1/admin/directory/rule/preview": {
+      summary: "Tries a squad-group rule on the directory now: the groups it matches, with any squad already linked. Changes nothing.",
+      tag: "Directory",
+      auth: "admin",
+      body: directoryRulePreviewSchema,
+      notes: "Lists up to 500 groups by name; matched and scanned are complete counts. 502 with code directory_<step> when the directory cannot answer.",
+    },
+    "GET /api/v1/admin/directory/candidates": {
+      summary: "Groups the squad-group rule found that no squad is linked to, waiting for approval. ?dismissed=true lists the dismissed ones.",
+      tag: "Directory",
+      auth: "admin",
+      notes: "Refreshed by every sync.",
+    },
+    "POST /api/v1/admin/directory/candidates/:groupId/approve": {
+      summary: "Makes a waiting group a squad and fills it from the group at once.",
+      tag: "Directory",
+      auth: "admin",
+      body: approveDirectoryGroupSchema,
+      notes:
+        "A new squad named name (the group's name when omitted, 409 when taken), starting in no tribe; or, with " +
+        "squadId, an existing squad that then follows the group. Only additions happen now; removals wait for " +
+        "the next sync. Needs the module on. Audited as directory.group_approved.",
+    },
+    "POST /api/v1/admin/directory/candidates/:groupId/dismiss": {
+      summary: "Hides a waiting group. It stays hidden on later syncs until restored.",
+      tag: "Directory",
+      auth: "admin",
+      notes: "Audited as directory.group_dismissed.",
+    },
+    "POST /api/v1/admin/directory/candidates/:groupId/restore": {
+      summary: "Puts a dismissed group back on the waiting list.",
+      tag: "Directory",
+      auth: "admin",
+      notes: "Audited as directory.group_restored.",
     },
     "POST /api/v1/admin/directory/sync/preview": {
       summary: "What a sync would do now - per squad who joins and who leaves, accounts deactivated, people not matched. Changes nothing.",
@@ -112,7 +153,7 @@ export const directoryModule: PlatformModule = {
       notes: "502 with code directory_<step> when the directory cannot be read.",
     },
     "POST /api/v1/admin/directory/sync": {
-      summary: "Sync now: linked squads' members made equal to their directory groups.",
+      summary: "Sync now: linked squads' members made equal to their directory groups, and the waiting list refreshed.",
       tag: "Directory",
       auth: "admin",
       body: directorySyncRequestSchema,
@@ -120,7 +161,9 @@ export const directoryModule: PlatformModule = {
         "Returns the run: applied, nothing_to_do, held (the first sync, or one removing more than the limits " +
         "allow, waits; send approve: true after checking the plan) or failed (nothing changed). People are " +
         "matched by their directory id, else by email; a disabled person leaves linked squads and, if their " +
-        "account came from single sign-on, is deactivated. 409 module_disabled or sync_running. Audited.",
+        "account came from single sign-on, is deactivated. People added by hand are left alone. A squad whose " +
+        "group is gone, or no longer matches the rule it was approved from, is left as it is and marked. " +
+        "409 module_disabled or sync_running. Audited.",
     },
   },
 };
