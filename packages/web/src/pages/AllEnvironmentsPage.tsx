@@ -197,6 +197,7 @@ export function AllEnvironmentsPage() {
                   : `${formatNumber(rows.length)} of ${formatNumber(summary.projects)} projects`}
               </span>
             }
+            quickInPanel={false}
             chips={chips}
             onClearAll={clearFilters}
             panelCount={chips.length}

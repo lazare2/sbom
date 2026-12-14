@@ -151,6 +151,8 @@ export interface DirectoryPerson {
   email: string | null;
   name: string | null;
   enabled: boolean;
+  /** The Windows sign-in name (AD: sAMAccountName), when read. */
+  login?: string | null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -324,3 +326,54 @@ export const approveDirectoryGroupSchema = z
   })
   .refine((v) => !(v.name && v.squadId), "either a name for a new squad or an existing squad, not both");
 export type ApproveDirectoryGroup = z.infer<typeof approveDirectoryGroupSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Searching the directory
+// ---------------------------------------------------------------------------------------------
+
+export const directorySearchSchema = z.object({
+  q: z.string().trim().min(2, "at least two characters").max(100),
+});
+
+/** The account here a directory person is matched to, if any. */
+export interface DirectoryAccountRef {
+  id: string;
+  email: string;
+  /** Null: the account exists but has never been signed in to. */
+  lastLoginAt: string | null;
+  isActive: boolean;
+}
+
+export interface DirectoryPersonHit extends DirectoryPerson {
+  /** Matched by directory id, or else by email. Null: nobody here yet. */
+  account: DirectoryAccountRef | null;
+  /** No account matched, but one has their email and belongs to a different directory person. */
+  addressTaken: boolean;
+}
+
+export interface DirectoryGroupHit extends DirectoryGroup {
+  /** The squad that takes its members from this group, if any. */
+  squad: { id: string; name: string; status: "ok" | "gone" | "unmatched" } | null;
+  /** On the waiting list, dismissed from it, or neither. */
+  waiting: "waiting" | "dismissed" | null;
+}
+
+export interface DirectorySearchResult {
+  people: DirectoryPersonHit[];
+  groups: DirectoryGroupHit[];
+}
+
+/** One person: their groups in the directory, and their squads here. */
+export interface DirectoryPersonDetail {
+  person: DirectoryPersonHit;
+  /** Every group they are in, nested ones included. */
+  groups: DirectoryGroupHit[];
+  /** Squads they are on here, and how. Empty without an account. */
+  squads: Array<{ id: string; name: string; source: "directory" | "manual" }>;
+}
+
+/** One group: everybody in it, nested groups included, and its squad here. */
+export interface DirectoryGroupDetail {
+  group: DirectoryGroupHit;
+  members: DirectoryPersonHit[];
+}

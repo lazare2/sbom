@@ -5,6 +5,8 @@ import {
   type DirectoryDiagnosis,
   type DirectoryEmailAttribute,
   type DirectoryGroupCandidate,
+  type DirectoryGroupHit,
+  type DirectoryPersonHit,
   type DirectorySecurity,
   type DirectorySyncPerson,
   type DirectorySyncPlan,
@@ -13,7 +15,9 @@ import {
 import {
   useApproveCandidate,
   useCandidates,
-  useDirectoryGroups,
+  useDirectoryGroup,
+  useDirectoryPerson,
+  useDirectorySearch,
   useDirectorySettings,
   useDismissCandidate,
   useRulePreview,
@@ -21,10 +25,8 @@ import {
   usePreviewSync,
   useRunSync,
   useSaveSyncSettings,
-  useLinkSquad,
   useSaveDirectoryConnection,
   useTestDirectoryConnection,
-  useUnlinkSquad,
 } from "../../lib/directory.ts";
 import { useSquads } from "../../lib/queries.ts";
 import { useSetModuleEnabled } from "../../lib/mutations.ts";
@@ -33,7 +35,7 @@ import {
   Badge,
   Button,
   Card,
-  CardHeader,
+  InfoTip,
   Checkbox,
   ErrorBanner,
   FormError,
@@ -45,6 +47,53 @@ import {
   Textarea,
   TextInput,
 } from "../../components/ui.tsx";
+
+/** A part of the Directory page: collapsed until opened, with a one-line status in its header. */
+function Section(props: {
+  title: string;
+  subtitle: React.ReactNode;
+  summary?: React.ReactNode;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(props.defaultOpen ?? false);
+  return (
+    <Card>
+      <div className={`flex items-center gap-2 px-4 py-3 ${open ? "border-b border-border-base" : ""}`}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          <span aria-hidden className={`inline-block w-3 text-xs text-text-muted transition-transform ${open ? "rotate-90" : ""}`}>
+            ▶
+          </span>
+          <h2 className="shrink-0 text-sm font-semibold text-text-base">{props.title}</h2>
+          {props.summary ? <span className="min-w-0 truncate text-xs text-text-muted">{props.summary}</span> : null}
+        </button>
+        <InfoTip>{props.subtitle}</InfoTip>
+      </div>
+      {open ? <div className="pt-3">{props.children}</div> : null}
+    </Card>
+  );
+}
+
+const SECURITY_LABEL: Record<DirectorySecurity, string> = { ldaps: "LDAPS", starttls: "StartTLS", plain: "plain LDAP, not encrypted" };
+
+function connectionSummary(
+  stored: { servers: string[]; security?: DirectorySecurity } | null,
+  lastTest: DirectoryDiagnosis | null,
+): React.ReactNode {
+  if (!stored) return "Not set up";
+  return (
+    <>
+      {lastTest ? <Badge tone={lastTest.ok ? "ok" : "danger"}>{lastTest.ok ? "Connected" : "Last test failed"}</Badge> : "Not tested"}
+      {" "}
+      {stored.servers.join(", ")} · {SECURITY_LABEL[stored.security ?? "ldaps"]}
+    </>
+  );
+}
 
 /**
  * Administration > Directory: the organization's Active Directory, read so squad membership can
@@ -71,8 +120,7 @@ export function AdminDirectoryPage() {
           {settings.data?.enabled ? <RuleCard /> : null}
           {settings.data?.enabled ? <WaitingCard /> : null}
           {settings.data?.enabled ? <SyncCard /> : null}
-          {settings.data?.connection ? <SquadLinksCard enabled={settings.data.enabled} /> : null}
-          {settings.data?.connection ? <GroupSearchCard /> : null}
+          {settings.data?.connection ? <SearchCard /> : null}
         </>
       )}
     </div>
@@ -164,11 +212,12 @@ function ConnectionCard() {
   const verdict = test.data ?? (changed ? null : settings.data?.lastTest ?? null);
 
   return (
-    <Card>
-      <CardHeader
-        title="Active Directory Connection"
-        subtitle="A read-only service account is enough: the platform never changes anything in the directory."
-      />
+    <Section
+      title="Active Directory Connection"
+      subtitle={"A read-only service account is enough: the platform never changes anything in the directory."}
+      summary={connectionSummary(stored, settings.data?.lastTest ?? null)}
+      defaultOpen={!stored}
+    >
       <div className="space-y-4 p-4 pt-0">
         <FormRow
           label="Connection"
@@ -287,7 +336,7 @@ function ConnectionCard() {
 
         {verdict ? <Verdict verdict={verdict} /> : null}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -318,11 +367,11 @@ function SwitchCard() {
   const enabled = settings.data?.enabled ?? false;
   const configured = settings.data?.connection !== null && settings.data?.connection !== undefined;
   return (
-    <Card>
-      <CardHeader
-        title="Use The Directory"
-        subtitle="Off until you switch it on. Off, nothing reads the directory and squads stay exactly as they are."
-      />
+    <Section
+      title="Use The Directory"
+      subtitle={"Off until you switch it on. Off, nothing reads the directory and squads stay exactly as they are."}
+      summary={enabled ? <Badge tone="ok">On</Badge> : <Badge tone="neutral">Off</Badge>}
+    >
       <div className="space-y-2 p-4 pt-0">
         <Checkbox
           checked={enabled}
@@ -333,168 +382,216 @@ function SwitchCard() {
         {!configured ? <p className="text-xs text-text-faint">Save a connection first.</p> : null}
         <FormError error={setEnabled.error} />
       </div>
-    </Card>
+    </Section>
   );
 }
 
-/** Shows that the platform sees the directory's groups; squads will be linked to them. */
-function GroupSearchCard() {
+/** Searches AD live for people and groups, and shows what each is here. */
+function SearchCard() {
   const [q, setQ] = useState("");
   const term = useDebounced(q, 300);
-  const groups = useDirectoryGroups(term);
+  const found = useDirectorySearch(term);
+  const [open, setOpen] = useState<{ kind: "person" | "group"; id: string } | null>(null);
+  const people = found.data?.people ?? [];
+  const groups = found.data?.groups ?? [];
   return (
-    <Card>
-      <CardHeader title="Find A Group" subtitle="Search the directory's groups by name, to check what the platform can see." />
+    <Section
+      title="Search The Directory"
+      subtitle={"Find people and groups in AD: a person's groups and squads here, or a group's members and squad."}
+      summary={"People and groups in AD"}
+    >
       <div className="space-y-3 p-4 pt-0">
-        <TextInput value={q} onChange={setQ} placeholder="At least two letters, e.g. Squad" ariaLabel="Search directory groups" />
-        {term.trim().length < 2 ? null : groups.isLoading ? (
+        <TextInput
+          value={q}
+          onChange={(v) => {
+            setQ(v);
+            setOpen(null);
+          }}
+          placeholder="Name, email, sign-in name or group, at least two letters"
+          ariaLabel="Search the directory"
+        />
+        {term.trim().length < 2 ? null : found.isLoading ? (
           <LoadingBlock />
-        ) : groups.error ? (
-          <ErrorBanner error={groups.error} onRetry={() => void groups.refetch()} />
-        ) : (groups.data ?? []).length === 0 ? (
-          <p className="text-sm text-text-muted">No group's name contains “{term.trim()}”.</p>
+        ) : found.error ? (
+          <ErrorBanner error={found.error} onRetry={() => void found.refetch()} />
+        ) : people.length + groups.length === 0 ? (
+          <p className="text-sm text-text-muted">Nobody and no group matches “{term.trim()}”.</p>
         ) : (
-          <ul className="divide-y divide-border-base rounded-md border border-border-base">
-            {groups.data!.map((g) => (
-              <li key={g.id} className="px-3 py-2">
-                <div className="text-sm font-medium text-text-base">{g.name}</div>
-                <div className="text-xs break-all text-text-faint">
-                  <Mono>{g.dn}</Mono>
-                </div>
-                {g.description ? <div className="text-xs text-text-muted">{g.description}</div> : null}
-              </li>
-            ))}
-          </ul>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <HitList title={`People (${people.length}${people.length === 25 ? "+" : ""})`}>
+              {people.map((p) => (
+                <HitRow
+                  key={p.id}
+                  active={open?.id === p.id}
+                  onClick={() => setOpen(open?.id === p.id ? null : { kind: "person", id: p.id })}
+                  title={p.name ?? p.email ?? p.login ?? p.id}
+                  sub={[p.email, p.login].filter(Boolean).join(" · ")}
+                  badge={<AccountBadge person={p} />}
+                />
+              ))}
+            </HitList>
+            <HitList title={`Groups (${groups.length}${groups.length === 25 ? "+" : ""})`}>
+              {groups.map((g) => (
+                <HitRow
+                  key={g.id}
+                  active={open?.id === g.id}
+                  onClick={() => setOpen(open?.id === g.id ? null : { kind: "group", id: g.id })}
+                  title={g.name}
+                  sub={g.dn}
+                  badge={<GroupBadge group={g} />}
+                />
+              ))}
+            </HitList>
+          </div>
         )}
+        {open?.kind === "person" ? <PersonDetail id={open.id} onGroup={(id) => setOpen({ kind: "group", id })} /> : null}
+        {open?.kind === "group" ? <GroupDetail id={open.id} onPerson={(id) => setOpen({ kind: "person", id })} /> : null}
       </div>
-    </Card>
+    </Section>
   );
 }
 
-/**
- * Every squad and where its members come from. Linking needs the module on, since the sync then
- * keeps the squad; unlinking always works and keeps the members, as added by hand.
- */
-function SquadLinksCard({ enabled }: { enabled: boolean }) {
-  const squads = useSquads();
-  const unlink = useUnlinkSquad();
-  const [picking, setPicking] = useState<string | null>(null);
-  const list = [...(squads.data?.squads ?? [])].sort((a, b) => a.name.localeCompare(b.name));
-  const linked = list.filter((s) => s.directoryLink).length;
+function HitList({ title, children }: { title: string; children: React.ReactNode }) {
+  const items = Array.isArray(children) ? children : [children];
   return (
-    <Card>
-      <CardHeader
-        title="Squads"
-        subtitle={`A squad linked to an AD group gets that group's members. People can still be added by hand. ${linked} of ${list.length} linked.`}
-      />
-      <div className="space-y-2 p-4 pt-0">
-        {!enabled ? (
-          <p className="text-xs text-text-faint">Switch the directory on above to link squads.</p>
-        ) : null}
-        <FormError error={unlink.error} />
-        {squads.isLoading ? (
-          <LoadingBlock />
-        ) : list.length === 0 ? (
-          <p className="text-sm text-text-muted">No squads yet. Create them under Administration → People & access → Squads.</p>
-        ) : (
-          <ul className="divide-y divide-border-base rounded-md border border-border-base">
-            {list.map((squad) => (
-              <li key={squad.id} className="px-3 py-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-text-base">
-                      {squad.name}
-                      {squad.directoryLink?.status === "gone" ? (
-                        <Badge tone="danger" title="The group no longer exists in AD. The squad is left as it is: link it to another group, unlink it or delete it.">
-                          Group gone
-                        </Badge>
-                      ) : squad.directoryLink?.status === "unmatched" ? (
-                        <Badge tone="warn" title="The group no longer matches the squad-group rule. The squad is left as it is: unlink it, delete it, or change the rule.">
-                          No longer matches the rule
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <div className="text-xs text-text-muted">
-                      {squad.directoryLink ? (
-                        <>
-                          Members from AD group <strong>{squad.directoryLink.groupName}</strong>
-                          {squad.directoryLink.origin === "rule" ? " (approved from the rule)" : ""} · {squad.memberCount} now
-                          {squad.directoryLink.status !== "ok" && squad.directoryLink.statusSince
-                            ? ` · since ${new Date(squad.directoryLink.statusSince).toLocaleDateString()}`
-                            : ""}
-                        </>
-                      ) : (
-                        <>Members set by hand · {squad.memberCount}</>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    {enabled ? (
-                      <Button size="sm" onClick={() => setPicking(picking === squad.id ? null : squad.id)}>
-                        {picking === squad.id ? "Cancel" : squad.directoryLink ? "Change group" : "Link to a group…"}
-                      </Button>
-                    ) : null}
-                    {squad.directoryLink ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={unlink.isPending}
-                        onClick={() => {
-                          if (window.confirm(`Unlink "${squad.name}"? Its ${squad.memberCount} members stay, as members added by hand.`)) {
-                            unlink.mutate(squad.id);
-                          }
-                        }}
-                      >
-                        Unlink
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-                {picking === squad.id ? <GroupPicker squadId={squad.id} squadName={squad.name} onDone={() => setPicking(null)} /> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </Card>
-  );
-}
-
-function GroupPicker({ squadId, squadName, onDone }: { squadId: string; squadName: string; onDone: () => void }) {
-  const [q, setQ] = useState(squadName);
-  const term = useDebounced(q, 300);
-  const groups = useDirectoryGroups(term);
-  const link = useLinkSquad();
-  return (
-    <div className="mt-2 space-y-2 rounded-md bg-bg-subtle p-2">
-      <TextInput value={q} onChange={setQ} placeholder="Search AD groups by name" ariaLabel={`AD group for ${squadName}`} />
-      <FormError error={link.error} />
-      {term.trim().length < 2 ? null : groups.isLoading ? (
-        <LoadingBlock />
-      ) : groups.error ? (
-        <ErrorBanner error={groups.error} onRetry={() => void groups.refetch()} />
-      ) : (groups.data ?? []).length === 0 ? (
-        <p className="text-xs text-text-muted">No group's name contains “{term.trim()}”.</p>
+    <div>
+      <div className="mb-1 text-xs font-semibold tracking-wide text-text-muted uppercase">{title}</div>
+      {items.length === 0 ? (
+        <p className="text-xs text-text-faint">None.</p>
       ) : (
-        <ul className="divide-y divide-border-base rounded-md border border-border-base bg-bg-raised">
-          {groups.data!.map((g) => (
-            <li key={g.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
-              <div className="min-w-0">
-                <div className="text-sm text-text-base">{g.name}</div>
-                <div className="truncate text-[11px] text-text-faint">{g.dn}</div>
-              </div>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={link.isPending}
-                onClick={() => void link.mutateAsync({ squadId, groupId: g.id }).then(onDone)}
-              >
-                Link
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <ul className="max-h-80 divide-y divide-border-base overflow-auto rounded-md border border-border-base">{children}</ul>
       )}
+    </div>
+  );
+}
+
+function HitRow(props: { title: string; sub: string; badge: React.ReactNode; active: boolean; onClick: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={props.onClick}
+        className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-bg-subtle ${props.active ? "bg-accent-subtle" : ""}`}
+      >
+        <span className="min-w-0">
+          <span className="block truncate text-sm text-text-base">{props.title}</span>
+          <span className="block truncate text-[11px] text-text-faint">{props.sub}</span>
+        </span>
+        <span className="shrink-0">{props.badge}</span>
+      </button>
+    </li>
+  );
+}
+
+/** Whether a directory person has an account here, and whether they have used it. */
+function AccountBadge({ person }: { person: DirectoryPersonHit }) {
+  if (!person.enabled) return <Badge tone="danger">Disabled in AD</Badge>;
+  if (!person.account && person.addressTaken) {
+    return <Badge tone="warn">Email used by another AD person's account</Badge>;
+  }
+  if (!person.account) return <Badge tone="neutral">Not in the platform yet</Badge>;
+  if (!person.account.isActive) return <Badge tone="warn">Account deactivated</Badge>;
+  if (!person.account.lastLoginAt) return <Badge tone="neutral">Never signed in</Badge>;
+  return <Badge tone="ok">Signed in {new Date(person.account.lastLoginAt).toLocaleDateString()}</Badge>;
+}
+
+function GroupBadge({ group }: { group: DirectoryGroupHit }) {
+  if (group.squad) {
+    return <Badge tone={group.squad.status === "ok" ? "ok" : "warn"}>Squad: {group.squad.name}</Badge>;
+  }
+  if (group.waiting === "waiting") return <Badge tone="warn">Waiting for approval</Badge>;
+  if (group.waiting === "dismissed") return <Badge tone="neutral">Dismissed</Badge>;
+  return null;
+}
+
+function PersonDetail({ id, onGroup }: { id: string; onGroup: (id: string) => void }) {
+  const detail = useDirectoryPerson(id);
+  if (detail.isLoading) return <LoadingBlock />;
+  if (detail.error) return <ErrorBanner error={detail.error} onRetry={() => void detail.refetch()} />;
+  const d = detail.data!;
+  return (
+    <div className="space-y-3 rounded-md border border-border-base p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-text-base">{d.person.name ?? d.person.email ?? d.person.login}</span>
+        <AccountBadge person={d.person} />
+      </div>
+      <div className="text-xs text-text-muted">{[d.person.email ?? "no email in AD", d.person.login].filter(Boolean).join(" · ")}</div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div>
+          <div className="mb-1 text-xs font-semibold tracking-wide text-text-muted uppercase">Squads Here ({d.squads.length})</div>
+          {d.squads.length === 0 ? (
+            <p className="text-xs text-text-faint">
+              {d.person.account ? "On no squad." : "None: they join their squads when they first sign in."}
+            </p>
+          ) : (
+            <ul className="space-y-1">
+              {d.squads.map((s) => (
+                <li key={s.id} className="flex items-center gap-2">
+                  <span>{s.name}</span>
+                  <span className="text-xs text-text-faint">{s.source === "directory" ? "from AD" : "added by hand"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <div className="mb-1 text-xs font-semibold tracking-wide text-text-muted uppercase">AD Groups ({d.groups.length})</div>
+          {d.groups.length === 0 ? (
+            <p className="text-xs text-text-faint">In no group.</p>
+          ) : (
+            <ul className="max-h-64 space-y-1 overflow-auto">
+              {d.groups.map((g) => (
+                <li key={g.id} className="flex items-center justify-between gap-2">
+                  <button type="button" className="truncate text-left text-accent hover:underline" onClick={() => onGroup(g.id)}>
+                    {g.name}
+                  </button>
+                  <GroupBadge group={g} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GroupDetail({ id, onPerson }: { id: string; onPerson: (id: string) => void }) {
+  const detail = useDirectoryGroup(id);
+  const [filter, setFilter] = useState("");
+  if (detail.isLoading) return <LoadingBlock />;
+  if (detail.error) return <ErrorBanner error={detail.error} onRetry={() => void detail.refetch()} />;
+  const d = detail.data!;
+  const lower = filter.trim().toLowerCase();
+  const shown = d.members.filter(
+    (m) => !lower || [m.name, m.email, m.login].some((v) => v?.toLowerCase().includes(lower)),
+  );
+  const noAccount = d.members.filter((m) => m.enabled && !m.account).length;
+  return (
+    <div className="space-y-2 rounded-md border border-border-base p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-text-base">{d.group.name}</span>
+        <GroupBadge group={d.group} />
+      </div>
+      <div className="text-[11px] break-all text-text-faint">{d.group.dn}</div>
+      <p className="text-xs text-text-muted">
+        {d.members.length} member(s), nested groups included; {noAccount} not in the platform yet.
+      </p>
+      {d.members.length > 10 ? (
+        <TextInput value={filter} onChange={setFilter} placeholder="Filter members…" ariaLabel="Filter members" />
+      ) : null}
+      <ul className="max-h-80 divide-y divide-border-base overflow-auto rounded-md border border-border-base">
+        {shown.slice(0, 300).map((m) => (
+          <li key={m.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+            <button type="button" className="min-w-0 text-left" onClick={() => onPerson(m.id)}>
+              <span className="block truncate text-sm text-accent hover:underline">{m.name ?? m.email ?? m.login}</span>
+              <span className="block truncate text-[11px] text-text-faint">{[m.email, m.login].filter(Boolean).join(" · ")}</span>
+            </button>
+            <AccountBadge person={m} />
+          </li>
+        ))}
+      </ul>
+      {shown.length > 300 ? <p className="text-xs text-text-faint">The first 300 are listed; filter to find others.</p> : null}
     </div>
   );
 }
@@ -535,11 +632,11 @@ function RuleCard() {
   const rule = { pattern: pattern.trim(), ignoreCase, searchBase: searchBase.trim() || null };
 
   return (
-    <Card>
-      <CardHeader
-        title="Squad Groups"
-        subtitle="Which AD groups are squads. Groups that match wait below for your approval; none becomes a squad on its own."
-      />
+    <Section
+      title="Squad Groups"
+      subtitle={"Which AD groups are squads. Groups that match wait below for your approval; none becomes a squad on its own."}
+      summary={stored.groupPattern ? <>Rule <Mono>{stored.groupPattern}</Mono></> : "No rule: squads are linked by hand only"}
+    >
       <div className="space-y-3 p-4 pt-0">
         <div className="grid gap-4 sm:grid-cols-2">
           <FormRow
@@ -597,7 +694,7 @@ function RuleCard() {
           </div>
         ) : null}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -610,11 +707,11 @@ function WaitingCard() {
   const list = waiting.data ?? [];
   const hidden = dismissed.data ?? [];
   return (
-    <Card>
-      <CardHeader
-        title="Waiting For Approval"
-        subtitle="AD groups that match the rule and have no squad yet. A squad made here starts in no tribe; add it to one under Squads."
-      />
+    <Section
+      title="Waiting For Approval"
+      subtitle={"AD groups that match the rule and have no squad yet. A squad made here starts in no tribe; add it to one under Squads."}
+      summary={list.length ? <Badge tone="warn">{list.length} waiting</Badge> : "Nothing waiting"}
+    >
       <div className="space-y-2 p-4 pt-0">
         {waiting.isLoading ? (
           <LoadingBlock />
@@ -649,7 +746,7 @@ function WaitingCard() {
           </div>
         ) : null}
       </div>
-    </Card>
+    </Section>
   );
 }
 
@@ -660,7 +757,10 @@ function CandidateRow({ candidate }: { candidate: DirectoryGroupCandidate }) {
   const approve = useApproveCandidate();
   const dismiss = useDismissCandidate();
   const squads = useSquads();
-  const free = (squads.data?.squads ?? []).filter((s) => !s.directoryLink).sort((a, b) => a.name.localeCompare(b.name));
+  // Squads with no group, or whose group is gone or no longer matches: those can take this one.
+  const free = (squads.data?.squads ?? [])
+    .filter((s) => !s.directoryLink || s.directoryLink.status !== "ok")
+    .sort((a, b) => a.name.localeCompare(b.name));
   const busy = approve.isPending || dismiss.isPending;
   return (
     <li className="space-y-2 px-3 py-2">
@@ -706,7 +806,10 @@ function CandidateRow({ candidate }: { candidate: DirectoryGroupCandidate }) {
               id={`squad-${candidate.groupId}`}
               value={squadId}
               onChange={setSquadId}
-              options={[{ value: "", label: "Choose a squad…" }, ...free.map((s) => ({ value: s.id, label: s.name }))]}
+              options={[{ value: "", label: "Choose a squad…" }, ...free.map((s) => ({
+                  value: s.id,
+                  label: s.directoryLink ? `${s.name} (instead of ${s.directoryLink.groupName})` : s.name,
+                }))]}
             />
           </FormRow>
           <Button variant="primary" disabled={busy || squadId === ""} onClick={() => approve.mutate({ groupId: candidate.groupId, body: { squadId } })}>
@@ -743,11 +846,11 @@ function SyncCard() {
     ? `every ${sync.data.settings.everyHours === 1 ? "hour" : `${sync.data.settings.everyHours} hours`} (next ${new Date(sync.data.nextRunAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })})`
     : "";
   return (
-    <Card>
-      <CardHeader
-        title="Sync"
-        subtitle={`Linked squads get their AD groups' members${every ? `, ${every}` : ""}, and each person's squads are updated when they sign in.`}
-      />
+    <Section
+      title="Sync"
+      subtitle={`Linked squads get their AD groups' members${every ? `, ${every}` : ""}, and each person's squads are updated when they sign in.`}
+      summary={last ? `Last run ${new Date(last.at).toLocaleString()} · ${last.status.replace(/_/g, " ")}` : "Not run yet"}
+    >
       <div className="space-y-3 p-4 pt-0">
         {last ? (
           <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -804,7 +907,7 @@ function SyncCard() {
         ) : null}
         {sync.data ? <SyncSettings /> : null}
       </div>
-    </Card>
+    </Section>
   );
 }
 

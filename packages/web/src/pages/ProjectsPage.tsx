@@ -18,6 +18,7 @@ import { readBool, readEnum, readEnumList, readNumber, readString, readStringLis
 import { useDebounced } from "../lib/useDebounced.ts";
 import { FilterBar, FilterField, PanelSection, type FilterChip } from "../components/FilterBar.tsx";
 import { MultiSelect } from "../components/MultiSelect.tsx";
+import { SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
 import { attributeText, ExportTableButton, exportDate, exportList, fetchAllPages, FullListsProvider } from "../components/ExportTable.tsx";
 import {
   Badge,
@@ -144,6 +145,8 @@ export function ProjectsPage() {
   );
 
   const { data, isLoading, isFetching, error, refetch } = useProjects(queryParams);
+  // Critical and High, plus Medium and Low when an administrator shows them (Admin > Scanning > Vulnerabilities).
+  const vulnColumns = useShownSeverities();
   const { data: definitions } = useAttributeDefinitions();
   const tribes = useAttributeValues("tribe");
   const squads = useAttributeValues("squad");
@@ -272,6 +275,10 @@ export function ProjectsPage() {
               { header: labelFor("severity"), value: (a) => attributeText(a.attributes.severity) },
               { header: "Runs On", value: (a) => a.platform?.summary ?? null, width: 32 },
               { header: "Components", value: (a) => a.latestComponentCount, width: 12 },
+              { header: "Critical", value: (a) => a.vulnerabilities?.critical ?? null, width: 9 },
+              { header: "High", value: (a) => a.vulnerabilities?.high ?? null, width: 9 },
+              { header: "Medium", value: (a) => a.vulnerabilities?.medium ?? null, width: 9 },
+              { header: "Low", value: (a) => a.vulnerabilities?.low ?? null, width: 9 },
               { header: "Last Scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
             ]}
           />
@@ -281,7 +288,7 @@ export function ProjectsPage() {
       <FilterBar
         search={
           <FilterField label="Search by name">
-            <TextInput id="app-search" ariaLabel="Search by name" value={searchInput} onChange={setSearchInput} placeholder="payments-api" />
+            <TextInput ariaLabel="Search by name" value={searchInput} onChange={setSearchInput} placeholder="payments-api" />
           </FilterField>
         }
         quick={
@@ -419,6 +426,13 @@ export function ProjectsPage() {
                     >
                       Components
                     </Th>
+                    <SeverityHeads
+                      severities={vulnColumns}
+                      narrow
+                      width="64px"
+                      onSort={(sev) => sort.toggle(sev)}
+                      sorted={(sev) => sort.stateOf(sev)}
+                    />
                     <Th onSort={() => sort.toggle("lastScanAt")} sorted={sort.stateOf("lastScanAt")} width="150px">
                       Last Scan
                     </Th>
@@ -450,6 +464,10 @@ export function ProjectsPage() {
                             </Badge>
                           </span>
                         ) : null}
+                        {/* Popup only: every severity of the current build, both halves together and apart. */}
+                        <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
+                          <VulnBreakdown counts={app.vulnerabilities} />
+                        </span>
                         {/* One line per row: the groups are listed only in the row's details popup. */}
                         {app.groups.length > 0 ? (
                           <div data-detail-only="" data-detail-label="Groups" hidden>
@@ -479,6 +497,21 @@ export function ProjectsPage() {
                       <Td align="right" className="nums text-text-muted">
                         {formatNumber(app.latestComponentCount)}
                       </Td>
+                      <SeverityCells
+                        severities={vulnColumns}
+                        detail="skip"
+                        counts={
+                          app.vulnerabilities
+                            ? {
+                                critical: app.vulnerabilities.critical,
+                                high: app.vulnerabilities.high,
+                                medium: app.vulnerabilities.medium ?? undefined,
+                                low: app.vulnerabilities.low ?? undefined,
+                              }
+                            : null
+                        }
+                        title={app.vulnerabilities ? "Current build: application dependencies and base image together" : "Not checked"}
+                      />
                       <Td className="text-text-muted" title={formatDateTime(app.lastScanAt)}>
                         {app.lastScanAt ? formatRelative(app.lastScanAt) : <span className="text-text-faint">never</span>}
                       </Td>
@@ -607,6 +640,46 @@ function runtimeFilterOptions(
     }
   }
   return options;
+}
+
+/** Every severity, for the row popup: it shows all four whatever the columns show. */
+const CHML: ColumnSeverity[] = ["critical", "high", "medium", "low"];
+
+const SEVERITY_NAME: Record<ColumnSeverity, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
+
+/**
+ * The row popup's Vulnerabilities tile: each severity of the current build, both halves together
+ * (what the columns show) and apart (application dependencies, base image), plus the totals.
+ */
+function VulnBreakdown({ counts }: { counts: ProjectInEnvironment["vulnerabilities"] }) {
+  if (!counts) return <span className="text-text-faint">Not checked: no vulnerability scan of the current build yet.</span>;
+  const n = (v: number | null | undefined, strong = false) => (
+    <span className={`nums text-right ${v ? (strong ? "font-semibold text-text-base" : "text-text-base") : "text-text-faint"}`}>
+      {v === null || v === undefined ? "-" : v.toLocaleString()}
+    </span>
+  );
+  const side = counts.bySide;
+  return (
+    <span className="grid grid-cols-[auto_auto_auto_auto] items-baseline justify-start gap-x-4 gap-y-1">
+      <span />
+      <span className="text-right text-[11px] text-text-muted">All</span>
+      <span className="text-right text-[11px] text-text-muted">App</span>
+      <span className="text-right text-[11px] text-text-muted">Base image</span>
+      {CHML.map((sev) => (
+        <span key={sev} className="contents">
+          <span className="text-text-muted">{SEVERITY_NAME[sev]}</span>
+          {n(counts[sev], sev === "critical" || sev === "high")}
+          {n(side?.app[sev])}
+          {n(side?.os[sev])}
+        </span>
+      ))}
+      <span className="col-span-full my-0.5 border-t border-border-base" />
+      <span className="text-text-muted">Findings</span>
+      {n(counts.total, true)}
+      {n(counts.app)}
+      {n(counts.os)}
+    </span>
+  );
 }
 
 /** Severity is a known select attribute, so it gets meaningful colour. */

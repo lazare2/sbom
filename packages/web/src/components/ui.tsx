@@ -274,11 +274,14 @@ export function TableWrap({ children }: { children: ReactNode }) {
  */
 export const MAX_COLUMN_PX = 200;
 
-/** When a table does not fit its box, text columns give up width down to this first, then down to the drag minimum. */
+/** When a table does not fit its box, text columns give up width down to this first, then down to `MIN_AUTO_COLUMN_PX`. */
 const SQUEEZE_FLOOR_PX = 90;
 
-/** Narrowest a column can be dragged to. Below this the header text is unreadable. */
-const MIN_RESIZED_COLUMN_PX = 48;
+/** Narrowest a column is made by the automatic layout. Below this the header text is unreadable. */
+const MIN_AUTO_COLUMN_PX = 48;
+
+/** Narrowest a column can be dragged to by hand. The reader decides; this only keeps the edge grabbable. */
+const MIN_DRAGGED_COLUMN_PX = 5;
 
 interface ColumnResize {
   begin: (event: React.PointerEvent, th: HTMLTableCellElement) => void;
@@ -312,17 +315,25 @@ function columnKey(table: HTMLTableElement): string | null {
   return `sbom.columns:${labels.join("|")}`;
 }
 
-function readWidths(key: string, columns: number): number[] | null {
+/**
+ * Widths set by hand, by column position: null where the column sizes itself. Stored as
+ * `{ manual: [...] }`; the plain arrays older versions stored are ignored (those froze every column).
+ */
+type ManualWidths = Array<number | null>;
+
+function readManual(key: string, columns: number): ManualWidths | null {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
+    const manual = (parsed as { manual?: unknown } | null)?.manual;
     if (
-      Array.isArray(parsed) &&
-      parsed.length === columns &&
-      parsed.every((w) => typeof w === "number" && Number.isFinite(w) && w > 0)
+      Array.isArray(manual) &&
+      manual.length === columns &&
+      manual.every((w) => w === null || (typeof w === "number" && Number.isFinite(w) && w > 0)) &&
+      manual.some((w) => w !== null)
     ) {
-      return parsed as number[];
+      return manual as ManualWidths;
     }
   } catch {
     // Storage blocked or the entry is corrupt: fall back to the default layout.
@@ -330,10 +341,11 @@ function readWidths(key: string, columns: number): number[] | null {
   return null;
 }
 
-function writeWidths(key: string, widths: number[] | null) {
+function writeManual(key: string, manual: ManualWidths | null) {
   try {
-    if (widths) window.localStorage.setItem(key, JSON.stringify(widths.map(Math.round)));
-    else window.localStorage.removeItem(key);
+    if (manual && manual.some((w) => w !== null)) {
+      window.localStorage.setItem(key, JSON.stringify({ manual: manual.map((w) => (w === null ? null : Math.round(w))) }));
+    } else window.localStorage.removeItem(key);
   } catch {
     // A width that is not remembered is a convenience lost, not an error.
   }
@@ -352,8 +364,10 @@ interface Layout {
   widths: number[];
   /** The same before the spare room was added: what each column needs. */
   base: number[];
-  /** The column that takes the spare room: the buttons column, else the last one. */
+  /** The column that takes the spare room: the buttons column, else the last one. -1: every column was sized by hand. */
   slack: number;
+  /** The widths set by hand, which the layout keeps. */
+  manual: ManualWidths;
 }
 
 /**
@@ -369,7 +383,7 @@ interface Layout {
  *   so no one column becomes a wide empty strip.
  * - Room missing comes out of the text columns, down to `SQUEEZE_FLOOR_PX`, before the table scrolls.
  */
-function measureLayout(table: HTMLTableElement, saved: number[] | null): Layout | null {
+function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): Layout | null {
   const row = columnRow(table);
   const container = table.parentElement?.clientWidth ?? 0;
   if (!row || container <= 0) return null;
@@ -411,23 +425,26 @@ function measureLayout(table: HTMLTableElement, saved: number[] | null): Layout 
   }
   const base = cells.map((_, i) =>
     Math.max(
-      MIN_RESIZED_COLUMN_PX,
+      MIN_AUTO_COLUMN_PX,
       buttons[i] && fixed[i] === null ? natural[i]! : Math.min(fixed[i] ?? natural[i]!, MAX_COLUMN_PX),
     ),
   );
-  const widths = saved ? saved.slice() : base.slice();
+  // A column sized by hand keeps that width whatever happens; the others lay out around it.
+  const pinned = cells.map((_, i) => manual?.[i] != null);
+  const widths = base.map((w, i) => manual?.[i] ?? w);
 
   const lastButtons = buttons.lastIndexOf(true);
-  const slack = lastButtons >= 0 ? lastButtons : cells.length - 1;
+  const free = (i: number) => !pinned[i];
+  const slack = free(lastButtons) && lastButtons >= 0 ? lastButtons : Math.max(-1, ...cells.map((_, i) => (free(i) ? i : -1)));
   const total = widths.reduce((sum, w) => sum + w, 0);
-  if (total < container && !saved) {
+  if (total < container) {
     // Spare room is shared evenly by the content columns, none past the cap; the rest goes to the slack column.
     let spare = container - total;
-    for (let open = widths.filter((w, i) => !buttons[i] && w < MAX_COLUMN_PX).length; spare > 1 && open > 0; ) {
+    for (let open = widths.filter((w, i) => free(i) && !buttons[i] && w < MAX_COLUMN_PX).length; spare > 1 && open > 0; ) {
       const share = spare / open;
       open = 0;
       widths.forEach((w, i) => {
-        if (buttons[i] || w >= MAX_COLUMN_PX) return;
+        if (!free(i) || buttons[i] || w >= MAX_COLUMN_PX) return;
         const add = Math.min(share, MAX_COLUMN_PX - w);
         widths[i] = w + add;
         spare -= add;
@@ -439,30 +456,29 @@ function measureLayout(table: HTMLTableElement, saved: number[] | null): Layout 
       no single column (the last one, or the buttons column) becomes one wide empty strip. The
       buttons column keeps the width its buttons need.
     */
-    const content = widths.map((_, i) => !buttons[i]);
+    const content = widths.map((_, i) => free(i) && !buttons[i]);
     if (spare > 1 && content.some(Boolean)) {
       const count = content.filter(Boolean).length;
       widths.forEach((w, i) => (widths[i] = content[i] ? w + spare / count : w));
     }
     widths.forEach((w, i) => (widths[i] = Math.floor(w)));
-    widths[slack]! += container - widths.reduce((sum, w) => sum + w, 0);
-  } else if (saved) {
-    fitToBox(widths, base, null, container, slack);
+    // Every column sized by hand: the table is as wide as they add up to, narrower than its box.
+    if (slack >= 0) widths[slack]! += container - widths.reduce((sum, w) => sum + w, 0);
   } else if (total > container) {
     // First down to a readable width, then (pages never scroll sideways if it can be helped) further.
-    for (const floor of [SQUEEZE_FLOOR_PX, MIN_RESIZED_COLUMN_PX]) {
+    for (const floor of [SQUEEZE_FLOOR_PX, MIN_AUTO_COLUMN_PX]) {
       const over = widths.reduce((sum, w) => sum + w, 0) - container;
       if (over <= 0) break;
-      const squeezable = widths.map((w, i) => (!buttons[i] && !controls[i] ? Math.max(0, w - floor) : 0));
+      const squeezable = widths.map((w, i) => (free(i) && !buttons[i] && !controls[i] ? Math.max(0, w - floor) : 0));
       const room = squeezable.reduce((sum, w) => sum + w, 0);
       const share = room > 0 ? Math.min(1, over / room) : 0;
       widths.forEach((w, i) => (widths[i] = Math.floor(w - squeezable[i]! * share)));
     }
     // Rounding down can leave the table a few pixels short of its box.
     const short = container - widths.reduce((sum, w) => sum + w, 0);
-    if (short > 0) widths[slack]! += short;
+    if (short > 0 && slack >= 0) widths[slack]! += short;
   }
-  return { widths, base, slack };
+  return { widths, base, slack, manual: manual ?? cells.map(() => null) };
 }
 
 /**
@@ -483,22 +499,23 @@ function rowsText(table: HTMLTableElement): string {
 /**
  * Makes `widths` fill the box after a column changed: width over the box comes out of the columns
  * holding more than they need (`base`), in proportion, and width short of it goes to the slack
- * column. `pinned` (the column being dragged) is left alone. Only when no column has room to give
+ * column. `pinned` (the column being dragged) and the columns sized by hand before are left alone. Only when no column has room to give
  * does the table get wider than the box and scroll.
  */
-function fitToBox(widths: number[], base: number[], pinned: number | null, container: number, slack: number) {
+function fitToBox(widths: number[], base: number[], pinned: number, manual: ManualWidths, container: number, slack: number) {
   let total = widths.reduce((sum, w) => sum + w, 0);
   // Columns right of the dragged one give first, so the dragged edge stays under the pointer.
-  const sides = pinned === null ? [() => true] : [(i: number) => i > pinned, (i: number) => i < pinned];
+  // Columns sized by hand earlier keep their widths.
+  const sides = [(i: number) => i > pinned, (i: number) => i < pinned];
   for (const side of sides) {
     if (total <= container) break;
-    const room = widths.map((w, i) => (i !== pinned && side(i) ? Math.max(0, w - (base[i] ?? w)) : 0));
+    const room = widths.map((w, i) => (i !== pinned && manual[i] == null && side(i) ? Math.max(0, w - (base[i] ?? w)) : 0));
     const available = room.reduce((sum, r) => sum + r, 0);
     const share = available > 0 ? Math.min(1, (total - container) / available) : 0;
     widths.forEach((w, i) => (widths[i] = Math.floor(w - room[i]! * share)));
     total = widths.reduce((sum, w) => sum + w, 0);
   }
-  if (total < container && slack !== pinned) widths[slack]! += container - total;
+  if (total < container && slack >= 0 && slack !== pinned) widths[slack]! += container - total;
 }
 
 /**
@@ -507,9 +524,10 @@ function fitToBox(widths: number[], base: number[], pinned: number | null, conta
  *
  * Dragging moves that column's edge with the pointer. A wider column takes its room from the
  * columns that have more than they need, a narrower one gives it to the spare-room column, so the
- * table keeps fitting its box. Dragged widths are
- * remembered per browser (see `columnKey`). Double-clicking any handle returns the table to its
- * default layout.
+ * table keeps fitting its box. A column can be dragged to any width down to
+ * `MIN_DRAGGED_COLUMN_PX`, and keeps it: remembered per browser (see `columnKey`) and kept after a
+ * reload while the other columns size themselves around it. Double-clicking any handle returns
+ * the table to its default layout.
  */
 export function Table({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLTableElement>(null);
@@ -533,13 +551,13 @@ export function Table({ children }: { children: ReactNode }) {
     const key = columnKey(table);
     if (!key) return;
     const columns = columnRow(table)?.cells.length ?? 0;
-    const saved = readWidths(key, columns);
+    const saved = readManual(key, columns);
     if (fullText && !saved) {
       if (layoutRef.current) setLayout(null);
       measuredFor.current = "";
       return;
     }
-    const signature = `${key}\u0000${table.parentElement?.clientWidth ?? 0}\u0000${saved?.join(",") ?? ""}\u0000${rowsText(table)}`;
+    const signature = `${key}\u0000${table.parentElement?.clientWidth ?? 0}\u0000${JSON.stringify(saved)}\u0000${rowsText(table)}`;
     if (signature === measuredFor.current) return;
     measuredFor.current = signature;
     const next = measureLayout(table, saved);
@@ -579,16 +597,20 @@ export function Table({ children }: { children: ReactNode }) {
         const originX = event.clientX;
         const container = table.parentElement?.clientWidth ?? 0;
         const current = layoutRef.current;
-        const slack = current?.key === key ? current.slack : start.length - 1;
-        const base = current?.key === key ? current.base : start;
+        const ours = current?.key === key;
+        const base = ours ? current.base : start;
+        const manual: ManualWidths = ours ? current.manual.slice() : start.map(() => null);
+        // The dragged column is the reader's from now on, so it no longer takes the spare room.
+        const pick = ours ? current.slack : start.length - 1;
+        const slack = pick !== index ? pick : start.findIndex((_, i) => i !== index && manual[i] == null);
         let widths = start;
         dragging.current = true;
 
         const move = (e: PointerEvent) => {
           widths = start.slice();
-          widths[index] = Math.max(MIN_RESIZED_COLUMN_PX, start[index]! + e.clientX - originX);
-          fitToBox(widths, base, index, container, slack);
-          setLayout({ key, widths, base, slack });
+          widths[index] = Math.max(MIN_DRAGGED_COLUMN_PX, start[index]! + e.clientX - originX);
+          fitToBox(widths, base, index, manual, container, slack);
+          setLayout({ key, widths, base, slack, manual });
         };
         const end = () => {
           window.removeEventListener("pointermove", move);
@@ -597,7 +619,8 @@ export function Table({ children }: { children: ReactNode }) {
           document.body.style.removeProperty("cursor");
           document.body.style.removeProperty("user-select");
           dragging.current = false;
-          writeWidths(key, widths);
+          manual[index] = widths[index]!;
+          writeManual(key, manual);
           measuredFor.current = "";
           setResized((n) => n + 1);
         };
@@ -611,7 +634,7 @@ export function Table({ children }: { children: ReactNode }) {
         const table = ref.current;
         const key = table ? columnKey(table) : null;
         if (!key) return;
-        writeWidths(key, null);
+        writeManual(key, null);
         measuredFor.current = "";
         setResized((n) => n + 1);
       },

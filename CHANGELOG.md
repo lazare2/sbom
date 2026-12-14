@@ -13,6 +13,23 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
   each a squad, hands it to an existing squad, or dismisses it. A pattern starting with fixed
   letters reads only groups starting with them. A squad keeps showing its AD group's name when
   renamed.
+- **Directory: Search The Directory.** Administrators find AD people and groups: a person's AD
+  groups and squads here, whether they have an account and when they last signed in; a group's
+  members and squad.
+- **Directory: people in a squad's AD group who are not on it yet** are listed in the squad, marked
+  *never signed in*, *joins at next sync* or *email taken*. Members who never signed in are marked.
+- **Directory: a squad whose group is gone can take a waiting group** instead, keeping the people
+  added to it by hand.
+- **Projects table: severity columns** (after Components): C and H, plus M and L when shown under
+  Admin → Scanning → Vulnerabilities; sortable, with the current build's
+  findings per severity. The row popup splits each into application dependencies and base image.
+- **More filters holds every filter**, the search and main filters included, kept in step with
+  those above the list.
+- **Directory page in collapsible sections**, each showing its state in one line (connection,
+  rule, how many groups wait, last sync). Linking, changing and unlinking a squad's AD group moved
+  to the squad's own window: **Members & access** → **AD Group**.
+- **Columns can be dragged to any width, down to 5px, and keep it** after a reload; the other
+  columns size themselves around them.
 - **Directory: members added by hand on linked squads.** They are marked and never removed by the
   sync. Members the AD group brought can only leave through AD.
 - **Directory: a squad whose group is deleted, or no longer matches the rule, is marked** (*Group
@@ -58,6 +75,9 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
   Ecosystem on the left above Advisories; the right side holds only Versions In Use and Vulnerabilities.
 
 ### Fixed
+
+- **My Teams for administrators** no longer errors: it lists every squad (those they lead first) and
+  loads each squad's report when it is opened, instead of building every squad's report at once.
 
 - **Directory: Test connection could show nothing at all.** When the test request itself failed,
   the page dropped the error. It now shows it, and a test gives up after 45 seconds with a result

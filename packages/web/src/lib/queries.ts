@@ -9,6 +9,8 @@ import type {
   FindResults,
   PackageRecommendation,
   VersionCheck,
+  MyTeam,
+  MyTeamsIndex,
   MyTeamsResponse,
   TargetDates,
   MyProjectsResponse,
@@ -1030,6 +1032,23 @@ export function useFind(q: string) {
 }
 
 /** The squads the signed-in team lead leads. */
+/** The squads My Teams lists; each report is fetched on its own with `useMyTeam`. */
+export function useMyTeamsIndex() {
+  return useQuery({
+    queryKey: ["developer", "my-teams", "squads"],
+    queryFn: () => api.get<MyTeamsIndex>("/my-teams/squads"),
+  });
+}
+
+/** One squad's My Teams report, fetched once the squad is opened. */
+export function useMyTeam(squadId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["developer", "my-teams", "squad", squadId],
+    queryFn: () => api.get<MyTeam>(`/my-teams/squads/${squadId}`),
+    enabled,
+  });
+}
+
 export function useMyTeams() {
   return useQuery({
     queryKey: ["developer", "my-teams"],

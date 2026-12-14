@@ -169,6 +169,25 @@ export interface SquadMember {
   isLead: boolean;
   /** "directory": through the squad's directory group, kept by the sync. "manual": added by hand. */
   source: "directory" | "manual";
+  /** Null: has never signed in. */
+  lastLoginAt: string | null;
+}
+
+/**
+ * Somebody in a linked squad's directory group who is not on the squad here: usually because they
+ * have no account yet, and join when they first sign in.
+ */
+export interface SquadDirectoryOnlyMember {
+  directoryId: string;
+  email: string | null;
+  name: string | null;
+  login: string | null;
+  /**
+   * "no_account": joins at first sign-in. "pending": has an account; the next sync adds them.
+   * "address_taken": the account with their email belongs to a different directory person, so
+   * they are not matched to it (see the sync plan's conflicts).
+   */
+  reason: "no_account" | "pending" | "address_taken";
 }
 
 /** One tick box on a squad's member list. */
@@ -183,6 +202,8 @@ export interface SquadGrant {
 
 export interface SquadDetail extends SquadSummary {
   members: SquadMember[];
+  /** In the squad's directory group (as the last sync read it) but not on the squad. Empty when not linked. */
+  directoryOnly: SquadDirectoryOnlyMember[];
   groups: SquadGrant[];
   projects: ProjectRef[];
 }

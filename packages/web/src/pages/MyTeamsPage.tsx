@@ -1,13 +1,14 @@
 import { shownId } from "@sbom/shared";
 import { projectHref } from "../lib/projectPaths.ts";
 import { Link } from "react-router";
-import { PROJECT_STATUS_LABELS, projectStatuses, type MyProject, type MyTeam, type TeamAcceptedRisk, type TeamLateAction } from "@sbom/shared";
+import { useState } from "react";
+import { PROJECT_STATUS_LABELS, projectStatuses, type MyProject, type MyTeam, type MyTeamsSquad, type TeamAcceptedRisk, type TeamLateAction } from "@sbom/shared";
 import { ProjectStatusBadge } from "../components/ActionPlan.tsx";
 import { ExportTableButton, type ExportColumn } from "../components/ExportTable.tsx";
 import { Badge, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock, PageHeader, Table, TableWrap, Td, Th, Tr } from "../components/ui.tsx";
 import { withEnvironment } from "../lib/api.ts";
 import { formatRelative } from "../lib/format.ts";
-import { useMyTeams, useRoleName } from "../lib/queries.ts";
+import { useMyTeam, useMyTeamsIndex, useRoleName } from "../lib/queries.ts";
 
 const date = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
@@ -39,23 +40,28 @@ const RISK_COLUMNS: ExportColumn<TeamAcceptedRisk>[] = [
 ];
 
 /**
- * My teams: the squads a team lead leads, each with its projects by status, late actions,
- * accepted risks (those ending soon first) and the last four weeks. Team leads land here.
+ * My teams: the squads a team lead leads (every squad for an administrator, theirs first), each
+ * with its projects by status, late actions, accepted risks (those ending soon first) and the last
+ * four weeks. The list is light; a squad's report loads when it is opened, so the page works for
+ * any number of squads. Team leads land here.
  */
 export function MyTeamsPage() {
   const roleName = useRoleName();
-  const { data, isLoading, error, refetch } = useMyTeams();
+  const { data, isLoading, error, refetch } = useMyTeamsIndex();
+  const squads = data?.squads ?? [];
+  // A lead with a few squads sees them open; a longer list (every squad, for an admin) starts closed.
+  const openFirst = (s: MyTeamsSquad) => (data?.viewAs === "admin" ? s.led : true) && squads.filter((x) => x.led).length <= 3;
   return (
     <>
       <PageHeader
         title="My Teams"
         subtitle={
           data?.viewAs === "admin"
-            ? `Every squad: you are no ${roleName("squad_lead").toLowerCase()} or ${roleName("tribe_manager").toLowerCase()}, and as ${roleName("admin").toLowerCase()} you see them all.`
+            ? `Every squad, as ${roleName("admin").toLowerCase()}${squads.some((x) => x.led) ? "; the squads you lead first" : ""}. Open one for its projects, late actions, accepted risks and last four weeks.`
             : `The squads you lead as ${roleName("squad_lead").toLowerCase()} or ${roleName("tribe_manager").toLowerCase()}. The numbers are the same as on each project's page.`
         }
         actions={
-          data && data.teams.length > 0 ? (
+          squads.length > 0 ? (
             <a href={withEnvironment("/api/v1/my-teams/pdf")} className="rounded-md border border-border-strong bg-bg-raised px-3 py-1.5 text-sm font-medium text-text-base hover:bg-bg-subtle">
               Download PDF
             </a>
@@ -64,18 +70,57 @@ export function MyTeamsPage() {
       />
       {isLoading ? <LoadingBlock /> : null}
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
-      {data && data.teams.length === 0 ? (
+      {data && squads.length === 0 ? (
         <Card>
           <EmptyState
-            title="You lead no squad"
-            hint={`An administrator gives the ${roleName("squad_lead")} or ${roleName("tribe_manager")} role under Administration → People & access → Users.`}
+            title={data.viewAs === "admin" ? "No squads yet" : "You lead no squad"}
+            hint={
+              data.viewAs === "admin"
+                ? "Create squads under Administration → People & access → Squads."
+                : `An administrator gives the ${roleName("squad_lead")} or ${roleName("tribe_manager")} role under Administration → People & access → Users.`
+            }
           />
         </Card>
       ) : null}
-      <div className="space-y-6">
-        {data?.teams.map((team) => <TeamSection key={team.squadId} team={team} />)}
+      <div className="space-y-3">
+        {squads.map((squad) => (
+          <SquadPanel key={squad.squadId} squad={squad} defaultOpen={openFirst(squad)} />
+        ))}
       </div>
     </>
+  );
+}
+
+/** One squad: a header that opens it, and its report, fetched when first opened. */
+function SquadPanel({ squad, defaultOpen }: { squad: MyTeamsSquad; defaultOpen: boolean }) {
+  const roleName = useRoleName();
+  const [open, setOpen] = useState(defaultOpen);
+  const report = useMyTeam(squad.squadId, open);
+  return (
+    <Card>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={`flex w-full items-center gap-2 px-4 py-3 text-left ${open ? "border-b border-border-base" : ""}`}
+      >
+        <span aria-hidden className={`inline-block w-3 text-xs text-text-muted transition-transform ${open ? "rotate-90" : ""}`}>
+          ▶
+        </span>
+        <h2 className="text-base font-semibold text-text-base">Squad {squad.name}</h2>
+        {squad.led ? <Badge tone="info">You are {roleName("squad_lead").toLowerCase()}</Badge> : null}
+        <span className="text-xs text-text-muted">
+          {squad.projectCount} project{squad.projectCount === 1 ? "" : "s"} in this environment
+        </span>
+      </button>
+      {open ? (
+        <div className="p-4">
+          {report.isLoading ? <LoadingBlock /> : null}
+          {report.error ? <ErrorBanner error={report.error} onRetry={() => void report.refetch()} /> : null}
+          {report.data ? <TeamSection team={report.data} /> : null}
+        </div>
+      ) : null}
+    </Card>
   );
 }
 
@@ -83,7 +128,6 @@ function TeamSection({ team }: { team: MyTeam }) {
   const soon = team.acceptedRisks.filter((r) => r.endingSoon).length;
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold text-text-base">Squad {team.name}</h2>
       <div className="grid gap-3 sm:grid-cols-5">
         {projectStatuses.map((s) => (
           <Card key={s} className="p-3">

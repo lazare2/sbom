@@ -66,7 +66,9 @@ export class SquadsService {
     const row = rowsOf(rows)[0];
     if (!row) throw new NotFoundError("Squad");
 
-    const [members, groups, projects] = await Promise.all([
+    // The sync's matching: by directory id, else by an email whose account no other directory person holds.
+    const matches = sql`(u.directory_id = d.directory_id OR (d.email IS NOT NULL AND lower(u.email) = lower(d.email) AND u.directory_id IS NULL))`;
+    const [members, groups, projects, directoryOnly] = await Promise.all([
       this.deps.db.execute<
         Row<{
           id: string;
@@ -77,9 +79,10 @@ export class SquadsService {
           is_active: boolean;
           is_lead: boolean;
           source: "directory" | "manual";
+          last_login_at: string | Date | null;
         }>
       >(sql`
-        SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.is_active, sm.is_lead, sm.source
+        SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.is_active, sm.is_lead, sm.source, u.last_login_at
           FROM squad_member sm JOIN "user" u ON u.id = sm.user_id
          WHERE sm.squad_id = ${id}::uuid
          ORDER BY lower(coalesce(u.last_name, '')), lower(coalesce(u.first_name, '')), lower(u.email)
@@ -98,6 +101,30 @@ export class SquadsService {
          WHERE sp.squad_id = ${id}::uuid
          ORDER BY lower(p.name)
       `),
+      // In the linked group as last read, enabled, and not on the squad: no account yet, or one
+      // the next sync will add.
+      this.deps.db.execute<
+        Row<{
+          directory_id: string;
+          email: string | null;
+          name: string | null;
+          login: string | null;
+          has_account: boolean;
+          address_taken: boolean;
+        }>
+      >(sql`
+        SELECT d.directory_id, d.email, d.name, d.login,
+               EXISTS (SELECT 1 FROM "user" u WHERE ${matches}) AS has_account,
+               EXISTS (SELECT 1 FROM "user" u
+                        WHERE d.email IS NOT NULL AND lower(u.email) = lower(d.email)
+                          AND u.directory_id IS NOT NULL AND u.directory_id <> d.directory_id) AS address_taken
+          FROM squad_directory_member d
+         WHERE d.squad_id = ${id}::uuid AND d.enabled
+           AND NOT EXISTS (
+             SELECT 1 FROM squad_member sm JOIN "user" u ON u.id = sm.user_id
+              WHERE sm.squad_id = d.squad_id AND ${matches})
+         ORDER BY lower(coalesce(d.name, d.email, d.login, ''))
+      `),
     ]);
 
     return {
@@ -112,8 +139,16 @@ export class SquadsService {
           isActive: m.is_active,
           isLead: m.is_lead === true,
           source: m.source === "directory" ? "directory" : "manual",
+          lastLoginAt: toIso(m.last_login_at),
         }),
       ),
+      directoryOnly: rowsOf(directoryOnly).map((d) => ({
+        directoryId: d.directory_id,
+        email: d.email,
+        name: d.name,
+        login: d.login,
+        reason: d.has_account ? "pending" : d.address_taken ? "address_taken" : "no_account",
+      })),
       groups: rowsOf(groups).map(toGrant),
       projects: rowsOf(projects).map(toProjectRef),
     };

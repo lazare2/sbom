@@ -452,7 +452,7 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
    squad on its own. For each: **Make a squad** (named after the group; you can change the name),
    **Use a squad I have** (an existing squad then takes the group's members), or **Dismiss**.
    A squad made here starts in no tribe: add it to one under Squads. You can still link a squad to
-   any group by hand under **Squads** → **Link to a group…**.
+   any group by hand: **Squads** → **Members & access** → **AD Group**.
 5. The first sync always waits: check its plan (who joins and leaves which squad, which accounts
    are deactivated, who is not in the platform yet) and **Approve and apply**. Approving a group
    fills its new squad at once.
@@ -483,7 +483,15 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
 - **Safety**: a sync waits for approval when it is the first one, would remove more than 10
   people or more than 25 % of a squad, or would leave a squad empty (limits adjustable). A sync
   that cannot read AD completely changes nothing.
-- People in a linked group with no account here are listed; they get one at their first sign-in.
+- **Who is in the group but not on the squad**: a squad's **Members & access** lists them after its
+  members, as *In AD only*: *never signed in* (they get an account at their first sign-in),
+  *joins at next sync*, or *email taken* (an account here has their email but belongs to another AD
+  person; the sync plan shows it). Members who have an account but never signed in are marked too.
+- **Search The Directory**, at the bottom of the Directory page, finds people (by name, email or
+  sign-in name) and groups in AD, at most 25 of each. A person shows whether they have an account
+  here and when they last signed in, their AD groups (nested ones included) and their squads here.
+  A group shows its squad or its place on the waiting list, and everybody in it. Administrators
+  only.
 - Every change is in the audit log.
 
 ### First check on a new installation

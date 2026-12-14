@@ -60,6 +60,8 @@ interface Work {
   deactivate: string[];
   /** Groups matching the rule that no squad is linked to. Null when there is no rule. */
   candidates: DirectoryGroup[] | null;
+  /** Everybody in each linked group that could be read, account or not, by squad. */
+  snapshot: Map<string, DirectoryPerson[]>;
 }
 
 const person = (p: DirectoryPerson, account?: Account): DirectorySyncPerson => ({
@@ -89,6 +91,23 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T | "timeou
     return await Promise.race([work, timeout]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Each read group's members, replacing what the last read left for that squad. */
+async function writeSnapshot(tx: { execute: (q: ReturnType<typeof sql>) => Promise<unknown> }, snapshot: Map<string, DirectoryPerson[]>): Promise<void> {
+  for (const [squadId, people] of snapshot) {
+    await tx.execute(sql`DELETE FROM squad_directory_member WHERE squad_id = ${squadId}::uuid`);
+    if (people.length === 0) continue;
+    await tx.execute(sql`
+      INSERT INTO squad_directory_member (squad_id, directory_id, email, name, login, enabled)
+      SELECT ${squadId}::uuid, p.id, p.email, p.name, p.login, p.enabled
+        FROM unnest(${sql.param(people.map((p) => p.id))}::text[],
+                    ${sql.param(people.map((p) => p.email))}::text[],
+                    ${sql.param(people.map((p) => p.name))}::text[],
+                    ${sql.param(people.map((p) => p.login ?? null))}::text[],
+                    ${sql.param(people.map((p) => p.enabled))}::boolean[]) AS p(id, email, name, login, enabled)
+      ON CONFLICT DO NOTHING`);
   }
 }
 
@@ -298,6 +317,7 @@ export class DirectorySyncService {
       changes: [],
       deactivate: [],
       candidates: null,
+      snapshot: new Map(),
     };
 
     if (links.length === 0 && !rule) return work;
@@ -358,7 +378,9 @@ export class DirectorySyncService {
       l.status = "ok";
 
       const wanted = new Set<string>();
-      for (const p of await connector.members(link.group_id)) {
+      const people = await connector.members(link.group_id);
+      work.snapshot.set(link.squad_id, people);
+      for (const p of people) {
         const m = resolve(p);
         if (m.kind === "not_in_platform") {
           if (!seen.notIn.has(p.id)) plan.notInPlatform.push(person(p));
@@ -515,18 +537,22 @@ export class DirectorySyncService {
       deactivate: [],
       plan: { ...work.plan, emailUpdates: [], deactivate: [] },
     };
+    if (work.snapshot.size > 0) await this.deps.db.transaction((tx) => writeSnapshot(tx, work.snapshot));
     await this.apply(only, actor);
     return change.add.length;
   }
+
+
 
   private async markApplied(at: string): Promise<void> {
     const current = await this.read();
     await this.write({ ...current, lastAppliedAt: at });
   }
 
-  /** Names, marks and the waiting list: what the directory says now, held plan or not. */
+  /** Names, marks, who is in each group and the waiting list: what the directory says now, held plan or not. */
   private async applyDiscovery(work: Work): Promise<void> {
     await this.deps.db.transaction(async (tx) => {
+      await writeSnapshot(tx, work.snapshot);
       for (const l of work.links) {
         await tx.execute(sql`UPDATE squad_directory_link
                                 SET group_name = ${l.groupName}, group_dn = ${l.groupDn},

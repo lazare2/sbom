@@ -171,5 +171,22 @@ describe.skipIf(!server || !caFile)("Active Directory connector, against a real 
       const bob = await connector({ emailAttribute: "userPrincipalName" }).personByEmail("bob@corp.example");
       expect(bob).not.toBeNull();
     });
+
+    it("are found by part of their name, email or sign-in name, with the sign-in name read", async () => {
+      expect((await connector().findPeople("ali")).map((p) => p.login)).toContain("alice");
+      expect((await connector().findPeople("Berg")).map((p) => p.login)).toContain("bob");
+      expect((await connector().findPeople("dave")).map((p) => p.login)).toEqual(["dave"]);
+      expect(await connector().findPeople("*)(objectClass=*")).toEqual([]);
+      expect(await connector().findPeople("big", 25)).toHaveLength(25);
+    });
+
+    it("are read again by their permanent id, with every group they are in by name", async () => {
+      const alice = await connector().personByEmail("alice@corp.example");
+      const again = await connector().person(alice!.id);
+      expect(again).toMatchObject({ id: alice!.id, login: "alice", enabled: true });
+      const names = (await connector().memberOf(alice!.id)).map((g) => g.name);
+      expect(names).toEqual(expect.arrayContaining(["Squad Payments", "Dev Teams"]));
+      expect(await connector().person("00000000-0000-0000-0000-000000000000")).toBeNull();
+    });
   });
 });

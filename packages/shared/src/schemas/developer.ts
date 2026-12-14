@@ -327,9 +327,25 @@ export interface MyTeam {
 
 export interface MyTeamsResponse {
   teams: MyTeam[];
-  /** `lead`: the squads the person leads. `admin`: every squad, for an administrator who leads none. */
+  /** `lead`: the squads the person leads. `admin`: every squad, for an administrator (those they lead first). */
   viewAs: "lead" | "admin";
   generatedAt: string;
+}
+
+/** One squad in the My Teams list, before its report is opened. */
+export interface MyTeamsSquad {
+  squadId: string;
+  name: string;
+  /** The caller leads it (as squad lead or as manager of its tribe). */
+  led: boolean;
+  /** Its projects in the selected environment that the caller may read, inactive ones left out. */
+  projectCount: number;
+}
+
+/** The squads My Teams shows, light enough for any number of squads; each report loads on its own. */
+export interface MyTeamsIndex {
+  squads: MyTeamsSquad[];
+  viewAs: "lead" | "admin";
 }
 
 // --- One search box ----------------------------------------------------------------------

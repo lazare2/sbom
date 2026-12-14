@@ -204,7 +204,9 @@ export function TwoPane({
                     ) : null}
                   </div>
                   <div className="min-w-0 [&_[data-select]]:w-full [&_[data-select]]:min-w-0">{r.middle}</div>
-                  <div className="truncate text-xs text-text-muted">{r.third}</div>
+                  <div className="truncate text-xs text-text-muted" title={r.third}>
+                    {r.third}
+                  </div>
                   <div className="flex items-center justify-end gap-1.5">
                     {r.isNew ? (
                       <span className="rounded bg-ok-subtle px-1.5 text-[10px] font-semibold text-ok">NEW</span>

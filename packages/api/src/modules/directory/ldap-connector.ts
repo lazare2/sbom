@@ -249,7 +249,8 @@ export class LdapConnector implements DirectoryConnector {
       paged: sizeLimit > 0 && sizeLimit < PAGE_SIZE ? false : { pageSize: PAGE_SIZE },
       ...(sizeLimit > 0 ? { sizeLimit } : {}),
     });
-    return searchEntries;
+    // AD stops at the limit; some servers (Samba) ignore it and send everything.
+    return sizeLimit > 0 ? searchEntries.slice(0, sizeLimit) : searchEntries;
   }
 
   private toGroup(entry: Entry): DirectoryGroup | null {
@@ -267,10 +268,18 @@ export class LdapConnector implements DirectoryConnector {
       email: email ? email.trim().toLowerCase() : null,
       name: text(entry, "displayName") ?? text(entry, "cn"),
       enabled: !isDisabled(text(entry, "userAccountControl")),
+      login: text(entry, "sAMAccountName"),
     };
   }
 
-  private readonly personAttributes = () => ["objectGUID", "displayName", "cn", "userAccountControl", this.conn.emailAttribute];
+  private readonly personAttributes = () => [
+    "objectGUID",
+    "displayName",
+    "cn",
+    "userAccountControl",
+    "sAMAccountName",
+    this.conn.emailAttribute,
+  ];
   private readonly groupAttributes = ["objectGUID", "cn", "description"];
 
   async test(): Promise<DirectoryDiagnosis> {
@@ -373,14 +382,42 @@ export class LdapConnector implements DirectoryConnector {
   }
 
   async groupsOf(personId: string): Promise<string[]> {
+    return (await this.memberOf(personId)).map((g) => g.id);
+  }
+
+  async memberOf(personId: string): Promise<DirectoryGroup[]> {
     return this.session(async (client) => {
       const [person] = await this.search(client, byGuid(PERSON, personId), ["objectGUID"], 1);
       if (!person) return [];
       const filter = `(&${GROUP}(member:${IN_CHAIN}:=${escapeFilterValue(person.dn)}))`;
-      return (await this.search(client, filter, ["objectGUID"]))
-        .map((e) => guidOf(e))
-        .filter((g): g is string => g !== null);
+      return (await this.search(client, filter, this.groupAttributes))
+        .map((e) => this.toGroup(e))
+        .filter((g): g is DirectoryGroup => g !== null)
+        .sort((a, b) => a.name.localeCompare(b.name));
     }).catch((error) => {
+      throw explain(error);
+    });
+  }
+
+  async person(id: string): Promise<DirectoryPerson | null> {
+    return this.session(async (client) => {
+      const [entry] = await this.search(client, byGuid(PERSON, id), this.personAttributes(), 1);
+      return entry ? this.toPerson(entry) : null;
+    }).catch((error) => {
+      throw explain(error);
+    });
+  }
+
+  async findPeople(query: string, limit = 25): Promise<DirectoryPerson[]> {
+    const q = escapeFilterValue(query.trim());
+    const fields = ["cn", "displayName", "sAMAccountName", "userPrincipalName", this.conn.emailAttribute];
+    const filter = `(&${PERSON}(|${[...new Set(fields)].map((f) => `(${f}=*${q}*)`).join("")}))`;
+    return this.session(async (client) =>
+      (await this.search(client, filter, this.personAttributes(), limit))
+        .map((e) => this.toPerson(e))
+        .filter((p): p is DirectoryPerson => p !== null)
+        .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "")),
+    ).catch((error) => {
       throw explain(error);
     });
   }

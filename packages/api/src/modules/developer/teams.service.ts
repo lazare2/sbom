@@ -6,6 +6,7 @@ import {
   projectStatuses,
   type MyProject,
   type MyTeam,
+  type MyTeamsIndex,
   type MyTeamsResponse,
   type ProjectStatus,
   type TeamAcceptedRisk,
@@ -16,6 +17,7 @@ import type { AppContext } from "../../context.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { instanceInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
 import { EMPTY_URGENCY_COUNTS } from "../platform/registry.js";
+import { NotFoundError } from "../../lib/errors.js";
 import { SQUAD_PROJECTS, SQUAD_PEOPLE } from "../squads/reach.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -32,21 +34,44 @@ const TREND_WEEKS = 4;
 export class TeamsService {
   constructor(private readonly ctx: AppContext) {}
 
-  async myTeams(user: { id: string; role: string }, scope: ReadScope, access: ReadAccess): Promise<MyTeamsResponse> {
-    const { db } = this.ctx;
-    const led = await db.execute<Row<{ id: string; name: string }>>(sql`
-      SELECT s.id, s.name FROM squad s
-       WHERE EXISTS (SELECT 1 FROM ${SQUAD_PEOPLE} sm WHERE sm.squad_id = s.id AND sm.user_id = ${user.id}::uuid AND sm.is_lead)
-       ORDER BY lower(s.name)
-    `);
-    let squads = rowsOf(led);
-    let viewAs: MyTeamsResponse["viewAs"] = "lead";
-    if (squads.length === 0 && user.role === "admin") {
-      squads = rowsOf(await db.execute<Row<{ id: string; name: string }>>(sql`SELECT id, name FROM squad ORDER BY lower(name)`));
-      viewAs = "admin";
-    }
+  /**
+   * The squads the caller sees: those they lead, or every squad for an administrator (theirs
+   * first). With each squad's project count in the selected environment, in one query.
+   */
+  async squads(user: { id: string; role: string }, scope: ReadScope): Promise<MyTeamsIndex> {
+    const admin = user.role === "admin";
+    const rows = rowsOf(
+      await this.ctx.db.execute<Row<{ id: string; name: string; led: boolean; project_count: number | string }>>(sql`
+        SELECT s.id, s.name,
+               EXISTS (SELECT 1 FROM ${SQUAD_PEOPLE} sm
+                        WHERE sm.squad_id = s.id AND sm.user_id = ${user.id}::uuid AND sm.is_lead) AS led,
+               (SELECT count(*) FROM project_instance a
+                 WHERE a.status <> 'inactive'
+                   AND ${instanceInScope("a", scope)}
+                   AND (EXISTS (SELECT 1 FROM ${SQUAD_PROJECTS} sa WHERE sa.squad_id = s.id AND sa.project_id = a.project_id)
+                        OR EXISTS (SELECT 1 FROM squad_group sg JOIN project_group_member gm ON gm.group_id = sg.group_id
+                                    WHERE sg.squad_id = s.id AND gm.project_id = a.project_id))) AS project_count
+          FROM squad s
+      `),
+    )
+      .map((r) => ({ squadId: r.id, name: r.name, led: r.led === true, projectCount: Number(r.project_count) }))
+      .filter((s) => admin || s.led)
+      .sort((a, b) => Number(b.led) - Number(a.led) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    return { squads: rows, viewAs: admin ? "admin" : "lead" };
+  }
 
-    const teams = await Promise.all(squads.map((squad) => this.team(squad, scope, access)));
+  /** One squad's report, for a squad the caller sees. */
+  async squadReport(user: { id: string; role: string }, squadId: string, scope: ReadScope, access: ReadAccess): Promise<MyTeam> {
+    const squad = (await this.squads(user, scope)).squads.find((s) => s.squadId === squadId);
+    if (!squad) throw new NotFoundError("Squad");
+    return this.team({ id: squad.squadId, name: squad.name }, scope, access);
+  }
+
+  async myTeams(user: { id: string; role: string }, scope: ReadScope, access: ReadAccess): Promise<MyTeamsResponse> {
+    const { squads, viewAs } = await this.squads(user, scope);
+    // One squad after another: every squad at once could take each database connection there is.
+    const teams: MyTeam[] = [];
+    for (const s of squads) teams.push(await this.team({ id: s.squadId, name: s.name }, scope, access));
     return { teams, viewAs, generatedAt: new Date().toISOString() };
   }
 

@@ -1,8 +1,16 @@
 import { sql } from "drizzle-orm";
 import type {
   ApproveDirectoryGroup,
+  DirectoryAccountRef,
+  DirectoryGroup,
   DirectoryGroupCandidate,
+  DirectoryGroupDetail,
+  DirectoryGroupHit,
+  DirectoryPerson,
+  DirectoryPersonDetail,
+  DirectoryPersonHit,
   DirectoryRulePreview,
+  DirectorySearchResult,
   SquadDirectoryLink,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
@@ -135,6 +143,12 @@ export class DirectoryLinksService {
   ): Promise<void> {
     try {
       await this.deps.db.transaction(async (tx) => {
+        const hadGroup =
+          rowsOf(
+            await tx.execute<Row<{ squad_id: string }>>(
+              sql`SELECT squad_id FROM squad_directory_link WHERE squad_id = ${squadId}::uuid`,
+            ),
+          ).length > 0;
         await tx.execute(
           move
             ? sql`
@@ -148,8 +162,12 @@ export class DirectoryLinksService {
               INSERT INTO squad_directory_link (squad_id, group_id, group_name, group_dn, linked_by, origin)
               VALUES (${squadId}::uuid, ${group.id}, ${group.name}, ${group.dn}, ${actor.id}::uuid, ${origin})`,
         );
-        await tx.execute(sql`UPDATE squad_member SET source = 'directory' WHERE squad_id = ${squadId}::uuid`);
+        // A first link hands the squad's present members to the group. A move keeps the people
+        // added by hand as they are; those the old group brought now follow the new one.
+        if (!hadGroup) await tx.execute(sql`UPDATE squad_member SET source = 'directory' WHERE squad_id = ${squadId}::uuid`);
         await tx.execute(sql`DELETE FROM directory_group_candidate WHERE group_id = ${group.id}`);
+        // Who was in the previous group says nothing about this one; the next read fills it.
+        await tx.execute(sql`DELETE FROM squad_directory_member WHERE squad_id = ${squadId}::uuid`);
       });
     } catch (error) {
       if (isPgError(error, PG_UNIQUE_VIOLATION)) {
@@ -177,7 +195,10 @@ export class DirectoryLinksService {
           DELETE FROM squad_directory_link WHERE squad_id = ${squadId}::uuid RETURNING group_name
         `),
       )[0];
-      if (row) await tx.execute(sql`UPDATE squad_member SET source = 'manual' WHERE squad_id = ${squadId}::uuid`);
+      if (row) {
+        await tx.execute(sql`UPDATE squad_member SET source = 'manual' WHERE squad_id = ${squadId}::uuid`);
+        await tx.execute(sql`DELETE FROM squad_directory_member WHERE squad_id = ${squadId}::uuid`);
+      }
       return row;
     });
     if (!removed) throw new NotFoundError("Squad link");
@@ -256,12 +277,18 @@ export class DirectoryLinksService {
     let squadName: string;
     if (input.squadId) {
       const existing = rowsOf(
-        await this.deps.db.execute<Row<{ name: string }>>(sql`SELECT name FROM squad WHERE id = ${input.squadId}::uuid`),
+        await this.deps.db.execute<Row<{ name: string; link_status: string | null }>>(sql`
+          SELECT s.name, l.status AS link_status
+            FROM squad s LEFT JOIN squad_directory_link l ON l.squad_id = s.id
+           WHERE s.id = ${input.squadId}::uuid
+        `),
       )[0];
       if (!existing) throw new NotFoundError("Squad");
       squadId = input.squadId;
       squadName = existing.name;
-      await this.insertLink(squadId, group, "rule", actor, false);
+      // A squad whose group is gone or no longer matches may take this one instead; a squad with a
+      // working group must be unlinked first.
+      await this.insertLink(squadId, group, "rule", actor, existing.link_status != null && existing.link_status !== "ok");
     } else {
       squadName = (input.name ?? group.name).trim();
       try {
@@ -319,6 +346,103 @@ export class DirectoryLinksService {
       targetType: "module",
       targetId: "directory",
       metadata: { groupId, group: row.group_name },
+    });
+  }
+
+  // ---- searching the directory -----------------------------------------------------------------
+
+  /** People and groups whose names contain `q`, each with what they are here. */
+  async search(q: string): Promise<DirectorySearchResult> {
+    const connector = await this.connector();
+    const [people, groups] = await Promise.all([
+      connector.findPeople(q, 25).catch(asHttp),
+      connector.findGroups(q, 25).catch(asHttp),
+    ]);
+    return { people: await this.withAccounts(people), groups: await this.withSquads(groups) };
+  }
+
+  async personDetail(id: string): Promise<DirectoryPersonDetail> {
+    const connector = await this.connector();
+    const person = await connector.person(id).catch(asHttp);
+    if (!person) throw new NotFoundError("Directory person");
+    const [hit] = await this.withAccounts([person]);
+    const groups = await this.withSquads(await connector.memberOf(id).catch(asHttp));
+    const squads = hit!.account
+      ? rowsOf(
+          await this.deps.db.execute<Row<{ id: string; name: string; source: "directory" | "manual" }>>(sql`
+            SELECT s.id, s.name, sm.source FROM squad_member sm JOIN squad s ON s.id = sm.squad_id
+             WHERE sm.user_id = ${hit!.account.id}::uuid
+             ORDER BY lower(s.name)
+          `),
+        ).map((r) => ({ id: r.id, name: r.name, source: r.source === "directory" ? ("directory" as const) : ("manual" as const) }))
+      : [];
+    return { person: hit!, groups, squads };
+  }
+
+  async groupDetail(id: string): Promise<DirectoryGroupDetail> {
+    const connector = await this.connector();
+    const group = await connector.group(id).catch(asHttp);
+    if (!group) throw new NotFoundError("Directory group");
+    const [hit] = await this.withSquads([group]);
+    const members = await this.withAccounts(
+      (await connector.members(id).catch(asHttp)).sort((a, b) => (a.name ?? a.email ?? "").localeCompare(b.name ?? b.email ?? "")),
+    );
+    return { group: hit!, members };
+  }
+
+  /** Each person with the account here they match: by directory id, else by email. */
+  private async withAccounts(people: DirectoryPerson[]): Promise<DirectoryPersonHit[]> {
+    if (people.length === 0) return [];
+    const ids = people.map((p) => p.id);
+    const emails = people.map((p) => p.email).filter((e): e is string => !!e);
+    const rows = rowsOf(
+      await this.deps.db.execute<
+        Row<{ id: string; email: string; directory_id: string | null; last_login_at: string | Date | null; is_active: boolean }>
+      >(sql`
+        SELECT id, lower(email) AS email, directory_id, last_login_at, is_active FROM "user"
+         WHERE directory_id = ANY(${sql.param(ids)}::text[]) OR lower(email) = ANY(${sql.param(emails)}::text[])
+      `),
+    );
+    const ref = (r: (typeof rows)[number]): DirectoryAccountRef => ({
+      id: r.id,
+      email: r.email,
+      lastLoginAt: toIso(r.last_login_at),
+      isActive: r.is_active,
+    });
+    return people.map((p) => {
+      const byId = rows.find((r) => r.directory_id === p.id);
+      // An address whose account is matched to somebody else is not this person's.
+      const byEmail = p.email ? rows.find((r) => r.email === p.email && (!r.directory_id || r.directory_id === p.id)) : undefined;
+      const match = byId ?? byEmail;
+      const taken = !match && !!p.email && rows.some((r) => r.email === p.email);
+      return { ...p, account: match ? ref(match) : null, addressTaken: taken };
+    });
+  }
+
+  /** Each group with the squad it feeds and its place on the waiting list. */
+  private async withSquads(groups: DirectoryGroup[]): Promise<DirectoryGroupHit[]> {
+    if (groups.length === 0) return [];
+    const ids = groups.map((g) => g.id);
+    const links = rowsOf(
+      await this.deps.db.execute<Row<{ group_id: string; squad_id: string; name: string; status: "ok" | "gone" | "unmatched" }>>(sql`
+        SELECT l.group_id, l.squad_id, s.name, l.status FROM squad_directory_link l JOIN squad s ON s.id = l.squad_id
+         WHERE l.group_id = ANY(${sql.param(ids)}::text[])
+      `),
+    );
+    const waiting = rowsOf(
+      await this.deps.db.execute<Row<{ group_id: string; dismissed: boolean }>>(sql`
+        SELECT group_id, dismissed_at IS NOT NULL AS dismissed FROM directory_group_candidate
+         WHERE group_id = ANY(${sql.param(ids)}::text[])
+      `),
+    );
+    return groups.map((g) => {
+      const l = links.find((x) => x.group_id === g.id);
+      const w = waiting.find((x) => x.group_id === g.id);
+      return {
+        ...g,
+        squad: l ? { id: l.squad_id, name: l.name, status: l.status ?? "ok" } : null,
+        waiting: w ? (w.dismissed ? "dismissed" : "waiting") : null,
+      };
     });
   }
 }
