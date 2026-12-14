@@ -4,14 +4,19 @@ import {
   type DirectoryConnectionInput,
   type DirectoryDiagnosis,
   type DirectoryEmailAttribute,
+  type DirectoryGroupCandidate,
   type DirectorySecurity,
   type DirectorySyncPerson,
   type DirectorySyncPlan,
   type DirectorySyncRun,
 } from "@sbom/shared";
 import {
+  useApproveCandidate,
+  useCandidates,
   useDirectoryGroups,
   useDirectorySettings,
+  useDismissCandidate,
+  useRulePreview,
   useDirectorySync,
   usePreviewSync,
   useRunSync,
@@ -53,7 +58,7 @@ export function AdminDirectoryPage() {
     <div className="space-y-4">
       <PageHeader
         title="Directory"
-        subtitle="Connect your Active Directory so squads can follow its groups. Sign-in stays single sign-on."
+        subtitle="Connect your Active Directory so squads follow its groups."
       />
       {settings.isLoading ? (
         <LoadingBlock />
@@ -63,6 +68,8 @@ export function AdminDirectoryPage() {
         <>
           <ConnectionCard />
           <SwitchCard />
+          {settings.data?.enabled ? <RuleCard /> : null}
+          {settings.data?.enabled ? <WaitingCard /> : null}
           {settings.data?.enabled ? <SyncCard /> : null}
           {settings.data?.connection ? <SquadLinksCard enabled={settings.data.enabled} /> : null}
           {settings.data?.connection ? <GroupSearchCard /> : null}
@@ -365,8 +372,8 @@ function GroupSearchCard() {
 }
 
 /**
- * Every squad and where its members come from. Linking needs the module on, because a linked
- * squad's members can no longer be changed by hand; unlinking always works and keeps the members.
+ * Every squad and where its members come from. Linking needs the module on, since the sync then
+ * keeps the squad; unlinking always works and keeps the members, as added by hand.
  */
 function SquadLinksCard({ enabled }: { enabled: boolean }) {
   const squads = useSquads();
@@ -378,7 +385,7 @@ function SquadLinksCard({ enabled }: { enabled: boolean }) {
     <Card>
       <CardHeader
         title="Squads"
-        subtitle={`Link a squad to an AD group and its members come from that group. ${linked} of ${list.length} linked.`}
+        subtitle={`A squad linked to an AD group gets that group's members. People can still be added by hand. ${linked} of ${list.length} linked.`}
       />
       <div className="space-y-2 p-4 pt-0">
         {!enabled ? (
@@ -395,11 +402,26 @@ function SquadLinksCard({ enabled }: { enabled: boolean }) {
               <li key={squad.id} className="px-3 py-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-sm font-medium text-text-base">{squad.name}</div>
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-text-base">
+                      {squad.name}
+                      {squad.directoryLink?.status === "gone" ? (
+                        <Badge tone="danger" title="The group no longer exists in AD. The squad is left as it is: link it to another group, unlink it or delete it.">
+                          Group gone
+                        </Badge>
+                      ) : squad.directoryLink?.status === "unmatched" ? (
+                        <Badge tone="warn" title="The group no longer matches the squad-group rule. The squad is left as it is: unlink it, delete it, or change the rule.">
+                          No longer matches the rule
+                        </Badge>
+                      ) : null}
+                    </div>
                     <div className="text-xs text-text-muted">
                       {squad.directoryLink ? (
                         <>
-                          Members from AD group <strong>{squad.directoryLink.groupName}</strong> · {squad.memberCount} now
+                          Members from AD group <strong>{squad.directoryLink.groupName}</strong>
+                          {squad.directoryLink.origin === "rule" ? " (approved from the rule)" : ""} · {squad.memberCount} now
+                          {squad.directoryLink.status !== "ok" && squad.directoryLink.statusSince
+                            ? ` · since ${new Date(squad.directoryLink.statusSince).toLocaleDateString()}`
+                            : ""}
                         </>
                       ) : (
                         <>Members set by hand · {squad.memberCount}</>
@@ -418,7 +440,7 @@ function SquadLinksCard({ enabled }: { enabled: boolean }) {
                         variant="ghost"
                         disabled={unlink.isPending}
                         onClick={() => {
-                          if (window.confirm(`Unlink "${squad.name}"? Its ${squad.memberCount} members stay, and are then set by hand.`)) {
+                          if (window.confirm(`Unlink "${squad.name}"? Its ${squad.memberCount} members stay, as members added by hand.`)) {
                             unlink.mutate(squad.id);
                           }
                         }}
@@ -477,6 +499,226 @@ function GroupPicker({ squadId, squadName, onDone }: { squadId: string; squadNam
   );
 }
 
+// ---- the squad-group rule ---------------------------------------------------------------------
+
+function isRegex(v: string): boolean {
+  try {
+    new RegExp(v);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Which AD groups are squads: a pattern on the group name, tried on AD before it is saved. */
+function RuleCard() {
+  const sync = useDirectorySync();
+  const save = useSaveSyncSettings();
+  const preview = useRulePreview();
+  const stored = sync.data?.settings ?? null;
+  const [pattern, setPattern] = useState("");
+  const [ignoreCase, setIgnoreCase] = useState(true);
+  const [searchBase, setSearchBase] = useState("");
+  useEffect(() => {
+    if (!stored) return;
+    setPattern(stored.groupPattern ?? "");
+    setIgnoreCase(stored.groupPatternIgnoreCase);
+    setSearchBase(stored.groupSearchBase ?? "");
+  }, [stored]);
+  if (!stored) return null;
+
+  const valid = pattern.trim() === "" || isRegex(pattern.trim());
+  const changed =
+    (pattern.trim() || null) !== stored.groupPattern ||
+    ignoreCase !== stored.groupPatternIgnoreCase ||
+    (searchBase.trim() || null) !== stored.groupSearchBase;
+  const rule = { pattern: pattern.trim(), ignoreCase, searchBase: searchBase.trim() || null };
+
+  return (
+    <Card>
+      <CardHeader
+        title="Squad Groups"
+        subtitle="Which AD groups are squads. Groups that match wait below for your approval; none becomes a squad on its own."
+      />
+      <div className="space-y-3 p-4 pt-0">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormRow
+            label="Group name pattern"
+            htmlFor="rule-pattern"
+            hint="A regular expression. ^adm matches names starting with adm. Leave empty to link squads by hand only."
+          >
+            <TextInput id="rule-pattern" value={pattern} onChange={setPattern} placeholder="^adm" autoComplete="off" />
+          </FormRow>
+          <FormRow label="Only in this folder (optional)" htmlFor="rule-base" hint="An OU's DN. Empty: the whole base DN.">
+            <TextInput id="rule-base" value={searchBase} onChange={setSearchBase} placeholder="OU=Teams,DC=corp,DC=example" />
+          </FormRow>
+        </div>
+        <Checkbox checked={ignoreCase} onChange={setIgnoreCase} label="Ignore upper and lower case (as AD does)" />
+        {!valid ? <p className="text-xs text-danger">This is not a valid regular expression.</p> : null}
+        <FormError error={save.error ?? preview.error} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={!valid || rule.pattern === "" || preview.isPending} onClick={() => preview.mutate(rule)}>
+            {preview.isPending ? "Looking…" : "Show matching groups"}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!valid || !changed || save.isPending}
+            onClick={() =>
+              void save
+                .mutateAsync({ ...stored, groupPattern: rule.pattern || null, groupPatternIgnoreCase: ignoreCase, groupSearchBase: rule.searchBase })
+                .then(() => preview.reset())
+            }
+          >
+            {save.isPending ? "Saving…" : "Save rule"}
+          </Button>
+          {changed ? <span className="text-xs text-text-faint">The next sync lists the groups it matches below.</span> : null}
+        </div>
+
+        {preview.data ? (
+          <div className="space-y-2 rounded-md border border-border-base p-3 text-sm">
+            <p className="text-text-muted">
+              {preview.data.matched} group(s) match, of {preview.data.scanned} read from AD
+              {preview.data.prefix ? ` (only names starting with “${preview.data.prefix}” were read)` : ""}.
+              {preview.data.matched > preview.data.groups.length ? ` The first ${preview.data.groups.length} are listed.` : ""}
+            </p>
+            {preview.data.groups.length > 0 ? (
+              <ul className="max-h-80 divide-y divide-border-base overflow-auto rounded-md border border-border-base">
+                {preview.data.groups.map((g) => (
+                  <li key={g.id} className="flex items-center justify-between gap-3 px-3 py-1.5">
+                    <div className="min-w-0">
+                      <div className="text-sm text-text-base">{g.name}</div>
+                      <div className="truncate text-[11px] text-text-faint">{g.dn}</div>
+                    </div>
+                    {g.squadName ? <Badge tone="ok">Squad: {g.squadName}</Badge> : <Badge tone="neutral">Would wait for approval</Badge>}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+/** Groups the rule found with no squad yet: make each a squad, give it to an existing squad, or dismiss it. */
+function WaitingCard() {
+  const [showDismissed, setShowDismissed] = useState(false);
+  const waiting = useCandidates(false);
+  const dismissed = useCandidates(true);
+  const restore = useDismissCandidate();
+  const list = waiting.data ?? [];
+  const hidden = dismissed.data ?? [];
+  return (
+    <Card>
+      <CardHeader
+        title="Waiting For Approval"
+        subtitle="AD groups that match the rule and have no squad yet. A squad made here starts in no tribe; add it to one under Squads."
+      />
+      <div className="space-y-2 p-4 pt-0">
+        {waiting.isLoading ? (
+          <LoadingBlock />
+        ) : waiting.error ? (
+          <ErrorBanner error={waiting.error} onRetry={() => void waiting.refetch()} />
+        ) : list.length === 0 ? (
+          <p className="text-sm text-text-muted">Nothing waiting. New matching groups appear here after a sync.</p>
+        ) : (
+          <ul className="divide-y divide-border-base rounded-md border border-border-base">
+            {list.map((c) => (
+              <CandidateRow key={c.groupId} candidate={c} />
+            ))}
+          </ul>
+        )}
+        {hidden.length > 0 ? (
+          <div className="text-xs">
+            <button type="button" className="text-accent hover:underline" onClick={() => setShowDismissed((v) => !v)}>
+              {showDismissed ? "Hide" : "Show"} {hidden.length} dismissed group(s)
+            </button>
+            {showDismissed ? (
+              <ul className="mt-2 divide-y divide-border-base rounded-md border border-border-base">
+                {hidden.map((c) => (
+                  <li key={c.groupId} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                    <span className="text-sm text-text-muted">{c.groupName}</span>
+                    <Button size="sm" variant="ghost" disabled={restore.isPending} onClick={() => restore.mutate({ groupId: c.groupId, restore: true })}>
+                      Restore
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+function CandidateRow({ candidate }: { candidate: DirectoryGroupCandidate }) {
+  const [mode, setMode] = useState<"new" | "existing" | null>(null);
+  const [name, setName] = useState(candidate.groupName);
+  const [squadId, setSquadId] = useState("");
+  const approve = useApproveCandidate();
+  const dismiss = useDismissCandidate();
+  const squads = useSquads();
+  const free = (squads.data?.squads ?? []).filter((s) => !s.directoryLink).sort((a, b) => a.name.localeCompare(b.name));
+  const busy = approve.isPending || dismiss.isPending;
+  return (
+    <li className="space-y-2 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-text-base">{candidate.groupName}</div>
+          <div className="truncate text-[11px] text-text-faint">{candidate.groupDn}</div>
+          {candidate.description ? <div className="text-xs text-text-muted">{candidate.description}</div> : null}
+        </div>
+        <div className="flex gap-2">
+          <Button size="sm" variant={mode === "new" ? "primary" : "secondary"} onClick={() => setMode(mode === "new" ? null : "new")}>
+            Make a squad
+          </Button>
+          <Button size="sm" onClick={() => setMode(mode === "existing" ? null : "existing")} disabled={free.length === 0}>
+            Use a squad I have
+          </Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => dismiss.mutate({ groupId: candidate.groupId })}>
+            Dismiss
+          </Button>
+        </div>
+      </div>
+      {mode === "new" ? (
+        <div className="flex flex-wrap items-end gap-2 rounded-md bg-bg-subtle p-2">
+          <FormRow label="Squad name" htmlFor={`name-${candidate.groupId}`} hint="You can rename it later; the AD group's name stays visible.">
+            <TextInput id={`name-${candidate.groupId}`} value={name} onChange={setName} />
+          </FormRow>
+          <Button
+            variant="primary"
+            disabled={busy || name.trim() === ""}
+            onClick={() => approve.mutate({ groupId: candidate.groupId, body: name.trim() === candidate.groupName ? {} : { name: name.trim() } })}
+          >
+            {approve.isPending ? "Creating…" : "Create squad"}
+          </Button>
+        </div>
+      ) : mode === "existing" ? (
+        <div className="flex flex-wrap items-end gap-2 rounded-md bg-bg-subtle p-2">
+          <FormRow
+            label="Squad"
+            htmlFor={`squad-${candidate.groupId}`}
+            hint="Its members are handed to the group: the next sync removes those not in it, within the safety limits."
+          >
+            <Select
+              id={`squad-${candidate.groupId}`}
+              value={squadId}
+              onChange={setSquadId}
+              options={[{ value: "", label: "Choose a squad…" }, ...free.map((s) => ({ value: s.id, label: s.name }))]}
+            />
+          </FormRow>
+          <Button variant="primary" disabled={busy || squadId === ""} onClick={() => approve.mutate({ groupId: candidate.groupId, body: { squadId } })}>
+            {approve.isPending ? "Linking…" : "Link"}
+          </Button>
+        </div>
+      ) : null}
+      <FormError error={approve.error ?? dismiss.error} />
+    </li>
+  );
+}
+
 // ---- the sync ---------------------------------------------------------------------------------
 
 const STATUS: Record<DirectorySyncRun["status"], { label: string; tone: "ok" | "warn" | "danger" | "neutral" }> = {
@@ -497,14 +739,14 @@ function SyncCard() {
   const last = sync.data?.lastRun ?? null;
   const shown: DirectorySyncPlan | null = preview.data ?? (last?.status === "held" ? last.plan : null);
   const busy = run.isPending || sync.data?.running === true;
-  const hour = sync.data
-    ? `${String(sync.data.settings.hour).padStart(2, "0")}:00 server time (${sync.data.timeZone}); next run ${new Date(sync.data.nextRunAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} your time`
+  const every = sync.data
+    ? `every ${sync.data.settings.everyHours === 1 ? "hour" : `${sync.data.settings.everyHours} hours`} (next ${new Date(sync.data.nextRunAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })})`
     : "";
   return (
     <Card>
       <CardHeader
         title="Sync"
-        subtitle={`Linked squads' members are made equal to their AD groups${hour ? `, every night at ${hour}` : ""}.`}
+        subtitle={`Linked squads get their AD groups' members${every ? `, ${every}` : ""}, and each person's squads are updated when they sign in.`}
       />
       <div className="space-y-3 p-4 pt-0">
         {last ? (
@@ -512,7 +754,7 @@ function SyncCard() {
             <Badge tone={STATUS[last.status].tone}>{STATUS[last.status].label}</Badge>
             <span className="text-text-muted">
               Last run {new Date(last.at).toLocaleString()} (
-              {last.trigger === "nightly" ? "nightly" : last.trigger === "approval" ? "approved" : "by hand"})
+              {last.trigger === "scheduled" || last.trigger === "nightly" ? "scheduled" : last.trigger === "approval" ? "approved" : "by hand"})
               {last.plan && last.status === "applied" ? ` · ${last.plan.totals.add} added, ${last.plan.totals.remove} removed` : ""}
             </span>
           </div>
@@ -583,6 +825,12 @@ function PlanView({ plan, title, action }: { plan: DirectorySyncPlan; title: str
           ))}
         </ul>
       ) : null}
+      {plan.discovery ? (
+        <p className="text-text-muted">
+          Rule: {plan.discovery.matched} group(s) match, {plan.discovery.waiting} waiting for approval
+          {plan.discovery.newlyWaiting.length > 0 ? ` (new: ${plan.discovery.newlyWaiting.slice(0, 10).join(", ")}${plan.discovery.newlyWaiting.length > 10 ? " …" : ""})` : ""}.
+        </p>
+      ) : null}
       <p className="text-text-muted">
         {plan.totals.add} to add, {plan.totals.remove} to remove across {plan.squads.length} linked squad(s)
         {plan.newlyMatched > 0 ? `; ${plan.newlyMatched} account(s) matched to AD for the first time` : ""}.
@@ -632,27 +880,27 @@ function SyncSettings() {
   const sync = useDirectorySync();
   const save = useSaveSyncSettings();
   const stored = sync.data!.settings;
-  const [hour, setHour] = useState(String(stored.hour));
+  const [every, setEvery] = useState(String(stored.everyHours));
   const [maxRemovals, setMaxRemovals] = useState(String(stored.maxRemovals));
   const [share, setShare] = useState(String(stored.maxSquadSharePct));
   useEffect(() => {
-    setHour(String(stored.hour));
+    setEvery(String(stored.everyHours));
     setMaxRemovals(String(stored.maxRemovals));
     setShare(String(stored.maxSquadSharePct));
   }, [stored]);
   const valid = /^\d+$/.test(maxRemovals) && /^\d+$/.test(share) && Number(share) <= 100;
   const changed =
-    Number(hour) !== stored.hour || Number(maxRemovals) !== stored.maxRemovals || Number(share) !== stored.maxSquadSharePct;
+    Number(every) !== stored.everyHours || Number(maxRemovals) !== stored.maxRemovals || Number(share) !== stored.maxSquadSharePct;
   return (
     <details className="rounded-md border border-border-base p-3">
-      <summary className="cursor-pointer text-sm text-text-base">Schedule and safety limits</summary>
+      <summary className="cursor-pointer text-sm text-text-base">How Often, and Safety Limits</summary>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
-        <FormRow label="Nightly at" htmlFor="sync-hour" hint={`Server time (${sync.data!.timeZone})`}>
+        <FormRow label="Sync every" htmlFor="sync-every" hint="Each person is also updated when they sign in">
           <Select
-            id="sync-hour"
-            value={hour}
-            onChange={setHour}
-            options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }))}
+            id="sync-every"
+            value={every}
+            onChange={setEvery}
+            options={[1, 2, 3, 4, 6, 8, 12, 24].map((h) => ({ value: String(h), label: h === 1 ? "hour" : `${h} hours` }))}
           />
         </FormRow>
         <FormRow label="Wait for approval above" htmlFor="sync-max" hint="people removed in one sync">
@@ -667,7 +915,7 @@ function SyncSettings() {
       <div className="mt-2">
         <Button
           disabled={!valid || !changed || save.isPending}
-          onClick={() => save.mutate({ hour: Number(hour), maxRemovals: Number(maxRemovals), maxSquadSharePct: Number(share) })}
+          onClick={() => save.mutate({ ...stored, everyHours: Number(every), maxRemovals: Number(maxRemovals), maxSquadSharePct: Number(share) })}
         >
           {save.isPending ? "Saving…" : "Save"}
         </Button>

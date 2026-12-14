@@ -9,17 +9,29 @@ const G_PAY = "11111111-1111-1111-1111-111111111111";
 const G_LED = "22222222-2222-2222-2222-222222222222";
 
 interface Data {
-  links: Array<{ squad_id: string; squad_name: string; group_id: string; group_name: string; group_dn: string }>;
+  links: Array<{ squad_id: string; squad_name: string; group_id: string; group_name: string; group_dn: string; origin?: string; status?: string }>;
   users: Array<{ id: string; email: string; first_name?: string | null; last_name?: string | null; directory_id?: string | null; auth_provider?: string; role?: string; is_active?: boolean }>;
-  members: Array<{ squad_id: string; user_id: string }>;
+  members: Array<{ squad_id: string; user_id: string; source?: "directory" | "manual" }>;
   groups: Record<string, DirectoryPerson[] | "missing">;
+  /** Group names by id, for groups other than the two squads'. */
+  names?: Record<string, string>;
+  /** What listGroups returns: every group the rule may test. */
+  allGroups?: Array<{ id: string; name: string }>;
+  /** Rows already in directory_group_candidate. */
+  candidates?: Array<{ group_id: string; dismissed: boolean }>;
+  settings?: Record<string, unknown>;
   applied?: boolean;
   failWith?: Error;
 }
 
 function setup(data: Data) {
   const stored = new Map<string, unknown>();
-  if (data.applied) stored.set(DIRECTORY_SYNC_KEY, { lastAppliedAt: "2026-11-01T00:00:00Z" });
+  if (data.applied || data.settings) {
+    stored.set(DIRECTORY_SYNC_KEY, {
+      ...(data.applied ? { lastAppliedAt: "2026-11-01T00:00:00Z" } : {}),
+      ...(data.settings ? { settings: data.settings } : {}),
+    });
+  }
   const txStatements: string[] = [];
   const execute = vi.fn(async (q: unknown) => {
     const t = JSON.stringify(q);
@@ -33,6 +45,7 @@ function setup(data: Data) {
       };
     }
     if (t.includes("FROM squad_member WHERE squad_id")) return { rows: data.members };
+    if (t.includes("FROM directory_group_candidate")) return { rows: data.candidates ?? [] };
     return { rows: [] };
   });
   const db = {
@@ -49,8 +62,13 @@ function setup(data: Data) {
   const connector = {
     group: vi.fn(async (id: string) => {
       if (data.failWith) throw data.failWith;
-      return data.groups[id] === "missing" ? null : { id, name: id === G_PAY ? "Squad Payments" : "Squad Ledger", dn: `CN=${id}`, description: null };
+      if (data.groups[id] === "missing") return null;
+      const name = data.names?.[id] ?? (id === G_PAY ? "Squad Payments" : "Squad Ledger");
+      return { id, name, dn: `CN=${id}`, description: null };
     }),
+    listGroups: vi.fn(async (_o: { nameStartsWith?: string | null }) =>
+      (data.allGroups ?? []).map((g) => ({ ...g, dn: `CN=${g.name}`, description: null })),
+    ),
     members: vi.fn(async (id: string) => data.groups[id] as DirectoryPerson[]),
   };
   const audit = { record: vi.fn(async () => {}) };
@@ -166,10 +184,11 @@ describe("waiting for an administrator", () => {
 
   it("waits when a group comes back empty, and does not touch the squad", async () => {
     const { svc, txStatements } = setup(base({ groups: { [G_PAY]: [] } }));
-    const run = await svc.run("nightly", null);
+    const run = await svc.run("scheduled", null);
     expect(run.status).toBe("held");
     expect(run.plan!.holdReasons.join(" ")).toMatch(/leave "Payments" with nobody/);
-    expect(txStatements).toEqual([]);
+    // Only the group's name and mark are refreshed; no member changes.
+    expect(txStatements.join(" ")).not.toContain("squad_member");
   });
 
   it("waits when more than the limit would leave across squads", async () => {
@@ -190,7 +209,7 @@ describe("waiting for an administrator", () => {
   it("applies a held plan once an administrator approves it", async () => {
     const { svc, txStatements, stored } = setup(base({ applied: false }));
     expect((await svc.run("manual", admin)).status).toBe("held");
-    expect(txStatements).toEqual([]);
+    expect(txStatements.join(" ")).not.toContain("squad_member");
     // Approved: the eight people are matched for the first time, so their directory ids are stored.
     const run = await svc.run("manual", admin, true);
     expect(run.status).toBe("applied");
@@ -218,7 +237,8 @@ describe("applying", () => {
     });
     const run = await svc.run("manual", admin, true);
     expect(run.status).toBe("applied");
-    expect(db.transaction).toHaveBeenCalledTimes(1);
+    // One transaction refreshes names and marks, one makes every change.
+    expect(db.transaction).toHaveBeenCalledTimes(2);
     const all = txStatements.join("\n");
     expect(all).toContain("DELETE FROM squad_member");
     expect(all).toContain("INSERT INTO squad_member");
@@ -251,7 +271,7 @@ describe("applying", () => {
       failWith: new DirectoryError("unreachable", "The server could not be reached."),
       applied: true,
     });
-    const run = await svc.run("nightly", null);
+    const run = await svc.run("scheduled", null);
     expect(run.status).toBe("failed");
     expect(run.error).toMatch(/could not be reached.*Nothing was changed/);
     expect(db.transaction).not.toHaveBeenCalled();
@@ -259,25 +279,138 @@ describe("applying", () => {
   });
 });
 
-describe("the nightly run", () => {
-  it("runs once, at the set hour", async () => {
-    const { svc, stored } = setup({ links: [], users: [], members: [], groups: {}, applied: true });
-    await svc.tick(new Date(2026, 10, 25, 2, 59));
-    expect((stored.get(DIRECTORY_SYNC_KEY) as { lastRun?: unknown }).lastRun).toBeUndefined();
-    await svc.tick(new Date(2026, 10, 25, 3, 0));
-    const after = stored.get(DIRECTORY_SYNC_KEY) as { lastRun: { at: string }; lastNightlyOn: string };
-    expect(after.lastNightlyOn).toBe("2026-11-25");
-    const first = after.lastRun.at;
-    await svc.tick(new Date(2026, 10, 25, 3, 30));
-    expect((stored.get(DIRECTORY_SYNC_KEY) as { lastRun: { at: string } }).lastRun.at).toBe(first);
+describe("the scheduled run", () => {
+  it("runs at once the first time, then every N hours", async () => {
+    const { svc, stored } = setup({ links: [], users: [], members: [], groups: {}, applied: true, settings: { everyHours: 4 } });
+    await svc.tick(new Date(2026, 10, 25, 9, 0));
+    const first = (stored.get(DIRECTORY_SYNC_KEY) as { lastRun: { at: string; trigger: string } }).lastRun;
+    expect(first.trigger).toBe("scheduled");
+    await svc.tick(new Date(2026, 10, 25, 12, 59));
+    expect((stored.get(DIRECTORY_SYNC_KEY) as { lastRun: { at: string } }).lastRun.at).toBe(first.at);
+    await svc.tick(new Date(2026, 10, 25, 13, 0));
+    expect((stored.get(DIRECTORY_SYNC_KEY) as { lastRun: { at: string } }).lastRun.at).not.toBe(first.at);
+  });
+
+  it("reads settings saved by 0.7.6 (a nightly hour) as every hour", async () => {
+    const { svc } = setup({ links: [], users: [], members: [], groups: {}, settings: { hour: 3, maxRemovals: 5, maxSquadSharePct: 25 } });
+    const state = await svc.state();
+    expect(state.settings).toMatchObject({ everyHours: 1, maxRemovals: 5, groupPattern: null });
+  });
+
+  it("is next due N hours after the last, or within a minute if none ran", async () => {
+    const { nextRun } = await import("../../src/modules/directory/sync.service.js");
+    const now = new Date(2026, 10, 25, 10, 0);
+    expect(nextRun(4, null, now)).toEqual(new Date(2026, 10, 25, 10, 1));
+    expect(nextRun(4, new Date(2026, 10, 25, 9, 0).toISOString(), now)).toEqual(new Date(2026, 10, 25, 13, 0));
   });
 });
 
-describe("the next nightly run", () => {
-  it("is today at the hour until it has run, then tomorrow", async () => {
-    const { nextRun } = await import("../../src/modules/directory/sync.service.js");
-    expect(nextRun(3, null, new Date(2026, 10, 25, 1, 0))).toEqual(new Date(2026, 10, 25, 3, 0));
-    expect(nextRun(3, null, new Date(2026, 10, 25, 5, 0))).toEqual(new Date(2026, 10, 26, 3, 0));
-    expect(nextRun(3, "2026-11-25", new Date(2026, 10, 25, 3, 10))).toEqual(new Date(2026, 10, 26, 3, 0));
+describe("people added by hand", () => {
+  it("stay on a linked squad whatever the group says, and are not added a second time", async () => {
+    const { svc, txStatements } = setup({
+      links: [payments],
+      users: [
+        { id: "u-alice", email: "alice@corp.example" },
+        { id: "u-guest", email: "guest@partner.example" },
+      ],
+      members: [
+        { squad_id: "sq-pay", user_id: "u-alice", source: "manual" },
+        { squad_id: "sq-pay", user_id: "u-guest", source: "manual" },
+      ],
+      groups: { [G_PAY]: [ad("ad-alice", "alice@corp.example")] },
+      applied: true,
+    });
+    const run = await svc.run("manual", admin);
+    expect(run.plan!.totals).toEqual({ add: 0, remove: 0 });
+    expect(txStatements.join(" ")).not.toContain("DELETE FROM squad_member");
+  });
+
+  it("only members who came through the group are removed", async () => {
+    const { svc, txStatements } = setup({
+      links: [payments],
+      users: [{ id: "u-left", email: "left@corp.example" }],
+      members: [{ squad_id: "sq-pay", user_id: "u-left", source: "directory" }, ...Array.from({ length: 9 }, (_, i) => ({ squad_id: "sq-pay", user_id: `m${i}`, source: "manual" as const }))],
+      groups: { [G_PAY]: [] },
+      applied: true,
+    });
+    const run = await svc.run("manual", admin);
+    expect(run.status).toBe("applied");
+    expect(run.plan!.squads[0]!.remove.map((p) => p.userId)).toEqual(["u-left"]);
+    expect(txStatements.join(" ")).toMatch(/DELETE FROM squad_member.*source = 'directory'/);
+  });
+});
+
+describe("the squad-group rule", () => {
+  const rule = { groupPattern: "^adm", groupPatternIgnoreCase: true };
+  const all = [
+    { id: G_PAY, name: "adm-payments" },
+    { id: "g-new", name: "ADM-Ledger" },
+    { id: "g-admins", name: "Administrators" },
+    { id: "g-other", name: "sales" },
+  ];
+
+  it("lists matching groups with no squad as waiting, reading only names that start with the fixed letters", async () => {
+    const { svc } = setup({
+      links: [{ ...payments, origin: "rule" }],
+      users: [],
+      members: [],
+      groups: { [G_PAY]: [] },
+      names: { [G_PAY]: "adm-payments" },
+      allGroups: all,
+      candidates: [{ group_id: "g-admins", dismissed: true }],
+      settings: rule,
+      applied: true,
+    });
+    const plan = await svc.preview();
+    expect(plan.discovery).toEqual({ matched: 3, waiting: 1, newlyWaiting: ["ADM-Ledger"] });
+  });
+
+  it("puts new groups on the list and takes off those that stopped matching, also when the plan is held", async () => {
+    const { svc, txStatements, audit } = setup({
+      links: [],
+      users: [],
+      members: [],
+      groups: {},
+      allGroups: all,
+      settings: rule,
+    });
+    const run = await svc.run("manual", admin);
+    const sqlText = txStatements.join(" ");
+    expect(sqlText).toContain("INSERT INTO directory_group_candidate");
+    expect(sqlText).toContain("DELETE FROM directory_group_candidate");
+    expect(sqlText).toContain("dismissed_at IS NULL");
+    expect(run.plan!.discovery!.newlyWaiting).toEqual(["adm-payments", "ADM-Ledger", "Administrators"]);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: "directory.groups_found" }));
+  });
+
+  it("leaves a squad approved from the rule as it is, marked, when its group stops matching", async () => {
+    const { svc, txStatements } = setup({
+      links: [{ ...payments, origin: "rule" }],
+      users: [{ id: "u1", email: "a@corp.example" }],
+      members: [{ squad_id: "sq-pay", user_id: "u1", source: "directory" }],
+      groups: { [G_PAY]: [] },
+      names: { [G_PAY]: "finance-payments" },
+      allGroups: [],
+      settings: rule,
+      applied: true,
+    });
+    const run = await svc.run("manual", admin, true);
+    expect(run.plan!.squads[0]!.skipped).toMatch(/no longer matches/);
+    expect(run.plan!.totals.remove).toBe(0);
+    expect(txStatements.join(" ")).toMatch(/UPDATE squad_directory_link.*unmatched/);
+  });
+
+  it("does not hold a squad linked by hand to the rule", async () => {
+    const { svc } = setup({
+      links: [payments],
+      users: [],
+      members: [],
+      groups: { [G_PAY]: [] },
+      names: { [G_PAY]: "finance-payments" },
+      allGroups: [],
+      settings: rule,
+      applied: true,
+    });
+    expect((await svc.preview()).squads[0]!.skipped).toBeNull();
   });
 });

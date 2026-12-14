@@ -8,6 +8,15 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 
 ### New
 
+- **Directory: squads found by a rule.** A regular expression on AD group names (`^adm`), and
+  optionally an OU, finds the team groups. Matching groups wait for an administrator, who makes
+  each a squad, hands it to an existing squad, or dismisses it. A pattern starting with fixed
+  letters reads only groups starting with them. A squad keeps showing its AD group's name when
+  renamed.
+- **Directory: members added by hand on linked squads.** They are marked and never removed by the
+  sync. Members the AD group brought can only leave through AD.
+- **Directory: a squad whose group is deleted, or no longer matches the rule, is marked** (*Group
+  gone*, *No longer matches the rule*) and left as it is for an administrator to decide.
 - **Directory: StartTLS and plain LDAP on port 389**, besides LDAPS on 636. StartTLS is as safe as
   LDAPS. Plain LDAP is not encrypted, and the Directory page asks the administrator to accept that
   before saving it. A connection saved by 0.7.6 stays LDAPS.
@@ -26,6 +35,8 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 
 ### Changed
 
+- **Directory sync runs every hour** instead of nightly; the interval can be set from 1 to 24 hours.
+  A server upgraded from 0.7.6 syncs within a minute of starting, then every hour.
 - **Access is given per project and covers every environment it runs in.** There is no list of
   environments per person any more. Groups are shared by all environments.
 - **CVE first.** Every list, report and comparison shows the CVE. An advisory shows its own id only

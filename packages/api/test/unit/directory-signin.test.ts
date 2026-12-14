@@ -13,6 +13,8 @@ function setup(opts: {
   person?: DirectoryPerson | null;
   groups?: string[];
   current?: string[];
+  /** Linked squads the person was added to by hand. */
+  byHand?: string[];
   enabled?: boolean;
   slow?: boolean;
   failWith?: Error;
@@ -29,7 +31,14 @@ function setup(opts: {
           rows: [{ id: "u1", email: "alice@corp.example", directory_id: null, auth_provider: "oidc", role: "user", is_active: true, ...opts.account }],
         };
       }
-      if (t.includes("SELECT squad_id FROM squad_member")) return { rows: (opts.current ?? []).map((squad_id) => ({ squad_id })) };
+      if (t.includes("FROM squad_member WHERE user_id")) {
+        return {
+          rows: [
+            ...(opts.current ?? []).map((squad_id) => ({ squad_id, source: "directory" })),
+            ...(opts.byHand ?? []).map((squad_id) => ({ squad_id, source: "manual" })),
+          ],
+        };
+      }
       return { rows: [] };
     }),
     transaction: vi.fn(async (fn: (tx: unknown) => Promise<void>) => fn({ execute: async (q: unknown) => void statements.push(JSON.stringify(q)) })),
@@ -72,6 +81,20 @@ describe("squads at sign-in", () => {
     const { svc, statements } = setup({ groups: [G_LED], current: ["sq-pay"] });
     expect(await svc.applyForSignIn("u1")).toBe("applied");
     expect(statements.join(" ")).toContain("DELETE FROM squad_member");
+  });
+
+  it("leaves a hand-added membership alone, in the group or not", async () => {
+    const { svc, statements } = setup({ groups: [G_PAY], byHand: ["sq-pay", "sq-led"] });
+    expect(await svc.applyForSignIn("u1")).toBe("unchanged");
+    expect(statements.join(" ")).not.toContain("DELETE FROM squad_member");
+    expect(statements.join(" ")).not.toContain("INSERT INTO squad_member");
+  });
+
+  it("reads only squads whose group still stands", async () => {
+    const { svc, db } = setup({ groups: [G_PAY] });
+    await svc.applyForSignIn("u1");
+    const linkQuery = db.execute.mock.calls.map((c) => JSON.stringify(c[0])).find((t) => t.includes("FROM squad_directory_link"));
+    expect(linkQuery).toContain("status = 'ok'");
   });
 
   it("changes nothing when the squads already match", async () => {

@@ -363,6 +363,12 @@ export const squadMember = pgTable(
      * lead one squad and be a member of another. Every existing member starts as not a lead.
      */
     isLead: boolean("is_lead").notNull().default(false),
+    /**
+     * How the person got here. `directory`: through the squad's directory group, so the sync adds
+     * and removes them. `manual`: added by hand; the sync never removes them, even from a squad
+     * linked to a group, so a contractor who is not in the group can still be on the team.
+     */
+    source: text("source").$type<"directory" | "manual">().notNull().default("manual"),
   },
   (t) => [
     primaryKey({ name: "squad_member_pkey", columns: [t.squadId, t.userId] }),
@@ -379,8 +385,9 @@ export const squadMember = pgTable(
  * group's name and DN are kept as last seen, for the screen; `groupId` (AD: objectGUID) is what
  * is followed, so a renamed or moved group stays linked.
  *
- * Linked, the squad's members are the directory's to set: changing them by hand is refused until
- * the link is removed. The team-lead mark stays the platform's.
+ * Linked, the group's members are kept on the squad by the sync (squad_member.source
+ * "directory"). People can be added by hand as well ("manual"); the sync leaves them be. The
+ * team-lead mark stays the platform's.
  */
 export const squadDirectoryLink = pgTable(
   "squad_directory_link",
@@ -393,9 +400,35 @@ export const squadDirectoryLink = pgTable(
     groupDn: text("group_dn").notNull(),
     linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
     linkedBy: uuid("linked_by").references(() => user.id, { onDelete: "set null" }),
+    /** `rule`: approved from the groups the squad-group rule found. `manual`: linked by hand. */
+    origin: text("origin").$type<"manual" | "rule">().notNull().default("manual"),
+    /**
+     * `ok`; `gone`: the group no longer exists in the directory; `unmatched`: a group approved
+     * from the rule no longer matches it. Not ok, the squad is left as it is - members, projects
+     * and all - for an administrator to decide; nothing disappears overnight.
+     */
+    status: text("status").$type<"ok" | "gone" | "unmatched">().notNull().default("ok"),
+    statusSince: timestamp("status_since", { withTimezone: true }),
   },
   (t) => [uniqueIndex("squad_directory_link_group_uniq").on(t.groupId)],
 );
+
+/**
+ * Directory groups the squad-group rule found that no squad is linked to yet: they wait here
+ * for an administrator to make each a squad, link it to an existing squad, or dismiss it.
+ * Refreshed by every sync. A dismissed group stays dismissed, also if it disappears and returns.
+ */
+export const directoryGroupCandidate = pgTable("directory_group_candidate", {
+  /** The group's permanent id (AD: objectGUID). */
+  groupId: text("group_id").primaryKey(),
+  groupName: text("group_name").notNull(),
+  groupDn: text("group_dn").notNull(),
+  description: text("description"),
+  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+  dismissedBy: uuid("dismissed_by").references(() => user.id, { onDelete: "set null" }),
+});
 
 /**
  * A group granted to a squad. Follows the group: a project added to it later is visible to

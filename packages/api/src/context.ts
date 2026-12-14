@@ -162,9 +162,9 @@ export interface AppContext {
   adminMalicious: MaliciousAdminService;
   /** The organization's directory (Active Directory): connection, test, and a connector. */
   directory: DirectoryService;
-  /** Which squad takes its members from which directory group. */
+  /** Which squad takes its members from which directory group, and the groups waiting for approval. */
   directoryLinks: DirectoryLinksService;
-  /** Linked squads' members from their directory groups: preview, run, nightly. */
+  /** Linked squads' members from their directory groups, and the squad-group rule: preview, run, every N hours. */
   directorySync: DirectorySyncService;
   attributeDefinitions: AttributeDefinitionsService;
   /**
@@ -334,8 +334,8 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
 
   // The organization's directory: its module (directory/module.ts) switches and configures it.
   const directory = new DirectoryService({ db, config, audit });
-  const directoryLinks = new DirectoryLinksService({ db, audit, directory });
   const directorySync = new DirectorySyncService({ db, audit, directory, sessions, logger });
+  const directoryLinks = new DirectoryLinksService({ db, audit, directory, sync: directorySync });
 
   // Write side. (`audit` is built above, with the auth service that also writes to it.)
   const apiErrors = new ApiErrorService({ db });

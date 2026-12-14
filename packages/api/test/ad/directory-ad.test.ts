@@ -100,6 +100,19 @@ describe.skipIf(!server || !caFile)("Active Directory connector, against a real 
   });
 
   describe("groups", () => {
+    it("are all listed, or only those starting with given letters whatever their case", async () => {
+      const all = await connector().listGroups({});
+      expect(all.length).toBeGreaterThan(40);
+      const squads = (await connector().listGroups({ nameStartsWith: "squad" })).map((g) => g.name);
+      expect(squads).toEqual(expect.arrayContaining(["Squad Payments", "Squad Ledger", "Squad (Legacy)", "Squad Big"]));
+      expect(squads.every((n) => n.toLowerCase().startsWith("squad"))).toBe(true);
+    });
+
+    it("are listed under another base only from there", async () => {
+      expect(await connector().listGroups({ searchBase: "CN=Builtin,DC=corp,DC=example", nameStartsWith: "Squad" })).toEqual([]);
+      expect((await connector().listGroups({ searchBase: "CN=Builtin,DC=corp,DC=example" })).map((g) => g.name)).toContain("Administrators");
+    });
+
     it("finds groups by part of their name", async () => {
       const names = (await connector().findGroups("Squad")).map((g) => g.name);
       expect(names).toEqual(expect.arrayContaining(["Squad Payments", "Squad Ledger", "Squad (Legacy)", "Squad Big"]));

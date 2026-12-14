@@ -253,6 +253,13 @@
       "when": 1797079565974,
       "tag": "0035_project_instances",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797239522009,
+      "tag": "0036_directory_rule",
+      "breakpoints": true
     }
   ]
 }

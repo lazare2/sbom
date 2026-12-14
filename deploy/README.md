@@ -432,7 +432,8 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
   folder (on Windows Server: inside the machine, `/opt/sbom-platform/ca`), or pasted on the
   Directory page. Any Windows PC in the domain has it: `certmgr.msc` → Trusted Root Certification
   Authorities → the company's CA → Export, "Base-64 encoded X.509".
-- **Which AD groups are the development teams.**
+- **Which AD groups are the development teams**, and what their names have in common (they all
+  start with `adm`, say), or the OU they are in.
 - Whether **single sign-on gives the same address as AD's `mail`**. If SSO uses the sign-in name
   instead, choose `userPrincipalName` on the Directory page.
 
@@ -443,11 +444,18 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
    the step: server unreachable, certificate not trusted, StartTLS refused, encryption required,
    wrong password, wrong base DN. Then **Save connection**.
 2. Switch **Directory module on**.
-3. Under **Squads**, **Link to a group…** for each team. A linked squad's members can then no
-   longer be changed by hand (the **Team lead** tick still can). **Unlink** keeps the members
-   and makes them hand-managed again.
-4. **Sync now**. The first sync always waits: check its plan (who joins and leaves which squad,
-   which accounts are deactivated, who is not in the platform yet) and **Approve and apply**.
+3. Under **Squad Groups**, write a pattern for the team groups' names, a regular expression such
+   as `^adm` (names starting with adm), and optionally the OU they are in. **Show matching
+   groups** tries it on AD before you save. Matching ignores upper and lower case unless you untick
+   it, as AD does. **Save rule**.
+4. **Sync now**. The groups the rule matches appear under **Waiting For Approval**; none becomes a
+   squad on its own. For each: **Make a squad** (named after the group; you can change the name),
+   **Use a squad I have** (an existing squad then takes the group's members), or **Dismiss**.
+   A squad made here starts in no tribe: add it to one under Squads. You can still link a squad to
+   any group by hand under **Squads** → **Link to a group…**.
+5. The first sync always waits: check its plan (who joins and leaves which squad, which accounts
+   are deactivated, who is not in the platform yet) and **Approve and apply**. Approving a group
+   fills its new squad at once.
 
 ### How it behaves
 
@@ -457,13 +465,24 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
   the account (when *Create an account the first time somebody signs in* is on, under
   Authentication) and puts it straight into its squads. If AD does not answer within five
   seconds, the person signs in with their squads as they were.
-- **Nightly sync** at 03:00 **server time**, adjustable. The Windows Server machine and the
-  containers run on UTC; the Directory page shows the next run in your own time.
+- **Sync every hour**, adjustable from 1 to 24 hours under *How Often, and Safety Limits*, and
+  **Sync now** at any time. Each run also refreshes the waiting list and follows renamed groups.
+- **Members added by hand**: a linked squad can have extras who are not in the AD group, such as a
+  contractor. They are marked *added by hand* and the sync never removes them. People the group
+  brought are marked *from AD* and can only leave through AD. **Unlink** keeps everybody, as
+  added by hand. Linking an existing squad hands its present members to the group: the next sync
+  removes those who are not in it, within the safety limits.
+- **Renamed squads**: a squad can have its own name. The AD group's name stays visible next to it,
+  and the link follows the group's permanent id, so renaming either side never breaks it.
+- **Group gone, or no longer matching**: when a squad's group is deleted in AD (*Group gone*), or a
+  group approved from the rule is renamed so it no longer matches (*No longer matches the rule*),
+  the squad is left as it is, members and projects included, and marked. Decide yourself: link it
+  to another group, unlink it, or delete it.
 - **Disabled in AD**: removed from linked squads; an account that came from single sign-on is
   deactivated and signed out. Local accounts and administrators never are.
 - **Safety**: a sync waits for approval when it is the first one, would remove more than 10
   people or more than 25 % of a squad, or would leave a squad empty (limits adjustable). A sync
-  that cannot read AD completely changes nothing. A group deleted in AD leaves its squad as it is.
+  that cannot read AD completely changes nothing.
 - People in a linked group with no account here are listed; they get one at their first sign-in.
 - Every change is in the audit log.
 
@@ -471,7 +490,7 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
 
 With one colleague who agrees to help:
 
-1. Link their team's squad and **Sync now**: they appear in it.
+1. Approve their team's group (or link their squad) and **Sync now**: they appear in it.
 2. They sign in with single sign-on in a private window and see their team's projects.
 3. IT moves them to another team's AD group (one that is linked too); they sign in again and
    now see the new team's projects.

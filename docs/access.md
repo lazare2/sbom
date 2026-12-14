@@ -26,9 +26,12 @@ squad membership and *tribe manager* a mark on a tribe.
 Signing in works with a password, or with single sign-on (OpenID Connect, such as Microsoft Entra),
 set up under **Admin → People & access → Sign-in**.
 
-Squad members can also come from **Active Directory**: link a squad to a directory group under
-**Admin → People & access → Directory**, and it is updated every night and at sign-in. Setting it up
-is described in [deploy/README.md](../deploy/README.md#connecting-active-directory).
+Squad members can also come from **Active Directory**. A rule (a pattern on group names, such as
+`^adm`) finds the team groups, and an administrator approves each into a squad under
+**Admin → People & access → Directory**. A linked squad is updated every hour (adjustable) and at
+each sign-in. People can still be added to it by hand; those the group brought can only leave
+through AD. Setting it up is described in
+[deploy/README.md](../deploy/README.md#connecting-active-directory).
 
 For scripts, every person can create a personal token on the **API Access** page. It can do what its
 owner can, or only read.
