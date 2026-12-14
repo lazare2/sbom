@@ -8,7 +8,34 @@ import { openSecret, sealSecret } from "../../lib/secret-box.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { DirectoryError, type DirectoryConnector } from "./connector.js";
-import { LdapConnector } from "./ldap-connector.js";
+import { hintFor, LdapConnector } from "./ldap-connector.js";
+
+/** A test that has not finished by then is reported as an unreachable server. */
+const TEST_TIMEOUT_MS = 45_000;
+
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new DirectoryError("unreachable", `No answer within ${ms / 1000} seconds.`, "The server, or something in between, kept the connection open without answering.")),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A plain connection sends the password readable: only once an administrator has said so. */
+function requireConsentForPlain(conn: DirectoryConnection): void {
+  if (conn.security === "plain" && !conn.allowUnencrypted) {
+    throw new BadRequestError(
+      "A plain connection is unencrypted: the service account's password and everything read can be seen on the network. Tick the box to accept that, or use StartTLS or LDAPS.",
+    );
+  }
+}
 
 /** One setting row: the switch, the connection, its sealed password and the last test. */
 export const DIRECTORY_SETTING_KEY = "directory.connection";
@@ -50,7 +77,15 @@ export class DirectoryService {
     const v = raw as Partial<Stored>;
     return {
       enabled: v.enabled === true,
-      connection: v.connection && typeof v.connection === "object" ? (v.connection as StoredConnection) : null,
+      // Connections saved by 0.7.6 and earlier have no mode: they were all LDAPS.
+      connection:
+        v.connection && typeof v.connection === "object"
+          ? {
+              ...(v.connection as StoredConnection),
+              security: (v.connection as StoredConnection).security ?? "ldaps",
+              allowUnencrypted: (v.connection as StoredConnection).allowUnencrypted === true,
+            }
+          : null,
       passwordEnvelope: typeof v.passwordEnvelope === "string" ? v.passwordEnvelope : null,
       lastTest: v.lastTest && typeof v.lastTest === "object" ? (v.lastTest as DirectoryDiagnosis) : null,
     };
@@ -83,6 +118,7 @@ export class DirectoryService {
    * described the connection as it was.
    */
   async save(input: DirectoryConnection, actor: Actor): Promise<DirectorySettings> {
+    requireConsentForPlain(input);
     const current = await this.read();
     let envelope = current.passwordEnvelope;
     if (input.bindPassword !== undefined && input.bindPassword !== "") {
@@ -104,6 +140,7 @@ export class DirectoryService {
       targetId: DIRECTORY_SETTING_KEY,
       metadata: {
         servers: connection.servers,
+        security: connection.security,
         baseDn: connection.baseDn,
         bindUser: connection.bindUser,
         passwordChanged: bindPassword !== undefined && bindPassword !== "",
@@ -134,44 +171,76 @@ export class DirectoryService {
     if (!s.connection || !s.passwordEnvelope) {
       throw new DirectoryError("not_configured", "No directory connection is set up.");
     }
+    return this.build(s.connection, this.storedPassword(s.passwordEnvelope));
+  }
+
+  private build(connection: StoredConnection, bindPassword: string): DirectoryConnector {
+    const conn = { ...connection, bindPassword } as DirectoryConnection & { bindPassword: string };
+    return this.deps.connectorFor
+      ? this.deps.connectorFor(conn)
+      : new LdapConnector(conn, this.deps.config.GRYPE_DB_CA_DIR || null);
+  }
+
+  private storedPassword(envelope: string): string {
     const key = this.deps.config.SECRETS_KEY;
     if (!key) throw new DirectoryError("secrets_key_missing", "SECRETS_KEY is not set, so the stored password cannot be read.");
-    let bindPassword: string;
     try {
-      bindPassword = openSecret(s.passwordEnvelope, key);
+      return openSecret(envelope, key);
     } catch {
       throw new DirectoryError(
         "secrets_key_missing",
         "The stored password cannot be read (SECRETS_KEY changed since it was saved). Enter the password again.",
       );
     }
-    const conn = { ...s.connection, bindPassword } as DirectoryConnection & { bindPassword: string };
-    return this.deps.connectorFor
-      ? this.deps.connectorFor(conn)
-      : new LdapConnector(conn, this.deps.config.GRYPE_DB_CA_DIR || null);
   }
 
-  /** Runs the connection test and records its result for the screen. */
-  async test(): Promise<DirectoryDiagnosis> {
+  /**
+   * Runs the connection test. With no `draft`, on the saved connection, and the result is kept for
+   * the screen. With one, on the form as it is, unsaved: an empty password means the saved one,
+   * and nothing is kept, since the result describes a connection that does not exist yet.
+   *
+   * Always answers with a diagnosis, never throws, and gives up after TEST_TIMEOUT_MS so a server
+   * that never answers cannot leave the screen waiting.
+   */
+  async test(draft?: DirectoryConnection): Promise<DirectoryDiagnosis> {
+    const current = await this.read();
+    const security = (draft ?? current.connection)?.security ?? "ldaps";
     let result: DirectoryDiagnosis;
     try {
-      result = await (await this.connector()).test();
+      let connector: DirectoryConnector;
+      if (draft) {
+        requireConsentForPlain(draft);
+        const { bindPassword, ...connection } = draft;
+        if (connection.caCertificate === "") delete connection.caCertificate;
+        if (bindPassword) connector = this.build(connection, bindPassword);
+        else if (current.passwordEnvelope) connector = this.build(connection, this.storedPassword(current.passwordEnvelope));
+        else throw new DirectoryError("not_configured", "Enter the service account's password to test.");
+      } else {
+        connector = await this.connector();
+      }
+      result = await withTimeout(connector.test(), TEST_TIMEOUT_MS);
     } catch (error) {
-      const e = error instanceof DirectoryError ? error : new DirectoryError("search_failed", String(error));
+      const e =
+        error instanceof DirectoryError
+          ? error
+          : error instanceof BadRequestError
+            ? new DirectoryError("not_configured", error.message)
+            : new DirectoryError("search_failed", "The test failed unexpectedly.", String(error));
       result = {
         ok: false,
         code: e.code,
         summary: e.message,
-        hint: e.code === "not_configured" ? "Fill in the connection and save it first." : null,
+        hint: hintFor(e.code, security),
         detail: e.detail,
         server: null,
         sampleGroups: null,
+        security,
         at: new Date().toISOString(),
       };
     }
-    const current = await this.read();
-    await this.write({ ...current, lastTest: result });
-    return result;
+    if (draft) return { ...result, saved: false };
+    await this.write({ ...(await this.read()), lastTest: result });
+    return { ...result, saved: true };
   }
 
   async findGroups(query: string): Promise<DirectoryGroup[]> {

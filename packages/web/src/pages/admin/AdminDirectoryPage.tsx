@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import type { DirectoryDiagnosis, DirectoryEmailAttribute, DirectorySyncPerson, DirectorySyncPlan, DirectorySyncRun } from "@sbom/shared";
+import {
+  defaultDirectoryPort,
+  type DirectoryConnectionInput,
+  type DirectoryDiagnosis,
+  type DirectoryEmailAttribute,
+  type DirectorySecurity,
+  type DirectorySyncPerson,
+  type DirectorySyncPlan,
+  type DirectorySyncRun,
+} from "@sbom/shared";
 import {
   useDirectoryGroups,
   useDirectorySettings,
@@ -70,6 +79,8 @@ function ConnectionCard() {
   const stored = settings.data?.connection ?? null;
 
   const [servers, setServers] = useState("");
+  const [security, setSecurity] = useState<DirectorySecurity>("ldaps");
+  const [allowUnencrypted, setAllowUnencrypted] = useState(false);
   const [port, setPort] = useState("636");
   const [baseDn, setBaseDn] = useState("");
   const [bindUser, setBindUser] = useState("");
@@ -81,7 +92,9 @@ function ConnectionCard() {
   useEffect(() => {
     if (!stored) return;
     setServers(stored.servers.join(", "));
-    setPort(String(stored.port));
+    setSecurity(stored.security);
+    setAllowUnencrypted(stored.allowUnencrypted);
+    setPort(String(stored.port ?? defaultDirectoryPort(stored.security)));
     setBaseDn(stored.baseDn);
     setBindUser(stored.bindUser);
     setEmailAttribute(stored.emailAttribute);
@@ -90,43 +103,97 @@ function ConnectionCard() {
 
   const serverList = servers.split(/[\s,;]+/).map((s) => s.trim()).filter((s) => s !== "");
   const passwordAvailable = password !== "" || (stored?.passwordConfigured ?? false);
-  const complete = serverList.length > 0 && baseDn.trim() !== "" && bindUser.trim() !== "" && passwordAvailable && /^\d+$/.test(port);
+  const plain = security === "plain";
+  const complete =
+    serverList.length > 0 &&
+    baseDn.trim() !== "" &&
+    bindUser.trim() !== "" &&
+    passwordAvailable &&
+    /^\d+$/.test(port) &&
+    (!plain || allowUnencrypted);
   const changed =
     stored === null
       ? serverList.length > 0 || baseDn.trim() !== "" || bindUser.trim() !== "" || password !== ""
       : serverList.join(",") !== stored.servers.join(",") ||
-        Number(port) !== stored.port ||
+        security !== stored.security ||
+        allowUnencrypted !== stored.allowUnencrypted ||
+        Number(port) !== (stored.port ?? defaultDirectoryPort(stored.security)) ||
         baseDn.trim() !== stored.baseDn ||
         bindUser.trim() !== stored.bindUser ||
         password !== "" ||
         emailAttribute !== stored.emailAttribute ||
-        caCertificate.trim() !== (stored.caCertificate ?? "");
+        (plain ? "" : caCertificate.trim()) !== (stored.caCertificate ?? "");
 
-  async function onSave() {
-    await save.mutateAsync({
+  function form(): DirectoryConnectionInput {
+    return {
       type: "ldap",
       preset: "active-directory",
       servers: serverList,
+      security,
       port: Number(port),
+      allowUnencrypted: plain && allowUnencrypted,
       baseDn: baseDn.trim(),
       bindUser: bindUser.trim(),
       ...(password === "" ? {} : { bindPassword: password }),
       emailAttribute,
-      caCertificate: caCertificate.trim(),
-    });
-    // Cleared only after the save succeeded, so a rejected save keeps what was typed.
-    setPassword("");
+      caCertificate: plain ? "" : caCertificate.trim(),
+    };
   }
 
-  const verdict = test.data ?? settings.data?.lastTest ?? null;
+  async function onSave() {
+    await save.mutateAsync(form());
+    // Cleared only after the save succeeded, so a rejected save keeps what was typed.
+    setPassword("");
+    test.reset();
+  }
+
+  /** Changing the mode moves the port along, unless someone typed a port of their own. */
+  function onSecurity(next: DirectorySecurity) {
+    if (port === "" || Number(port) === defaultDirectoryPort(security)) setPort(String(defaultDirectoryPort(next)));
+    setSecurity(next);
+  }
+
+  // A form with changes is tested as it is, without saving; otherwise the saved connection.
+  const verdict = test.data ?? (changed ? null : settings.data?.lastTest ?? null);
 
   return (
     <Card>
       <CardHeader
         title="Active Directory Connection"
-        subtitle="LDAPS only (encrypted). A read-only service account is enough: the platform never changes anything in the directory."
+        subtitle="A read-only service account is enough: the platform never changes anything in the directory."
       />
       <div className="space-y-4 p-4 pt-0">
+        <FormRow
+          label="Connection"
+          htmlFor="dir-security"
+          hint="LDAPS and StartTLS are encrypted and check the server's certificate. Use plain only if your directory offers neither."
+        >
+          <Select
+            id="dir-security"
+            value={security}
+            onChange={onSecurity}
+            options={[
+              { value: "ldaps", label: "LDAPS (port 636): encrypted" },
+              { value: "starttls", label: "StartTLS (port 389): encrypted" },
+              { value: "plain", label: "Plain LDAP (port 389): not encrypted" },
+            ]}
+          />
+        </FormRow>
+
+        {plain ? (
+          <div className="space-y-2 rounded-md border border-warn bg-warn-subtle px-3 py-2 text-xs text-warn">
+            <p>
+              Not encrypted. The service account's password and everything read from the directory cross the network
+              readable. Anyone who can watch that traffic can take the password.
+            </p>
+            <Checkbox
+              checked={allowUnencrypted}
+              onChange={setAllowUnencrypted}
+              label="I understand, and accept a connection that is not encrypted"
+            />
+          </div>
+        ) : null}
+
         <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
           <FormRow
             label="Domain controllers"
@@ -135,7 +202,7 @@ function ConnectionCard() {
           >
             <TextInput id="dir-servers" value={servers} onChange={setServers} placeholder="dc1.corp.example, dc2.corp.example" />
           </FormRow>
-          <FormRow label="Port" htmlFor="dir-port" hint="LDAPS: 636">
+          <FormRow label="Port" htmlFor="dir-port" hint={security === "ldaps" ? "Usually 636" : "Usually 389"}>
             <TextInput id="dir-port" value={port} onChange={setPort} />
           </FormRow>
         </div>
@@ -184,24 +251,31 @@ function ConnectionCard() {
           />
         </FormRow>
 
-        <FormRow
-          label="CA certificate (optional)"
-          htmlFor="dir-ca"
-          hint="The certificates in the installation's ca folder are trusted already - your organization's root usually belongs there. Paste one here only if it is not."
-        >
-          <Textarea id="dir-ca" value={caCertificate} onChange={setCaCertificate} rows={3} placeholder="-----BEGIN CERTIFICATE-----" />
-        </FormRow>
+        {plain ? null : (
+          <FormRow
+            label="CA certificate (optional)"
+            htmlFor="dir-ca"
+            hint="The certificates in the installation's ca folder are trusted already - your organization's root usually belongs there. Paste one here only if it is not."
+          >
+            <Textarea id="dir-ca" value={caCertificate} onChange={setCaCertificate} rows={3} placeholder="-----BEGIN CERTIFICATE-----" />
+          </FormRow>
+        )}
 
-        <FormError error={save.error} />
+        <FormError error={save.error ?? test.error} />
 
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" disabled={!complete || !changed || save.isPending} onClick={() => void onSave()}>
             {save.isPending ? "Saving…" : "Save connection"}
           </Button>
-          <Button disabled={stored === null || changed || test.isPending} onClick={() => void test.mutateAsync()}>
+          <Button
+            disabled={!complete || test.isPending}
+            onClick={() => void test.mutateAsync(changed ? form() : undefined).catch(() => undefined)}
+          >
             {test.isPending ? "Testing…" : "Test connection"}
           </Button>
-          {changed && stored !== null ? <span className="text-xs text-text-faint">Save first: the test uses the saved connection.</span> : null}
+          {changed && complete ? (
+            <span className="text-xs text-text-faint">Tests what is on the form. Nothing is saved until you click Save.</span>
+          ) : null}
         </div>
 
         {verdict ? <Verdict verdict={verdict} /> : null}
@@ -215,6 +289,8 @@ function Verdict({ verdict }: { verdict: DirectoryDiagnosis }) {
     <div className="space-y-1 rounded-md border border-border-base p-3">
       <div className="flex items-center gap-2">
         <Badge tone={verdict.ok ? "ok" : "danger"}>{verdict.ok ? "Working" : "Failed"}</Badge>
+        {verdict.ok && verdict.security === "plain" ? <Badge tone="warn">Not encrypted</Badge> : null}
+        {verdict.saved === false ? <Badge tone="neutral">Not saved yet</Badge> : null}
         <span className="text-xs text-text-muted">{verdict.code}</span>
         <span className="text-xs text-text-faint">{new Date(verdict.at).toLocaleString()}</span>
       </div>

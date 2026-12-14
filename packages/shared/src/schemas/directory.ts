@@ -6,7 +6,7 @@ import { z } from "zod";
  * Read only, ever: the platform searches groups and people and never writes. Sign-in stays single
  * sign-on; the directory decides which squads a person is in, not whether they may sign in.
  *
- * Connectors are kinds of directory. `ldap` speaks LDAP over TLS; its preset only fills in the
+ * Connectors are kinds of directory. `ldap` speaks LDAP; its preset only fills in the
  * attribute names a kind of LDAP server uses, so Active Directory and later OpenLDAP or FreeIPA are one
  * connector. Another protocol (Microsoft Graph for Entra ID) would be another connector, and
  * the code above the connectors does not change.
@@ -24,7 +24,25 @@ export type DirectoryPreset = (typeof directoryPresets)[number];
 export const directoryEmailAttributes = ["mail", "userPrincipalName"] as const;
 export type DirectoryEmailAttribute = (typeof directoryEmailAttributes)[number];
 
-/** A host name or address, optionally with `:port`. No scheme: the connection is always TLS. */
+/**
+ * How the connection is protected.
+ *
+ * - `ldaps`: TLS from the first byte, usually port 636.
+ * - `starttls`: plain LDAP on 389 that switches to TLS before anything is sent. As safe as LDAPS;
+ *   the same certificate is checked.
+ * - `plain`: no encryption. The service account's password and everything read cross the network
+ *   readable. Only for directories that offer nothing else, and only once an administrator has
+ *   said so (`allowUnencrypted`).
+ */
+export const directorySecurityModes = ["ldaps", "starttls", "plain"] as const;
+export type DirectorySecurity = (typeof directorySecurityModes)[number];
+
+/** The port a mode uses when none is given. */
+export function defaultDirectoryPort(security: DirectorySecurity): number {
+  return security === "ldaps" ? 636 : 389;
+}
+
+/** A host name or address, optionally with `:port`. No scheme: `security` says how to connect. */
 const hostSchema = z
   .string()
   .trim()
@@ -37,8 +55,12 @@ export const directoryConnectionInputSchema = z.object({
   preset: z.enum(directoryPresets).default("active-directory"),
   /** Domain controllers / LDAP servers, tried in order. */
   servers: z.array(hostSchema).min(1, "at least one server").max(10),
-  /** LDAPS. 636 is the standard port; plain LDAP (389) without TLS is not offered. */
-  port: z.number().int().min(1).max(65535).default(636),
+  /** Missing on connections saved by 0.7.6 and earlier, which were all LDAPS. */
+  security: z.enum(directorySecurityModes).default("ldaps"),
+  /** Omitted: 636 for LDAPS, 389 otherwise. A server written as host:port overrides it. */
+  port: z.number().int().min(1).max(65535).optional(),
+  /** Must be true to save a `plain` connection: the administrator accepts it is unencrypted. */
+  allowUnencrypted: z.boolean().default(false),
   /** Where people and groups are searched, e.g. DC=corp,DC=example. */
   baseDn: z.string().trim().min(3, "required, e.g. DC=corp,DC=example").max(500),
   /** The read-only service account: a user principal name, DOMAIN\name, or a DN. */
@@ -60,6 +82,14 @@ export const directoryConnectionInputSchema = z.object({
 export type DirectoryConnectionInput = z.input<typeof directoryConnectionInputSchema>;
 export type DirectoryConnection = z.output<typeof directoryConnectionInputSchema>;
 
+/**
+ * Tests a connection. With no body, the saved one. With a connection, that one, without saving it:
+ * an omitted password means the saved password.
+ */
+export const directoryTestRequestSchema = z.object({
+  connection: directoryConnectionInputSchema.optional(),
+});
+
 export const directoryGroupSearchSchema = z.object({
   q: z.string().trim().min(2, "at least two characters").max(100),
 });
@@ -72,6 +102,8 @@ export const directoryDiagnosisCodes = [
   "unreachable",
   "tls_untrusted",
   "tls_failed",
+  /** The server refuses to sign in over an unencrypted connection. */
+  "encryption_required",
   "bind_rejected",
   "base_dn_not_found",
   "search_failed",
@@ -91,6 +123,10 @@ export interface DirectoryDiagnosis {
   server: string | null;
   /** How many groups a sample search found, once the search was reached. */
   sampleGroups: number | null;
+  /** How the connection was protected, so the screen can warn about a plain one. */
+  security?: DirectorySecurity;
+  /** False when the form was tested before saving: the result is not kept. */
+  saved?: boolean;
   at: string;
 }
 

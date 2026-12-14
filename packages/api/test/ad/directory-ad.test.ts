@@ -16,6 +16,8 @@ import { LdapConnector } from "../../src/modules/directory/ldap-connector.js";
  */
 const server = process.env.AD_TEST_SERVER;
 const caFile = process.env.AD_TEST_CA_FILE;
+/** The same domain controller's port 389, for StartTLS and plain. */
+const plainServer = process.env.AD_TEST_PLAIN_SERVER;
 
 describe.skipIf(!server || !caFile)("Active Directory connector, against a real domain controller", () => {
   let caDir: string;
@@ -69,6 +71,31 @@ describe.skipIf(!server || !caFile)("Active Directory connector, against a real 
       const result = await connector({ servers: ["localhost:1", server!] }).test();
       expect(result.code).toBe("ok");
       expect(result.server).toBe(server);
+    });
+  });
+
+  describe.skipIf(!plainServer)("on port 389", () => {
+    it("StartTLS switches to TLS before signing in, checking the certificate like LDAPS", async () => {
+      const result = await connector({ servers: [plainServer!], security: "starttls" }).test();
+      expect(result.code, result.detail ?? "").toBe("ok");
+      expect(result.summary).toMatch(/with StartTLS/);
+    });
+
+    it("StartTLS with a certificate nobody trusts is refused, not downgraded", async () => {
+      expect((await connector({ servers: [plainServer!], security: "starttls" }, null).test()).code).toBe("tls_untrusted");
+    });
+
+    it("plain signs in unencrypted and says so", async () => {
+      const result = await connector({ servers: [plainServer!], security: "plain", allowUnencrypted: true }).test();
+      expect(result.code, result.detail ?? "").toBe("ok");
+      expect(result.summary).toMatch(/unencrypted/);
+      expect((await connector({ servers: [plainServer!], security: "plain" }).findGroups("Squad")).length).toBeGreaterThan(3);
+    });
+
+    it("LDAPS against the plain port fails as a TLS problem, with advice", async () => {
+      const result = await connector({ servers: [plainServer!], security: "ldaps" }).test();
+      expect(["tls_failed", "unreachable"]).toContain(result.code);
+      expect(result.hint).not.toBeNull();
     });
   });
 

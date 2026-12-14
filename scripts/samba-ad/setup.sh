@@ -14,7 +14,9 @@ if [ ! -f /var/lib/samba/private/sam.ldb ]; then
   printf 'subjectAltName=DNS:localhost,DNS:host.docker.internal,IP:127.0.0.1\n' > san.ext
   openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out server.pem -days 30 -extfile san.ext 2>/dev/null
   chmod 600 server.key
-  sed -i '/^\[global\]/a \	tls enabled = yes\n\ttls keyfile = /tls/server.key\n\ttls certfile = /tls/server.pem\n\ttls cafile = /tls/ca.pem' /etc/samba/smb.conf
+  # Simple binds over plain LDAP are allowed, as some real domains still do, so the platform's
+  # plain mode is tested for real; StartTLS on 389 uses the same certificate as LDAPS.
+  sed -i '/^\[global\]/a \	tls enabled = yes\n\ttls keyfile = /tls/server.key\n\ttls certfile = /tls/server.pem\n\ttls cafile = /tls/ca.pem\n\tldap server require strong auth = no' /etc/samba/smb.conf
 
   samba-tool user create svc-sbom 'Svc-pass-2026!' >/dev/null
   samba-tool user create alice 'User-pass-2026!' --mail-address=Alice@corp.example --given-name=Alice --surname=Anders >/dev/null
