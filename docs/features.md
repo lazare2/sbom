@@ -32,7 +32,8 @@ lines, with the severities an administrator chose), then the same table as **Pro
 squad's projects. Below are accepted risks (those ending soon first) and the
 last four weeks. Leads see the squads they lead; administrators see every squad, the ones they lead
 first. Each squad is a section that loads when opened, so the page stays quick with many squads.
-It downloads as a PDF. Target dates are set under **Admin → System →
+It downloads as a PDF with the same cards and table (without the squad and tribe columns, for
+room; with Medium and Low shown, App and Runtime image are two tables). Target dates are set under **Admin → System →
 Configuration**.
 
 ## Environments

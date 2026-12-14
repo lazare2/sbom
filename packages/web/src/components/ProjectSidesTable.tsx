@@ -159,25 +159,6 @@ function HalfCells({ row, half, severities }: { row: SidesRow; half: "app" | "os
   );
 }
 
-/** Each half's findings by severity, added up over projects of one environment; and how many were not checked. */
-export function sideTotals(rows: SidesRow[]) {
-  const zero = () => ({ critical: 0, high: 0, medium: 0, low: 0 });
-  const out = { app: zero(), os: zero(), checked: 0, notChecked: 0 };
-  for (const r of rows) {
-    const s = r.vulnerabilities?.bySide;
-    if (!s) {
-      out.notChecked += 1;
-      continue;
-    }
-    out.checked += 1;
-    for (const k of ["critical", "high", "medium", "low"] as const) {
-      out.app[k] += s.app[k];
-      out.os[k] += s.os[k];
-    }
-  }
-  return out;
-}
-
 /** The table's columns for a download: the same figures, each half apart. */
 export function sidesExportColumns(severities: ColumnSeverity[]): ExportColumn<SidesRow>[] {
   const half = (h: "app" | "os", label: string): ExportColumn<SidesRow>[] => [

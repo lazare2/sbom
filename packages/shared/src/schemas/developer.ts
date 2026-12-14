@@ -267,19 +267,6 @@ export interface ActionPlanResponse {
 
 // --- My teams (team lead view) -----------------------------------------------------------
 
-export interface TeamLateAction {
-  instanceId: string;
-  /** Where it is at the current addresses. Added as an answer is sent; absent once deleted. */
-  projectId?: string;
-  environmentId?: string;
-  projectName: string;
-  title: string;
-  urgency: Urgency;
-  dueAt: string;
-  dueRule: string;
-  clears: number;
-}
-
 export interface TeamAcceptedRisk {
   id: string;
   vulnerabilityId: string;
@@ -315,15 +302,24 @@ export interface TeamTrendPoint {
   projectsCounted: number;
 }
 
+/** Findings by severity, one half of a squad's projects added up (one environment). */
+export interface TeamSeverityTotals {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+}
+
 export interface MyTeam {
   squadId: string;
   name: string;
-  projects: MyProject[];
-  /** The same projects as the projects list shows them: each half's packages and findings, apart. */
+  /** The squad's projects as the projects list shows them: each half's packages and findings, apart. */
   projectRows: ProjectInstanceSummary[];
-  statusCounts: Record<ProjectStatus, number>;
-  /** Action lines past their target date, latest-due first. */
-  lateActions: TeamLateAction[];
+  /**
+   * The projects' findings added up, their own dependencies (app) and runtime images (os) apart.
+   * Projects not checked yet are left out and counted in `notChecked`; with none checked, both are null.
+   */
+  totals: { app: TeamSeverityTotals | null; os: TeamSeverityTotals | null; notChecked: number };
   acceptedRisks: TeamAcceptedRisk[];
   trend: TeamTrendPoint[];
 }
@@ -332,6 +328,8 @@ export interface MyTeamsResponse {
   teams: MyTeam[];
   /** `lead`: the squads the person leads. `admin`: every squad, for an administrator (those they lead first). */
   viewAs: "lead" | "admin";
+  /** The severities an administrator chose to show: what the PDF's columns are. */
+  severities: Array<"critical" | "high" | "medium" | "low">;
   generatedAt: string;
 }
 

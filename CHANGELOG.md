@@ -95,7 +95,9 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 - **My Teams.** A search box finds squads by name. An open squad starts with cards for its
   projects and its findings (App and Runtime image on separate lines, never added together), then
   the same table as the projects list for that squad's projects. Late actions are no longer listed
-  there; each project's action plan still shows them, and so does the My Teams PDF.
+  there; each project's action plan still shows them. The My Teams PDF has the same cards and
+  table (without the squad and tribe columns, for room), and opening a squad is faster: it no
+  longer reads every late project's action plan.
 
 ### Fixed
 

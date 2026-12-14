@@ -9,7 +9,7 @@ import { withEnvironment } from "../lib/api.ts";
 import { useMyTeam, useMyTeamsIndex, useRoleName } from "../lib/queries.ts";
 import { formatNumber } from "../lib/format.ts";
 import { useClientSort } from "../lib/useSort.ts";
-import { ProjectSidesTable, sidesExportColumns, sideTotals, type SidesRow, type SidesSortField } from "../components/ProjectSidesTable.tsx";
+import { ProjectSidesTable, sidesExportColumns, type SidesRow, type SidesSortField } from "../components/ProjectSidesTable.tsx";
 import { useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
 
 const SEVERITY_TEXT: Record<ColumnSeverity, string> = {
@@ -85,14 +85,14 @@ function sideValue(row: SidesRow, field: SidesSortField): string | number | null
  * projects' own dependencies and their runtime images on separate lines (never one sum).
  */
 function TeamCards({ team, severities }: { team: MyTeam; severities: ColumnSeverity[] }) {
-  const totals = sideTotals(team.projectRows);
+  const totals = team.totals;
   const label = "text-[11px] font-semibold tracking-wide text-text-faint uppercase";
-  const line = (name: string, counts: Record<ColumnSeverity, number>) => (
+  const line = (name: string, counts: Record<ColumnSeverity, number> | null) => (
     <>
       <span className="self-center text-xs text-text-muted">{name}</span>
       {severities.map((sev) => (
-        <span key={sev} className={`nums text-right text-lg font-semibold ${counts[sev] > 0 ? SEVERITY_TEXT[sev] : "text-text-faint"}`}>
-          {totals.checked === 0 ? "–" : formatNumber(counts[sev])}
+        <span key={sev} className={`nums text-right text-lg font-semibold ${counts && counts[sev] > 0 ? SEVERITY_TEXT[sev] : "text-text-faint"}`}>
+          {counts ? formatNumber(counts[sev]) : "–"}
         </span>
       ))}
     </>
