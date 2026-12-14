@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router";
 import type { Environment } from "@sbom/shared";
+import { defaultEnvironment, environmentFromLink } from "./choose.ts";
 import { api, setRequestEnvironment } from "../lib/api.ts";
 import { Card, EmptyState, LoadingBlock, ErrorBanner } from "../components/ui.tsx";
 
@@ -45,6 +47,9 @@ function readStored(): string | null {
   }
 }
 
+/** The address parameter naming the environment, so a copied link opens the same one. */
+const URL_PARAM = "environment";
+
 function writeStored(id: string): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, id);
@@ -65,6 +70,7 @@ function writeStored(id: string): void {
 export function EnvironmentProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(readStored);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const query = useQuery({
     queryKey: ["environments"],
@@ -81,7 +87,8 @@ export function EnvironmentProvider({ children }: { children: ReactNode }) {
     user who cannot use the platform at all until somebody tells them to clear their
     browser storage.
   */
-  const current = environments.find((e) => e.id === selectedId) ?? environments[0] ?? null;
+  const fromLink = environmentFromLink(environments, searchParams.get(URL_PARAM));
+  const current = fromLink ?? environments.find((e) => e.id === selectedId) ?? defaultEnvironment(environments);
 
   /*
     Set during render, before children exist. An effect would run after the first child
@@ -93,6 +100,19 @@ export function EnvironmentProvider({ children }: { children: ReactNode }) {
     (id: string) => {
       writeStored(id);
       setSelectedId(id);
+      shownId.current = id;
+      // The address names the environment too, or the link's choice would win over this one.
+      const name = environments.find((e) => e.id === id)?.name;
+      if (name) {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set(URL_PARAM, name);
+            return next;
+          },
+          { replace: true },
+        );
+      }
 
       /*
         Every cached answer belonged to the estate that was selected when it was fetched,
@@ -113,8 +133,53 @@ export function EnvironmentProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [queryClient],
+    [queryClient, environments, setSearchParams],
   );
+
+  /*
+    A link's environment becomes the remembered choice. Nothing is cleared here: the page has
+    used the link's environment from its first render, and clearing would throw away answers
+    still on their way (a page waiting on one then waits for ever).
+  */
+  useEffect(() => {
+    if (fromLink && fromLink.id !== selectedId) {
+      writeStored(fromLink.id);
+      setSelectedId(fromLink.id);
+    }
+  }, [fromLink, selectedId]);
+
+  /*
+    The environment shown changed without the switcher (the back button to a link naming
+    another one): the previous one's answers are reset, which also asks again for every answer
+    on screen. The switcher clears them itself, before the change, and moves this marker so it
+    is not done twice.
+  */
+  const shownId = useRef<string | null>(current?.id ?? null);
+  useEffect(() => {
+    if (!current) return;
+    if (shownId.current !== null && shownId.current !== current.id) {
+      void queryClient.resetQueries({
+        predicate: (query) => {
+          const root = query.queryKey[0];
+          return root !== "auth" && root !== "environments";
+        },
+      });
+    }
+    shownId.current = current.id;
+  }, [current, queryClient]);
+
+  // The address always names the environment shown, so any copied link reopens it.
+  useEffect(() => {
+    if (!current || searchParams.get(URL_PARAM) === current.name || fromLink) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set(URL_PARAM, current.name);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [current, fromLink, searchParams, setSearchParams]);
 
   const value = useMemo<EnvironmentContextValue | null>(
     () => (current ? { environments, current, select } : null),
