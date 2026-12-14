@@ -10,6 +10,7 @@ import type {
   PackageRecommendation,
   VersionCheck,
   MyTeam,
+  SignInPage,
   MyTeamsIndex,
   MyTeamsResponse,
   TargetDates,
@@ -701,6 +702,15 @@ export function useOidcSettings() {
  * sign in while an administrator happened to have this screen open, and a queue that only
  * updates on a reload is a queue whose badge is wrong for as long as the tab stays put.
  */
+/** Admin > Users > Sign-ins: the sign-in log, a page at a time. */
+export function useSignIns(params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["admin", "sign-ins", params],
+    queryFn: () => api.get<SignInPage>(`/admin/sign-ins${toQueryString(params)}`),
+    placeholderData: (previous) => previous,
+  });
+}
+
 export function useAccessRequests(status: AccessRequestStatus = "pending") {
   return useQuery({
     queryKey: queryKeys.accessRequests(status),

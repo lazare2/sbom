@@ -9,6 +9,7 @@
 - An account an administrator creates **sees every project to begin with**. To limit it, open
   **Admin → People & access → Users**, find the person and use **Edit Access**.
 - An account created by single sign-on sees **nothing** until it is given a project or a squad.
+  Someone AD puts in a linked squad gets an account at their first sign-in, already on that squad.
 
 ## The four roles
 
@@ -72,6 +73,21 @@ name come from the `given_name`/`family_name` claims, or are split from `name` w
 the provider sends only that (Entra's default), and are filled only while empty, so a
 correction typed by an admin is never overwritten. The creation is audited as
 `user.provision` with no actor.
+
+**Squad members from AD** get an account at their first sign-in whatever that setting says, and
+whatever the allowed domains: an administrator approved their squad's AD group, and that is the
+decision. The account is a Member on its AD squads, sees their projects and nothing else, and is
+tied to the AD person at once. Someone in no linked squad is handled by the setting above: an
+account that sees nothing, or a place on the waiting list under Users.
+
+## Sign-ins
+
+**Admin → People & access → Users → Sign-ins** lists every sign-in attempt of the last 90 days,
+newest first: when, the user name, how (password, single sign-on, AD password), the result,
+whether it created the account, the squads it added, and the IP address. Filter by user name,
+method or result (signed in, refused, account created). On a refused attempt the user name is
+whatever was typed, so it proves nothing about who tried. Passwords are never kept. Older rows are
+removed as new ones arrive.
 
 An optional domain list limits which addresses get an account; anything outside it,
 or a token with no address, goes to the access-request queue as before. An address

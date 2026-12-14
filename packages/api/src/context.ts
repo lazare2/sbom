@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { getConfig, type Config } from "./config.js";
 import { getDb, type Database } from "./db/client.js";
 import { AccessRequestService } from "./modules/auth/access-request.service.js";
+import { SignInLogService } from "./modules/auth/sign-in-log.service.js";
 
 import { ApiTokenService } from "./modules/auth/api-token.service.js";
 import { AuthService } from "./modules/auth/auth.service.js";
@@ -82,6 +83,7 @@ export interface AppContext {
   sessions: SessionService;
   auth: AuthService;
   accessRequests: AccessRequestService;
+  signInLog: SignInLogService;
 
   apiTokens: ApiTokenService;
   ingestTokens: IngestTokenService;
@@ -227,12 +229,16 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   // Needs only the pool, and the sign-in path records the accounts it provisions through it.
   const audit = new AuditService({ db });
 
+  // Every sign-in attempt, for Admin > Users > Sign-ins.
+  const signInLog = new SignInLogService({ db, logger });
+
   const auth = new AuthService({
     db,
     config,
     providers,
     sessions,
     accessRequests,
+    signInLog,
     logger,
     audit,
     /*
@@ -360,6 +366,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     sessions,
     auth,
     accessRequests,
+    signInLog,
     apiTokens,
     ingestTokens,
     ingestion,

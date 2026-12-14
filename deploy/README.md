@@ -461,9 +461,10 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
 
 - **Matching**: by email the first time, then by the person's permanent AD id. A changed address
   in AD is followed; an address that now belongs to a different AD person is refused and shown.
-- **Sign-in**: every single sign-on reads the person's AD groups at once. A first sign-in creates
-  the account (when *Create an account the first time somebody signs in* is on, under
-  Authentication) and puts it straight into its squads. If AD does not answer within five
+- **Sign-in**: every single sign-on reads the person's AD groups at once. Someone with no account
+  who is in a linked squad's group gets one at once, on those squads, even with *Create an account
+  the first time somebody signs in* off. Anyone else follows that setting. Each attempt shows under
+  Users → **Sign-ins**. If AD does not answer within five
   seconds, the person signs in with their squads as they were.
 - **Sync every hour**, adjustable from 1 to 24 hours under *How Often, and Safety Limits*, and
   **Sync now** at any time. Each run also refreshes the waiting list and follows renamed groups.

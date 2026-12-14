@@ -436,6 +436,32 @@ export const squadDirectoryMember = pgTable(
 );
 
 /**
+ * Every sign-in attempt, kept 90 days, for Admin > Users > Sign-ins: who, when, how, whether it
+ * worked, and whether it created the account or brought squads. Never holds a password.
+ */
+export const signInEvent = pgTable(
+  "sign_in_event",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** The account, when one was found or created. */
+    userId: uuid("user_id").references(() => user.id, { onDelete: "set null" }),
+    /** What identified the person: the typed user name, or the address single sign-on gave. */
+    login: text("login").notNull(),
+    /** password | sso | ad */
+    method: text("method").notNull(),
+    /** ok, or why not: wrong_password, no_account, inactive, identity_conflict, local_account, unavailable, ... */
+    outcome: text("outcome").notNull(),
+    accountCreated: boolean("account_created").notNull().default(false),
+    /** Names of the squads this sign-in added the person to. */
+    squadsAdded: text("squads_added").array().notNull().default(sql`'{}'::text[]`),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+  },
+  (t) => [index("sign_in_event_at_idx").on(t.at), index("sign_in_event_user_idx").on(t.userId)],
+);
+
+/**
  * Directory groups the squad-group rule found that no squad is linked to yet: they wait here
  * for an administrator to make each a squad, link it to an existing squad, or dismiss it.
  * Refreshed by every sync. A dismissed group stays dismissed, also if it disappears and returns.

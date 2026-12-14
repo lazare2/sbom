@@ -1010,6 +1010,14 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "Every member of every squad in the tribe sees these projects, in every environment. " +
       "The `tribe` attribute of each project is rewritten in every environment to match.",
   },
+  "GET /api/v1/admin/sign-ins": {
+    summary: "Every sign-in attempt of the last 90 days, newest first.",
+    tag: "Admin: users",
+    auth: "admin",
+    notes:
+      "Filters: `search` (user name or account), `method` (password, sso, ad), `result` (ok, refused, " +
+      "created). On a refusal `login` is what was typed, not proof of who it was. Passwords are never stored.",
+  },
   "GET /api/v1/admin/access-requests": {
     summary: "People the directory authenticated who have no account here.",
     tag: "Admin: users",
