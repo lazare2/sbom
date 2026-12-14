@@ -1,16 +1,17 @@
 import { eq, sql } from "drizzle-orm";
-import { emailDomainAllowed, type SessionUser, type SignInMethod, type SignInOutcome } from "@sbom/shared";
+import { AD_SIGN_IN_LOCK_MINUTES, AD_SIGN_IN_MAX_FAILURES, emailDomainAllowed, type SessionUser, type SignInMethod, type SignInOutcome } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { user, type UserRow } from "../../db/schema.js";
 import { ForbiddenError, UnauthorizedError } from "../../lib/errors.js";
-import { hashPassword, verifyPassword } from "./password.js";
+import { burnPasswordTiming, hashPassword, verifyPassword } from "./password.js";
 import { AuthProviderRegistry, type AuthContext, type AuthCredentials } from "./provider.js";
 import type { IssuedSession, SessionService } from "./session.service.js";
 import type { VerifiedIdentity } from "../../services/auth/id-token.js";
 import type { AccessRequestService } from "./access-request.service.js";
 import type { AuditService } from "../admin/audit.service.js";
 import type { SignInLogService } from "./sign-in-log.service.js";
+import type { DirectoryPasswordSignInService } from "../directory/password-sign-in.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 
 export interface LoginOutcome {
@@ -114,7 +115,9 @@ export class AuthService {
         accountFromSquads?(email: string): Promise<{ personId: string; squads: string[] } | null>;
       };
       /** Where every attempt is written, for Admin > Users > Sign-ins. Optional in tests. */
-      signInLog?: Pick<SignInLogService, "record">;
+      signInLog?: Pick<SignInLogService, "record"> & Partial<Pick<SignInLogService, "recentAdFailures">>;
+      /** Signing in with the AD password (the directory module). A thunk, built after this service. */
+      directoryPassword?: () => Pick<DirectoryPasswordSignInService, "working" | "person" | "check">;
     },
   ) {}
 
@@ -135,6 +138,21 @@ export class AuthService {
       .limit(1);
     const log = (outcome: SignInOutcome, method: SignInMethod, userId?: string) =>
       this.deps.signInLog?.record({ userId: userId ?? existing?.id ?? null, login: credentials.email, method, outcome }, ctx);
+
+    /*
+      Accounts with a platform password keep it, so an administrator's local account works when
+      AD does not. Every other user name (an AD sign-in name, DOMAIN\name, or the address of an
+      account made by single sign-on) is AD's to check, when AD password sign-in is on.
+    */
+    if (existing?.authProvider !== "local") {
+      const ad = this.deps.directoryPassword?.();
+      if (ad && (await ad.working())) return this.adLogin(credentials, ctx, ad);
+    }
+    // An account no registered provider handles (made by single sign-on): same answer as a wrong password.
+    if (existing && !providers.get(existing.authProvider)) {
+      await log("wrong_password", "password");
+      throw new UnauthorizedError("Invalid email or password");
+    }
 
     // An existing row's provider column decides who handles it. Only when there
     // is no row do we offer the attempt to providers that can provision.
@@ -364,6 +382,126 @@ export class AuthService {
     return { ok: true, user: account, session };
   }
 
+  /**
+   * A login-form sign-in checked by AD. The account is found by the AD person (then by email),
+   * so the same person reaches the same account by single sign-on or by AD password. Someone in a
+   * linked squad with no account gets one, as at single sign-on; anyone else waits for approval.
+   * It checks the AD password only: the two-step check of single sign-on does not apply.
+   */
+  private async adLogin(
+    credentials: AuthCredentials,
+    ctx: AuthContext,
+    ad: Pick<DirectoryPasswordSignInService, "person" | "check">,
+  ): Promise<LoginOutcome> {
+    const { db, sessions, accessRequests, signInLog } = this.deps;
+    const trace: SignInTrace & { directoryId: string | null } = { userId: null, accountCreated: false, squadsAdded: [], directoryId: null };
+    const log = (outcome: SignInOutcome) =>
+      signInLog?.record(
+        {
+          userId: trace.userId,
+          login: credentials.email,
+          method: "ad",
+          outcome,
+          accountCreated: trace.accountCreated,
+          squadsAdded: trace.squadsAdded,
+          directoryId: trace.directoryId,
+        },
+        ctx,
+      );
+    const refuse = async (outcome: SignInOutcome, error: Error): Promise<never> => {
+      await log(outcome);
+      throw error;
+    };
+    const generic = () => new UnauthorizedError("Invalid user name or password");
+    const unavailable = () => new UnauthorizedError("Sign-in with your AD password is not available right now. Try again shortly.");
+
+    const person = await ad.person(credentials.email);
+    if (person === "unavailable") return refuse("unavailable", unavailable());
+    if (person === null) {
+      await burnPasswordTiming(credentials.password);
+      return refuse("wrong_password", generic());
+    }
+    trace.directoryId = person.id;
+
+    const failures = (await signInLog?.recentAdFailures?.(person.id, AD_SIGN_IN_LOCK_MINUTES)) ?? 0;
+    if (failures >= AD_SIGN_IN_MAX_FAILURES) {
+      return refuse(
+        "locked",
+        new UnauthorizedError(`Too many wrong passwords for this person. Try again in ${AD_SIGN_IN_LOCK_MINUTES} minutes.`),
+      );
+    }
+
+    const checked = await ad.check(person, credentials.password);
+    if (checked === "unavailable") return refuse("unavailable", unavailable());
+    if (checked === "wrong") return refuse("wrong_password", generic());
+    if (checked === "locked") return refuse("ad_locked", new ForbiddenError("Your AD account is locked. Ask IT to unlock it, then try again."));
+    if (checked === "expired") {
+      return refuse("password_expired", new ForbiddenError("Your AD password has expired. Change it (for example by signing in to Windows), then try again."));
+    }
+    if (checked === "disabled" || !person.enabled) {
+      return refuse("inactive", new ForbiddenError("This account has been deactivated. Contact an administrator."));
+    }
+
+    // The password is right: find, or make, the account.
+    let account: UserRow | null =
+      (await db.select().from(user).where(sql`${user.directoryId} = ${person.id}`).limit(1))[0] ?? null;
+    if (!account && person.email) {
+      const [byEmail] = await db.select().from(user).where(sql`lower(${user.email}) = ${person.email}`).limit(1);
+      if (byEmail?.authProvider === "local") {
+        return refuse(
+          "local_account",
+          new ForbiddenError("An account with your address signs in with its own platform password. Use that, or ask an administrator to switch it to your organization account."),
+        );
+      }
+      if (byEmail?.directoryId && byEmail.directoryId !== person.id) {
+        return refuse("identity_conflict", new ForbiddenError("Your address belongs to another person's account here. Ask an administrator."));
+      }
+      if (byEmail) {
+        await db.update(user).set({ directoryId: person.id, updatedAt: new Date() }).where(sql`${user.id} = ${byEmail.id} AND ${user.directoryId} IS NULL`);
+        account = { ...byEmail, directoryId: person.id };
+      }
+    }
+    if (!account && person.email) {
+      const [given, ...rest] = (person.name ?? "").trim().split(/\s+/);
+      account = await this.accountFromSquads({
+        subject: null,
+        directoryId: person.id,
+        email: person.email,
+        givenName: given || null,
+        familyName: rest.join(" ") || null,
+      });
+      if (account) trace.accountCreated = true;
+    }
+    if (!account) {
+      if (person.email) {
+        const [given, ...rest] = (person.name ?? "").trim().split(/\s+/);
+        await accessRequests.record(
+          { subject: person.id, email: person.email, givenName: given || null, familyName: rest.join(" ") || null } as VerifiedIdentity,
+          { provider: "ad", reason: "no_account" },
+        );
+      }
+      return refuse("no_account", new ForbiddenError("You have no account here yet. An administrator has been asked to let you in."));
+    }
+
+    trace.userId = account.id;
+    if (account.isActive && this.deps.directoryMembership) {
+      const before = await this.squadNames(account.id);
+      const verdict = await this.deps.directoryMembership().applyForSignIn(account.id);
+      if (verdict === "disabled") return refuse("inactive", new ForbiddenError("This account has been deactivated. Contact an administrator."));
+      if (verdict === "applied") {
+        const had = new Set(before);
+        trace.squadsAdded = (await this.squadNames(account.id)).filter((n) => !had.has(n));
+      }
+    }
+    if (!account.isActive) return refuse("inactive", new ForbiddenError("This account has been deactivated. Contact an administrator."));
+
+    const session = await sessions.create(account.id, ctx);
+    await db.update(user).set({ lastLoginAt: new Date() }).where(eq(user.id, account.id));
+    await accessRequests.resolveOnSignIn({ provider: "ad", subject: person.id, userId: account.id });
+    await log("ok");
+    return { user: account, session };
+  }
+
   /** The names of the squads an account is on, for what a sign-in added. */
   private async squadNames(userId: string): Promise<string[]> {
     const result = await this.deps.db.execute<Row<{ name: string }>>(sql`
@@ -380,12 +518,20 @@ export class AuthService {
    * squads' projects (added by the directory right after) and nothing else. Tied to the AD
    * person at once, so a later sign-in by password or AD reaches the same account.
    */
-  private async accountFromSquads(identity: VerifiedIdentity): Promise<UserRow | null> {
+  private async accountFromSquads(identity: {
+    /** Single sign-on's subject; null for an AD password sign-in, bound at the first single sign-on. */
+    subject: string | null;
+    /** Already known for an AD password sign-in. */
+    directoryId?: string;
+    email: string | null;
+    givenName: string | null;
+    familyName: string | null;
+  }): Promise<UserRow | null> {
     const { db, audit, logger, directoryMembership } = this.deps;
     const lookup = directoryMembership?.().accountFromSquads;
     if (!identity.email || !lookup) return null;
     const found = await lookup.call(directoryMembership!(), identity.email);
-    if (!found) return null;
+    if (!found || (identity.directoryId && found.personId !== identity.directoryId)) return null;
 
     const inserted = await db
       .insert(user)
@@ -412,7 +558,13 @@ export class AuthService {
         action: "user.provision",
         targetType: "user",
         targetId: created.id,
-        metadata: { email: created.email, provider: "oidc", restricted: true, via: "directory squads", squads: found.squads },
+        metadata: {
+          email: created.email,
+          provider: identity.subject === null ? "ad" : "oidc",
+          restricted: true,
+          via: "directory squads",
+          squads: found.squads,
+        },
       });
     } catch (error) {
       logger.warn({ err: error }, "could not audit an account created from directory squads");

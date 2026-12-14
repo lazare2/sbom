@@ -682,7 +682,7 @@ export function useEnvironments() {
 export function useOidcEnabled() {
   return useQuery({
     queryKey: queryKeys.oidcEnabled(),
-    queryFn: () => api.get<{ enabled: boolean }>("/auth/oidc/enabled"),
+    queryFn: () => api.get<{ enabled: boolean; adPassword?: boolean }>("/auth/oidc/enabled"),
     staleTime: 5 * 60 * 1000,
   });
 }

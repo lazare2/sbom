@@ -25,7 +25,9 @@ do is fixed. In the database the account is only `admin` or `user`; *squad lead*
 squad membership and *tribe manager* a mark on a tribe.
 
 Signing in works with a password, or with single sign-on (OpenID Connect, such as Microsoft Entra),
-set up under **Admin → People & access → Sign-in**.
+set up under **Admin → People & access → Sign-in**. When switched on under **Directory → Sign In With
+AD Password**, the password form also takes an AD user name and AD password; see
+[AD passwords](#ad-passwords).
 
 Squad members can also come from **Active Directory**. A rule (a pattern on group names, such as
 `^adm`) finds the team groups, and an administrator approves each into a squad under
@@ -79,6 +81,26 @@ whatever the allowed domains: an administrator approved their squad's AD group, 
 decision. The account is a Member on its AD squads, sees their projects and nothing else, and is
 tied to the AD person at once. Someone in no linked squad is handled by the setting above: an
 account that sees nothing, or a place on the waiting list under Users.
+
+## AD passwords
+
+Off by default; switched on under **Admin → People & access → Directory → Sign In With AD Password**.
+
+- **User name**: the Windows sign-in name (`alice`), `CORP\alice`, the user principal name or the
+  email. All reach the same person.
+- **Accounts**: found by the AD person, then by email, so single sign-on and the AD password reach
+  the same account. Someone in a linked squad with no account gets one at once; anyone else waits
+  for approval under Users. Accounts with a platform password keep it (so an administrator's local
+  account works when AD is down), and an AD person whose email such an account holds is refused.
+- **Only the AD password is checked.** The second step single sign-on may ask for (a code, an app
+  prompt) does not apply.
+- **Plain LDAP (port 389)**: passwords would cross the network readable, so it can only be switched
+  on after ticking *I accept that passwords cross the network unencrypted*. If the connection is
+  later changed to plain without that tick, AD sign-in stops until it is ticked.
+- **Attempt limit**: after 5 wrong passwords for one AD person (whatever name was typed) in 15
+  minutes, the form refuses that person for 15 minutes without asking AD, so the attempts do not
+  run down AD's own lockout. A locked or expired AD password, and an account switched off in AD,
+  are each refused with their own message.
 
 ## Sign-ins
 

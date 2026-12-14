@@ -21,7 +21,7 @@ import {
   type DirectoryPerson,
   type DirectorySecurity,
 } from "@sbom/shared";
-import { DirectoryError, type DirectoryConnector } from "./connector.js";
+import { DirectoryError, type DirectoryConnector, type PasswordCheck } from "./connector.js";
 
 /**
  * Active Directory over LDAP.
@@ -209,8 +209,13 @@ export class LdapConnector implements DirectoryConnector {
     }
   }
 
-  /** Signs in on the first server that answers and runs `work`; always unbinds. */
+  /** Signs in as the service account on the first server that answers and runs `work`; always unbinds. */
   private async session<T>(work: (client: Client, server: string) => Promise<T>): Promise<T> {
+    return this.connect(this.conn.bindUser, this.conn.bindPassword, work);
+  }
+
+  /** Signs in as `bindUser` on the first server that answers and runs `work`; always unbinds. */
+  private async connect<T>(bindUser: string, bindPassword: string, work: (client: Client, server: string) => Promise<T>): Promise<T> {
     const security = this.security;
     const ca = security === "plain" ? [] : trustedCertificates(this.caDir, this.conn.caCertificate);
     let last: DirectoryError | null = null;
@@ -226,7 +231,7 @@ export class LdapConnector implements DirectoryConnector {
       });
       try {
         if (security === "starttls") await this.startTls(client, tlsOptions);
-        await client.bind(this.conn.bindUser, this.conn.bindPassword);
+        await client.bind(bindUser, bindPassword);
         return await work(client, entry);
       } catch (error) {
         last = explain(error);
@@ -379,6 +384,42 @@ export class LdapConnector implements DirectoryConnector {
     }).catch((error) => {
       throw explain(error);
     });
+  }
+
+  async personForSignIn(userName: string): Promise<(DirectoryPerson & { dn: string }) | null> {
+    const typed = userName.trim();
+    // DOMAIN\name: AD's sign-in name is the part after the backslash.
+    const bare = typed.includes("\\") ? typed.slice(typed.lastIndexOf("\\") + 1) : typed;
+    if (!bare) return null;
+    const v = escapeFilterValue(bare);
+    const filter = `(&${PERSON}(|(sAMAccountName=${v})(userPrincipalName=${v})(${this.conn.emailAttribute}=${v})))`;
+    return this.session(async (client) => {
+      const found = await this.search(client, filter, this.personAttributes(), 2);
+      // Two people answering to one name: signing in as either would be a guess.
+      if (found.length !== 1) return null;
+      const person = this.toPerson(found[0]!);
+      return person ? { ...person, dn: found[0]!.dn } : null;
+    }).catch((error) => {
+      throw explain(error);
+    });
+  }
+
+  async checkPassword(dn: string, password: string): Promise<PasswordCheck> {
+    // An empty password makes an LDAP bind anonymous, which "succeeds": never let one through.
+    if (!dn || password.length === 0) return "wrong";
+    try {
+      await this.connect(dn, password, async () => undefined);
+      return "ok";
+    } catch (error) {
+      const e = explain(error);
+      if (e.code !== "bind_rejected") throw e;
+      // AD says why in the message: "... data 775, ..." and so on.
+      const data = /data ([0-9a-f]{3})/i.exec(`${e.detail ?? ""} ${e.message}`)?.[1]?.toLowerCase();
+      if (data === "775") return "locked";
+      if (data === "532" || data === "773") return "expired";
+      if (data === "533" || data === "701") return "disabled";
+      return "wrong";
+    }
   }
 
   async groupsOf(personId: string): Promise<string[]> {

@@ -27,6 +27,7 @@ import {
   useSaveSyncSettings,
   useSaveDirectoryConnection,
   useTestDirectoryConnection,
+  useSetPasswordSignIn,
 } from "../../lib/directory.ts";
 import { useSquads } from "../../lib/queries.ts";
 import { useSetModuleEnabled } from "../../lib/mutations.ts";
@@ -117,6 +118,7 @@ export function AdminDirectoryPage() {
         <>
           <ConnectionCard />
           <SwitchCard />
+          <PasswordSignInCard />
           {settings.data?.enabled ? <RuleCard /> : null}
           {settings.data?.enabled ? <WaitingCard /> : null}
           {settings.data?.enabled ? <SyncCard /> : null}
@@ -381,6 +383,74 @@ function SwitchCard() {
         />
         {!configured ? <p className="text-xs text-text-faint">Save a connection first.</p> : null}
         <FormError error={setEnabled.error} />
+      </div>
+    </Section>
+  );
+}
+
+const BLOCKED_BY: Record<string, string> = {
+  module_off: "Not working: the directory module is off.",
+  no_connection: "Not working: no saved AD connection.",
+  plain_not_confirmed: "Not working: the connection is plain (unencrypted) and the box below is not ticked.",
+};
+
+/** Signing in on the login form with the AD user name and password. */
+function PasswordSignInCard() {
+  const settings = useDirectorySettings();
+  const save = useSetPasswordSignIn();
+  const current = settings.data?.passwordSignIn;
+  const plain = (settings.data?.connection?.security ?? "ldaps") === "plain";
+  const [plainConfirmed, setPlainConfirmed] = useState<boolean | null>(null);
+  const confirmed = plainConfirmed ?? current?.plainConfirmed ?? false;
+  if (!settings.data || !current) return null;
+  const summary = current.working ? (
+    <Badge tone="ok">On</Badge>
+  ) : current.enabled ? (
+    <Badge tone="warn">On, not working</Badge>
+  ) : (
+    <Badge tone="neutral">Off</Badge>
+  );
+  return (
+    <Section
+      title="Sign In With AD Password"
+      subtitle={
+        "People sign in on the login form with their Windows user name (alice, CORP\\alice or their email) and AD password. " +
+        "Accounts with a platform password keep using it. After 5 wrong passwords a person must wait 15 minutes."
+      }
+      summary={summary}
+    >
+      <div className="space-y-3 p-4 pt-0">
+        <Checkbox
+          checked={current.enabled}
+          disabled={save.isPending || !settings.data.connection || (plain && !confirmed && !current.enabled)}
+          onChange={(on) => void save.mutateAsync({ enabled: on, plainConfirmed: confirmed })}
+          label="Let people sign in with their AD user name and password"
+        />
+        {current.enabled && current.blockedBy ? <p className="text-xs text-warn">{BLOCKED_BY[current.blockedBy]}</p> : null}
+        <div className="rounded-md border border-warn bg-warn-subtle px-3 py-2 text-xs text-text-base">
+          This checks only the AD password. The second step that single sign-on may ask for (a code or an app prompt)
+          does not apply here.
+        </div>
+        {plain ? (
+          <div className="space-y-1">
+            <Checkbox
+              checked={confirmed}
+              disabled={save.isPending}
+              onChange={(on) => {
+                setPlainConfirmed(on);
+                // Unticking while it is on switches it off: plain without consent is not allowed.
+                if (current.enabled || current.plainConfirmed) void save.mutateAsync({ enabled: on ? current.enabled : false, plainConfirmed: on });
+              }}
+              label="I accept that passwords cross the network unencrypted"
+            />
+            <p className="text-xs text-text-faint">
+              The connection is plain LDAP on port 389, so anyone who can watch the network between this server and AD
+              can read the passwords. StartTLS or LDAPS (under Connection) avoids that.
+            </p>
+          </div>
+        ) : null}
+        {!settings.data.connection ? <p className="text-xs text-text-faint">Save a connection first.</p> : null}
+        <FormError error={save.error} />
       </div>
     </Section>
   );

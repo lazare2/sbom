@@ -33,7 +33,17 @@ export interface DirectoryConnector {
   person(id: string): Promise<DirectoryPerson | null>;
   /** People whose name, email or sign-in name contains `query`, at most `limit`. */
   findPeople(query: string, limit?: number): Promise<DirectoryPerson[]>;
+  /**
+   * The person a login form's user name means: their sign-in name (with or without DOMAIN\),
+   * user principal name, or email. Null when nobody, or more than one, matches.
+   */
+  personForSignIn(userName: string): Promise<(DirectoryPerson & { dn: string }) | null>;
+  /** Checks a person's password by signing in to AD as them. Never stores or logs it. */
+  checkPassword(dn: string, password: string): Promise<PasswordCheck>;
 }
+
+/** What AD said about a password. */
+export type PasswordCheck = "ok" | "wrong" | "locked" | "expired" | "disabled";
 
 /** Raised for a failure the screen can explain; `code` says which step failed. */
 export class DirectoryError extends Error {

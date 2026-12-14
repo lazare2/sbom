@@ -495,6 +495,15 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
   only.
 - Every change is in the audit log.
 
+### Signing in with the AD password
+
+Optional, off by default: **Directory → Sign In With AD Password**. People then type their Windows
+user name (`alice`, `CORP\alice` or their email) and AD password on the login form. It needs the
+module on and a saved connection. Use StartTLS or LDAPS: on plain 389 the passwords cross the network
+readable, and it switches on only after you tick that you accept this. It checks the AD password
+only, without single sign-on's second step. Five wrong passwords for one person in 15 minutes pause
+that person for 15 minutes. Details: [AD passwords](../docs/access.md#ad-passwords).
+
 ### First check on a new installation
 
 With one colleague who agrees to help:

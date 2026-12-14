@@ -167,7 +167,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     body: changePasswordRequestSchema,
   },
   "GET /api/v1/auth/oidc/enabled": {
-    summary: "Whether single sign-on is offered. A boolean and nothing else.",
+    summary: "Whether single sign-on is offered, and whether the password form takes AD passwords. Two booleans and nothing else.",
     tag: "Authentication",
     auth: "public",
     notes:

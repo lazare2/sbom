@@ -450,6 +450,8 @@ export const signInEvent = pgTable(
     login: text("login").notNull(),
     /** password | sso | ad */
     method: text("method").notNull(),
+    /** The AD person an AD password attempt was for (objectGUID): the attempt limit counts per person. */
+    directoryId: text("directory_id"),
     /** ok, or why not: wrong_password, no_account, inactive, identity_conflict, local_account, unavailable, ... */
     outcome: text("outcome").notNull(),
     accountCreated: boolean("account_created").notNull().default(false),
@@ -458,7 +460,11 @@ export const signInEvent = pgTable(
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
   },
-  (t) => [index("sign_in_event_at_idx").on(t.at), index("sign_in_event_user_idx").on(t.userId)],
+  (t) => [
+    index("sign_in_event_at_idx").on(t.at),
+    index("sign_in_event_user_idx").on(t.userId),
+    index("sign_in_event_directory_idx").on(t.directoryId, t.at),
+  ],
 );
 
 /**

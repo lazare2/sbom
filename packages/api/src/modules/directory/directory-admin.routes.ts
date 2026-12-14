@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   approveDirectoryGroupSchema,
   directoryConnectionInputSchema,
+  directoryPasswordSignInSchema,
   directoryRulePreviewSchema,
   directorySearchSchema,
   directoryGroupSearchSchema,
@@ -44,6 +45,11 @@ export async function directoryAdminRoutes(fastify: FastifyInstance): Promise<vo
   });
 
   /** Connects, signs in and searches once. The saved connection's result is kept for the screen. */
+  fastify.put("/password-sign-in", async (request, reply) => {
+    const body = parseOrThrow(directoryPasswordSignInSchema, request.body);
+    return reply.send({ settings: await directory.setPasswordSignIn(body, actorOf(request)) });
+  });
+
   fastify.post("/test", async (request, reply) => {
     const { connection } = parseOrThrow(directoryTestRequestSchema, request.body ?? {});
     return reply.send({ diagnosis: await directory.test(connection) });

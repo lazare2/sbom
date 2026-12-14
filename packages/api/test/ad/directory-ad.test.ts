@@ -189,4 +189,31 @@ describe.skipIf(!server || !caFile)("Active Directory connector, against a real 
       expect(await connector().person("00000000-0000-0000-0000-000000000000")).toBeNull();
     });
   });
+
+  describe("signing in with the AD password", () => {
+    it("finds one person by sign-in name, DOMAIN\\name, user principal name or email", async () => {
+      const ids = await Promise.all(
+        ["alice", "CORP\\alice", "alice@corp.example", "ALICE@corp.example"].map(async (n) => (await connector().personForSignIn(n))?.id),
+      );
+      expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+      expect(new Set(ids).size).toBe(1);
+      expect((await connector().personForSignIn("alice"))?.dn).toMatch(/^CN=alice/i);
+      expect(await connector().personForSignIn("nobody")).toBeNull();
+      expect(await connector().personForSignIn("*")).toBeNull();
+      expect(await connector().personForSignIn("al*")).toBeNull();
+    });
+
+    it("accepts the right password only, and never an empty one", async () => {
+      const alice = (await connector().personForSignIn("alice"))!;
+      expect(await connector().checkPassword(alice.dn, "User-pass-2026!")).toBe("ok");
+      expect(await connector().checkPassword(alice.dn, "wrong-password")).toBe("wrong");
+      expect(await connector().checkPassword(alice.dn, "")).toBe("wrong");
+    });
+
+    it("does not let in someone switched off in AD", async () => {
+      const carol = (await connector().personForSignIn("carol"))!;
+      expect(carol.enabled).toBe(false);
+      expect(await connector().checkPassword(carol.dn, "User-pass-2026!")).not.toBe("ok");
+    });
+  });
 });

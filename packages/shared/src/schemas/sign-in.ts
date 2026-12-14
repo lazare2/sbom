@@ -18,6 +18,9 @@ export const signInOutcomes = [
   "identity_conflict",
   "local_account",
   "unavailable",
+  "locked",
+  "ad_locked",
+  "password_expired",
 ] as const;
 export type SignInOutcome = (typeof signInOutcomes)[number];
 
@@ -30,6 +33,9 @@ export const SIGN_IN_OUTCOME_LABELS: Record<SignInOutcome, string> = {
   identity_conflict: "Address belongs to another sign-in",
   local_account: "Account signs in with a password",
   unavailable: "Sign-in service did not answer",
+  locked: "Too many wrong passwords (paused)",
+  ad_locked: "Locked in AD",
+  password_expired: "AD password expired",
 };
 
 export const SIGN_IN_METHOD_LABELS: Record<SignInMethod, string> = {

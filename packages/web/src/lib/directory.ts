@@ -10,6 +10,7 @@ import type {
   DirectoryRulePreviewInput,
   DirectoryDiagnosis,
   DirectoryGroup,
+  DirectoryPasswordSignIn,
   DirectorySettings,
   DirectorySyncPlan,
   DirectorySyncRun,
@@ -36,6 +37,20 @@ export function useSaveDirectoryConnection() {
     mutationFn: async (body: DirectoryConnectionInput) =>
       (await api.put<{ settings: DirectorySettings }>("/admin/directory", body)).settings,
     onSuccess: (settings) => qc.setQueryData(SETTINGS_KEY, settings),
+  });
+}
+
+/** Switches signing in with the AD password on the login form. */
+export function useSetPasswordSignIn() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DirectoryPasswordSignIn) =>
+      (await api.put<{ settings: DirectorySettings }>("/admin/directory/password-sign-in", body)).settings,
+    onSuccess: (settings) => {
+      qc.setQueryData(SETTINGS_KEY, settings);
+      // The login form asks whether AD passwords are taken.
+      void qc.invalidateQueries({ queryKey: ["auth"] });
+    },
   });
 }
 

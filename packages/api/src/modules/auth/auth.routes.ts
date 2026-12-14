@@ -161,7 +161,9 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
    * caller could learn about the directory behind it.
    */
   fastify.get("/oidc/enabled", async (_request, reply) => {
-    return reply.send({ enabled: await settings.oidcEnabled() });
+    // adPassword: the password form also takes AD user names and passwords. Again only a yes or no.
+    const [enabled, adPassword] = await Promise.all([settings.oidcEnabled(), fastify.ctx.directoryPassword.working()]);
+    return reply.send({ enabled, adPassword });
   });
 
   fastify.get("/oidc/start", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
