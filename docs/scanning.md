@@ -89,7 +89,7 @@ and it matches Debian packages only by their *source* package. So each batch is 
 distribution, and the source name is taken from Syft's `upstream` purl qualifier. OSV
 matches Debian by source package too.
 
-Trivy (`aquasec/trivy:0.76.2`) and osv-scanner (2.7.1, SHA-256-checked) ship in the API
+Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.7.1, SHA-256-checked) ship in the API
 image beside Grype. On a native install, `npm run scanners:install` fetches both into
 `var/bin/`, checksum-verified. **Import from file** accepts Grype's `.tar.zst` or Trivy's
 `db.tar.gz`. OSV's databases can only be downloaded.

@@ -14,7 +14,7 @@
 FROM anchore/grype:v0.122.1 AS grype
 
 # Trivy, the second scanner, the same way: from its official image, pinned by tag.
-FROM aquasec/trivy:0.76.2 AS trivy
+FROM aquasec/trivy:0.77.0 AS trivy
 
 # osv-scanner, the third. Its image keeps the binary at no stable path, so the release
 # binary is fetched instead and checked against the SHA-256 the project publishes in

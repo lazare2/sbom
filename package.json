@@ -1,7 +1,7 @@
 {
   "name": "sbom-platform",
   "private": true,
-  "version": "0.7.6",
+  "version": "0.8.0",
   "description": "Internal SBOM / dependency management platform",
   "type": "module",
   "engines": {
@@ -36,7 +36,7 @@
     "db:backfill:platform": "npm run db:backfill:platform --workspace=@sbom/api"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "playwright": "^1.65.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
@@ -48,7 +48,7 @@
     }
   },
   "allowScripts": {
-    "argon2@0.45.2": true,
+    "argon2@0.45.3": true,
     "esbuild@0.18.20": true,
     "esbuild@0.25.12": true,
     "esbuild@0.28.2": true

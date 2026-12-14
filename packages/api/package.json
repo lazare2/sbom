@@ -27,17 +27,17 @@
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.3",
-    "@fastify/helmet": "^13.2.0",
-    "@fastify/multipart": "^10.1.9",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/multipart": "^10.1.10",
     "@fastify/rate-limit": "^11.3.0",
     "@sbom/shared": "*",
-    "argon2": "^0.45.2",
+    "argon2": "^0.45.3",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "fastify-plugin": "^6.0.1",
     "ldapts": "9.3.6",
-    "nodemailer": "^10.6.2",
+    "nodemailer": "^10.6.7",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
@@ -48,7 +48,7 @@
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "pdfjs-dist": "^6.5.438",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

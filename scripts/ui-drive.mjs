@@ -295,7 +295,13 @@ async function login(target, email, password) {
 
 // --- 1. login page ---------------------------------------------------------
 log("1. login page");
-await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
+/*
+  The checks below were written against the seeded data, which lives in one environment ("test"
+  in the demo). With nothing chosen the platform opens on production, so the environment is
+  named in the first address; it survives the sign-in redirect and is remembered from then on.
+*/
+const DRIVE_ENVIRONMENT = process.env.UI_DRIVE_ENVIRONMENT ?? "test";
+await page.goto(`${BASE}/projects?environment=${encodeURIComponent(DRIVE_ENVIRONMENT)}`, { waitUntil: "networkidle" });
 await page.waitForURL(/\/login/, { timeout: 15000 }).catch(() => {});
 if (!page.url().includes("/login")) problems.push(`expected redirect to /login, got ${page.url()}`);
 else log(`  OK   redirected to ${page.url().replace(BASE, "")}`);
@@ -496,7 +502,8 @@ await nodeRow.scrollIntoViewIfNeeded();
 await nodeRow.click();
 await page.waitForURL(/runtime=node/, { timeout: 10000 });
 await settled();
-await expectText("Runs on", "the platform column on the filtered list");
+// The list shows the filter it was opened with (the platform column itself left the table).
+await expectText("Node.js", "the runtime filter on the filtered list");
 await shot("inventory-runtime-drilldown");
 
 // --- 13f. bulk package list search ------------------------------------------
@@ -852,7 +859,7 @@ await shot("admin-users");
 log("18. create an account and reveal its one-time password");
 await page.getByRole("button", { name: "New account" }).click();
 await page.getByLabel("Sign-in identifier").fill(TEST_USER);
-await page.getByRole("button", { name: "Create account" }).click();
+await page.getByRole("dialog").getByRole("button", { name: "Create account" }).click();
 await page.waitForTimeout(1200);
 await expectText("Shown once and never again", "the one-time-password warning");
 await expectText(`Password for ${TEST_USER}`);
@@ -1314,10 +1321,9 @@ if (await scheduleToggle.isEnabled()) {
 }
 
 await page.getByRole("button", { name: "Generate now" }).click();
-// Walks the estate and renders a PDF, so it is slower than a form save.
-await page.waitForTimeout(4000);
-
+// Walks the estate and renders a PDF, so it is slower than a form save (about 10 s on the demo).
 const downloadLink = page.getByRole("link", { name: /Download .* report/ });
+await downloadLink.first().waitFor({ timeout: 60000 }).catch(() => {});
 if ((await downloadLink.count()) === 0) {
   problems.push("generating a report produced no download link");
 } else {
@@ -2372,7 +2378,7 @@ log("23b. sortable column headers");
 // One server-paginated table per shape, plus two client-sorted ones. Between them these
 // cover both hooks, the attribute-keyed sort, and a ranked (non-alphabetical) column.
 await driveSort("/projects", "Project");
-await driveSort("/projects", "Components");
+await driveSort("/projects", "Last Scan");
 await driveSort("/projects", "Squad");
 await driveSort("/admin/access/users", "Identifier", { expectRowsChange: false });
 await driveSort("/admin/audit", "Action");
@@ -2388,7 +2394,7 @@ await driveSort("/inventory", "Runtime", { markerColumn: "Runtime" });
 await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
 await page.locator("tbody tr").first().waitFor({ timeout: 15000 });
 const untouched = await page
-  .getByRole("columnheader", { name: /Components/i })
+  .getByRole("columnheader", { name: /Last Scan/i })
   .first()
   .getAttribute("aria-sort");
 if (untouched !== "none") {
