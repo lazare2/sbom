@@ -96,7 +96,7 @@ Upgrades from 0.7.6 (and earlier 0.7.x). The database changes; see *Before upgra
   there; each project's action plan still shows them. The My Teams PDF has the same cards and
   table (without the squad and tribe columns, for room), and opening a squad is faster: it no
   longer reads every late project's action plan.
-- **Updated** Trivy 0.77.0 and the npm packages (fastify, nodemailer, argon2, vite, react-router and others) to their newest patch releases.
+- **Updated** Trivy 0.77.0 and the npm packages (fastify, nodemailer, argon2, vite, react-router and others) to their newest patch releases. `unzipper` (used by the Excel export) moves to 0.12.5 for CVE-2026-59972.
 
 ### Fixed
 
