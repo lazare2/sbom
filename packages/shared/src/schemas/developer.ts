@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { SeverityCounts, VulnSeverity } from "./vulnerability.js";
+import type { ProjectInstanceSummary } from "./project-instance.js";
 
 /**
  * The developer view: "My projects" with a status in words, and a project's action plan.
@@ -318,6 +319,8 @@ export interface MyTeam {
   squadId: string;
   name: string;
   projects: MyProject[];
+  /** The same projects as the projects list shows them: each half's packages and findings, apart. */
+  projectRows: ProjectInstanceSummary[];
   statusCounts: Record<ProjectStatus, number>;
   /** Action lines past their target date, latest-due first. */
   lateActions: TeamLateAction[];

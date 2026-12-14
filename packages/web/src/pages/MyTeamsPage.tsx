@@ -2,34 +2,26 @@ import { shownId } from "@sbom/shared";
 import { projectHref } from "../lib/projectPaths.ts";
 import { Link } from "react-router";
 import { useState } from "react";
-import { PROJECT_STATUS_LABELS, projectStatuses, type MyProject, type MyTeam, type MyTeamsSquad, type TeamAcceptedRisk, type TeamLateAction } from "@sbom/shared";
-import { ProjectStatusBadge } from "../components/ActionPlan.tsx";
+import { type MyTeam, type MyTeamsSquad, type TeamAcceptedRisk } from "@sbom/shared";
 import { ExportTableButton, type ExportColumn } from "../components/ExportTable.tsx";
 import { Badge, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock, PageHeader, Table, TableWrap, Td, Th, Tr } from "../components/ui.tsx";
 import { withEnvironment } from "../lib/api.ts";
-import { formatRelative } from "../lib/format.ts";
 import { useMyTeam, useMyTeamsIndex, useRoleName } from "../lib/queries.ts";
+import { formatNumber } from "../lib/format.ts";
+import { useClientSort } from "../lib/useSort.ts";
+import { ProjectSidesTable, sidesExportColumns, sideTotals, type SidesRow, type SidesSortField } from "../components/ProjectSidesTable.tsx";
+import { useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
+
+const SEVERITY_TEXT: Record<ColumnSeverity, string> = {
+  critical: "text-danger",
+  high: "text-danger",
+  medium: "text-warn",
+  low: "text-info",
+};
 
 const date = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
 
-const PROJECT_COLUMNS: ExportColumn<MyProject>[] = [
-  { header: "Status", value: (p) => PROJECT_STATUS_LABELS[p.status], width: 16 },
-  { header: "Project", value: (p) => p.name, width: 28 },
-  { header: "Why", value: (p) => p.reason, width: 70 },
-  { header: "Vulnerabilities Past Target", value: (p) => p.counts.late, width: 14 },
-  { header: "Fix Now", value: (p) => p.counts.now, width: 8 },
-  { header: "Fix Soon", value: (p) => p.counts.soon, width: 8 },
-  { header: "Vulnerabilities", value: (p) => p.counts.total, width: 12 },
-  { header: "Last Build", value: (p) => p.lastBuildAt, width: 20 },
-];
-const LATE_COLUMNS: ExportColumn<TeamLateAction>[] = [
-  { header: "Project", value: (a) => a.projectName, width: 28 },
-  { header: "Action", value: (a) => a.title, width: 60 },
-  { header: "Was Due", value: (a) => a.dueAt, width: 20 },
-  { header: "Rule", value: (a) => a.dueRule, width: 40 },
-  { header: "Clears", value: (a) => a.clears, width: 8 },
-];
 const RISK_COLUMNS: ExportColumn<TeamAcceptedRisk>[] = [
   { header: "Ends", value: (r) => r.expiresAt ?? "no end date", width: 20 },
   { header: "Advisory", value: (r) => shownId(r), width: 22 },
@@ -45,23 +37,115 @@ const RISK_COLUMNS: ExportColumn<TeamAcceptedRisk>[] = [
  * four weeks. The list is light; a squad's report loads when it is opened, so the page works for
  * any number of squads. Team leads land here.
  */
+const SIDES_SORT = {
+  name: "text",
+  squad: "text",
+  tribe: "text",
+  appPackages: "number",
+  appCritical: "number",
+  appHigh: "number",
+  appMedium: "number",
+  appLow: "number",
+  appExploited: "number",
+  osPackages: "number",
+  osCritical: "number",
+  osHigh: "number",
+  osMedium: "number",
+  osLow: "number",
+  osExploited: "number",
+  lastScanAt: "date",
+} as const satisfies Record<SidesSortField, "text" | "number" | "date">;
+
+/** One cell's value for sorting; null (sorted last) where nothing was checked. */
+function sideValue(row: SidesRow, field: SidesSortField): string | number | null {
+  const v = row.vulnerabilities;
+  switch (field) {
+    case "name":
+      return row.name.toLowerCase();
+    case "squad":
+      return row.squads[0]?.toLowerCase() ?? null;
+    case "tribe":
+      return row.tribes[0]?.toLowerCase() ?? null;
+    case "lastScanAt":
+      return row.lastScanAt;
+    default: {
+      if (!v) return null;
+      const half = field.startsWith("app") ? "app" : "os";
+      const what = field.replace(/^(app|os)/, "").toLowerCase();
+      if (what === "packages") return v.packages?.[half] ?? null;
+      if (what === "exploited") return v.exploited[half];
+      return v.bySide?.[half][what as ColumnSeverity] ?? null;
+    }
+  }
+}
+
+
+/**
+ * The squad at a glance: how many projects, and the findings of all of them added up, the
+ * projects' own dependencies and their runtime images on separate lines (never one sum).
+ */
+function TeamCards({ team, severities }: { team: MyTeam; severities: ColumnSeverity[] }) {
+  const totals = sideTotals(team.projectRows);
+  const label = "text-[11px] font-semibold tracking-wide text-text-faint uppercase";
+  const line = (name: string, counts: Record<ColumnSeverity, number>) => (
+    <>
+      <span className="self-center text-xs text-text-muted">{name}</span>
+      {severities.map((sev) => (
+        <span key={sev} className={`nums text-right text-lg font-semibold ${counts[sev] > 0 ? SEVERITY_TEXT[sev] : "text-text-faint"}`}>
+          {totals.checked === 0 ? "–" : formatNumber(counts[sev])}
+        </span>
+      ))}
+    </>
+  );
+  return (
+    <div className="grid gap-3 sm:grid-cols-3">
+      <Card className="p-3">
+        <div className={label}>Projects</div>
+        <div className="nums mt-1 text-2xl font-semibold text-text-base">{team.projectRows.length}</div>
+        {totals.notChecked > 0 ? (
+          <div className="mt-1 text-xs text-text-muted">{totals.notChecked} not checked yet</div>
+        ) : null}
+      </Card>
+      <Card className="p-3 sm:col-span-2">
+        <div className={label}>Vulnerabilities</div>
+        <div
+          className="mt-1 grid w-fit items-baseline gap-x-5"
+          style={{ gridTemplateColumns: `auto repeat(${severities.length}, minmax(3rem, auto))` }}
+        >
+          <span />
+          {severities.map((sev) => (
+            <span key={sev} className="text-right text-[11px] font-medium text-text-faint" title={sev}>
+              {sev[0]!.toUpperCase()}
+            </span>
+          ))}
+          {line("App", totals.app)}
+          {line("Runtime image", totals.os)}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
 export function MyTeamsPage() {
   const roleName = useRoleName();
   const { data, isLoading, error, refetch } = useMyTeamsIndex();
-  const squads = data?.squads ?? [];
+  const [search, setSearch] = useState("");
+  const allSquads = data?.squads ?? [];
+  const needle = search.trim().toLowerCase();
+  const squads = needle ? allSquads.filter((s) => s.name.toLowerCase().includes(needle)) : allSquads;
   // A lead with a few squads sees them open; a longer list (every squad, for an admin) starts closed.
-  const openFirst = (s: MyTeamsSquad) => (data?.viewAs === "admin" ? s.led : true) && squads.filter((x) => x.led).length <= 3;
+  const openFirst = (s: MyTeamsSquad) => (data?.viewAs === "admin" ? s.led : true) && allSquads.filter((x) => x.led).length <= 3;
   return (
     <>
       <PageHeader
         title="My Teams"
         subtitle={
           data?.viewAs === "admin"
-            ? `Every squad, as ${roleName("admin").toLowerCase()}${squads.some((x) => x.led) ? "; the squads you lead first" : ""}. Open one for its projects, late actions, accepted risks and last four weeks.`
+            ? `Every squad, as ${roleName("admin").toLowerCase()}${allSquads.some((x) => x.led) ? "; the squads you lead first" : ""}. Open one for its projects, accepted risks and last four weeks.`
             : `The squads you lead as ${roleName("squad_lead").toLowerCase()} or ${roleName("tribe_manager").toLowerCase()}. The numbers are the same as on each project's page.`
         }
         actions={
-          squads.length > 0 ? (
+          allSquads.length > 0 ? (
             <a href={withEnvironment("/api/v1/my-teams/pdf")} className="rounded-md border border-border-strong bg-bg-raised px-3 py-1.5 text-sm font-medium text-text-base hover:bg-bg-subtle">
               Download PDF
             </a>
@@ -70,7 +154,7 @@ export function MyTeamsPage() {
       />
       {isLoading ? <LoadingBlock /> : null}
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
-      {data && squads.length === 0 ? (
+      {data && allSquads.length === 0 ? (
         <Card>
           <EmptyState
             title={data.viewAs === "admin" ? "No squads yet" : "You lead no squad"}
@@ -80,6 +164,28 @@ export function MyTeamsPage() {
                 : `An administrator gives the ${roleName("squad_lead")} or ${roleName("tribe_manager")} role under Administration → People & access → Users.`
             }
           />
+        </Card>
+      ) : null}
+      {allSquads.length > 0 ? (
+        <div className="mb-3 flex items-center gap-3">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search squads"
+            aria-label="Search squads"
+            className="w-72 rounded-md border border-border-strong bg-bg-raised px-3 py-1.5 text-sm"
+          />
+          {needle ? (
+            <span className="text-xs text-text-muted">
+              {squads.length} of {allSquads.length} squads
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {allSquads.length > 0 && squads.length === 0 ? (
+        <Card>
+          <EmptyState title="No squad matches this search" />
         </Card>
       ) : null}
       <div className="space-y-3">
@@ -126,109 +232,64 @@ function SquadPanel({ squad, defaultOpen }: { squad: MyTeamsSquad; defaultOpen: 
 
 function TeamSection({ team }: { team: MyTeam }) {
   const soon = team.acceptedRisks.filter((r) => r.endingSoon).length;
+  const severities = useShownSeverities();
+  const sort = useClientSort(
+    team.projectRows,
+    SIDES_SORT,
+    // The overview's order: critical in the project's own dependencies first.
+    { sortBy: "appCritical", sortDir: "desc" },
+    sideValue,
+    (row) => row.name.toLowerCase(),
+  );
   return (
     <section className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-5">
-        {projectStatuses.map((s) => (
-          <Card key={s} className="p-3">
-            <div className="text-[11px] font-semibold tracking-wide text-text-faint uppercase">{PROJECT_STATUS_LABELS[s]}</div>
-            <div className="nums mt-1 text-2xl font-semibold text-text-base">{team.statusCounts[s]}</div>
-          </Card>
-        ))}
-        <Card className="p-3">
-          <div className="text-[11px] font-semibold tracking-wide text-text-faint uppercase">Late actions</div>
-          <div className={`nums mt-1 text-2xl font-semibold ${team.lateActions.length > 0 ? "text-danger" : "text-text-base"}`}>
-            {team.lateActions.length}
-          </div>
-        </Card>
-      </div>
+      <TeamCards team={team} severities={severities} />
 
       <Card>
         <CardHeader
           title="Projects"
-          subtitle="Most urgent first. Open one for its action plan."
-          actions={<ExportTableButton title={`Squad ${team.name}: projects`} filename={`squad-${team.name}-projects`} columns={PROJECT_COLUMNS} rows={team.projects} />}
+          subtitle="Each project's own dependencies and its runtime image, apart. Open one for its action plan."
+          actions={
+            <ExportTableButton
+              title={`Squad ${team.name}: projects`}
+              filename={`squad-${team.name}-projects`}
+              columns={sidesExportColumns(severities)}
+              rows={sort.rows}
+            />
+          }
         />
-        {team.projects.length === 0 ? (
+        {team.projectRows.length === 0 ? (
           <EmptyState title="No projects in this environment" />
         ) : (
-          <TableWrap>
-            <Table>
-              <thead>
-                <tr>
-                  <Th width="140px">Status</Th>
-                  <Th width="220px">Project</Th>
-                  <Th>Why</Th>
-                  <Th width="150px" align="right">Vulnerabilities Past Target</Th>
-                  <Th width="130px">Last Build</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {team.projects.map((p) => (
-                  <Tr key={p.instanceId}>
-                    <Td><ProjectStatusBadge status={p.status} /></Td>
-                    <Td>
-                      <Link to={projectHref(p)} className="font-medium text-accent hover:underline">{p.name}</Link>
-                    </Td>
-                    <Td className="text-sm text-text-muted">{p.reason}</Td>
-                    <Td align="right" className={`nums ${p.counts.late > 0 ? "font-medium text-danger" : "text-text-muted"}`}>{p.counts.late}</Td>
-                    <Td className="text-sm text-text-muted">{p.lastBuildAt ? formatRelative(p.lastBuildAt) : "never"}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          </TableWrap>
+          <ProjectSidesTable rows={sort.rows} severities={severities} sort={sort} />
         )}
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader
-            title={`Late actions (${team.lateActions.length})`}
-            subtitle="Past their target date, earliest due first."
-            actions={team.lateActions.length > 0 ? <ExportTableButton title={`Squad ${team.name}: late actions`} filename={`squad-${team.name}-late`} columns={LATE_COLUMNS} rows={team.lateActions} /> : null}
-          />
-          {team.lateActions.length === 0 ? (
-            <EmptyState title="Nothing late" />
-          ) : (
-            <ul className="divide-y divide-border-base">
-              {team.lateActions.map((a, i) => (
-                <li key={`${a.instanceId}:${i}`} className="px-4 py-2 text-sm">
-                  <Link to={projectHref(a)} className="font-medium text-accent hover:underline">{a.projectName}</Link>
-                  <span className="text-text-base">: {a.title}</span>
-                  <div className="text-xs text-danger">Was due {date(a.dueAt)} ({a.dueRule})</div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        <Card>
-          <CardHeader
-            title={`Accepted risks (${team.acceptedRisks.length})`}
-            subtitle={soon > 0 ? `${soon} ending within 14 days.` : "In force on these projects, ending soonest first."}
-            actions={team.acceptedRisks.length > 0 ? <ExportTableButton title={`Squad ${team.name}: accepted risks`} filename={`squad-${team.name}-accepted-risks`} columns={RISK_COLUMNS} rows={team.acceptedRisks} /> : null}
-          />
-          {team.acceptedRisks.length === 0 ? (
-            <EmptyState title="No accepted risks" />
-          ) : (
-            <ul className="divide-y divide-border-base">
-              {team.acceptedRisks.map((r) => (
-                <li key={r.id} className="px-4 py-2 text-sm">
-                  <span className="font-mono text-xs">{shownId(r)}</span> in{" "}
-                  <Link to={projectHref(r)} className="text-accent hover:underline">{r.projectName}</Link>
-                  {r.packageLabel ? <span className="text-text-muted"> ({r.packageLabel})</span> : null}
-                  {r.endingSoon ? <span className="ml-2"><Badge tone="warn">ends soon</Badge></span> : null}
-                  <div className="text-xs text-text-muted">
-                    {r.expiresAt ? `Until ${date(r.expiresAt)}` : "No end date"} · {r.reason}
-                    {r.acceptedBy ? ` · ${r.acceptedBy}` : ""}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      </div>
+      <Card>
+        <CardHeader
+          title={`Accepted risks (${team.acceptedRisks.length})`}
+          subtitle={soon > 0 ? `${soon} ending within 14 days.` : "In force on these projects, ending soonest first."}
+          actions={team.acceptedRisks.length > 0 ? <ExportTableButton title={`Squad ${team.name}: accepted risks`} filename={`squad-${team.name}-accepted-risks`} columns={RISK_COLUMNS} rows={team.acceptedRisks} /> : null}
+        />
+        {team.acceptedRisks.length === 0 ? (
+          <EmptyState title="No accepted risks" />
+        ) : (
+          <ul className="divide-y divide-border-base">
+            {team.acceptedRisks.map((r) => (
+              <li key={r.id} className="px-4 py-2 text-sm">
+                <span className="font-mono text-xs">{shownId(r)}</span> in{" "}
+                <Link to={projectHref(r)} className="text-accent hover:underline">{r.projectName}</Link>
+                {r.packageLabel ? <span className="text-text-muted"> ({r.packageLabel})</span> : null}
+                {r.endingSoon ? <span className="ml-2"><Badge tone="warn">ends soon</Badge></span> : null}
+                <div className="text-xs text-text-muted">
+                  {r.expiresAt ? `Until ${date(r.expiresAt)}` : "No end date"} · {r.reason}
+                  {r.acceptedBy ? ` · ${r.acceptedBy}` : ""}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <Card>
         <CardHeader

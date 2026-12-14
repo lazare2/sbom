@@ -87,6 +87,26 @@ export const projectSort = defineSortTable(
     high: "number",
     medium: "number",
     low: "number",
+    /**
+     * One column of one half, as the overview's vulnerable-projects table shows them:
+     * packages, each severity and exploited findings, for the application's own dependencies
+     * (app) and for its runtime image (os). Never the two added together.
+     */
+    appPackages: "number",
+    appCritical: "number",
+    appHigh: "number",
+    appMedium: "number",
+    appLow: "number",
+    appExploited: "number",
+    osPackages: "number",
+    osCritical: "number",
+    osHigh: "number",
+    osMedium: "number",
+    osLow: "number",
+    osExploited: "number",
+    /** The first squad, or tribe, the project is given to, by name. */
+    squad: "text",
+    tribe: "text",
     scanCount: "number",
     lastScanAt: "date",
     createdAt: "date",
@@ -196,6 +216,13 @@ export interface ProjectVulnCounts {
     app: { critical: number; high: number; medium: number; low: number };
     os: { critical: number; high: number; medium: number; low: number };
   } | null;
+  /** Findings known to be exploited in real attacks, in each half. */
+  exploited: { app: number; os: number };
+  /**
+   * Every package of the current build, in each half. Filled in on lists only, where the
+   * table shows it; null on a single project's answer.
+   */
+  packages: { app: number; os: number } | null;
 }
 
 export interface ProjectInstanceSummary {
@@ -230,6 +257,9 @@ export interface ProjectInstanceSummary {
    * `attributes` cannot express, and the reason groups exist alongside them.
    */
   groups: GroupRef[];
+  /** Squads and tribes the project is given to, by name: the ones the squad and tribe filters match. */
+  squads: string[];
+  tribes: string[];
   scanCount: number;
   isStale: boolean;
   createdAt: string;

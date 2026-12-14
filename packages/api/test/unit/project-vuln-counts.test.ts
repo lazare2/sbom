@@ -52,6 +52,9 @@ describe("project vulnerability counts", () => {
       medium: null,
       low: null,
       bySide: null,
+      // Exploited findings stay per half; packages are counted by the list, not here.
+      exploited: { app: 0, os: 0 },
+      packages: null,
     });
   });
 

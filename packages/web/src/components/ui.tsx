@@ -276,6 +276,8 @@ export const MAX_COLUMN_PX = 200;
 
 /** When a table does not fit its box, text columns give up width down to this first, then down to `MIN_AUTO_COLUMN_PX`. */
 const SQUEEZE_FLOOR_PX = 90;
+/** How wide a heading marked `wide` (a name column) may grow to show its longest name. */
+export const WIDE_COLUMN_PX = 360;
 
 /** Narrowest a column is made by the automatic layout. Below this the header text is unreadable. */
 const MIN_AUTO_COLUMN_PX = 48;
@@ -415,6 +417,10 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
 
   const buttons = cells.map((c) => (c.textContent ?? "").replace(/[↕▲▼]/g, "").trim() === "");
   const fixed = cells.map(explicitWidth);
+  // `fit`: a small column (a row number) that keeps its set width and takes no spare room.
+  const fit = cells.map((c) => c.hasAttribute("data-fit"));
+  // `wide`: a name column that may grow past the usual cap to show its longest name.
+  const capOf = (i: number) => (cells[i]!.hasAttribute("data-wide") ? WIDE_COLUMN_PX : MAX_COLUMN_PX);
   // Columns holding a button or a dropdown (a role picker, say) never shrink below what that needs.
   const controls = cells.map(() => false);
   for (const r of Array.from(table.tBodies[0]?.rows ?? [])) {
@@ -424,31 +430,33 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
     });
   }
   const base = cells.map((_, i) =>
-    Math.max(
-      MIN_AUTO_COLUMN_PX,
-      buttons[i] && fixed[i] === null ? natural[i]! : Math.min(fixed[i] ?? natural[i]!, MAX_COLUMN_PX),
-    ),
+    fit[i] && fixed[i] !== null
+      ? fixed[i]!
+      : Math.max(
+          MIN_AUTO_COLUMN_PX,
+          buttons[i] && fixed[i] === null ? natural[i]! : Math.min(fixed[i] ?? natural[i]!, capOf(i)),
+        ),
   );
   // A column sized by hand keeps that width whatever happens; the others lay out around it.
   const pinned = cells.map((_, i) => manual?.[i] != null);
   const widths = base.map((w, i) => manual?.[i] ?? w);
 
   const lastButtons = buttons.lastIndexOf(true);
-  const free = (i: number) => !pinned[i];
+  const free = (i: number) => !pinned[i] && !fit[i];
   const slack = free(lastButtons) && lastButtons >= 0 ? lastButtons : Math.max(-1, ...cells.map((_, i) => (free(i) ? i : -1)));
   const total = widths.reduce((sum, w) => sum + w, 0);
   if (total < container) {
     // Spare room is shared evenly by the content columns, none past the cap; the rest goes to the slack column.
     let spare = container - total;
-    for (let open = widths.filter((w, i) => free(i) && !buttons[i] && w < MAX_COLUMN_PX).length; spare > 1 && open > 0; ) {
+    for (let open = widths.filter((w, i) => free(i) && !buttons[i] && w < capOf(i)).length; spare > 1 && open > 0; ) {
       const share = spare / open;
       open = 0;
       widths.forEach((w, i) => {
-        if (!free(i) || buttons[i] || w >= MAX_COLUMN_PX) return;
-        const add = Math.min(share, MAX_COLUMN_PX - w);
+        if (!free(i) || buttons[i] || w >= capOf(i)) return;
+        const add = Math.min(share, capOf(i) - w);
         widths[i] = w + add;
         spare -= add;
-        if (widths[i]! < MAX_COLUMN_PX) open++;
+        if (widths[i]! < capOf(i)) open++;
       });
     }
     /*
@@ -1053,7 +1061,13 @@ export function Th({
   onSort,
   sorted,
   className = "",
+  fit = false,
+  wide = false,
 }: {
+  /** Keep the set `width` exactly: no spare room, no minimum. For a narrow row-number column. */
+  fit?: boolean;
+  /** A name column: may grow to WIDE_COLUMN_PX, past the usual cap, to show its longest name. */
+  wide?: boolean;
   /** Extra classes, e.g. a left rule that starts a column group. */
   className?: string;
   /** Optional: a spacer column for row actions has no visible header text. */
@@ -1088,6 +1102,8 @@ export function Th({
   return (
     <th
       style={width ? { width } : undefined}
+      data-fit={fit ? "" : undefined}
+      data-wide={wide ? "" : undefined}
       /*
         `aria-sort` belongs on the header cell, not on the button inside it. It is only
         defined for `columnheader`/`rowheader`, so on a `<button>` it is invalid ARIA that
