@@ -1,7 +1,7 @@
-import { environmentApi, projectPath } from "../lib/projectPaths.ts";
+import { ProjectSidesTable, sidesExportColumns } from "../components/ProjectSidesTable.tsx";
+import { environmentApi } from "../lib/projectPaths.ts";
 import { api } from "../lib/api.ts";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
 import type { ProjectInstanceStatus, AttributeDefinition, ProjectInEnvironment, PlatformBreakdown } from "@sbom/shared";
 import { projectSort, sortDirections } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
@@ -12,17 +12,16 @@ import {
   useAttributeValues,
   usePlatformBreakdown,
 } from "../lib/queries.ts";
-import { osLabel, PlatformChips, runtimeLabel } from "../components/Platform.tsx";
-import { formatDateTime, formatNumber, formatRelative, humanizeKey } from "../lib/format.ts";
+import { osLabel, runtimeLabel } from "../components/Platform.tsx";
+import { formatNumber, humanizeKey } from "../lib/format.ts";
 import { readBool, readEnum, readEnumList, readNumber, readString, readStringList, useUrlState } from "../lib/useUrlState.ts";
 import { useDebounced } from "../lib/useDebounced.ts";
 import { FilterBar, FilterField, PanelSection, type FilterChip } from "../components/FilterBar.tsx";
 import { MultiSelect } from "../components/MultiSelect.tsx";
-import { SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
-import { attributeText, ExportTableButton, exportDate, exportList, fetchAllPages, FullListsProvider } from "../components/ExportTable.tsx";
+import { useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
+import { ExportTableButton, exportList, fetchAllPages, FullListsProvider } from "../components/ExportTable.tsx";
 import {
   Badge,
-  Button,
   Card,
   Checkbox,
   EmptyState,
@@ -31,12 +30,7 @@ import {
   Pagination,
   PageHeader,
   StatusBadge,
-  Table,
-  TableWrap,
-  Td,
   TextInput,
-  Th,
-  Tr,
 
 } from "../components/ui.tsx";
 
@@ -172,23 +166,6 @@ export function ProjectsPage() {
 
   const sort = useServerSort(projectSort, state, setState);
 
-  /*
-    Attribute columns share one sort field and are distinguished by `sortAttribute`, so
-    they need their own toggle: `useServerSort` compares on `sortBy` alone and would treat
-    a click on Owner while sorted by Squad as "same column, reverse it".
-  */
-  function sortByAttribute(key: string) {
-    const active = state.sortBy === "attribute" && state.sortAttribute === key;
-    if (active) {
-      setState({ sortDir: state.sortDir === "asc" ? "desc" : "asc" });
-    } else {
-      setState({ sortBy: "attribute", sortAttribute: key, sortDir: "asc" });
-    }
-  }
-
-  const attributeSortState = (key: string) =>
-    state.sortBy === "attribute" && state.sortAttribute === key ? state.sortDir : false;
-
   // Falls back to a humanised key rather than the raw key, so the filter labels
   // never flash as lower_snake_case while the definitions request is in flight.
   const labelFor = (key: string) => definitions?.find((d) => d.key === key)?.label ?? humanizeKey(key);
@@ -267,19 +244,11 @@ export function ProjectsPage() {
             filename="projects"
             fetchRows={(progress) => fetchAllPages<ProjectInEnvironment>(environmentApi("/projects"), queryParams, progress)}
             columns={[
-              { header: "Project", value: (a) => a.name, width: 36 },
+              ...sidesExportColumns(vulnColumns).slice(0, 1),
               { header: "Groups", value: (a) => exportList(a.groups.map((g) => g.name)), width: 24 },
               { header: "Stale", value: (a) => (a.isStale ? "yes" : "no"), width: 8 },
-              { header: labelFor("squad"), value: (a) => attributeText(a.attributes.squad) },
-              { header: labelFor("tribe"), value: (a) => attributeText(a.attributes.tribe) },
-              { header: labelFor("severity"), value: (a) => attributeText(a.attributes.severity) },
               { header: "Runs On", value: (a) => a.platform?.summary ?? null, width: 32 },
-              { header: "Components", value: (a) => a.latestComponentCount, width: 12 },
-              { header: "Critical", value: (a) => a.vulnerabilities?.critical ?? null, width: 9 },
-              { header: "High", value: (a) => a.vulnerabilities?.high ?? null, width: 9 },
-              { header: "Medium", value: (a) => a.vulnerabilities?.medium ?? null, width: 9 },
-              { header: "Low", value: (a) => a.vulnerabilities?.low ?? null, width: 9 },
-              { header: "Last Scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
+              ...sidesExportColumns(vulnColumns).slice(1),
             ]}
           />
         }
@@ -395,131 +364,53 @@ export function ProjectsPage() {
           />
         ) : (
           <>
-            <TableWrap>
-              <Table>
-                <thead>
-                  <tr>
-                    <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
-                      Project
-                    </Th>
-                    <Th onSort={() => sortByAttribute("squad")} sorted={attributeSortState("squad")} width="150px">
-                      {labelFor("squad")}
-                    </Th>
-                    <Th onSort={() => sortByAttribute("tribe")} sorted={attributeSortState("tribe")} width="150px">
-                      {labelFor("tribe")}
-                    </Th>
-                    <Th
-                      onSort={() => sortByAttribute("severity")}
-                      sorted={attributeSortState("severity")}
-                      width="100px"
-                    >
-                      {labelFor("severity")}
-                    </Th>
-                    <Th onSort={() => sort.toggle("platform")} sorted={sort.stateOf("platform")} width="240px">
-                      Runs On
-                    </Th>
-                    <Th
-                      onSort={() => sort.toggle("componentCount")}
-                      sorted={sort.stateOf("componentCount")}
-                      align="right"
-                      width="110px"
-                    >
-                      Components
-                    </Th>
-                    <SeverityHeads
-                      severities={vulnColumns}
-                      narrow
-                      width="64px"
-                      onSort={(sev) => sort.toggle(sev)}
-                      sorted={(sev) => sort.stateOf(sev)}
-                    />
-                    <Th onSort={() => sort.toggle("lastScanAt")} sorted={sort.stateOf("lastScanAt")} width="150px">
-                      Last Scan
-                    </Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((app) => (
-                    <Tr key={app.id}>
-                      <Td>
-                        <Link
-                          to={projectPath(app.id, app.environment.id)}
-                          className="font-medium text-accent hover:underline"
+            <ProjectSidesTable
+              rows={data.items}
+              severities={vulnColumns}
+              offset={(data.page - 1) * data.pageSize}
+              sort={sort}
+              extra={(app) => (
+                <>
+                  {/* Active is the norm and goes unsaid; anything else is flagged beside the name. */}
+                  {app.status !== "active" ? (
+                    <span className="ml-1.5 inline-block align-middle">
+                      <StatusBadge status={app.status} />
+                    </span>
+                  ) : null}
+                  {app.isStale ? (
+                    <span className="ml-1.5 inline-block align-middle">
+                      <Badge
+                        tone="warn"
+                        title="No scan received recently. The dependency list may not reflect what is deployed."
+                      >
+                        Stale
+                      </Badge>
+                    </span>
+                  ) : null}
+                  {/* Popup only: every severity of the current build, both halves together and apart. */}
+                  <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
+                    <VulnBreakdown counts={app.vulnerabilities} />
+                  </span>
+                  {/* One line per row: the groups are listed only in the row's details popup. */}
+                  {app.groups.length > 0 ? (
+                    <div data-detail-only="" data-detail-label="Groups" hidden>
+                      {app.groups.map((g) => (
+                        /* In the popup, clicking a group filters the list to it, as the chips here used to. */
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => setState({ group: [g.id], page: 1 })}
+                          title={`Show only projects in ${g.name}`}
+                          className="rounded bg-neutral-subtle px-1.5 py-0.5 text-xs text-text-base hover:text-accent"
                         >
-                          {app.name}
-                        </Link>
-                        {/* Active is the norm and goes unsaid; anything else is flagged beside the name. */}
-                        {app.status !== "active" ? (
-                          <span className="ml-1.5 inline-block align-middle">
-                            <StatusBadge status={app.status} />
-                          </span>
-                        ) : null}
-                        {app.isStale ? (
-                          <span className="ml-1.5 inline-block align-middle">
-                            <Badge
-                              tone="warn"
-                              title="No scan received recently. The dependency list may not reflect what is deployed."
-                            >
-                              Stale
-                            </Badge>
-                          </span>
-                        ) : null}
-                        {/* Popup only: every severity of the current build, both halves together and apart. */}
-                        <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
-                          <VulnBreakdown counts={app.vulnerabilities} />
-                        </span>
-                        {/* One line per row: the groups are listed only in the row's details popup. */}
-                        {app.groups.length > 0 ? (
-                          <div data-detail-only="" data-detail-label="Groups" hidden>
-                            {app.groups.map((g) => (
-                              /* In the popup, clicking a group filters the list to it, as the chips here used to. */
-                              <button
-                                key={g.id}
-                                type="button"
-                                onClick={() => setState({ group: [g.id], page: 1 })}
-                                title={`Show only projects in ${g.name}`}
-                                className="rounded bg-neutral-subtle px-1.5 py-0.5 text-xs text-text-base hover:text-accent"
-                              >
-                                {g.name}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
-                      </Td>
-                      <ShortCell value={attributeText(app.attributes.squad)} />
-                      <ShortCell value={attributeText(app.attributes.tribe)} />
-                      <Td>
-                        <SeverityCell value={app.attributes.severity} />
-                      </Td>
-                      <Td>
-                        <PlatformChips platform={app.platform} />
-                      </Td>
-                      <Td align="right" className="nums text-text-muted">
-                        {formatNumber(app.latestComponentCount)}
-                      </Td>
-                      <SeverityCells
-                        severities={vulnColumns}
-                        detail="skip"
-                        counts={
-                          app.vulnerabilities
-                            ? {
-                                critical: app.vulnerabilities.critical,
-                                high: app.vulnerabilities.high,
-                                medium: app.vulnerabilities.medium ?? undefined,
-                                low: app.vulnerabilities.low ?? undefined,
-                              }
-                            : null
-                        }
-                        title={app.vulnerabilities ? "Current build: application dependencies and base image together" : "Not checked"}
-                      />
-                      <Td className="text-text-muted" title={formatDateTime(app.lastScanAt)}>
-                        {app.lastScanAt ? formatRelative(app.lastScanAt) : <span className="text-text-faint">never</span>}
-                      </Td>
-                    </Tr>
-                  ))}
-                </tbody>
-              </Table>
-            </TableWrap>
+                          {g.name}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              )}
+            />
             <Pagination
               page={data.page}
               pageSize={data.pageSize}
@@ -544,18 +435,6 @@ export function ProjectsPage() {
  * "Alpine 3.19" answers "who is behind". Offering only the versions would make
  * the first question require selecting five options one at a time.
  */
-/**
- * A name in a narrow column: one line, cut with "…" when it does not fit, the full text on
- * hover. Breaking a word mid-way ("Paym-ents") reads worse than a shortened one.
- */
-function ShortCell({ value }: { value: string | null | undefined }) {
-  return (
-    <Td className="text-text-muted" title={value ?? undefined}>
-      {value || " - "}
-    </Td>
-  );
-}
-
 function statusLabel(status: ProjectInstanceStatus): string {
   return status === "pending_confirmation" ? "Unconfirmed" : status === "active" ? "Active" : "Inactive";
 }
@@ -682,13 +561,3 @@ function VulnBreakdown({ counts }: { counts: ProjectInEnvironment["vulnerabiliti
   );
 }
 
-/** Severity is a known select attribute, so it gets meaningful colour. */
-function SeverityCell({ value }: { value: unknown }) {
-  if (value === null || value === undefined || value === "") {
-    return <span className="text-text-faint">-</span>;
-  }
-  const text = String(value);
-  const tone =
-    text === "critical" ? "danger" : text === "high" ? "warn" : text === "medium" ? "info" : "neutral";
-  return <Badge tone={tone}>{text}</Badge>;
-}

@@ -139,6 +139,7 @@ export class TeamsService {
       squadId: squad.id,
       name: squad.name,
       projects,
+      projectRows: await this.ctx.projects.summariesOf(ids, scope),
       statusCounts,
       lateActions,
       acceptedRisks: await this.acceptedRisks(ids),

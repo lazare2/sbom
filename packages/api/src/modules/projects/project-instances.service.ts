@@ -22,7 +22,7 @@ import { NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import { toComponentLocation } from "../ingestion/location-row.js";
-import { scopePredicate } from "../vulnerabilities/scope.js";
+import { SCOPE_GROUP_EXPR, scopePredicate } from "../vulnerabilities/scope.js";
 import { toScanPlatform, type PlatformRow } from "../ingestion/platform-row.js";
 
 /**
@@ -197,6 +197,10 @@ export class ProjectInstancesService {
       )`);
     }
 
+    const ids = (query as { ids?: readonly string[] }).ids;
+    if (ids) {
+      conditions.push(ids.length === 0 ? sql`FALSE` : sql`a.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`);
+    }
     if (query.staleOnly) {
       conditions.push(sql`a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}`);
     }
@@ -238,6 +242,8 @@ export class ProjectInstancesService {
         vs.app_findings, vs.os_findings,
         vs.app_critical, vs.os_critical,
         vs.app_high, vs.os_high, vs.counts AS vuln_counts,
+        vs.app_known_exploited, vs.os_known_exploited,
+        ${TEAM_NAMES},
         (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}) AS is_stale,
         count(*) OVER () AS total
       FROM project_instance a
@@ -258,7 +264,48 @@ export class ProjectInstancesService {
     `);
 
     const items = rowsOf(rows).map((row) => toProjectInstanceSummary(row, vulnEnabled));
+    await this.addPackageCounts(items);
     return paginate(items, totalFromRows(rowsOf(rows)), query);
+  }
+
+  /**
+   * The projects with these ids, as the projects list shows them, in name order: for pages
+   * that show a fixed set of projects (a squad's) in the same table as the projects list.
+   */
+  async summariesOf(ids: readonly string[], scope: ReadScope): Promise<ProjectInstanceSummary[]> {
+    if (ids.length === 0) return [];
+    const out: ProjectInstanceSummary[] = [];
+    // A page at a time, by the list's own largest page size.
+    for (let i = 0; i < ids.length; i += 200) {
+      const page = await this.list(
+        { page: 1, pageSize: 200, sortBy: "name", sortDir: "asc", status: ["active", "pending_confirmation", "inactive"], ids: ids.slice(i, i + 200) } as ListProjectInstancesQuery & { ids: readonly string[] },
+        scope,
+      );
+      out.push(...page.items);
+    }
+    return out.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
+
+  /**
+   * Packages in each half of each project's current build. Counted for one page of projects
+   * only, after the page is chosen: counting them in the list query would count every
+   * project's packages on every request.
+   */
+  private async addPackageCounts(items: ProjectInstanceSummary[]): Promise<void> {
+    const ids = items.filter((i) => i.vulnerabilities && i.latestScanId).map((i) => i.id);
+    if (ids.length === 0) return;
+    const rows = rowsOf(
+      await this.deps.db.execute<Row<{ id: string; app_packages: number | string; os_packages: number | string }>>(sql`
+        SELECT a.id, pk.app_packages, pk.os_packages
+          FROM project_instance a
+          ${PACKAGE_COUNTS}
+         WHERE a.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+      `),
+    );
+    const byId = new Map(rows.map((r) => [r.id, { app: Number(r.app_packages ?? 0), os: Number(r.os_packages ?? 0) }]));
+    for (const item of items) {
+      if (item.vulnerabilities) item.vulnerabilities.packages = byId.get(item.id) ?? { app: 0, os: 0 };
+    }
   }
 
   /**
@@ -329,6 +376,39 @@ export class ProjectInstancesService {
           sql`a.id`,
         );
       }
+      case "appCritical":
+        return orderBy([sql`vs.app_critical ${nulls}`, byName], sql`a.id`);
+      case "appHigh":
+        return orderBy([sql`vs.app_high ${nulls}`, byName], sql`a.id`);
+      case "osCritical":
+        return orderBy([sql`vs.os_critical ${nulls}`, byName], sql`a.id`);
+      case "osHigh":
+        return orderBy([sql`vs.os_high ${nulls}`, byName], sql`a.id`);
+      case "appMedium":
+      case "appLow":
+      case "osMedium":
+      case "osLow": {
+        const half = sortBy.startsWith("app") ? sql`'app'` : sql`'os'`;
+        const key = sql.param(sortBy.replace(/^(app|os)/, "").toLowerCase());
+        return orderBy([sql`(vs.counts->${half}->>${key})::int ${nulls}`, byName], sql`a.id`);
+      }
+      case "appExploited":
+        return orderBy([sql`vs.app_known_exploited ${nulls}`, byName], sql`a.id`);
+      case "osExploited":
+        return orderBy([sql`vs.os_known_exploited ${nulls}`, byName], sql`a.id`);
+      case "appPackages":
+      case "osPackages": {
+        // Counted only when this is the sort: see addPackageCounts.
+        const column = sortBy === "appPackages" ? sql`pk.app_packages` : sql`pk.os_packages`;
+        return orderBy(
+          [sql`(SELECT ${column} FROM (SELECT 1) one ${PACKAGE_COUNTS}) ${nulls}`, byName],
+          sql`a.id`,
+        );
+      }
+      case "squad":
+        return orderBy([sql`lower((${FIRST_TEAM("squad")})) ${nulls}`, byName], sql`a.id`);
+      case "tribe":
+        return orderBy([sql`lower((${FIRST_TEAM("tribe")})) ${nulls}`, byName], sql`a.id`);
       case "scanCount":
         return orderBy([sql`a.scan_count ${dir_}`, byName], sql`a.id`);
       case "name":
@@ -373,6 +453,8 @@ export class ProjectInstancesService {
         vs.app_findings, vs.os_findings,
         vs.app_critical, vs.os_critical,
         vs.app_high, vs.os_high, vs.counts AS vuln_counts,
+        vs.app_known_exploited, vs.os_known_exploited,
+        ${TEAM_NAMES},
         (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}) AS is_stale,
         COALESCE(
           (SELECT array_agg(al.alias_name ORDER BY al.alias_name)
@@ -624,9 +706,37 @@ interface ProjectListRow extends PlatformRow {
   os_high: number | string | null;
   /** Every severity per half; null on summaries written before it was stored. */
   vuln_counts?: { app?: Partial<Record<string, number>>; os?: Partial<Record<string, number>> } | null;
+  app_known_exploited?: number | string | null;
+  os_known_exploited?: number | string | null;
+  squads?: string[] | null;
+  tribes?: string[] | null;
   is_stale: boolean;
   total?: number | string;
 }
+
+/** Squad and tribe names a project is given to, in name order; for the list's two columns. */
+const TEAM_NAMES = sql`
+  COALESCE((SELECT array_agg(ts.name ORDER BY lower(ts.name)) FROM squad_project tsp JOIN squad ts ON ts.id = tsp.squad_id
+             WHERE tsp.project_id = a.project_id), ARRAY[]::text[]) AS squads,
+  COALESCE((SELECT array_agg(tt.name ORDER BY lower(tt.name)) FROM tribe_project ttp JOIN tribe tt ON tt.id = ttp.tribe_id
+             WHERE ttp.project_id = a.project_id), ARRAY[]::text[]) AS tribes`;
+
+/** The first squad or tribe name, for sorting on those columns. */
+function FIRST_TEAM(kind: "squad" | "tribe"): SQL {
+  return kind === "squad"
+    ? sql`SELECT min(fs2.name) FROM squad_project fsp2 JOIN squad fs2 ON fs2.id = fsp2.squad_id WHERE fsp2.project_id = a.project_id`
+    : sql`SELECT min(ft2.name) FROM tribe_project ftp2 JOIN tribe ft2 ON ft2.id = ftp2.tribe_id WHERE ftp2.project_id = a.project_id`;
+}
+
+/** Every package of a project's current build, in its own dependencies and in its runtime image. */
+const PACKAGE_COUNTS = sql`
+  LEFT JOIN LATERAL (
+    SELECT count(DISTINCT c.id) FILTER (WHERE ${SCOPE_GROUP_EXPR} = 'app')::int AS app_packages,
+           count(DISTINCT c.id) FILTER (WHERE ${SCOPE_GROUP_EXPR} = 'os')::int AS os_packages
+      FROM scan_component sc
+      JOIN component c ON c.id = sc.component_id
+     WHERE sc.scan_id = a.latest_scan_id
+  ) pk ON TRUE`;
 
 interface ComponentQueryRow {
   id: number | string;
@@ -665,7 +775,8 @@ function toIso(value: Date | string | null): string | null {
 export function toVulnCounts(
   row: Pick<
     ProjectListRow,
-    "app_findings" | "os_findings" | "app_critical" | "os_critical" | "app_high" | "os_high" | "vuln_counts"
+    | "app_findings" | "os_findings" | "app_critical" | "os_critical" | "app_high" | "os_high" | "vuln_counts"
+    | "app_known_exploited" | "os_known_exploited"
   >,
   vulnEnabled: boolean,
 ): ProjectVulnCounts | null {
@@ -688,6 +799,8 @@ export function toVulnCounts(
     medium: side ? side.app.medium + side.os.medium : null,
     low: side ? side.app.low + side.os.low : null,
     bySide: side,
+    exploited: { app: Number(row.app_known_exploited ?? 0), os: Number(row.os_known_exploited ?? 0) },
+    packages: null,
   };
 }
 
@@ -724,6 +837,8 @@ function toProjectInstanceSummary(row: ProjectListRow, vulnEnabled: boolean): Pr
     scanCount: Number(row.scan_count),
     vulnerabilities: toVulnCounts(row, vulnEnabled),
     groups: row.groups ?? [],
+    squads: row.squads ?? [],
+    tribes: row.tribes ?? [],
     isStale: row.is_stale === true,
     createdAt: toIso(row.created_at)!,
     createdBy: row.created_by_label ?? null,

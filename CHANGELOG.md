@@ -86,7 +86,24 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
   1.1.1f-1ubuntu2.8") on the right, above Vulnerabilities. A package row's popup has Environment ·
   Ecosystem on the left above Advisories; the right side holds only Versions In Use and Vulnerabilities.
 
+### Changed
+
+- **Projects table.** Laid out like the overview's vulnerable-projects table: squad, tribe, then
+  the project's own dependencies (App) and its runtime image apart, each with packages, the shown
+  severities and exploited findings, and the last scan at the end. Every column sorts; the
+  filters stay. The download has the same columns and no longer adds the two halves together.
+- **My Teams.** A search box finds squads by name. An open squad starts with cards for its
+  projects and its findings (App and Runtime image on separate lines, never added together), then
+  the same table as the projects list for that squad's projects. Late actions are no longer listed
+  there; each project's action plan still shows them, and so does the My Teams PDF.
+
 ### Fixed
+
+- **Opening on an empty environment.** With nothing chosen yet, the platform opened on whichever
+  environment sorted first, even an empty test one. It now opens on production when it has
+  projects, else the first environment that has any.
+- **Links lost their environment.** The address now names the environment (`?environment=`), so a
+  shared link opens in the same one, also after signing in.
 
 - **A password sign-in to an account made by single sign-on** gave a server error; it now gets the
   usual "Invalid email or password" (or goes to AD when AD password sign-in is on).

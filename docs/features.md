@@ -6,7 +6,10 @@ except the two that compare environments. The search box beside it finds a proje
 CVE.
 
 Every filter, sort order and page number is kept in the address bar, so a link you send opens the
-same view.
+same view. So is the environment (`?environment=Production`, by name or id): a link opens in the
+environment it was copied from, also when the reader has to sign in first. With no link and no
+earlier choice, the platform opens on the production environment if it has projects, else the first
+environment that has any.
 
 Lists with many filters show a search and a few main filters above the list and the rest behind
 **More filters**. That panel holds every filter, the search and main filters included: they are the
@@ -23,8 +26,10 @@ same controls, so a value set in either place shows in both.
 | No recent build | Nothing uploaded for longer than the limit |
 | Nothing to do | None of the above |
 
-**My Teams** is for squad leads, tribe managers and administrators. For each squad it shows the
-projects by urgency, actions past their target date, accepted risks (those ending soon first) and the
+**My Teams** is for squad leads, tribe managers and administrators. A search box finds squads by
+name. Each squad opens on cards for its projects, its findings (App and Runtime image on separate
+lines, with the severities an administrator chose), then the same table as **Projects** for that
+squad's projects. Below are accepted risks (those ending soon first) and the
 last four weeks. Leads see the squads they lead; administrators see every squad, the ones they lead
 first. Each squad is a section that loads when opened, so the page stays quick with many squads.
 It downloads as a PDF. Target dates are set under **Admin → System →
@@ -55,10 +60,11 @@ project ranked by its findings, the projects that need attention, and recent sca
 
 **Projects** lists the projects of the chosen environment with filters for name, squad, tribe, owner,
 operating system, runtime, status and staleness. Unconfirmed projects are shown to everyone with a
-badge; inactive ones are hidden until asked for. The severity columns (**C, H**, plus **M, L** when
-an administrator shows Medium and Low) count the current build's findings per severity, application dependencies and base image together, and sort; "-"
-means not checked. A row's popup shows each severity in all, in the application and in the base
-image.
+badge; inactive ones are hidden until asked for. The table is laid out like the Overview's
+**Vulnerable Projects**: squad and tribe, then **App** (the project's own dependencies) and **Runtime
+image** apart, each with packages, the severity columns (**C, H**, plus **M, L** when an
+administrator shows Medium and Low) and exploited findings, and the last scan at the end. The two
+halves are never added together. Every column sorts; "–" means not checked.
 
 **Package search** has two modes behind one toggle. *One package* answers who
 ships X - one row per package, opening into where it is used - now or at any point
@@ -349,6 +355,9 @@ Every table sizes its columns the same way (`measureLayout` in `components/ui.ts
 - A column with no heading holds the row's buttons (Edit, Delete). It always gets its full
   width, so buttons are never cut or pushed off the table.
 - A heading given a `width` starts at it (up to 200px) and then grows and shrinks like the rest.
+- A heading marked `fit` (a row-number column) keeps its `width` exactly and takes no spare room.
+- A heading marked `wide` (a project name) may grow to **360px** (`WIDE_COLUMN_PX`) to show its
+  longest name.
 - Spare room is shared evenly by the text columns: first up to 200px each, then, on a wide screen
   where every column is already at 200px, evenly past it. No single column (the last one, say)
   becomes one wide empty strip. The buttons column keeps the width its buttons need, at the right edge.
