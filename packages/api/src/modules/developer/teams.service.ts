@@ -1,22 +1,18 @@
 import { sql } from "drizzle-orm";
 import {
   ENDING_SOON_DAYS,
-  PROJECT_STATUS_RANK,
-  projectStatus,
-  projectStatuses,
-  type MyProject,
+  shownSeverities,
   type MyTeam,
   type MyTeamsIndex,
   type MyTeamsResponse,
-  type ProjectStatus,
+  type ProjectInstanceSummary,
   type TeamAcceptedRisk,
-  type TeamLateAction,
+  type TeamSeverityTotals,
   type TeamTrendPoint,
 } from "@sbom/shared";
 import type { AppContext } from "../../context.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { instanceInScope, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
-import { EMPTY_URGENCY_COUNTS } from "../platform/registry.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { SQUAD_PROJECTS, SQUAD_PEOPLE } from "../squads/reach.js";
 
@@ -72,76 +68,29 @@ export class TeamsService {
     // One squad after another: every squad at once could take each database connection there is.
     const teams: MyTeam[] = [];
     for (const s of squads) teams.push(await this.team({ id: s.squadId, name: s.name }, scope, access));
-    return { teams, viewAs, generatedAt: new Date().toISOString() };
+    const severities = shownSeverities(await this.ctx.settings.getSeverityDisplay());
+    return { teams, viewAs, severities, generatedAt: new Date().toISOString() };
   }
 
   private async team(squad: { id: string; name: string }, scope: ReadScope, access: ReadAccess): Promise<MyTeam> {
-    const { db } = this.ctx;
-    const stale = await this.ctx.settings.staleInterval();
     // The squad's projects, inside what the lead may read in the selected environment.
-    const rows = await db.execute<
-      Row<{ id: string; name: string; last_scan_at: string | Date | null; is_stale: boolean }>
-    >(sql`
-      SELECT a.id, a.name, a.last_scan_at,
-             (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${stale}) AS is_stale
+    const rows = await this.ctx.db.execute<Row<{ id: string }>>(sql`
+      SELECT a.id
         FROM project_instance a
        WHERE a.status <> 'inactive'
          AND ${instanceInScope("a", scope)}
          AND (EXISTS (SELECT 1 FROM ${SQUAD_PROJECTS} sa WHERE sa.squad_id = ${squad.id}::uuid AND sa.project_id = a.project_id)
               OR EXISTS (SELECT 1 FROM squad_group sg JOIN project_group_member gm ON gm.group_id = sg.group_id
                           WHERE sg.squad_id = ${squad.id}::uuid AND gm.project_id = a.project_id))
-       ORDER BY lower(a.name)
     `);
-    const list = rowsOf(rows);
-    const ids = list.map((r) => r.id);
-
-    const counts = await this.ctx.modules.urgencyCounts(this.ctx, ids);
-    const projects: MyProject[] = list.map((r) => {
-      const lastBuildAt = r.last_scan_at === null ? null : new Date(r.last_scan_at).toISOString();
-      const c = counts?.get(r.id) ?? { ...EMPTY_URGENCY_COUNTS };
-      const { status, reason } = projectStatus({
-        counts: c,
-        hasBuild: lastBuildAt !== null,
-        stale: r.is_stale === true,
-        daysSinceBuild: lastBuildAt ? Math.max(0, Math.floor((Date.now() - new Date(lastBuildAt).getTime()) / DAY_MS)) : null,
-        scanningOff: counts === null,
-      });
-      return { instanceId: r.id, name: r.name, status, reason, lastBuildAt, counts: c, via: [`squad ${squad.name}`] };
-    });
-    projects.sort(
-      (a, b) => PROJECT_STATUS_RANK[a.status] - PROJECT_STATUS_RANK[b.status] || b.counts.late - a.counts.late || a.name.localeCompare(b.name),
-    );
-    const statusCounts = Object.fromEntries(projectStatuses.map((s) => [s, 0])) as Record<ProjectStatus, number>;
-    for (const p of projects) statusCounts[p.status] += 1;
-
-    // Late actions straight from each project's action plan, so they match the project page.
-    const lateActions: TeamLateAction[] = [];
-    for (const p of projects.filter((x) => x.counts.late > 0)) {
-      // Cached answers only: walking recommended versions starts the scanner, which for every
-      // late project of every squad made this page take minutes after each database update.
-      const items = await this.ctx.modules.actionPlan(this.ctx, p.instanceId, access, null, { cachedOnly: true });
-      for (const item of items) {
-        if (!item.late || !item.dueAt) continue;
-        lateActions.push({
-          instanceId: p.instanceId,
-          projectName: p.name,
-          title: item.title,
-          urgency: item.urgency,
-          dueAt: item.dueAt,
-          dueRule: item.dueRule ?? "",
-          clears: item.clears,
-        });
-      }
-    }
-    lateActions.sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+    const ids = rowsOf(rows).map((r) => r.id);
+    const projectRows = await this.ctx.projects.summariesOf(ids, scope);
 
     return {
       squadId: squad.id,
       name: squad.name,
-      projects,
-      projectRows: await this.ctx.projects.summariesOf(ids, scope),
-      statusCounts,
-      lateActions,
+      projectRows,
+      totals: teamTotals(projectRows),
       acceptedRisks: await this.acceptedRisks(ids),
       trend: await this.trend(ids),
     };
@@ -227,4 +176,26 @@ export class TeamsService {
       projectsCounted: Number(r.projects),
     }));
   }
+}
+
+/** Each half's findings added up over the projects that were checked; null halves when none was. */
+export function teamTotals(rows: readonly ProjectInstanceSummary[]): MyTeam["totals"] {
+  const zero = (): TeamSeverityTotals => ({ critical: 0, high: 0, medium: 0, low: 0 });
+  const app = zero();
+  const os = zero();
+  let checked = 0;
+  let notChecked = 0;
+  for (const r of rows) {
+    const s = r.vulnerabilities?.bySide;
+    if (!s) {
+      notChecked += 1;
+      continue;
+    }
+    checked += 1;
+    for (const k of ["critical", "high", "medium", "low"] as const) {
+      app[k] += s.app[k];
+      os[k] += s.os[k];
+    }
+  }
+  return checked === 0 ? { app: null, os: null, notChecked } : { app, os, notChecked };
 }

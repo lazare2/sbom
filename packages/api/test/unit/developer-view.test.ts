@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TARGET_DATES, findingUrgency, projectStatus, targetFor, type ProjectUrgencyCounts } from "@sbom/shared";
+import { DEFAULT_TARGET_DATES, findingUrgency, projectStatus, targetFor, type ProjectInstanceSummary, type ProjectUrgencyCounts } from "@sbom/shared";
 import {
   buildActionPlan,
   changeSize,
@@ -235,27 +235,59 @@ describe("target dates (step 5)", () => {
 });
 
 describe("My teams PDF (step 6)", () => {
-  it("renders the squads, with their projects, late actions, accepted risks and trend", async () => {
+  const side = (critical: number, high: number) => ({ critical, high, medium: 4, low: 1 });
+  const row = (name: string, checked: boolean) =>
+    ({
+      id: name,
+      projectId: `p-${name}`,
+      environment: { id: "e1", name: "Production" },
+      name,
+      squads: ["Payments"],
+      tribes: ["Money"],
+      lastScanAt: "2026-11-16T00:00:00.000Z",
+      latestScanId: "s1",
+      vulnerabilities: checked
+        ? {
+            total: 20, app: 5, os: 15, critical: 3, high: 9, medium: 8, low: 2,
+            bySide: { app: side(1, 2), os: side(2, 7) },
+            exploited: { app: 0, os: 1 },
+            packages: { app: 12, os: 140 },
+          }
+        : null,
+    }) as unknown as ProjectInstanceSummary;
+
+  it("adds up each half over the checked projects, never the two halves together", async () => {
+    const { teamTotals } = await import("../../src/modules/developer/teams.service.js");
+    const totals = teamTotals([row("a", true), row("b", true), row("c", false)]);
+    expect(totals.app).toEqual({ critical: 2, high: 4, medium: 8, low: 2 });
+    expect(totals.os).toEqual({ critical: 4, high: 14, medium: 8, low: 2 });
+    expect(totals.notChecked).toBe(1);
+    // Nothing checked is not zero findings.
+    expect(teamTotals([row("c", false)])).toEqual({ app: null, os: null, notChecked: 1 });
+  });
+
+  it("renders the squads with the page's cards, projects table, accepted risks and trend", async () => {
     const { renderTeamsPdf } = await import("../../src/modules/developer/teams-pdf.js");
-    const counts: ProjectUrgencyCounts = {
-      total: 3, now: 1, nowUsedInAttacks: 1, soon: 1, later: 1, none: 0, noneSerious: 0, late: 1, newSinceVisit: 0,
-    };
-    const pdf = await renderTeamsPdf({
-      viewAs: "lead",
-      generatedAt: "2026-11-17T12:00:00.000Z",
-      teams: [
-        {
-          squadId: "s1",
-          name: "Payments",
-          statusCounts: { "fix-now": 1, "fix-soon": 0, "no-recent-build": 0, "nothing-to-do": 0 },
-          projects: [{ instanceId: "a1", name: "payments-api", status: "fix-now", reason: "1 vulnerability used in real attacks, with a fix available.", lastBuildAt: "2026-11-16T00:00:00.000Z", counts, via: ["squad Payments"] }],
-          lateActions: [{ instanceId: "a1", projectName: "payments-api", title: "Upgrade lodash", urgency: "now", dueAt: "2026-11-01T00:00:00.000Z", dueRule: "used in real attacks, fix available: 7 days", clears: 1 }],
-          acceptedRisks: [{ id: "r1", vulnerabilityId: "CVE-2026-1", instanceId: "a1", projectName: "payments-api", packageLabel: "openssl 3.0", reason: "not reached", expiresAt: "2026-11-20T00:00:00.000Z", endingSoon: true, acceptedBy: "lead@example.test", acceptedAt: "2026-11-01T00:00:00.000Z" }],
-          trend: [{ weekEnding: "2026-11-17T00:00:00.000Z", critical: 2, high: 5, projectsCounted: 1 }],
-        },
-      ],
-    });
-    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
-    expect(pdf.length).toBeGreaterThan(2000);
+    const { teamTotals } = await import("../../src/modules/developer/teams.service.js");
+    const rows = [row("payments-api", true), row("payments-worker", false)];
+    for (const severities of [["critical", "high"], ["critical", "high", "medium", "low"]] as const) {
+      const pdf = await renderTeamsPdf({
+        viewAs: "lead",
+        severities: [...severities],
+        generatedAt: "2026-11-17T12:00:00.000Z",
+        teams: [
+          {
+            squadId: "s1",
+            name: "Payments",
+            projectRows: rows,
+            totals: teamTotals(rows),
+            acceptedRisks: [{ id: "r1", vulnerabilityId: "CVE-2026-1", aliases: [], instanceId: "a1", projectName: "payments-api", packageLabel: "openssl 3.0", reason: "not reached", expiresAt: "2026-11-20T00:00:00.000Z", endingSoon: true, acceptedBy: "lead@example.test", acceptedAt: "2026-11-01T00:00:00.000Z" }],
+            trend: [{ weekEnding: "2026-11-17T00:00:00.000Z", critical: 2, high: 5, projectsCounted: 1 }],
+          },
+        ],
+      });
+      expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+      expect(pdf.length).toBeGreaterThan(2000);
+    }
   });
 });

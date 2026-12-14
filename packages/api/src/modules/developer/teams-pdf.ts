@@ -1,10 +1,18 @@
 import PDFDocument from "pdfkit";
-import { PROJECT_STATUS_LABELS, shownId, type MyTeamsResponse } from "@sbom/shared";
-import { COLOR, CONTENT_WIDTH, Layout, MARGIN, PAGE, fmtDate, stampFooters, statRow, table } from "../reports/pdf-layout.js";
+import { shownId, type MyTeamsResponse, type ProjectInstanceSummary, type TeamSeverityTotals } from "@sbom/shared";
+import { COLOR, CONTENT_WIDTH, Layout, MARGIN, PAGE, fmtDate, stampFooters, statRow, table, type Column } from "../reports/pdf-layout.js";
+
+/** A column; the first of a group carries the group's label and how many columns it covers. */
+type GroupedColumn = Column<ProjectInstanceSummary> & { group?: string; span?: number };
+
+type Severity = MyTeamsResponse["severities"][number];
+const LETTER: Record<Severity, string> = { critical: "C", high: "H", medium: "M", low: "L" };
+const num = (n: number | null | undefined) => (n === null || n === undefined ? "-" : n.toLocaleString("en-US"));
 
 /**
- * My teams as a PDF: per squad the status counts, the projects with their reasons, late actions,
- * accepted risks and the four-week trend. The same numbers as the page, in the same order.
+ * My teams as a PDF: per squad the cards, the projects table (each project's own dependencies and
+ * its runtime image apart), accepted risks and the four-week trend. The same call and numbers as
+ * the page, in the same order. Squad and tribe columns are left out for room: the heading names the squad.
  */
 export async function renderTeamsPdf(report: MyTeamsResponse, title = "My teams"): Promise<Buffer> {
   const doc = new PDFDocument({
@@ -29,8 +37,8 @@ export async function renderTeamsPdf(report: MyTeamsResponse, title = "My teams"
     .fillColor(COLOR.muted)
     .text(
       `${report.viewAs === "lead" ? "The squads you lead" : "Every squad"} · generated ${fmtDate(report.generatedAt)}. ` +
-        "Statuses: Fix now = a fix is available and it is used in real attacks, or it is critical and remote; " +
-        "Fix soon = other critical or high with a fix. Accepted risks are left out of every number.",
+        "App = the project's own dependencies; Runtime image = the image it is built on. The two are " +
+        "never added together. Expl = findings used in real attacks. Accepted risks are left out of every number.",
       { width: CONTENT_WIDTH },
     );
   ctx.gap(12);
@@ -38,42 +46,30 @@ export async function renderTeamsPdf(report: MyTeamsResponse, title = "My teams"
   if (report.teams.length === 0) ctx.paragraph("You lead no squad.");
 
   for (const team of report.teams) {
-    ctx.heading(`Squad ${team.name}`, `${team.projects.length} projects`);
+    ctx.heading(`Squad ${team.name}`, `${team.projectRows.length} projects`);
     statRow(ctx, [
-      { label: "Fix now", value: String(team.statusCounts["fix-now"]), tone: team.statusCounts["fix-now"] > 0 ? "warn" : "ok" },
-      { label: "Fix soon", value: String(team.statusCounts["fix-soon"]) },
-      { label: "No recent build", value: String(team.statusCounts["no-recent-build"]) },
-      { label: "Nothing to do", value: String(team.statusCounts["nothing-to-do"]) },
-      { label: "Late actions", value: String(team.lateActions.length), tone: team.lateActions.length > 0 ? "warn" : "ok" },
+      {
+        label: "Projects",
+        value: String(team.projectRows.length),
+        note: team.totals.notChecked > 0 ? `${team.totals.notChecked} not checked yet` : undefined,
+      },
+      totalsTile("App", team.totals.app, report.severities),
+      totalsTile("Runtime image", team.totals.os, report.severities),
     ]);
 
-    table(
-      ctx,
-      [
-        { header: "Status", width: 0.14, value: (p) => PROJECT_STATUS_LABELS[p.status] },
-        { header: "Project", width: 0.22, value: (p) => p.name },
-        { header: "Why", width: 0.46, value: (p) => p.reason },
-        { header: "Past target", width: 0.1, align: "right", value: (p) => String(p.counts.late) },
-        { header: "Last build", width: 0.08, value: (p) => fmtDate(p.lastBuildAt) },
-      ],
-      team.projects,
-    );
-    ctx.gap(8);
-
-    if (team.lateActions.length > 0) {
-      ctx.heading("Late actions", "Past their target date, earliest due first.");
-      table(
-        ctx,
-        [
-          { header: "Project", width: 0.2, value: (a) => a.projectName },
-          { header: "Action", width: 0.46, value: (a) => a.title },
-          { header: "Was due", width: 0.12, value: (a) => fmtDate(a.dueAt) },
-          { header: "Rule", width: 0.22, value: (a) => a.dueRule },
-        ],
-        team.lateActions,
-      );
-      ctx.gap(8);
+    if (team.projectRows.length === 0) ctx.paragraph("No projects in this environment.");
+    else {
+      // Critical and high fit both halves side by side, as on the page; with medium and low the
+      // page is too narrow, so each half gets its own table.
+      const sets: Array<Array<"app" | "os">> = report.severities.length > 2 ? [["app"], ["os"]] : [["app", "os"]];
+      sets.forEach((halves, i) => {
+        if (i > 0) ctx.gap(6);
+        const columns = projectColumns(report.severities, halves);
+        groupLabels(ctx, columns);
+        table(ctx, columns, team.projectRows);
+      });
     }
+    ctx.gap(8);
 
     ctx.heading("Accepted risks", "Still in force, ending soonest first. * ends within 14 days.");
     if (team.acceptedRisks.length === 0) ctx.paragraph("None.");
@@ -111,4 +107,58 @@ export async function renderTeamsPdf(report: MyTeamsResponse, title = "My teams"
   stampFooters(doc, title, report.generatedAt);
   doc.end();
   return finished;
+}
+
+/** One half's findings added up: critical and high large, medium and low (when shown) beneath. */
+function totalsTile(label: string, totals: TeamSeverityTotals | null, severities: Severity[]) {
+  const first = severities.slice(0, 2);
+  const rest = severities.slice(2);
+  return {
+    label: `${label} (${first.map((s) => LETTER[s]).join(" / ")})`,
+    value: totals ? first.map((s) => num(totals[s])).join(" / ") : "-",
+    note: totals && rest.length > 0 ? rest.map((s) => `${s[0]!.toUpperCase()}${s.slice(1)} ${num(totals[s])}`).join(" · ") : undefined,
+    tone: totals && (totals.critical > 0 || totals.high > 0) ? ("warn" as const) : undefined,
+  };
+}
+
+const HALF_LABEL = { app: "App", os: "Runtime image" } as const;
+
+/** The page's table for these halves: project, then each half's packages, shown severities and exploited, then the last scan. */
+function projectColumns(severities: Severity[], halves: Array<"app" | "os">): GroupedColumn[] {
+  const fixed = { project: 0.19, lastScan: 0.13 };
+  const perHalf = 2 + severities.length;
+  const w = (1 - fixed.project - fixed.lastScan) / (perHalf * halves.length);
+  const half = (h: "app" | "os"): GroupedColumn[] => [
+    { header: "Pkgs", width: w, align: "right", group: HALF_LABEL[h], span: perHalf, value: (r) => num(r.vulnerabilities?.packages?.[h]) },
+    ...severities.map((sev) => ({
+      header: LETTER[sev],
+      width: w,
+      align: "right" as const,
+      value: (r: ProjectInstanceSummary) => num(r.vulnerabilities?.bySide?.[h][sev]),
+    })),
+    { header: "Expl", width: w, align: "right", value: (r) => num(r.vulnerabilities?.exploited[h]) },
+  ];
+  return [
+    { header: "Project", width: fixed.project, value: (r) => r.name },
+    ...halves.flatMap(half),
+    { header: "Last scan", width: fixed.lastScan, value: (r) => fmtDate(r.lastScanAt) },
+  ];
+}
+
+/** "App" and "Runtime image" over their columns, as on the page. */
+function groupLabels(ctx: Layout, columns: GroupedColumn[]): void {
+  const { doc } = ctx;
+  // Room for the labels, the header and a couple of rows, so they never end a page alone.
+  ctx.ensureSpace(60);
+  const top = doc.y;
+  let x = MARGIN;
+  columns.forEach((col, i) => {
+    if (col.group && col.span) {
+      const width = columns.slice(i, i + col.span).reduce((sum, c) => sum + c.width * CONTENT_WIDTH, 0);
+      doc.font("Helvetica-Bold").fontSize(7).fillColor(COLOR.text);
+      doc.text(col.group.toUpperCase(), x, top, { width, align: "center", lineBreak: false, characterSpacing: 0.3 });
+    }
+    x += col.width * CONTENT_WIDTH;
+  });
+  doc.y = top + 10;
 }
