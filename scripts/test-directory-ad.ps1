@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Builds scripts/samba-ad (Debian's own Samba packages), starts it as the throwaway container
-    sbom-test-ad on 127.0.0.1:16636 with the test domain corp.example, copies its test CA out,
+    sbom-test-ad on 127.0.0.1:16636 (LDAPS) and 127.0.0.1:16389 (StartTLS and plain) with the test domain corp.example, copies its test CA out,
     and runs packages/api/test/ad. The container is removed at the end; it has no data volume.
 
     The container needs CAP_SYS_ADMIN: a Samba domain controller stores access lists in extended
@@ -36,7 +36,7 @@ $previous = $ErrorActionPreference; $ErrorActionPreference = "Continue"
 & docker rm -f $name *> $null
 $ErrorActionPreference = $previous
 Write-Host "==> Starting corp.example (about a minute)" -ForegroundColor Cyan
-Invoke-Native { docker run -d --name $name -h dc1 --cap-add SYS_ADMIN -p 127.0.0.1:16636:636 sbom-test-samba-ad:local | Out-Null } "docker run"
+Invoke-Native { docker run -d --name $name -h dc1 --cap-add SYS_ADMIN -p 127.0.0.1:16636:636 -p 127.0.0.1:16389:389 sbom-test-samba-ad:local | Out-Null } "docker run"
 
 try {
     $ready = $false
@@ -59,12 +59,13 @@ try {
 
     Write-Host "==> Running the connector's tests" -ForegroundColor Cyan
     $env:AD_TEST_SERVER = "localhost:16636"
+    $env:AD_TEST_PLAIN_SERVER = "localhost:16389"
     $env:AD_TEST_CA_FILE = $ca
     Push-Location (Join-Path $repoRoot "packages\api")
     try { Invoke-Native { npx vitest run test/ad } "the AD tests" } finally { Pop-Location }
 }
 finally {
-    Remove-Item Env:AD_TEST_SERVER, Env:AD_TEST_CA_FILE -ErrorAction SilentlyContinue
+    Remove-Item Env:AD_TEST_SERVER, Env:AD_TEST_PLAIN_SERVER, Env:AD_TEST_CA_FILE -ErrorAction SilentlyContinue
     if (-not $Keep) {
         $previous = $ErrorActionPreference; $ErrorActionPreference = "Continue"
         & docker rm -f $name *> $null

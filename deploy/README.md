@@ -383,9 +383,9 @@ everything else:
 
 Your own systems, if you connect them: single sign-on (for Microsoft Entra ID,
 `login.microsoftonline.com` and `graph.microsoft.com`), the mail relay, JFrog Xray, and your
-Active Directory domain controllers (**LDAPS, TCP 636**, Admin → People & access → Directory). LDAPS is
-not web traffic: it does not go through `HTTPS_PROXY`, so the firewall must let the platform
-reach the domain controllers directly. On Windows Server that is the platform's virtual machine.
+Active Directory domain controllers (**TCP 636** for LDAPS, or **TCP 389** for StartTLS and plain
+LDAP; Admin → People & access → Directory). LDAP is not web traffic: it does not go through
+`HTTPS_PROXY`, so the firewall must let the platform reach the domain controllers directly. On Windows Server that is the platform's virtual machine.
 
 Nothing else. No package registries, no Docker Hub, no telemetry. With none of these
 addresses open the platform still works fully; the databases are then installed by
@@ -414,23 +414,34 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
 ### What to ask IT for
 
 - The **domain controllers' host names**, as written on their certificates.
-- **LDAPS (TCP 636)** open from the platform to those domain controllers. On Windows Server that
-  is the platform's virtual machine (it leaves through the server's address). LDAPS does not go
-  through `HTTPS_PROXY`. Plain LDAP (389) is not used.
+- **How to connect**, best first. LDAP does not go through `HTTPS_PROXY`, and the firewall must let
+  the platform reach the domain controllers. On Windows Server that is the platform's virtual
+  machine, which leaves through the server's address.
+  - **LDAPS, TCP 636.** Encrypted from the start.
+  - **StartTLS, TCP 389.** Equally safe: the connection is encrypted before anything is sent, and
+    the same certificate is checked.
+  - **Plain LDAP, TCP 389.** Not encrypted: the service account's password and everything read
+    cross the network readable. Use it only if the domain controllers offer neither of the others,
+    and ask IT to give them a certificate. The Directory page asks you to accept this before it
+    saves a plain connection. Some domains refuse to sign in over plain LDAP; the test then says
+    so.
 - The **base DN**, for example `DC=corp,DC=example`, or the OU that holds people and groups.
 - A **read-only service account** (`svc-sbom@corp.example`) and its password, ideally one that
   does not expire: when it does, the sync stops until the new one is entered.
-- The organisation's **root CA certificate**, put in the installation's `ca` folder (on Windows
-  Server: inside the machine, `/opt/sbom-platform/ca`), or pasted on the Directory page.
+- For LDAPS and StartTLS, the organization's **root CA certificate**, put in the installation's `ca`
+  folder (on Windows Server: inside the machine, `/opt/sbom-platform/ca`), or pasted on the
+  Directory page. Any Windows PC in the domain has it: `certmgr.msc` → Trusted Root Certification
+  Authorities → the company's CA → Export, "Base-64 encoded X.509".
 - **Which AD groups are the development teams.**
 - Whether **single sign-on gives the same address as AD's `mail`**. If SSO uses the sign-in name
   instead, choose `userPrincipalName` on the Directory page.
 
 ### Setting it up
 
-1. **Admin → People & access → Directory**: fill in the connection, **Save connection**, then **Test
-   connection**. A failure names the step: server unreachable, certificate not trusted, wrong
-   password, wrong base DN.
+1. **Admin → People & access → Directory**: choose how to connect, fill in the connection and
+   **Test connection**. The test runs on what is on the form, saved or not, and a failure names
+   the step: server unreachable, certificate not trusted, StartTLS refused, encryption required,
+   wrong password, wrong base DN. Then **Save connection**.
 2. Switch **Directory module on**.
 3. Under **Squads**, **Link to a group…** for each team. A linked squad's members can then no
    longer be changed by hand (the **Team lead** tick still can). **Unlink** keeps the members

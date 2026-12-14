@@ -1,15 +1,34 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { rootCertificates } from "node:tls";
-import { AndFilter, Client, EqualityFilter, FilterParser, InvalidCredentialsError, NoSuchObjectError, type Entry, type Filter } from "ldapts";
-import type { DirectoryConnection, DirectoryDiagnosis, DirectoryGroup, DirectoryPerson } from "@sbom/shared";
+import {
+  AndFilter,
+  Client,
+  ConfidentialityRequiredError,
+  EqualityFilter,
+  FilterParser,
+  InvalidCredentialsError,
+  NoSuchObjectError,
+  StrongAuthRequiredError,
+  type Entry,
+  type Filter,
+} from "ldapts";
+import {
+  defaultDirectoryPort,
+  type DirectoryConnection,
+  type DirectoryDiagnosis,
+  type DirectoryGroup,
+  type DirectoryPerson,
+  type DirectorySecurity,
+} from "@sbom/shared";
 import { DirectoryError, type DirectoryConnector } from "./connector.js";
 
 /**
- * Active Directory over LDAPS.
+ * Active Directory over LDAP.
  *
- * - TLS always (ldaps://, port 636 by default). A service-account password never crosses the
- *   network in the clear, so plain LDAP on 389 is not offered at all.
+ * - Three ways to connect (`security`): LDAPS (TLS from the start, 636), StartTLS (389, switched
+ *   to TLS before the service account signs in) and plain (389, unencrypted). Plain is for
+ *   directories that offer nothing else; the administrator has to accept it when saving.
  * - Trusts the usual public authorities, the installation's own CA certificates (ca/, mounted
  *   at /certs - where the organization's root goes for a TLS-inspecting proxy too), and an
  *   optional certificate pasted on the screen. Never "accept any certificate".
@@ -106,11 +125,14 @@ function guidOf(entry: Entry): string | null {
 }
 
 /** A failure explained: which step, what to do. */
-function explain(error: unknown): DirectoryError {
+export function explain(error: unknown): DirectoryError {
   if (error instanceof DirectoryError) return error;
   const e = error as { code?: unknown; message?: string };
   const message = e?.message ?? String(error);
   const code = typeof e?.code === "string" ? e.code : "";
+  if (error instanceof StrongAuthRequiredError || error instanceof ConfidentialityRequiredError) {
+    return new DirectoryError("encryption_required", "The server refuses to sign in over an unencrypted connection.", message);
+  }
   if (error instanceof InvalidCredentialsError) {
     return new DirectoryError("bind_rejected", "The directory refused the service account's user name or password.", message);
   }
@@ -132,15 +154,30 @@ function explain(error: unknown): DirectoryError {
   return new DirectoryError("search_failed", "The directory answered with an error.", message);
 }
 
+const TLS_FAILED: Record<DirectorySecurity, string> = {
+  ldaps:
+    "The server may not offer LDAPS on this port. Try StartTLS on 389, or ask for LDAPS (636) to be enabled on the domain controllers.",
+  starttls:
+    "The server did not switch to TLS. It may have no certificate for LDAP: try LDAPS on 636, or ask for a certificate on the domain controllers.",
+  plain: "Plain connections use no TLS; check the port.",
+};
+
+/** What to do about a failure. Depends on how the connection is made for some of them. */
+export function hintFor(code: DirectoryDiagnosis["code"], security: DirectorySecurity): string | null {
+  if (code === "tls_failed") return TLS_FAILED[security];
+  return HINTS[code];
+}
+
 const HINTS: Record<DirectoryDiagnosis["code"], string | null> = {
   ok: null,
   not_configured: "Fill in the connection and save it first.",
   secrets_key_missing: "SECRETS_KEY is not set on this installation, so the password cannot be stored or read.",
   unreachable:
-    "Check the server name and port (LDAPS is 636), and that the firewall lets this installation reach it. On Windows Server the request comes from the platform's virtual machine.",
+    "Check the server name and port (636 for LDAPS, 389 for StartTLS and plain), and that the firewall lets this installation reach it. On Windows Server the request comes from the platform's virtual machine.",
   tls_untrusted:
     "Put your organization's root CA certificate in the installation's ca folder (or paste it here), and use the name the certificate was issued for.",
-  tls_failed: "The server may not offer LDAPS on this port. Ask for LDAPS (636) to be enabled on the domain controllers.",
+  tls_failed: null,
+  encryption_required: "Use StartTLS on 389 or LDAPS on 636. This server allows signing in over an encrypted connection only.",
   bind_rejected:
     "Check the account (user@domain, DOMAIN\\name or its DN) and the password. An expired or locked password is refused the same way.",
   base_dn_not_found: "Use your domain's base, e.g. DC=corp,DC=example.",
@@ -153,27 +190,49 @@ export class LdapConnector implements DirectoryConnector {
     private readonly caDir: string | null,
   ) {}
 
+  private get security(): DirectorySecurity {
+    return this.conn.security ?? "ldaps";
+  }
+
+  /**
+   * Switches a plain connection to TLS. A server that cannot (no certificate, or StartTLS not
+   * offered) answers with an LDAP error rather than a TLS one, so that is reported as tls_failed;
+   * certificate problems keep their own explanation.
+   */
+  private async startTls(client: Client, options: { ca: string[]; servername: string; minVersion: "TLSv1.2" }): Promise<void> {
+    try {
+      await client.startTLS(options);
+    } catch (error) {
+      const e = explain(error);
+      if (e.code === "unreachable" || e.code === "tls_untrusted") throw e;
+      throw new DirectoryError("tls_failed", "The server did not accept StartTLS.", e.detail ?? e.message);
+    }
+  }
+
   /** Signs in on the first server that answers and runs `work`; always unbinds. */
   private async session<T>(work: (client: Client, server: string) => Promise<T>): Promise<T> {
-    const ca = trustedCertificates(this.caDir, this.conn.caCertificate);
+    const security = this.security;
+    const ca = security === "plain" ? [] : trustedCertificates(this.caDir, this.conn.caCertificate);
     let last: DirectoryError | null = null;
     for (const entry of this.conn.servers) {
-      const [host, port] = entry.includes(":") ? entry.split(":") : [entry, String(this.conn.port)];
+      const [host, port] = entry.includes(":") ? entry.split(":") : [entry, String(this.conn.port ?? defaultDirectoryPort(security))];
+      const tlsOptions = { ca, servername: host ?? entry, minVersion: "TLSv1.2" as const };
       const client = new Client({
-        url: `ldaps://${host}:${port}`,
+        url: `${security === "ldaps" ? "ldaps" : "ldap"}://${host}:${port}`,
         timeout: TIMEOUT_MS,
         connectTimeout: TIMEOUT_MS,
-        tlsOptions: { ca, servername: host, minVersion: "TLSv1.2" },
+        ...(security === "ldaps" ? { tlsOptions } : {}),
         strictDN: false,
       });
       try {
+        if (security === "starttls") await this.startTls(client, tlsOptions);
         await client.bind(this.conn.bindUser, this.conn.bindPassword);
         return await work(client, entry);
       } catch (error) {
         last = explain(error);
         // Another server can help only when this one could not be reached or not secured;
         // a wrong password or base is wrong everywhere.
-        if (!["unreachable", "tls_failed", "tls_untrusted"].includes(last.code)) throw last;
+        if (!["unreachable", "tls_failed", "tls_untrusted", "encryption_required"].includes(last.code)) throw last;
       } finally {
         await client.unbind().catch(() => undefined);
       }
@@ -224,19 +283,31 @@ export class LdapConnector implements DirectoryConnector {
         await client.search(this.conn.baseDn, { scope: "base", filter: "(objectClass=*)", attributes: ["1.1"] });
         return (await this.search(client, GROUP, ["objectGUID"], 50)).length;
       });
+      const how = { ldaps: "over LDAPS", starttls: "with StartTLS", plain: "unencrypted" }[this.security];
       return {
         ok: true,
         code: "ok",
-        summary: `Connected to ${server}, signed in, and found ${sample}${sample === 50 ? "+" : ""} group(s).`,
+        summary: `Connected to ${server} ${how}, signed in, and found ${sample}${sample === 50 ? "+" : ""} group(s).`,
         hint: sample === 0 ? "No groups under this base DN: check that it is the domain's base." : null,
         detail: null,
         server,
         sampleGroups: sample,
+        security: this.security,
         at,
       };
     } catch (error) {
       const e = explain(error);
-      return { ok: false, code: e.code, summary: e.message, hint: HINTS[e.code], detail: e.detail, server, sampleGroups: null, at };
+      return {
+        ok: false,
+        code: e.code,
+        summary: e.message,
+        hint: hintFor(e.code, this.security),
+        detail: e.detail,
+        server,
+        sampleGroups: null,
+        security: this.security,
+        at,
+      };
     }
   }
 

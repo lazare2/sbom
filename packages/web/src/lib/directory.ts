@@ -32,11 +32,15 @@ export function useSaveDirectoryConnection() {
   });
 }
 
-/** Resolves with the diagnosis even when the connection fails: the diagnosis is the answer. */
+/**
+ * Resolves with the diagnosis even when the connection fails: the diagnosis is the answer. With a
+ * connection, tests that one without saving it; with none, the saved one.
+ */
 export function useTestDirectoryConnection() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async () => (await api.post<{ diagnosis: DirectoryDiagnosis }>("/admin/directory/test", {})).diagnosis,
+    mutationFn: async (connection?: DirectoryConnectionInput) =>
+      (await api.post<{ diagnosis: DirectoryDiagnosis }>("/admin/directory/test", connection ? { connection } : {})).diagnosis,
     onSuccess: () => void qc.invalidateQueries({ queryKey: SETTINGS_KEY }),
   });
 }

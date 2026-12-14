@@ -3,13 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rootCertificates } from "node:tls";
 import { describe, expect, it, vi } from "vitest";
-import { directoryConnectionInputSchema, type DirectoryDiagnosis } from "@sbom/shared";
+import { StrongAuthRequiredError } from "ldapts";
+import { defaultDirectoryPort, directoryConnectionInputSchema, type DirectoryDiagnosis } from "@sbom/shared";
 import type { DirectoryConnector } from "../../src/modules/directory/connector.js";
 import { DIRECTORY_SETTING_KEY, DirectoryService } from "../../src/modules/directory/directory.service.js";
 import {
   escapeFilterValue,
+  explain,
   guidToBytes,
   guidToString,
+  hintFor,
   isDisabled,
   trustedCertificates,
 } from "../../src/modules/directory/ldap-connector.js";
@@ -74,18 +77,40 @@ describe("trusted certificates", () => {
 });
 
 describe("the connection settings", () => {
-  it("offer LDAPS only, and Active Directory as the one preset tested", () => {
+  it("default to LDAPS, and offer Active Directory as the one preset tested", () => {
     const parsed = directoryConnectionInputSchema.parse({
       servers: ["dc1.corp.example", "dc2.corp.example:3269"],
       baseDn: "DC=corp,DC=example",
       bindUser: "svc-sbom@corp.example",
     });
-    expect(parsed.port).toBe(636);
+    expect(parsed.security).toBe("ldaps");
+    expect(parsed.port).toBeUndefined();
+    expect(parsed.allowUnencrypted).toBe(false);
     expect(parsed.preset).toBe("active-directory");
     expect(parsed.emailAttribute).toBe("mail");
     expect(directoryConnectionInputSchema.safeParse({ ...parsed, servers: ["ldap://dc1"] }).success).toBe(false);
     expect(directoryConnectionInputSchema.safeParse({ ...parsed, preset: "openldap" }).success).toBe(false);
     expect(directoryConnectionInputSchema.safeParse({ ...parsed, caCertificate: "hello" }).success).toBe(false);
+    expect(directoryConnectionInputSchema.safeParse({ ...parsed, security: "ssl" }).success).toBe(false);
+  });
+
+  it("use 636 for LDAPS and 389 for StartTLS and plain when no port is given", () => {
+    expect(defaultDirectoryPort("ldaps")).toBe(636);
+    expect(defaultDirectoryPort("starttls")).toBe(389);
+    expect(defaultDirectoryPort("plain")).toBe(389);
+  });
+});
+
+describe("explaining a failure", () => {
+  it("names a server that will not sign in without encryption, and says what to use", () => {
+    const e = explain(new StrongAuthRequiredError("00002028: LdapErr: DSID-0C090259, comment: The server requires binds to turn on integrity checking"));
+    expect(e.code).toBe("encryption_required");
+    expect(hintFor(e.code, "plain")).toMatch(/StartTLS on 389 or LDAPS on 636/);
+  });
+
+  it("gives a TLS failure the advice that fits how the connection was made", () => {
+    expect(hintFor("tls_failed", "ldaps")).toMatch(/StartTLS on 389/);
+    expect(hintFor("tls_failed", "starttls")).toMatch(/no certificate/);
   });
 });
 
@@ -172,6 +197,74 @@ describe("the directory service", () => {
     expect((await svc.settings()).lastTest?.summary).toBe("Connected");
     await svc.save({ ...input, bindPassword: undefined }, actor);
     expect((await svc.settings()).lastTest).toBeNull();
+  });
+
+  it("saves a plain connection only once the administrator accepts it is unencrypted", async () => {
+    const { svc, db } = service({ secretsKey: KEY });
+    const plain = { ...input, security: "plain" as const };
+    await expect(svc.save(plain, actor)).rejects.toThrow(/unencrypted/);
+    expect(db.rows.has(DIRECTORY_SETTING_KEY)).toBe(false);
+    const saved = await svc.save({ ...plain, allowUnencrypted: true }, actor);
+    expect(saved.connection).toMatchObject({ security: "plain", allowUnencrypted: true });
+  });
+
+  it("reads a connection saved by 0.7.6, which has no mode, as LDAPS", async () => {
+    const { svc, db } = service({ secretsKey: KEY });
+    await svc.save(input, actor);
+    const stored = db.rows.get(DIRECTORY_SETTING_KEY) as { connection: Record<string, unknown> };
+    delete stored.connection.security;
+    delete stored.connection.allowUnencrypted;
+    stored.connection.port = 636;
+    expect((await svc.settings()).connection).toMatchObject({ security: "ldaps", allowUnencrypted: false, port: 636 });
+  });
+
+  it("tests the form before it is saved, with the saved password, and keeps nothing", async () => {
+    const result: DirectoryDiagnosis = {
+      ok: true, code: "ok", summary: "Connected", hint: null, detail: null, server: "dc1", sampleGroups: 3, at: new Date().toISOString(),
+    };
+    const seen: Array<{ servers: string[]; bindPassword: string; security: string }> = [];
+    const connector = { test: vi.fn(async () => result) } as unknown as DirectoryConnector;
+    const db = fakeDb();
+    const svc = new DirectoryService({
+      db: db as never,
+      config: { SECRETS_KEY: KEY } as never,
+      audit: { record: vi.fn(async () => {}) } as never,
+      connectorFor: (conn) => {
+        seen.push(conn as never);
+        return connector;
+      },
+    });
+    await svc.save(input, actor);
+    const { bindPassword: _omit, ...form } = input;
+    const draft = await svc.test({ ...form, servers: ["dc9.corp.example"], security: "starttls" });
+    expect(draft).toMatchObject({ ok: true, saved: false });
+    expect(seen[0]).toMatchObject({ servers: ["dc9.corp.example"], bindPassword: "S3cret-password!", security: "starttls" });
+    expect((await svc.settings()).lastTest).toBeNull();
+    expect((await svc.settings()).connection?.servers).toEqual(["dc1.corp.example"]);
+  });
+
+  it("refuses to test a plain form the administrator has not accepted", async () => {
+    const { svc } = service({ secretsKey: KEY });
+    const result = await svc.test({ ...input, security: "plain" });
+    expect(result.ok).toBe(false);
+    expect(result.summary).toMatch(/unencrypted/);
+  });
+
+  it("gives up on a server that never answers, with a result rather than silence", async () => {
+    vi.useFakeTimers();
+    try {
+      const connector = { test: () => new Promise<DirectoryDiagnosis>(() => {}) } as unknown as DirectoryConnector;
+      const { svc } = service({ secretsKey: KEY, connector });
+      await svc.save(input, actor);
+      const pending = svc.test();
+      await vi.advanceTimersByTimeAsync(46_000);
+      const result = await pending;
+      expect(result.code).toBe("unreachable");
+      expect(result.summary).toMatch(/No answer within 45 seconds/);
+      expect((await svc.settings()).lastTest?.code).toBe("unreachable");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("explains a missing connection or key instead of failing", async () => {

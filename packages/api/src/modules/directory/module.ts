@@ -1,5 +1,6 @@
 import {
   directoryConnectionInputSchema,
+  directoryTestRequestSchema,
   directorySyncRequestSchema,
   directorySyncSettingsSchema,
   linkSquadToDirectorySchema,
@@ -45,21 +46,25 @@ export const directoryModule: PlatformModule = {
       notes: "Includes the result of the last connection test, which any change to the connection clears.",
     },
     "PUT /api/v1/admin/directory": {
-      summary: "Saves the directory connection (Active Directory over LDAPS).",
+      summary: "Saves the directory connection (Active Directory over LDAPS, StartTLS or plain LDAP).",
       tag: "Directory",
       auth: "admin",
       body: directoryConnectionInputSchema,
       notes:
         "An omitted bindPassword keeps the stored one. The password is sealed with SECRETS_KEY and never " +
-        "returned. Saving does not switch the module on. Audited as directory.connection_update.",
+        "returned. security plain is refused unless allowUnencrypted is true. Saving does not switch the " +
+        "module on. Audited as directory.connection_update.",
     },
     "POST /api/v1/admin/directory/test": {
       summary: "Connects, signs in with the service account, checks the base DN and runs one sample group search.",
       tag: "Directory",
       auth: "admin",
+      body: directoryTestRequestSchema,
       notes:
-        "Always 200: the result's code says which step failed (unreachable, tls_untrusted, bind_rejected, " +
-        "base_dn_not_found ...) with a hint. The result is kept for the admin screen.",
+        "Always 200: the result's code says which step failed (unreachable, tls_untrusted, tls_failed, " +
+        "encryption_required, bind_rejected, base_dn_not_found ...) with a hint. With no body, tests the saved " +
+        "connection and keeps the result for the admin screen. With { connection }, tests that one without " +
+        "saving it (an omitted password means the saved one) and keeps nothing. Gives up after 45 seconds.",
     },
     "GET /api/v1/admin/directory/groups": {
       summary: "Searches the directory's groups by name (q, at least two characters), for linking squads.",

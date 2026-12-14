@@ -8,6 +8,11 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 
 ### New
 
+- **Directory: StartTLS and plain LDAP on port 389**, besides LDAPS on 636. StartTLS is as safe as
+  LDAPS. Plain LDAP is not encrypted, and the Directory page asks the administrator to accept that
+  before saving it. A connection saved by 0.7.6 stays LDAPS.
+- **Directory: Test connection checks the form as it is**, before saving. Only the saved
+  connection's result is kept.
 - **Projects replace applications.** A project exists once and has an instance in each environment
   it runs in. Before, the same service in Test and in Production was two unrelated applications.
 - **Project page across environments**: the build in each one, and every open finding listed once
@@ -43,6 +48,9 @@ On the branch `feature/projects-and-cve-first`. `package.json` still says 0.7.6.
 
 ### Fixed
 
+- **Directory: Test connection could show nothing at all.** When the test request itself failed,
+  the page dropped the error. It now shows it, and a test gives up after 45 seconds with a result
+  instead of waiting.
 - Pages waited up to about 10 seconds for the scanners' status while scanning was on. The last
   answer is now remembered and refreshed in the background.
 - Update History stayed on "running" after an update had finished.

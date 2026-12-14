@@ -4,6 +4,7 @@ import {
   directoryGroupSearchSchema,
   directorySyncRequestSchema,
   directorySyncSettingsSchema,
+  directoryTestRequestSchema,
   idParamSchema,
   linkSquadToDirectorySchema,
 } from "@sbom/shared";
@@ -32,8 +33,11 @@ export async function directoryAdminRoutes(fastify: FastifyInstance): Promise<vo
     return reply.send({ settings: await directory.save(body, actorOf(request)) });
   });
 
-  /** Connects, signs in and searches once; the result is kept for the screen. */
-  fastify.post("/test", async (_request, reply) => reply.send({ diagnosis: await directory.test() }));
+  /** Connects, signs in and searches once. The saved connection's result is kept for the screen. */
+  fastify.post("/test", async (request, reply) => {
+    const { connection } = parseOrThrow(directoryTestRequestSchema, request.body ?? {});
+    return reply.send({ diagnosis: await directory.test(connection) });
+  });
 
   /** Groups to link a squad to. 502 with the reason when the directory cannot answer. */
   fastify.get("/groups", async (request, reply) => {
