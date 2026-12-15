@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { EnvironmentMultiPicker } from "../components/EnvironmentMultiPicker.tsx";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { packageSearchSort, sortDirections, type ComponentSearchHit, type PackageSearchRow } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
 import {
@@ -114,7 +114,8 @@ const SCOPE_HINTS: Record<(typeof SCOPES)[number], string> = {
  * to look for separately.
  */
 export function ComponentSearchPage({ mode }: { mode?: SearchMode } = {}) {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   // A saved list forces list mode: the route only exists in that shape.
   const active: SearchMode = mode ?? (searchParams.get("mode") === "list" ? "list" : "single");
 
@@ -122,11 +123,9 @@ export function ComponentSearchPage({ mode }: { mode?: SearchMode } = {}) {
     <>
       <PageHeader
         title="Package Search"
-        subtitle={
-          active === "single"
-            ? "Find every project that uses a package, now or at any point in its retained history."
-            : "Check a whole list of packages against the estate at once - which are deployed, which were removed, and which were never here."
-        }
+        // One subtitle for both modes, so the header keeps its height and the mode switch
+        // stays in exactly the same place when switching.
+        subtitle="Find every project that uses a package, or check a whole list of packages at once."
         actions={
           <div role="group" aria-label="Search mode" className="flex overflow-hidden rounded-md border border-border-strong">
             {(["single", "list"] as const).map((candidate) => (
@@ -135,12 +134,16 @@ export function ComponentSearchPage({ mode }: { mode?: SearchMode } = {}) {
                 type="button"
                 aria-pressed={active === candidate}
                 onClick={() => {
-                  // Dropping every other param on purpose: a name and a pasted
-                  // list are not the same query, and carrying filters across
-                  // would silently apply one mode's state to the other.
+                  if (candidate === active) return;
+                  // Dropping the other params on purpose: a name and a pasted list are not
+                  // the same query. The environments are kept: both modes have the same
+                  // picker, and it would be odd for it to reset on a switch.
                   const next = new URLSearchParams();
                   if (candidate === "list") next.set("mode", "list");
-                  setSearchParams(next);
+                  for (const id of searchParams.getAll("environments")) next.append("environments", id);
+                  // Navigate to /search, not just new params: a saved list lives at
+                  // /search/list/:id, where changing the params alone stayed in list mode.
+                  navigate(`/search${next.size > 0 ? `?${next}` : ""}`);
                 }}
                 className={`px-3 py-1.5 text-xs font-medium transition-colors ${
                   active === candidate
@@ -466,7 +469,7 @@ function SinglePackageSearch() {
  * whereas one that enumerated today's estates quietly stops being a whole-deployment
  * search the moment somebody adds one.
  */
-function EnvironmentFilter({
+export function EnvironmentFilter({
   selected,
   onChange,
 }: {

@@ -18,6 +18,7 @@ import {
 } from "../../src/modules/directory/ldap-connector.js";
 
 import { compileRule, literalPrefix } from "../../src/modules/directory/rule.js";
+import { jsonSafe } from "../../src/lib/json-safe.js";
 
 /** Reading squad membership from Active Directory: the connection, and linking squads. */
 
@@ -143,6 +144,21 @@ describe("explaining a failure", () => {
   it("gives a TLS failure the advice that fits how the connection was made", () => {
     expect(hintFor("tls_failed", "ldaps")).toMatch(/StartTLS on 389/);
     expect(hintFor("tls_failed", "starttls")).toMatch(/no certificate/);
+  });
+
+  it("reads AD's referral as a base DN outside the domain, and says how to write it", () => {
+    const e = explain(new Error("0000202B: RefErr: DSID-0310084A, data 0, 1 access points\n\tref 1: 'corp'\n\u0000"));
+    expect(e.code).toBe("base_dn_not_found");
+    expect(e.message).toBe("The base DN is not in this domain.");
+    expect(hintFor(e.code, "ldaps")).toMatch(/DC=corp,DC=example,DC=com/);
+    expect(hintFor(e.code, "ldaps")).toMatch(/Detect/);
+  });
+});
+
+describe("text kept as jsonb", () => {
+  it("drops the null character PostgreSQL refuses, everywhere in the value", () => {
+    const at = new Date(0);
+    expect(jsonSafe({ a: "x\u0000y", b: ["\u0000", 1, null], c: { d: "ok\u0000" }, at })).toEqual({ a: "xy", b: ["", 1, null], c: { d: "ok" }, at });
   });
 });
 
@@ -297,6 +313,48 @@ describe("the directory service", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("saves a test result that quotes AD's message with a null character in it", async () => {
+    const result: DirectoryDiagnosis = {
+      ok: false, code: "base_dn_not_found", summary: "The base DN is not in this domain.", hint: null,
+      detail: "0000202B: RefErr: DSID-0310084A, data 0\u0000", server: "dc1", sampleGroups: null, at: new Date().toISOString(),
+    };
+    const connector = { test: vi.fn(async () => result) } as unknown as DirectoryConnector;
+    const { svc, db } = service({ secretsKey: KEY, connector });
+    await svc.save(input, actor);
+    await svc.test();
+    expect(JSON.stringify(db.rows.get(DIRECTORY_SETTING_KEY))).not.toContain("\\u0000");
+    expect((await svc.settings()).lastTest?.detail).toBe("0000202B: RefErr: DSID-0310084A, data 0");
+  });
+
+  it("detects the base DN from the typed form, with the saved password", async () => {
+    const seen: Array<{ bindPassword: string; baseDn: string }> = [];
+    const connector = { detectBaseDn: vi.fn(async () => ({ baseDn: "DC=corp,DC=example,DC=com", server: "dc1.corp.example" })) } as unknown as DirectoryConnector;
+    const svc = new DirectoryService({
+      db: fakeDb() as never,
+      config: { SECRETS_KEY: KEY } as never,
+      audit: { record: vi.fn(async () => {}) } as never,
+      connectorFor: (conn) => {
+        seen.push(conn as never);
+        return connector;
+      },
+    });
+    await svc.save(input, actor);
+    const { bindPassword: _omit, ...form } = input;
+    const found = await svc.detectBaseDn({ ...form, baseDn: "" });
+    expect(found).toEqual({ ok: true, baseDn: "DC=corp,DC=example,DC=com", server: "dc1.corp.example", message: null, hint: null });
+    expect(seen[0]).toMatchObject({ bindPassword: "S3cret-password!", baseDn: "" });
+  });
+
+  it("answers a failed detect with a message, never an error", async () => {
+    const connector = { detectBaseDn: vi.fn(async () => { throw new Error("connect ECONNREFUSED"); }) } as unknown as DirectoryConnector;
+    const { svc } = service({ secretsKey: KEY, connector });
+    expect((await svc.detectBaseDn()).ok).toBe(false);
+    await svc.save(input, actor);
+    const failed = await svc.detectBaseDn();
+    expect(failed).toMatchObject({ ok: false, baseDn: null });
+    expect(failed.message).toBeTruthy();
   });
 
   it("explains a missing connection or key instead of failing", async () => {

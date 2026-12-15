@@ -45,6 +45,26 @@ afterEach(() => {
 });
 
 describe("CA certificate discovery", () => {
+  it("converts a binary DER export and a UTF-16 file to PEM, and leaves out what is not a certificate", async () => {
+    const caDir = await scratch();
+    // A real certificate, so the DER form can be produced from it.
+    const { X509Certificate } = await import("node:crypto");
+    const { rootCertificates } = await import("node:tls");
+    const real = new X509Certificate(rootCertificates[0]!);
+    await writeFile(path.join(caDir, "corp-root.cer"), real.raw);
+    await writeFile(path.join(caDir, "issuing.crt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(PEM_B, "utf16le")]));
+    await writeFile(path.join(caDir, "notes.pem"), "not a certificate", "utf8");
+
+    const cacheDir = await scratch();
+    const scanner = new GrypeScanner(config({ GRYPE_DB_CA_DIR: caDir, GRYPE_DB_CACHE_DIR: cacheDir }));
+    const bundlePath = await resolve(scanner);
+    expect(bundlePath).toBe(path.join(cacheDir, "ca-bundle.pem"));
+    const bundle = await readFile(bundlePath!, "utf8");
+    expect(bundle).toContain(real.toString().trim());
+    expect(bundle).toContain("BBBB");
+    expect(bundle).not.toContain("not a certificate");
+  });
+
   it("finds a single dropped-in certificate without it being named anywhere", async () => {
     const caDir = await scratch();
     await writeFile(path.join(caDir, "proxy-ca.crt"), PEM_A, "utf8");

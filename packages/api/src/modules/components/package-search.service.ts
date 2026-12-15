@@ -15,7 +15,7 @@ import { direction, orderBy } from "../../lib/sorting.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { instanceInAnyScope, type ReadScope } from "../environments/environment.service.js";
 import { NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
-import { EXPANDABLE_LIST_CAP, type PackageAdvisoryRef } from "@sbom/shared";
+import type { PackageAdvisoryRef } from "@sbom/shared";
 
 /**
  * Upper bound on distinct package versions one search considers.
@@ -71,96 +71,22 @@ export class PackageSearchService {
     if (query.version) conditions.push(sql`c.version = ${query.version}`);
     if (query.ecosystem) conditions.push(sql`c.ecosystem = ${query.ecosystem}`);
 
-    const statusCondition = query.includeInactive ? sql`` : sql`AND a.status <> 'inactive'`;
-    const scopeCondition =
-      query.scope === "current"
-        ? sql`WHERE pkg.current_apps > 0`
-        : query.scope === "historical"
-          ? sql`WHERE pkg.historical_apps > 0`
-          : sql``;
-
-    const rows = await this.deps.db.execute<Row<SearchRow>>(sql`
-      WITH matched AS (
-        SELECT c.id, c.name, c.version, c.ecosystem, c.kind, c.vuln_scanned_at
-        FROM component c
-        WHERE ${sql.join(conditions, sql` AND `)}
-        ORDER BY lower(c.name) ASC, c.version ASC NULLS LAST
-        LIMIT ${MATCH_CAP + 1}
-      ),
-      usage AS (
-        SELECT DISTINCT ON (sc.component_id, sc.instance_id)
-               sc.component_id, sc.instance_id, sc.scan_id AS last_seen_scan_id
-        FROM scan_component sc
-        WHERE sc.component_id IN (SELECT id FROM matched)
-        ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
-      ),
-      pairs AS (
-        SELECT a.environment_id, lower(m.name) AS name_key, m.ecosystem,
-               m.id AS component_id, m.name, m.version, m.kind, m.vuln_scanned_at,
-               a.id AS instance_id,
-               (u.last_seen_scan_id = a.latest_scan_id) AS in_latest
-        FROM usage u
-        JOIN matched m     ON m.id = u.component_id
-        JOIN project_instance a ON a.id = u.instance_id
-        WHERE ${instanceInAnyScope("a", scopes)} ${statusCondition}
-      ),
-      app_pkg AS (
-        SELECT environment_id, name_key, ecosystem, instance_id, bool_or(in_latest) AS current
-        FROM pairs
-        GROUP BY environment_id, name_key, ecosystem, instance_id
-      ),
-      pkg AS (
-        SELECT environment_id, name_key, ecosystem,
-               count(*) FILTER (WHERE current)::int     AS current_apps,
-               count(*) FILTER (WHERE NOT current)::int AS historical_apps
-        FROM app_pkg
-        GROUP BY environment_id, name_key, ecosystem
-      ),
-      pkg_versions AS (
-        SELECT environment_id, name_key, ecosystem,
-               min(name) AS name,
-               -- os and runtime sort after library, so a package Syft classified as the
-               -- distribution or an interpreter anywhere is labelled that way.
-               max(kind) AS kind,
-               count(DISTINCT coalesce(version, '')) FILTER (WHERE in_latest)::int AS versions_in_use,
-               count(DISTINCT coalesce(version, ''))::int AS versions_ever,
-               (array_agg(DISTINCT version ORDER BY version)
-                  FILTER (WHERE in_latest AND version IS NOT NULL))[1:6] AS version_sample,
-               count(DISTINCT coalesce(version, ''))
-                 FILTER (WHERE in_latest AND vuln_scanned_at IS NULL)::int AS unassessed_versions,
-               coalesce(bool_or(in_latest AND vuln_scanned_at IS NOT NULL), false) AS assessed
-        FROM pairs
-        GROUP BY environment_id, name_key, ecosystem
-      ),
-      ${vulnCte(vulnScanningEnabled)}
-      SELECT
-        pkg.environment_id, e.name AS environment_name,
-        pv.name, pkg.ecosystem, pv.kind,
-        pkg.current_apps, pkg.historical_apps,
-        pv.versions_in_use, pv.versions_ever, pv.version_sample,
-        pv.unassessed_versions, pv.assessed,
-        coalesce(vu.advisories, 0)::int AS advisories,
-        coalesce(vu.critical, 0)::int   AS critical,
-        coalesce(vu.high, 0)::int       AS high,
-        coalesce(vu.medium, 0)::int     AS medium,
-        coalesce(vu.low, 0)::int        AS low,
-        coalesce(vu.kev, 0)::int        AS kev,
-        coalesce(vu.vulnerable_apps, 0)::int AS vulnerable_apps,
-        vu.vulnerable_app_list, vu.advisory_list,
-        count(*) OVER () AS total,
-        (SELECT count(*) FROM matched) AS matched_components
-      FROM pkg
-      JOIN pkg_versions pv
-        ON pv.environment_id = pkg.environment_id AND pv.name_key = pkg.name_key
-       AND pv.ecosystem = pkg.ecosystem
-      JOIN environment e ON e.id = pkg.environment_id
-      LEFT JOIN vuln vu
-        ON vu.environment_id = pkg.environment_id AND vu.name_key = pkg.name_key
-       AND vu.ecosystem = pkg.ecosystem
-      ${scopeCondition}
-      ${packageOrderBy(query.sortBy, query.sortDir)}
-      LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}
-    `);
+    const rows = await this.deps.db.execute<Row<SearchRow>>(
+      packageRowsSql({
+        matched: sql`
+          SELECT 0 AS grp, c.id, c.name, c.version, c.ecosystem, c.kind, c.vuln_scanned_at
+          FROM component c
+          WHERE ${sql.join(conditions, sql` AND `)}
+          ORDER BY lower(c.name) ASC, c.version ASC NULLS LAST
+          LIMIT ${MATCH_CAP + 1}`,
+        scopes,
+        scope: query.scope,
+        includeInactive: query.includeInactive,
+        vulnScanningEnabled,
+        tail: sql`${packageOrderBy(query.sortBy, query.sortDir)}
+          LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}`,
+      }),
+    );
 
     const result = rowsOf(rows);
     const matched = result[0] ? Number(result[0].matched_components) : 0;
@@ -202,7 +128,12 @@ export class PackageSearchService {
         SELECT m.id AS component_id, m.name, m.version, (m.vuln_scanned_at IS NOT NULL) AS assessed,
                a.id AS instance_id, a.name AS project_name, a.status AS project_status,
                (u.last_seen_scan_id = a.latest_scan_id) AS in_latest,
-               u.last_seen_scan_id, u.last_seen_at, s.build_number
+               u.last_seen_scan_id, u.last_seen_at, s.build_number,
+               -- The project's squads and tribes, the same rule as the Projects list.
+               COALESCE((SELECT array_agg(ts.name ORDER BY lower(ts.name)) FROM squad_project tsp JOIN squad ts ON ts.id = tsp.squad_id
+                          WHERE tsp.project_id = a.project_id), ARRAY[]::text[]) AS squads,
+               COALESCE((SELECT array_agg(tt.name ORDER BY lower(tt.name)) FROM tribe_project ttp JOIN tribe tt ON tt.id = ttp.tribe_id
+                          WHERE ttp.project_id = a.project_id), ARRAY[]::text[]) AS tribes
         FROM usage u
         JOIN matched m     ON m.id = u.component_id
         JOIN project_instance a ON a.id = u.instance_id
@@ -249,6 +180,8 @@ export class PackageSearchService {
           lastSeenScanId: p.last_seen_scan_id,
           lastSeenAt: toIso(p.last_seen_at) ?? "",
           lastSeenBuildNumber: p.build_number,
+          squads: p.squads ?? [],
+          tribes: p.tribes ?? [],
         })),
         findingRows.map((f) => ({
           instanceId: f.instance_id,
@@ -264,11 +197,114 @@ export class PackageSearchService {
   }
 }
 
+/**
+ * The package rows query, shared by the one-package search and the list search.
+ *
+ * `matched` selects the components to report on, with a `grp` column: 0 for the one-package
+ * search, the list line for the list search, so one package asked on two lines is counted
+ * once per line. Everything after it is grouped by `grp` as well, which is what lets the list
+ * search answer every line in one query with exactly the one-package search's counting rules.
+ */
+export function packageRowsSql(args: {
+  matched: SQL;
+  scopes: readonly ReadScope[];
+  scope: "current" | "historical" | "all";
+  includeInactive: boolean;
+  vulnScanningEnabled: boolean;
+  /** ORDER BY and LIMIT. */
+  tail: SQL;
+}): SQL {
+  const statusCondition = args.includeInactive ? sql`` : sql`AND a.status <> 'inactive'`;
+  const scopeCondition =
+    args.scope === "current"
+      ? sql`WHERE pkg.current_apps > 0`
+      : args.scope === "historical"
+        ? sql`WHERE pkg.historical_apps > 0`
+        : sql``;
+
+  return sql`
+    WITH matched AS (${args.matched}),
+    usage AS (
+      SELECT DISTINCT ON (sc.component_id, sc.instance_id)
+             sc.component_id, sc.instance_id, sc.scan_id AS last_seen_scan_id
+      FROM scan_component sc
+      WHERE sc.component_id IN (SELECT id FROM matched)
+      ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
+    ),
+    pairs AS (
+      SELECT m.grp, a.environment_id, lower(m.name) AS name_key, m.ecosystem,
+             m.id AS component_id, m.name, m.version, m.kind, m.vuln_scanned_at,
+             a.id AS instance_id,
+             (u.last_seen_scan_id = a.latest_scan_id) AS in_latest
+      FROM usage u
+      JOIN matched m     ON m.id = u.component_id
+      JOIN project_instance a ON a.id = u.instance_id
+      WHERE ${instanceInAnyScope("a", args.scopes)} ${statusCondition}
+    ),
+    app_pkg AS (
+      SELECT grp, environment_id, name_key, ecosystem, instance_id, bool_or(in_latest) AS current
+      FROM pairs
+      GROUP BY grp, environment_id, name_key, ecosystem, instance_id
+    ),
+    pkg AS (
+      SELECT grp, environment_id, name_key, ecosystem,
+             count(*) FILTER (WHERE current)::int     AS current_apps,
+             count(*) FILTER (WHERE NOT current)::int AS historical_apps
+      FROM app_pkg
+      GROUP BY grp, environment_id, name_key, ecosystem
+    ),
+    pkg_versions AS (
+      SELECT grp, environment_id, name_key, ecosystem,
+             min(name) AS name,
+             -- os and runtime sort after library, so a package Syft classified as the
+             -- distribution or an interpreter anywhere is labelled that way.
+             max(kind) AS kind,
+             count(DISTINCT coalesce(version, '')) FILTER (WHERE in_latest)::int AS versions_in_use,
+             count(DISTINCT coalesce(version, ''))::int AS versions_ever,
+             -- Every version in use: the row's popup lists them all.
+             array_agg(DISTINCT version ORDER BY version)
+                FILTER (WHERE in_latest AND version IS NOT NULL) AS version_sample,
+             count(DISTINCT coalesce(version, ''))
+               FILTER (WHERE in_latest AND vuln_scanned_at IS NULL)::int AS unassessed_versions,
+             coalesce(bool_or(in_latest AND vuln_scanned_at IS NOT NULL), false) AS assessed
+      FROM pairs
+      GROUP BY grp, environment_id, name_key, ecosystem
+    ),
+    ${vulnCte(args.vulnScanningEnabled)}
+    SELECT
+      pkg.grp, pkg.environment_id, e.name AS environment_name,
+      pv.name, pkg.ecosystem, pv.kind,
+      pkg.current_apps, pkg.historical_apps,
+      pv.versions_in_use, pv.versions_ever, pv.version_sample,
+      pv.unassessed_versions, pv.assessed,
+      coalesce(vu.advisories, 0)::int AS advisories,
+      coalesce(vu.critical, 0)::int   AS critical,
+      coalesce(vu.high, 0)::int       AS high,
+      coalesce(vu.medium, 0)::int     AS medium,
+      coalesce(vu.low, 0)::int        AS low,
+      coalesce(vu.kev, 0)::int        AS kev,
+      coalesce(vu.vulnerable_apps, 0)::int AS vulnerable_apps,
+      vu.vulnerable_app_list, vu.advisory_list,
+      count(*) OVER () AS total,
+      (SELECT count(*) FROM matched) AS matched_components
+    FROM pkg
+    JOIN pkg_versions pv
+      ON pv.grp = pkg.grp AND pv.environment_id = pkg.environment_id AND pv.name_key = pkg.name_key
+     AND pv.ecosystem = pkg.ecosystem
+    JOIN environment e ON e.id = pkg.environment_id
+    LEFT JOIN vuln vu
+      ON vu.grp = pkg.grp AND vu.environment_id = pkg.environment_id AND vu.name_key = pkg.name_key
+     AND vu.ecosystem = pkg.ecosystem
+    ${scopeCondition}
+    ${args.tail}
+  `;
+}
+
 /** The findings CTE, or an empty stand-in when scanning is off so the outer query is unchanged. */
 function vulnCte(enabled: boolean): SQL {
   if (!enabled) {
     return sql`vuln AS (
-      SELECT NULL::uuid AS environment_id, NULL::text AS name_key, NULL::text AS ecosystem,
+      SELECT 0 AS grp, NULL::uuid AS environment_id, NULL::text AS name_key, NULL::text AS ecosystem,
              0 AS advisories, 0 AS critical, 0 AS high, 0 AS medium, 0 AS low, 0 AS kev, 0 AS vulnerable_apps,
              NULL::text[] AS vulnerable_app_list, NULL::jsonb AS advisory_list
       WHERE FALSE
@@ -279,7 +315,7 @@ function vulnCte(enabled: boolean): SQL {
     accepted-risk rule here is the one every other count applies, not a hand-written copy.
   */
   return sql`findings AS (
-      SELECT p.environment_id, p.name_key, p.ecosystem, p.instance_id, a.name AS project_name,
+      SELECT p.grp, p.environment_id, p.name_key, p.ecosystem, p.instance_id, a.name AS project_name,
              v.id AS vulnerability_id, v.severity, v.known_exploited,
              ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS display_id
       FROM pairs p
@@ -290,7 +326,7 @@ function vulnCte(enabled: boolean): SQL {
       WHERE p.in_latest AND ${NOT_SUPPRESSED}
     ),
     vuln AS (
-      SELECT environment_id, name_key, ecosystem,
+      SELECT grp, environment_id, name_key, ecosystem,
              count(DISTINCT vulnerability_id)::int AS advisories,
              count(DISTINCT vulnerability_id) FILTER (WHERE severity = 'critical')::int AS critical,
              count(DISTINCT vulnerability_id) FILTER (WHERE severity = 'high')::int AS high,
@@ -302,7 +338,7 @@ function vulnCte(enabled: boolean): SQL {
              jsonb_agg(DISTINCT jsonb_build_object('id', vulnerability_id, 'display', display_id,
                                                    'severity', severity, 'kev', known_exploited)) AS advisory_list
       FROM findings
-      GROUP BY environment_id, name_key, ecosystem
+      GROUP BY grp, environment_id, name_key, ecosystem
     )`;
 }
 
@@ -318,7 +354,7 @@ function escapeLike(value: string): string {
  * Sort clause. The tiebreaker is the grouping key itself - unique per row - so equal counts
  * cannot swap places across page boundaries.
  */
-function packageOrderBy(sortBy: PackageSearchQuery["sortBy"], dir: PackageSearchQuery["sortDir"]): SQL {
+export function packageOrderBy(sortBy: PackageSearchQuery["sortBy"], dir: PackageSearchQuery["sortDir"]): SQL {
   const d = direction(dir);
   const unique = sql`lower(pv.name), pkg.ecosystem, pkg.environment_id`;
   const byName = sql`lower(pv.name) ASC`;
@@ -345,7 +381,7 @@ function packageOrderBy(sortBy: PackageSearchQuery["sortBy"], dir: PackageSearch
   }
 }
 
-function toPackageRow(r: SearchRow, vulnScanningEnabled: boolean): PackageSearchRow {
+export function toPackageRow(r: SearchRow, vulnScanningEnabled: boolean): PackageSearchRow {
   return {
     environmentId: r.environment_id,
     environmentName: r.environment_name,
@@ -370,7 +406,8 @@ function toPackageRow(r: SearchRow, vulnScanningEnabled: boolean): PackageSearch
           low: Number(r.low),
           knownExploited: Number(r.kev),
           vulnerableProjects: Number(r.vulnerable_apps),
-          vulnerableProjectList: (r.vulnerable_app_list ?? []).slice(0, EXPANDABLE_LIST_CAP),
+          // Whole: the row's popup lists every vulnerable project (a package can be in 80 of them).
+          vulnerableProjectList: r.vulnerable_app_list ?? [],
           advisoryList: advisoryListOf(r.advisory_list),
         }
       : null,
@@ -393,6 +430,9 @@ export interface DetailPair {
   lastSeenScanId: string;
   lastSeenAt: string;
   lastSeenBuildNumber: string | null;
+  /** The project's squads and tribes. Absent in older callers: none. */
+  squads?: string[];
+  tribes?: string[];
 }
 
 export interface DetailFinding {
@@ -492,6 +532,8 @@ export function assemblePackageDetail(
       instanceId: first.instanceId,
       projectName: first.projectName,
       projectStatus: first.projectStatus,
+      squads: first.squads ?? [],
+      tribes: first.tribes ?? [],
       usage: current.length > 0 ? "current" : "historical",
       versions: [...new Set(shown.map((p) => p.version))].sort(compareVersionsDesc),
       lastSeenScanId: lead.lastSeenScanId,
@@ -546,7 +588,8 @@ export function assemblePackageDetail(
   return { versions, projects };
 }
 
-interface SearchRow {
+export interface SearchRow {
+  grp?: number | string;
   environment_id: string;
   environment_name: string;
   name: string;
@@ -584,6 +627,8 @@ interface DetailPairRow {
   last_seen_scan_id: string;
   last_seen_at: Date | string;
   build_number: string | null;
+  squads: string[] | null;
+  tribes: string[] | null;
 }
 
 interface DetailFindingRow {

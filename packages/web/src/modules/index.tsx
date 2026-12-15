@@ -1,11 +1,11 @@
 import { lazy } from "react";
+import { Navigate, useLocation } from "react-router";
 import type { WebModule } from "./types.ts";
 
 /*
   Every page is loaded only when it is first opened: each `lazy` import becomes its own file in
   the build, so signing in does not download the Analytics charts or the admin screens.
 */
-const MyProjectsPage = lazy(() => import("../pages/MyProjectsPage.tsx").then((m) => ({ default: m.MyProjectsPage })));
 const MyTeamsPage = lazy(() => import("../pages/MyTeamsPage.tsx").then((m) => ({ default: m.MyTeamsPage })));
 const FindPage = lazy(() => import("../pages/FindPage.tsx").then((m) => ({ default: m.FindPage })));
 const PackagePage = lazy(() => import("../pages/PackagePage.tsx").then((m) => ({ default: m.PackagePage })));
@@ -45,10 +45,10 @@ export const WEB_MODULES: readonly WebModule[] = [
     id: "developer",
     nav: [
       { to: "/my-teams", label: "My Teams", section: "you", visibleTo: (u) => u.isTeamLead === true || u.role === "admin" },
-      { to: "/my-projects", label: "My Projects", section: "you" },
     ],
     routes: [
-      { path: "/my-projects", element: <MyProjectsPage /> },
+      // My Projects was folded into Projects after 0.8.0: old links and bookmarks land there.
+      { path: "/my-projects", element: <ToProjects /> },
       { path: "/my-teams", element: <MyTeamsPage /> },
       { path: "/find", element: <FindPage /> },
       { path: "/packages/:ecosystem/:name", element: <PackagePage /> },
@@ -105,3 +105,9 @@ export const WEB_MODULES: readonly WebModule[] = [
     adminPages: [{ path: "directory", label: "Directory", element: <AdminDirectoryPage /> }],
   },
 ];
+
+/** Sends an old /my-projects link to Projects, keeping its query (the environment, a search). */
+function ToProjects() {
+  const { search } = useLocation();
+  return <Navigate to={`/projects${search}`} replace />;
+}

@@ -1,43 +1,45 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
   BULK_MATCH_CAP_PER_ENTRY,
+  BULK_PACKAGE_ROWS_MAX,
   BULK_SEARCH_MAX_ENTRIES,
+  type BulkPackageRow,
+  type BulkSearchResult,
   componentSearchSort,
+  packageSearchSort,
   sortDirections,
   type BulkRollupRow,
-  type NameMatchMode,
 } from "@sbom/shared";
 import { useClientSort, useServerSort } from "../lib/useSort.ts";
 import { ComponentHitsTable } from "../components/ComponentHitsTable.tsx";
+import { PackagesTable } from "../components/PackageResults.tsx";
+import { EnvironmentFilter } from "./ComponentSearchPage.tsx";
 import { formatNumber, formatRelative } from "../lib/format.ts";
 import { useSubmitPackageList } from "../lib/mutations.ts";
 import {
   bulkSearchXlsxUrl,
   useBulkSearch,
+  useEnvironments,
   useRecentPackageLists,
   type BulkSearchOptions,
 } from "../lib/queries.ts";
-import { readBool, readEnum, readNumber, useUrlState } from "../lib/useUrlState.ts";
+import { readBool, readEnum, readNumber, readStringList, useUrlState } from "../lib/useUrlState.ts";
 import {
   Badge,
   Button,
   Card,
   CardHeader,
   Checkbox,
-  EcosystemBadge,
   EmptyState,
   ErrorBanner,
   FormError,
   LoadingBlock,
   Mono,
   Pagination,
-  Table,
-  TableWrap,
   Td,
   Textarea,
   Th,
-  Tr,
 } from "../components/ui.tsx";
 
 /**
@@ -82,6 +84,7 @@ const urlSpec = {
     sortBy: componentSearchSort.defaultField,
     sortDir: componentSearchSort.defaultDirection,
     page: 1,
+    environments: [] as string[],
   },
   parse: (params: URLSearchParams) => ({
     scope: readEnum(params, "scope", SCOPES, "current"),
@@ -91,6 +94,7 @@ const urlSpec = {
     sortBy: readEnum(params, "sortBy", SORT_FIELDS, componentSearchSort.defaultField),
     sortDir: readEnum(params, "sortDir", sortDirections, componentSearchSort.defaultDirection),
     page: readNumber(params, "page", 1),
+    environments: readStringList(params, "environments"),
   }),
 };
 
@@ -120,16 +124,22 @@ export function BulkPackageSearch() {
       { input, ...options, page: 1, pageSize: 100 },
       {
         onSuccess: (result) => {
-          navigate(`/search/list/${result.queryId}?${new URLSearchParams(urlParams(options))}`);
+          navigate(`/search/list/${result.queryId}?${urlParams(options)}`);
         },
       },
     );
   }
 
   const result = query.data;
+  const { data: environmentList } = useEnvironments();
+  // As in the one-package search: the column only when the reader can see more than one.
+  const showEnvironment = (environmentList?.environments.length ?? 0) > 1;
 
   return (
     <>
+      {/* The same Environments row as the one-package search, in the same place. */}
+      <EnvironmentFilter selected={state.environments} onChange={(environments) => setState({ environments })} />
+
       <Card className="mb-4">
         <CardHeader
           title="Paste A Package List"
@@ -262,7 +272,7 @@ export function BulkPackageSearch() {
               stronger wording would overclaim.
             */}
             <Tile label="No match" value={result.summary.notFound} tone="ok" />
-            <Tile label="Projects affected" value={result.summary.projectsAffected} />
+            <AffectedTile summary={result.summary} />
           </div>
 
           <Card>
@@ -270,7 +280,7 @@ export function BulkPackageSearch() {
               title="Results"
               subtitle={
                 state.view === "rollup"
-                  ? "One row per package you submitted. Click a package to open it in the single search."
+                  ? "One row per package, ecosystem and environment, under the line of your list it answers. Lines that matched nothing keep a row."
                   : `${formatNumber(result.matches?.total ?? 0)} project - package pair${
                       (result.matches?.total ?? 0) === 1 ? "" : "s"
                     }`
@@ -310,7 +320,12 @@ export function BulkPackageSearch() {
             />
 
             {state.view === "rollup" ? (
-              <RollupTable rows={result.rollup} match={state.match} />
+              <LineTable
+                lines={result.rollup}
+                packages={result.packages ?? { rows: [], truncated: false, vulnScanningEnabled: false }}
+                includeInactive={state.includeInactive}
+                showEnvironment={showEnvironment}
+              />
             ) : !result.matches || result.matches.items.length === 0 ? (
               <EmptyState
                 title="No matches"
@@ -340,14 +355,16 @@ export function BulkPackageSearch() {
   );
 }
 
-function urlParams(options: BulkSearchOptions): Record<string, string> {
-  const params: Record<string, string> = {};
-  if (options.scope !== "current") params.scope = options.scope;
-  if (options.view !== "rollup") params.view = options.view;
-  if (options.includeInactive) params.includeInactive = "true";
-  if (options.match !== "exact") params.match = options.match;
-  if (options.sortBy !== componentSearchSort.defaultField) params.sortBy = options.sortBy;
-  if (options.sortDir !== componentSearchSort.defaultDirection) params.sortDir = options.sortDir;
+function urlParams(options: BulkSearchOptions): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const id of options.environments) params.append("environments", id);
+  const set = (key: string, value: string) => params.set(key, value);
+  if (options.scope !== "current") set("scope", options.scope);
+  if (options.view !== "rollup") set("view", options.view);
+  if (options.includeInactive) set("includeInactive", "true");
+  if (options.match !== "exact") set("match", options.match);
+  if (options.sortBy !== componentSearchSort.defaultField) set("sortBy", options.sortBy);
+  if (options.sortDir !== componentSearchSort.defaultDirection) set("sortDir", options.sortDir);
   return params;
 }
 
@@ -365,6 +382,28 @@ function Tile({
     <div className="rounded-lg border border-border-base bg-bg-raised px-4 py-3">
       <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">{label}</p>
       <p className={`nums mt-1 text-2xl font-semibold ${toneClass}`}>{formatNumber(value)}</p>
+    </div>
+  );
+}
+
+/**
+ * Projects affected. One figure when one environment was searched; with several, one line per
+ * environment - a single figure would add environments up.
+ */
+function AffectedTile({ summary }: { summary: BulkSearchResult["summary"] }) {
+  const byEnv = summary.affectedByEnvironment;
+  if (byEnv.length <= 1) return <Tile label="Projects affected" value={summary.projectsAffected} />;
+  return (
+    <div className="rounded-lg border border-border-base bg-bg-raised px-4 py-3">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">Projects affected</p>
+      <ul className="mt-1 space-y-0.5">
+        {byEnv.map((e) => (
+          <li key={e.environmentId} className="flex items-baseline justify-between gap-3 text-xs">
+            <span className="truncate text-text-muted">{e.environmentName}</span>
+            <span className="nums text-sm font-semibold text-text-base">{formatNumber(e.projects)}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -442,213 +481,134 @@ type BulkRollupResultParse = {
 };
 
 /**
- * One row per submitted package.
+ * The results: the one-package search's table, with the line of the list each row answers.
  *
- * Four verdicts, not two. "Other version" has to be distinguishable from "not
- * found": for an advisory audit, *we have this package but not the version named*
- * is a different and far more interesting answer than *we do not have it*.
+ * One row per package, ecosystem and environment, exactly as in the one-package search, so
+ * the two read the same and open the same dropdowns and popups. Three columns lead: the line
+ * number, the package asked for and the verdict, merged over all of that line's rows. A line
+ * with no rows (not found, or nothing in the environments and usage chosen) keeps one row.
+ *
+ * Sorting sorts the rows within each line; the lines stay in the order they were pasted, so a
+ * reader can go down their own list and the results in step.
  */
-/*
-  Defaults to `line` ascending - the order the list was pasted in. That is the whole point
-  of the rollup: someone checking their own 200-line list against the results should be able
-  to read down both in step. Any other default would break that on first load, so the other
-  orders are available but never assumed.
-*/
-const ROLLUP_COLUMNS = {
-  line: "number",
-  package: "text",
-  versionAsked: "text",
-  result: "text",
-  currentProjects: "number",
-  historicalProjects: "number",
-} as const;
-
-function RollupTable({ rows, match }: { rows: readonly BulkRollupRow[]; match: NameMatchMode }) {
+function LineTable({
+  lines,
+  packages,
+  includeInactive,
+  showEnvironment,
+}: {
+  lines: readonly BulkRollupRow[];
+  packages: NonNullable<BulkSearchResult["packages"]>;
+  includeInactive: boolean;
+  showEnvironment: boolean;
+}) {
   const sort = useClientSort(
-    rows,
-    ROLLUP_COLUMNS,
-    { sortBy: "line", sortDir: "asc" },
+    packages.rows,
+    packageSearchSort.kind,
+    { sortBy: "environment", sortDir: "asc" },
     (row, field) => {
+      const v = row.vulnerabilities;
       switch (field) {
-        case "package":
-          return row.name;
-        case "versionAsked":
-          return row.version;
-        /*
-          Ranked so the interesting verdicts come first in the natural direction: a package
-          present at a different version is the answer an advisory audit is looking for, and
-          alphabetising "found" / "not found" / "other version" would scatter them.
-        */
-        case "result":
-          return row.found ? 3 : row.nameFound ? 2 : 1;
+        case "name":
+          return row.name.toLowerCase();
+        case "ecosystem":
+          return row.ecosystem;
+        case "environment":
+          return row.environmentName.toLowerCase();
         case "currentProjects":
           return row.currentProjects;
         case "historicalProjects":
           return row.historicalProjects;
-        case "line":
-        default:
-          return row.line;
+        case "versionsInUse":
+          return row.versionsInUse;
+        case "advisories":
+          return v?.assessed ? v.advisories : null;
+        case "critical":
+          return v?.critical ?? null;
+        case "vulnerableProjects":
+          return v?.vulnerableProjects ?? null;
       }
     },
-    (row) => row.line,
+    (row) => `${row.name.toLowerCase()}|${row.ecosystem}|${row.environmentName}`,
   );
 
-  if (rows.length === 0) {
-    return <EmptyState title="Nothing to search" hint="No line in the list parsed as a package." />;
+  // Back into list order, each line's rows in the chosen order.
+  const byLine = new Map<number, BulkPackageRow[]>();
+  for (const row of sort.rows) {
+    const list = byLine.get(row.line) ?? [];
+    list.push(row);
+    byLine.set(row.line, list);
+  }
+  const rows: BulkPackageRow[] = [];
+  const gaps: Array<{ key: string; at: number; cells: ReactNode; text: ReactNode }> = [];
+  const lineAt = new Map<number, BulkRollupRow>(lines.map((l) => [l.line, l]));
+  for (const line of lines) {
+    const own = byLine.get(line.line) ?? [];
+    if (own.length === 0) {
+      gaps.push({
+        key: `line-${line.line}`,
+        at: rows.length,
+        cells: <LeadCells line={line} span={1} />,
+        text: line.nameFound
+          ? "Nothing in the environments and usage you chose."
+          : "Never seen in any scan, current or earlier.",
+      });
+    }
+    rows.push(...own);
   }
 
   return (
-    <TableWrap>
-      <Table>
-        <thead>
-          <tr>
-            <Th onSort={() => sort.toggle("line")} sorted={sort.stateOf("line")} width="50px" align="right">
-              #
-            </Th>
-            <Th onSort={() => sort.toggle("package")} sorted={sort.stateOf("package")}>
-              Package
-            </Th>
-            <Th onSort={() => sort.toggle("versionAsked")} sorted={sort.stateOf("versionAsked")} width="150px">
-              Version Asked
-            </Th>
-            <Th onSort={() => sort.toggle("result")} sorted={sort.stateOf("result")} width="130px">
-              Result
-            </Th>
-            {/* A list of versions, not one orderable value. */}
-            <Th>Versions Present</Th>
-            {/* Project counts, deliberately not reusing the verdict words. */}
-            <Th
-              onSort={() => sort.toggle("currentProjects")}
-              sorted={sort.stateOf("currentProjects")}
-              width="125px"
-              align="right"
-            >
-              Projects Now
-            </Th>
-            <Th
-              onSort={() => sort.toggle("historicalProjects")}
-              sorted={sort.stateOf("historicalProjects")}
-              width="110px"
-              align="right"
-            >
-              Projects Dropped
-            </Th>
-          </tr>
-        </thead>
-        <tbody>
-          {sort.rows.map((row) => (
-            <Tr key={row.line}>
-              <Td align="right" className="nums text-xs text-text-faint">
-                {row.line}
-              </Td>
-              <Td>
-                {/*
-                  The link searches the term the way this row matched it, so following it
-                  cannot show a different set of packages than the row just claimed.
-                */}
-                <Link
-                  to={`/search?name=${encodeURIComponent(row.name)}&match=${match}&scope=all`}
-                  className="font-medium text-accent hover:underline"
-                >
-                  {row.name}
-                </Link>
-                {row.ecosystems.map((eco) => (
-                  <span key={eco} className="ml-1.5">
-                    <EcosystemBadge ecosystem={eco} />
-                  </span>
-                ))}
-                <MatchedNames row={row} />
-              </Td>
-              <Td>
-                {row.version === null ? (
-                  <span className="text-xs text-text-faint">any</span>
-                ) : (
-                  <>
-                    <Mono>{row.version}</Mono>
-                    {row.versionKind === "version-ignored" ? (
-                      <span
-                        className="ml-1 text-[11px] text-warn"
-                        title="Not a single version - a range, wildcard or tag. Matched across every version instead, so this row may over-report."
-                      >
-                        (ignored)
-                      </span>
-                    ) : null}
-                  </>
-                )}
-              </Td>
-              <Td>
-                <Verdict row={row} />
-              </Td>
-              <Td>
-                {row.versionsFound.length === 0 ? (
-                  <span className="text-xs text-text-faint">-</span>
-                ) : (
-                  <Mono>
-                    {row.versionsFound.join(", ")}
-                    {row.versionsTruncated ? ", …" : ""}
-                  </Mono>
-                )}
-              </Td>
-              <Td align="right" className="nums">
-                {row.currentProjects > 0 ? (
-                  <span className="font-medium">{formatNumber(row.currentProjects)}</span>
-                ) : (
-                  <span className="text-text-faint">0</span>
-                )}
-              </Td>
-              <Td align="right" className="nums text-text-muted">
-                {row.historicalProjects > 0 ? formatNumber(row.historicalProjects) : (
-                  <span className="text-text-faint">0</span>
-                )}
-              </Td>
-            </Tr>
-          ))}
-        </tbody>
-      </Table>
-    </TableWrap>
+    <>
+      {packages.truncated ? (
+        <p role="alert" className="border-b border-border-base bg-warn-subtle px-3 py-2 text-xs text-warn">
+          Showing the first {formatNumber(BULK_PACKAGE_ROWS_MAX)} rows. Narrow the list or the environments to see the rest.
+        </p>
+      ) : null}
+      <PackagesTable
+        rows={rows}
+        sort={sort}
+        showEnvironment={showEnvironment}
+        showVulns={packages.vulnScanningEnabled}
+        includeInactive={includeInactive}
+        initiallyOpen={false}
+        keyOf={(row) => `${row.line}|${row.environmentId}|${row.name}|${row.ecosystem}`}
+        gaps={gaps}
+        lead={{
+          count: 3,
+          heads: (
+            <>
+              <Th fit width="44px" align="right">
+                #
+              </Th>
+              <Th width="160px">Asked</Th>
+              <Th width="120px" className="border-r border-border-base">
+                Result
+              </Th>
+            </>
+          ),
+          groupOf: (index) => String(rows[index]!.line),
+          cells: (row, _index, span) => <LeadCells line={lineAt.get(row.line)!} span={span} />,
+        }}
+      />
+    </>
   );
 }
 
-/**
- * The packages one input line matched, when it matched more than one.
- *
- * Renders nothing in the ordinary case. `exact` mode matches a single name, and showing
- * "1 package" next to that name on every row would be noise; the disclosure only earns its
- * place when the count is the actual answer.
- *
- * A `<details>` rather than component state: the row is inside a table that can hold a
- * thousand rows, and native disclosure keeps each one at zero React state while still being
- * keyboard-operable and searchable by the browser's own find.
- */
-function MatchedNames({ row }: { row: BulkRollupRow }) {
-  if (row.matchedNameCount <= 1) return null;
-
+/** The line number, the package asked for and the verdict: one set per line, over all its rows. */
+function LeadCells({ line, span }: { line: BulkRollupRow; span: number }) {
   return (
-    <details className="mt-1">
-      <summary className="cursor-pointer text-[11px] text-text-muted hover:text-accent">
-        {formatNumber(row.matchedNameCount)}
-        {row.matchedNamesTruncated ? "+" : ""} packages matched
-        {row.matchedNamesTruncated ? (
-          <span
-            className="ml-1 text-warn"
-            title={`Stopped at ${BULK_MATCH_CAP_PER_ENTRY} packages for this line. Narrow the term, or search it on its own for the full list.`}
-          >
-            (partial)
-          </span>
-        ) : null}
-      </summary>
-      <div className="mt-1 flex flex-wrap gap-1">
-        {row.matchedNames.map((name) => (
-          <Link
-            key={name}
-            to={`/search?name=${encodeURIComponent(name)}&match=exact&scope=all`}
-            className="rounded border border-border-base px-1.5 py-0.5 font-mono text-[11px] text-text-muted hover:border-accent hover:text-accent"
-          >
-            {name}
-          </Link>
-        ))}
-      </div>
-    </details>
+    <>
+      <Td rowSpan={span} align="right" className="nums border-r text-xs text-text-faint">
+        {line.line}
+      </Td>
+      {/* The name only: the versions are in Versions In Use, and the line as typed is on hover. */}
+      <Td rowSpan={span} title={line.raw}>
+        <span className="font-medium text-text-base">{line.name}</span>
+      </Td>
+      <Td rowSpan={span} className="border-r">
+        <Verdict row={line} />
+      </Td>
+    </>
   );
 }
 
@@ -682,7 +642,7 @@ function Verdict({ row }: { row: BulkRollupRow }) {
     return (
       <Badge
         tone="info"
-        title="This package is in the estate, but not at the version you asked for. The versions present are listed to the right."
+        title="This package is in the estate, but not at the version you asked for. Its rows show the versions that are."
       >
         other version
       </Badge>

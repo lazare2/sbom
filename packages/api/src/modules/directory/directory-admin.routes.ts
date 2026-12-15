@@ -9,6 +9,7 @@ import {
   directoryGroupSearchSchema,
   directorySyncRequestSchema,
   directorySyncSettingsSchema,
+  directoryDetectRequestSchema,
   directoryTestRequestSchema,
   idParamSchema,
   linkSquadToDirectorySchema,
@@ -48,6 +49,11 @@ export async function directoryAdminRoutes(fastify: FastifyInstance): Promise<vo
   fastify.put("/password-sign-in", async (request, reply) => {
     const body = parseOrThrow(directoryPasswordSignInSchema, request.body);
     return reply.send({ settings: await directory.setPasswordSignIn(body, actorOf(request)) });
+  });
+
+  fastify.post("/detect-base-dn", async (request, reply) => {
+    const { connection } = parseOrThrow(directoryDetectRequestSchema, request.body ?? {});
+    return reply.send(await directory.detectBaseDn(connection));
   });
 
   fastify.post("/test", async (request, reply) => {

@@ -49,7 +49,8 @@ interface Deploy {
 interface DemoProject {
   name: string;
   squad: string;
-  status?: "active" | "inactive";
+  /** The project's status, in every environment: projects are platform-wide. */
+  status?: "active" | "inactive" | "pending_confirmation";
   /** Keyed by environment key. Absent means not deployed there. */
   deploys: Partial<Record<EnvKey, Deploy>>;
 }
@@ -123,9 +124,10 @@ const PROJECTS: DemoProject[] = [
     },
   },
   {
-    // In test and preprod, not released yet.
+    // In test and preprod, not released yet, and not confirmed by an administrator.
     name: "risk-scoring-svc",
     squad: "Data",
+    status: "pending_confirmation",
     deploys: {
       test: { version: "0.9.0", daysAgo: 1, vulns: [0, 2, 2, 1] },
       preprod: { version: "0.8.5", daysAgo: 7, vulns: [0, 3, 2, 1] },
@@ -342,9 +344,14 @@ async function main(): Promise<void> {
           app_critical = excluded.app_critical, app_high = excluded.app_high
       `);
       await db.execute(sql`
+        UPDATE project_instance
+           SET status = ${project.status ?? "active"}
+         WHERE project_id = (SELECT i.project_id FROM scan s JOIN project_instance i ON i.id = s.instance_id
+                              WHERE s.id = ${scanId}::uuid)
+      `);
+      await db.execute(sql`
         UPDATE project_instance a
-           SET status = ${project.status ?? "active"},
-               last_scan_at = (SELECT max(created_at) FROM scan WHERE instance_id = a.id),
+           SET last_scan_at = (SELECT max(created_at) FROM scan WHERE instance_id = a.id),
                latest_scan_id = (SELECT id FROM scan WHERE instance_id = a.id ORDER BY created_at DESC, id DESC LIMIT 1),
                created_at = (SELECT min(created_at) FROM scan WHERE instance_id = a.id),
                updated_at = now()

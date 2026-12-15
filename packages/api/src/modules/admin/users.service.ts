@@ -174,6 +174,12 @@ export class AdminUsersService {
           authProvider: input.authProvider,
           passwordHash,
           mustChangePassword: directory ? false : input.mustChangePassword,
+          /*
+            Sees only what is granted, like an account made at first sign-in: a new person sees
+            the projects of the squads, projects and groups they are given, and nothing before.
+            Switching to "All projects" is one click in Manage, Access.
+          */
+          projectAccessRestricted: true,
         })
         .returning();
     } catch (err) {

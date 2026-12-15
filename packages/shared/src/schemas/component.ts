@@ -166,7 +166,7 @@ export interface PackageVulnSummary {
   knownExploited: number;
   /** Projects currently shipping a version with at least one advisory. */
   vulnerableProjects: number;
-  /** The projects behind that count, capped at EXPANDABLE_LIST_CAP. */
+  /** The projects behind that count, all of them (Package Search shows them in the row's popup). */
   vulnerableProjectList: string[];
   /** Every advisory, most severe first. */
   advisoryList: PackageAdvisoryRef[];
@@ -203,7 +203,7 @@ export interface PackageSearchRow {
   versionsInUse: number;
   /** Distinct versions ever shipped by projects the reader can see. */
   versionsEver: number;
-  /** Up to six of the versions in current use, for reading the spread at a glance. */
+  /** Every version in current use, lowest first. (The name is older than the list being whole.) */
   versionSample: string[];
   /** Null when vulnerability scanning is switched off. */
   vulnerabilities: PackageVulnSummary | null;
@@ -254,6 +254,9 @@ export interface PackageProjectEntry {
   environmentId?: string;
   projectName: string;
   projectStatus: "active" | "inactive" | "pending_confirmation";
+  /** The squads and tribes the project is given to, in name order. */
+  squads: string[];
+  tribes: string[];
   /** `current` when the latest build ships it, otherwise the last version it shipped. */
   usage: "current" | "historical";
   /** The versions shipped: every one in the current build, or the last one for a dropped package. */

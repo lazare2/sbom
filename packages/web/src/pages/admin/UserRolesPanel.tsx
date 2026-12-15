@@ -52,18 +52,46 @@ export function UserRolesPanel({ user, isSelf, onClose }: { user: UserSummary; i
   );
 }
 
+/** What the Manage window's footer needs from the Role tab. */
+export interface TabState {
+  changes: string[];
+  saving: boolean;
+  error: unknown;
+  submit: () => Promise<boolean>;
+}
+
+/**
+ * The Role tab of a user's Manage window: the same form as the side panel, saved from the
+ * window's footer (it reports its state through `onState`).
+ */
+export function UserRolesTab({ user, isSelf, onState }: { user: UserSummary; isSelf: boolean; onState: (s: TabState) => void }) {
+  const current = useUserRoles(user.id);
+  const labels = useRoleLabels();
+  const label = (key: RoleKey) => labels.data?.roles.find((r) => r.key === key) ?? { key, ...DEFAULT_ROLE_LABELS[key] };
+  if (current.isLoading || !current.data) return <LoadingBlock label="Loading roles" />;
+  return (
+    <div className="h-full overflow-y-auto px-5 py-4">
+      {/* Keyed on what was saved, so a save starts the form again from the new roles. */}
+      <RolesForm key={JSON.stringify(current.data.roles)} initial={current.data.roles} user={user} isSelf={isSelf} label={label} onDone={() => undefined} onState={onState} />
+    </div>
+  );
+}
+
 function RolesForm({
   initial,
   user,
   isSelf,
   label,
   onDone,
+  onState,
 }: {
   initial: UserRoles;
   user: UserSummary;
   isSelf: boolean;
   label: (key: RoleKey) => { name: string; description: string };
   onDone: () => void;
+  /** Embedded in the Manage window: no buttons of its own; the window's footer saves. */
+  onState?: (s: TabState) => void;
 }) {
   const squadsQuery = useSquads();
   const tribesQuery = useTribes();
@@ -123,9 +151,14 @@ function RolesForm({
   if (squads.length) summary.push(`see the projects of ${squads.map((s) => s.name).join(", ")}`);
   if (summary.length === 0) summary.push("see nothing yet: add them to a squad, or give them access under Access");
 
-  async function submit() {
+  const dirty =
+    roleOf(initial) !== role ||
+    JSON.stringify(initial.squads.map((s) => [s.id, s.isLead]).sort()) !== JSON.stringify(squads.map((s) => [s.id, canLead && s.isLead]).sort()) ||
+    JSON.stringify([...initial.managedTribes.map((t) => t.id)].sort()) !== JSON.stringify((showsTribes ? [...tribeIds] : []).sort());
+
+  async function submit(): Promise<boolean> {
     setTried(true);
-    if (problem) return;
+    if (problem) return false;
     await save.mutateAsync({
       id: user.id,
       body: {
@@ -135,7 +168,20 @@ function RolesForm({
       },
     });
     onDone();
+    return true;
   }
+
+  // Tells the Manage window what saving would do, every time it changes.
+  const stateKey = `${dirty}|${save.isPending}|${String(save.error)}|${losing.join(";")}|${role}`;
+  useEffect(() => {
+    onState?.({
+      changes: dirty ? [losing.length ? `role changed (removes ${losing.length})` : "role changed"] : [],
+      saving: save.isPending,
+      error: save.error,
+      submit,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stateKey, squads, tribeIds]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -213,7 +259,11 @@ function RolesForm({
         </section>
       ) : null}
 
-      {/* 3. Squads, and which of them they lead */}
+      {/*
+        3. Squads, and which of them they lead. In the Manage window, membership is edited under
+        Access, so this shows only for the squad lead role, where it says which squads they lead.
+      */}
+      {!onState || role === "squad_lead" ? (
       <section aria-labelledby="squads-heading">
         <h3 id="squads-heading" className="mb-1 text-xs font-semibold tracking-wide text-text-muted uppercase">
           Squads
@@ -278,6 +328,7 @@ function RolesForm({
           />
         </div>
       </section>
+      ) : null}
 
       {/* 4. What it adds up to */}
       <section className="rounded-lg border border-border-base bg-bg-subtle p-3">
@@ -298,8 +349,9 @@ function RolesForm({
       </section>
 
       {tried && problem ? <p className="text-xs font-medium text-danger">{problem}</p> : null}
-      <FormError error={save.error} />
+      {onState ? null : <FormError error={save.error} />}
 
+      {onState ? null : (
       <div className="sticky bottom-0 -mx-5 -mb-4 flex justify-end gap-2 border-t border-border-base bg-bg-raised px-5 py-3">
         <Button variant="ghost" onClick={onDone}>
           Cancel
@@ -308,6 +360,7 @@ function RolesForm({
           {save.isPending ? "Saving…" : "Save changes"}
         </Button>
       </div>
+      )}
     </div>
   );
 }
@@ -386,13 +439,13 @@ function AddPicker({
 }
 
 /** The role column of the users table: each role's name, with what it covers in small type beneath. */
-export function RoleChips({ user, name }: { user: UserSummary; name: (key: RoleKey) => string }) {
+export function RoleChips({ user, name, scopes = true }: { user: UserSummary; name: (key: RoleKey) => string; /** False: the role only, without the squads or tribes it covers. */ scopes?: boolean }) {
   const role = roleOf(user);
   const led = user.squads.filter((s) => s.isLead).map((s) => s.name);
   const line = (tone: "accent" | "info" | "ok" | "neutral", label: string, scope?: string) => (
     <div>
       <Badge tone={tone}>{label}</Badge>
-      {scope ? <div className="mt-0.5 max-w-44 text-[11px] leading-tight text-text-muted">{scope}</div> : null}
+      {scope && scopes ? <div className="mt-0.5 max-w-44 text-[11px] leading-tight text-text-muted">{scope}</div> : null}
     </div>
   );
   return (

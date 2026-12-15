@@ -10,7 +10,7 @@ import type {
 } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
-import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
+import { instanceInScope, takesPart, type ReadScope } from "../environments/environment.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { instanceScopePredicate } from "../vulnerabilities/scope.js";
@@ -50,20 +50,22 @@ export class DashboardService {
     // as `a`. Both are the estate filter and both must be present on every line.
     const env = instanceInScope("project_instance", scope);
     const scopedA = instanceInScope("a", scope);
+    // Projects with no scan in this environment are not counted in it; see takesPart.
+    const part = takesPart("project_instance");
     const rows = await db.execute<Row<StatsRow>>(sql`
       SELECT
-        (SELECT count(*) FROM project_instance WHERE ${env})::int AS app_total,
-        (SELECT count(*) FROM project_instance WHERE status = 'active' AND ${env})::int AS app_active,
-        (SELECT count(*) FROM project_instance WHERE status = 'inactive' AND ${env})::int AS app_inactive,
+        (SELECT count(*) FROM project_instance WHERE ${env} AND ${part})::int AS app_total,
+        (SELECT count(*) FROM project_instance WHERE status = 'active' AND ${env} AND ${part})::int AS app_active,
+        (SELECT count(*) FROM project_instance WHERE status = 'inactive' AND ${env} AND ${part})::int AS app_inactive,
         (SELECT count(*) FROM project_instance
-          WHERE status = 'pending_confirmation' AND ${env})::int AS app_pending,
+          WHERE status = 'pending_confirmation' AND ${env} AND ${part})::int AS app_pending,
         (SELECT count(*) FROM project_instance
           WHERE status = 'active'
             AND last_scan_at IS NOT NULL
             AND last_scan_at < now() - ${staleInterval}
             AND ${env})::int AS app_stale,
         (SELECT count(*) FROM project_instance
-          WHERE latest_scan_id IS NULL AND ${env})::int AS app_never_scanned,
+          WHERE latest_scan_id IS NULL AND ${env} AND ${part})::int AS app_never_scanned,
         /*
           Builds reach their estate through their project. scan carries no environment of
           its own -- a project cannot move between estates, so the join is the identity

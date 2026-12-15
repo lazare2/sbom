@@ -1328,6 +1328,8 @@ export const ingestToken = pgTable(
       onDelete: "cascade",
     }),
     name: text("name").notNull(),
+    /** What the token is for, in the administrator's words. */
+    description: text("description"),
     tokenHash: text("token_hash").notNull(),
     /** Last 4 characters of the plaintext, so the UI can tell tokens apart. */
     tokenSuffix: text("token_suffix").notNull(),

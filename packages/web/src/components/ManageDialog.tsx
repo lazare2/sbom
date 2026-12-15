@@ -22,6 +22,8 @@ export function ManageDialog({
   saveLabel = "Save changes",
   loading,
   top,
+  onDelete,
+  deleteLabel = "Delete",
   children,
 }: {
   open?: boolean;
@@ -41,8 +43,11 @@ export function ManageDialog({
   onSave?: () => void;
   saveLabel?: string;
   loading?: boolean;
-  /** Always in view above the tabs' content (the user dialog's environments). */
+  /** Always in view above the tabs' content. */
   top?: ReactNode;
+  /** Shown as a red button at the right end of the tab row; absent: no button. */
+  onDelete?: () => void;
+  deleteLabel?: string;
   children: ReactNode;
 }) {
   const dirty = changes.length > 0;
@@ -78,6 +83,7 @@ export function ManageDialog({
           {subtitle ? <div className="mb-2 text-xs text-text-muted">{subtitle}</div> : null}
           <FormError error={error} />
           {top}
+          <div className="flex items-end gap-1">
           <div role="tablist" aria-label={`${kind} settings`} className="flex flex-wrap gap-1">
             {tabs.map((t) => (
               <button
@@ -94,10 +100,63 @@ export function ManageDialog({
               </button>
             ))}
           </div>
+          {onDelete ? (
+            <span className="mb-1.5 ml-auto">
+              <Button size="sm" variant="danger" onClick={onDelete} disabled={saving}>
+                {deleteLabel}
+              </Button>
+            </span>
+          ) : null}
+          </div>
         </div>
         <div className="min-h-0 flex-1">{loading ? <LoadingBlock label="Loading" /> : children}</div>
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Tabs inside a Manage tab (Access: Squads, Projects, Groups…): the segmented look, smaller than
+ * the tabs along the top, so the two levels are not mistaken for one another.
+ */
+export function InnerTabs({
+  tabs,
+  tab,
+  onTab,
+  label,
+}: {
+  tabs: Array<{ id: string; label: string }>;
+  tab: string;
+  onTab: (id: string) => void;
+  label: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-md bg-bg-subtle p-0.5 ring-1 ring-border-base">
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={tab === t.id}
+          onClick={() => onTab(t.id)}
+          className={`rounded px-3 py-1.5 text-xs transition-colors ${
+            tab === t.id ? "bg-bg-raised font-semibold text-text-base shadow-sm" : "text-text-muted hover:text-text-base"
+          }`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** An Access tab: what decides it on top (inner tabs, the Sees switch), its pane under it. */
+export function AccessFrame({ head, children }: { head: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="space-y-3 border-b border-border-base px-5 py-3">{head}</div>
+      <div className="min-h-0 flex-1">{children}</div>
+    </div>
   );
 }
 

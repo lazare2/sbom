@@ -14,7 +14,7 @@ import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import type { ReadScope } from "../environments/environment.service.js";
+import { takesPart, type ReadScope } from "../environments/environment.service.js";
 import { filteredProjects } from "../inventory/team-filter.js";
 import type { ProgressService } from "./progress.service.js";
 
@@ -180,7 +180,7 @@ export class AnalyticsService {
 
     const summaryRows = await db.execute<Row<CoverageSummaryRow>>(sql`
       SELECT
-        (SELECT count(*) FROM project_instance a WHERE status = 'active' AND ${inGroup})::int AS eligible,
+        (SELECT count(*) FROM project_instance a WHERE status = 'active' AND ${inGroup} AND ${takesPart("a")})::int AS eligible,
         (SELECT count(*) FROM project_instance a
           WHERE status = 'active' AND ${inGroup}
             AND last_scan_at IS NOT NULL
@@ -195,9 +195,9 @@ export class AnalyticsService {
             AND last_scan_at IS NOT NULL
             AND last_scan_at < now() - ${staleInterval})::int AS stale,
         (SELECT count(*) FROM project_instance a
-          WHERE latest_scan_id IS NULL AND ${inGroup})::int AS never_scanned,
+          WHERE latest_scan_id IS NULL AND ${inGroup} AND ${takesPart("a")})::int AS never_scanned,
         (SELECT count(*) FROM project_instance a
-          WHERE status = 'pending_confirmation' AND ${inGroup})::int AS pending
+          WHERE status = 'pending_confirmation' AND ${inGroup} AND ${takesPart("a")})::int AS pending
     `);
 
     /**
@@ -215,7 +215,7 @@ export class AnalyticsService {
           ELSE floor(extract(epoch FROM (now() - a.last_scan_at)) / 86400)::int
         END AS days_since_scan
       FROM project_instance a
-      WHERE a.status = 'active' AND ${inGroup}
+      WHERE a.status = 'active' AND ${inGroup} AND ${takesPart("a")}
         AND (a.last_scan_at IS NULL OR a.last_scan_at < now() - ${staleInterval})
       ORDER BY a.last_scan_at ASC NULLS FIRST, a.name ASC
       LIMIT ${limit}

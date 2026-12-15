@@ -29,59 +29,142 @@ import type { ScannablePackage } from "./grype-output.js";
  */
 
 /**
+ * Raise when a package's Xray name changes. It is part of the scanners' watermark, so every
+ * package is matched again: one sent under a name Xray did not know is stored as checked with
+ * nothing found. 2 = the forms proven on 2026-12-15 (code names, source packages, pypi, ...).
+ */
+export const XRAY_NAMING = 2;
+
+/**
  * Canonical ecosystem (purl type, as this platform stores it) -> Xray scheme.
  *
- * Only ecosystems with a known coordinate form appear. Everything else is deliberately
- * absent rather than guessed, because a wrong scheme and an unsupported one look identical
- * from here - both return nothing - and only one of them is worth fixing in this table.
+ * Every form below was proven against a live Xray (3.150) on 2026-12-15 with
+ * `scripts/xray-probe.py`: a known-vulnerable package written in each candidate form, and only
+ * the forms that came back with findings kept. Ecosystems that matched nothing in any form
+ * (conda, cocoapods, hex, cran, bower) are absent, so their packages stay "not checked".
  */
 const SCHEMES: Record<string, string> = {
-  /*
-    Confirmed against JFrog's published component-identifier examples: gav, npm, pip, nuget,
-    go, composer, deb and rpm. The three below them are inferred from the same pattern and
-    have never been seen to work -- they are safe to include only because every ecosystem
-    here is probed with a canary before its results are trusted. An inferred scheme that is
-    wrong reports as uncovered; it cannot report as clean.
-  */
   npm: "npm",
   maven: "gav",
-  /*
-    `pip`, not `pypi`. This was written the other way round from memory and corrected against
-    JFrog's published examples, which give `pip://raven:5.13.0` -- matching the form the
-    manual investigation used before this feature existed.
-  */
-  pypi: "pip",
+  // `pip://` matched nothing; `pypi://` is what JFrog's CLI sends and what the server knows.
+  pypi: "pypi",
   golang: "go",
   nuget: "nuget",
   composer: "composer",
-  // Inferred, not documented. Proven or disproven by the canary probe, never assumed.
-  gem: "gem",
+  // `gem://` matched nothing; `rubygems://` did.
+  gem: "rubygems",
   cargo: "cargo",
-  /*
-    Operating-system packages. Whether a given Xray covers these is what the probe settles.
-
-    `deb` and `rpm` are the documented forms and remain unverified against a live server.
-    That is worth stating plainly, because `alpine` was in exactly that position and turned
-    out to be wrong -- inferred from the single-segment pattern, and silently matching
-    nothing. Whatever the docs say, the form is not confirmed until a real Xray echoes it.
-  */
+  conan: "conan",
+  pub: "pub",
+  swift: "swift",
   deb: "deb",
   rpm: "rpm",
   apk: "alpine",
+  // Programs Syft recognised as plain files (Node, Java, Python copied into an image).
+  generic: "cpp",
 };
 
 /**
- * `alpine-3.18.6` -> `3.18`, the release Xray identifies an Alpine package by.
+ * Debian and Ubuntu releases by number -> the code name Xray keys on.
  *
- * Syft records the distribution down to the patch and prefixes it with the distribution's
- * name; Xray's identifier carries neither. Anything without a numeric release -- `edge`, or a
- * qualifier that is missing altogether -- yields null, and the package goes unsubmitted.
+ * Ubuntu matched only by code name (`ubuntu:22.04` found nothing), so an Ubuntu release missing
+ * here is not submitted. Debian matched by number as well, which is the fallback for a release
+ * newer than this table.
+ */
+const DEBIAN_CODENAMES: Record<string, string> = {
+  "7": "wheezy",
+  "8": "jessie",
+  "9": "stretch",
+  "10": "buster",
+  "11": "bullseye",
+  "12": "bookworm",
+  "13": "trixie",
+  "14": "forky",
+};
+
+const UBUNTU_CODENAMES: Record<string, string> = {
+  "14.04": "trusty",
+  "16.04": "xenial",
+  "18.04": "bionic",
+  "20.04": "focal",
+  "22.04": "jammy",
+  "23.04": "lunar",
+  "23.10": "mantic",
+  "24.04": "noble",
+  "24.10": "oracular",
+  "25.04": "plucky",
+  "25.10": "questing",
+  "26.04": "resolute",
+};
+
+/**
+ * RPM distributions Xray knows by their major release alone (`rpm://8:...`, `rpm://2023:...`).
+ * Named forms (`amzn:2023`, `oraclelinux:8`, `sles:15`) matched nothing, and Fedora, Photon
+ * and Mariner matched in no form, so those stay "not checked".
+ */
+const RPM_DISTROS = new Set(["rhel", "centos", "rocky", "almalinux", "ol", "amzn", "sles"]);
+
+/**
+ * Programs Syft finds as plain files, by the name Syft gives them -> the `cpp://` name that
+ * matched. Where two names matched, the product's own name was chosen (`nodejs` over `node`,
+ * `openjdk` over `jdk`, which also matches Oracle's commercial JDK advisories).
+ */
+const BINARY_NAMES: Record<string, string> = {
+  node: "nodejs",
+  nodejs: "nodejs",
+  python: "python",
+  openjdk: "openjdk",
+  curl: "curl",
+  nginx: "nginx",
+  busybox: "busybox",
+  redis: "redis",
+  postgresql: "postgresql",
+  sqlite: "sqlite",
+  zlib: "zlib",
+  openssl: "openssl",
+};
+
+/** `ubuntu-22.04` -> { id: "ubuntu", release: "22.04" }. */
+function splitDistro(distro: string | undefined): { id: string; release: string } | null {
+  if (!distro) return null;
+  const match = /^([a-z][a-z-]*?)-(\d[\w.]*|edge)$/i.exec(distro.trim());
+  return match ? { id: match[1]!.toLowerCase(), release: match[2]!.toLowerCase() } : null;
+}
+
+/**
+ * `alpine-3.18.6` -> `3.18`, `alpine-edge` -> `edge`: the release Xray identifies an Alpine
+ * package by. Both proven; the full `3.18.6` matched nothing.
  */
 function alpineRelease(distro: string | undefined): string | null {
   if (!distro) return null;
   const withoutName = distro.trim().replace(/^[a-z]+-/i, "");
+  if (/^edge$/i.test(withoutName)) return "edge";
   const match = /^(\d+)\.(\d+)/.exec(withoutName);
   return match ? `${match[1]}.${match[2]}` : null;
+}
+
+/** The `<distro>:<release>` part of a deb identifier, or null when Xray would not know it. */
+function debRelease(distro: string | undefined): string | null {
+  const parsed = splitDistro(distro);
+  if (!parsed) return null;
+  if (parsed.id === "ubuntu") {
+    const name = UBUNTU_CODENAMES[parsed.release.split(".").slice(0, 2).join(".")];
+    return name ? `ubuntu:${name}` : null;
+  }
+  if (parsed.id === "debian") {
+    const major = parsed.release.split(".")[0]!;
+    if (!/^\d+$/.test(major)) return null;
+    return `debian:${DEBIAN_CODENAMES[major] ?? major}`;
+  }
+  return null;
+}
+
+/** The major release of an RPM distribution Xray knows (`rhel-8.9` -> `8`), or null. */
+function rpmRelease(distro: string | undefined): string | null {
+  const parsed = splitDistro(distro);
+  if (!parsed || !RPM_DISTROS.has(parsed.id)) return null;
+  const major = parsed.release.split(".")[0]!;
+  return /^\d+$/.test(major) ? major : null;
 }
 
 interface ParsedPurl {
@@ -92,8 +175,8 @@ interface ParsedPurl {
   /**
    * Qualifiers, lowercased by key.
    *
-   * Kept only because Xray identifies operating-system packages by architecture --
-   * `deb://<arch>:<name>:<version>`. Everything else here ignores them.
+   * Read for operating-system packages (`distro`, `upstream`, `epoch`); everything else
+   * ignores them.
    */
   qualifiers: Record<string, string>;
 }
@@ -101,9 +184,8 @@ interface ParsedPurl {
 /**
  * Enough of the purl spec to build a coordinate, and no more.
  *
- * Subpaths are discarded; qualifiers are kept but only `arch` is ever read. Xray's deb and
- * rpm identifiers carry the architecture as a segment of their own, which is the one piece
- * of purl metadata that changes what gets submitted rather than merely describing it.
+ * Subpaths are discarded. Qualifiers are kept for the operating-system packages, whose
+ * identifiers need the distribution release and the source package.
  */
 export function parsePurl(purl: string): ParsedPurl | null {
   if (!purl.startsWith("pkg:")) return null;
@@ -172,31 +254,67 @@ export function toXrayCoordinate(pkg: ScannablePackage): string | null {
   }
 
   if (scheme === "go") {
+    // The Go standard library, which Syft calls `stdlib` (version `1.20.0` or `go1.20.0`),
+    // matched only as `github.com/golang/go`.
+    if (!parsed?.namespace && (parsed?.name ?? pkg.name) === "stdlib") {
+      return `go://github.com/golang/go:${version.replace(/^go/, "")}`;
+    }
     // The full module path, which purl splits across namespace and name.
     const module = parsed?.namespace ? `${parsed.namespace}/${parsed.name}` : (parsed?.name ?? pkg.name);
     return `go://${module}:${version}`;
   }
 
-  if (scheme === "deb" || scheme === "rpm") {
+  if (scheme === "deb") {
     /*
-      `deb://[dist:]<arch>:<name>:<version>`, per JFrog's published examples
-      (`deb://lucid:i386:acl:2.2.49-2`, `rpm://el6:i386:ImageMagick:6.7.2.7-4`). Two things
-      about that shape are easy to get wrong, and both were wrong here first:
-
-      The architecture is a segment, not a qualifier. It comes from the purl's `arch`, which
-      is why this module keeps qualifiers at all. Without one the identifier cannot be built
-      correctly, so the package is not submitted - an OS package assessed against the wrong
-      architecture is worse than one honestly marked unassessed.
-
-      The distribution is deliberately omitted even though Syft supplies something for it.
-      JFrog's examples use release codenames (`lucid`, `el6`); Syft's `distro` qualifier is
-      `debian-10`. Those are not the same vocabulary, and a wrong dist segment matches
-      nothing while looking entirely reasonable. Dist is optional in the format, so leaving
-      it out is the one choice that cannot be wrong.
+      `deb://<distro>:<code name>:<source package>:<version>`, e.g.
+      `deb://ubuntu:jammy:openssl:3.0.2-0ubuntu1`. The source package, because binary names
+      matched only sometimes (`libssl3` did, `libcurl4` and `bind9-libs` did not). Syft
+      gives the source in the `upstream` qualifier, written `name` or `name@version`, and
+      leaves it out when it equals the binary name. The epoch stays in the version: without
+      it bind9 drew 151 findings instead of 47, the extra ones for versions it is not.
     */
-    const arch = parsed?.qualifiers.arch?.trim();
-    if (!arch) return null;
-    return `${scheme}://${arch}:${parsed?.name ?? pkg.name}:${version}`;
+    const release = debRelease(parsed?.qualifiers.distro);
+    if (!release) return null;
+    const upstream = parsed?.qualifiers.upstream?.trim();
+    const [sourceName, sourceVersion] = upstream ? upstream.split("@") : [];
+    const name = sourceName || parsed?.name || pkg.name;
+    return `deb://${release}:${name}:${sourceVersion?.trim() || version}`;
+  }
+
+  if (scheme === "rpm") {
+    /*
+      `rpm://<major release>:<name>:<epoch>:<version-release>`, e.g.
+      `rpm://8:openssl:1:1.1.1k-4.el8`. Binary names work here. Syft may give the epoch as
+      a qualifier instead of in the version; it is added back, because without it Xray
+      compares against epoch 0 and reports fixed versions as affected.
+    */
+    const release = rpmRelease(parsed?.qualifiers.distro);
+    if (!release) return null;
+    const epoch = parsed?.qualifiers.epoch?.trim();
+    const full = epoch && !version.includes(":") ? `${epoch}:${version}` : version;
+    return `rpm://${release}:${parsed?.name ?? pkg.name}:${full}`;
+  }
+
+  if (scheme === "cpp") {
+    /*
+      A program found as a plain file, not installed by a package manager: `cpp://nodejs:16.13.0`.
+      Only names proven to match are sent, and only real version numbers - Syft also records
+      vendored sources by commit hash, which Xray cannot compare.
+    */
+    const binary = BINARY_NAMES[(parsed?.name ?? pkg.name).toLowerCase()];
+    if (!binary || !/^\d+\.\d+/.test(version)) return null;
+    return `cpp://${binary}:${version}`;
+  }
+
+  if (scheme === "swift") {
+    // The full repository path: `swift://github.com/apple/swift-nio:2.29.0`.
+    if (!parsed?.namespace) return null;
+    return `swift://${parsed.namespace}/${parsed.name}:${version}`;
+  }
+
+  if (scheme === "pypi") {
+    // `flask_cors` matched nothing; `flask-cors` and `Flask-Cors` both did.
+    return `pypi://${(parsed?.name ?? pkg.name).replace(/_/g, "-")}:${version}`;
   }
 
   if (scheme === "alpine") {
@@ -211,17 +329,24 @@ export function toXrayCoordinate(pkg: ScannablePackage): string | null {
       Two things that shape is not, and this module had both wrong. It is not the bare
       `alpine://<name>:<version>` that every other single-segment ecosystem uses, which is
       what "inferred from the pattern" produced and which matches nothing at all. And unlike
-      deb and rpm it carries no architecture -- what it carries is the release, to two
+      Debian it carries no distribution name -- what it carries is the release, to two
       components, so the `alpine-3.18.6` Syft writes becomes `3.18`.
 
-      A package whose release cannot be read is not submitted. The failure mode being avoided
-      is the one this whole module exists for: an Alpine package sent under a release Xray
-      does not know is not matched badly, it is matched against nothing, and comes back
-      looking exactly like a package that was checked and found clean.
+      `edge` is a release of its own and matched. A package whose release cannot be read is
+      not submitted: sent under a release Xray does not know, it is
+      matched against nothing and comes back looking exactly like a package that was checked
+      and found clean.
     */
     const release = alpineRelease(parsed?.qualifiers.distro);
     if (!release) return null;
     return `alpine://${release}:${parsed?.name ?? pkg.name}:${version}`;
+  }
+
+  if (scheme === "composer") {
+    // `vendor/package`, as the proven `composer://guzzlehttp/guzzle:6.5.0`. The package name
+    // alone matches nothing.
+    if (!parsed?.namespace) return null;
+    return `composer://${parsed.namespace}/${parsed.name}:${version}`;
   }
 
   if (scheme === "npm") {
@@ -257,31 +382,24 @@ export const XRAY_CANARIES: ReadonlyArray<{
   /** What it is, for the admin screen. */
   label: string;
 }> = [
+  // Every coordinate here drew findings from a live Xray (3.150) on 2026-12-15.
   { ecosystem: "maven", coordinate: "gav://org.apache.logging.log4j:log4j-core:2.14.1", label: "log4j-core 2.14.1 (Log4Shell)" },
-  /*
-    Observed rather than assumed: a real Xray reported four advisories against this exact
-    coordinate. A canary that a live server has been seen to answer for makes the negative
-    case -- "this ecosystem is not covered" -- worth believing.
-  */
   { ecosystem: "npm", coordinate: "npm://axios:0.21.4", label: "axios 0.21.4" },
-  { ecosystem: "pypi", coordinate: "pip://django:2.2.0", label: "django 2.2.0" },
+  { ecosystem: "pypi", coordinate: "pypi://django:2.2.0", label: "django 2.2.0" },
   { ecosystem: "golang", coordinate: "go://golang.org/x/text:v0.3.0", label: "golang.org/x/text v0.3.0" },
   { ecosystem: "nuget", coordinate: "nuget://Newtonsoft.Json:12.0.2", label: "Newtonsoft.Json 12.0.2" },
-  { ecosystem: "gem", coordinate: "gem://rack:2.0.7", label: "rack 2.0.7" },
+  { ecosystem: "gem", coordinate: "rubygems://rack:2.0.7", label: "rack 2.0.7" },
   { ecosystem: "composer", coordinate: "composer://guzzlehttp/guzzle:6.5.0", label: "guzzlehttp/guzzle 6.5.0" },
   { ecosystem: "cargo", coordinate: "cargo://time:0.1.44", label: "time 0.1.44" },
+  { ecosystem: "conan", coordinate: "conan://openssl:1.1.1k", label: "openssl 1.1.1k (Conan)" },
+  { ecosystem: "pub", coordinate: "pub://http:0.12.2", label: "http 0.12.2 (Dart)" },
+  { ecosystem: "swift", coordinate: "swift://github.com/apple/swift-nio:2.29.0", label: "swift-nio 2.29.0" },
   /*
-    The operating-system canaries, and the reason this probe exists at all. OpenSSL on an
-    end-of-life Debian release carries dozens of published advisories; an Xray that returns
-    nothing for it is not telling us the package is safe.
+    The operating-system canaries, and the reason this probe exists at all: OS packages are
+    most of an image, and an Xray that returns nothing for them is not saying they are safe.
   */
-  { ecosystem: "deb", coordinate: "deb://amd64:openssl:1.1.1n-0+deb10u3", label: "openssl 1.1.1n (amd64)" },
-  { ecosystem: "rpm", coordinate: "rpm://x86_64:openssl:1.1.1k-4.el8", label: "openssl 1.1.1k (x86_64)" },
-  /*
-    Also observed: twelve advisories against this coordinate on a live server. The previous
-    canary here was `alpine://openssl:1.1.1k-r0`, which carried no release and so could never
-    match -- meaning Alpine reported as uncovered on a server that covers it fully, and every
-    apk package on every image read as not assessed.
-  */
+  { ecosystem: "deb", coordinate: "deb://debian:buster:openssl:1.1.1n-0+deb10u3", label: "openssl 1.1.1n on Debian 10" },
+  { ecosystem: "rpm", coordinate: "rpm://8:openssl:1:1.1.1k-4.el8", label: "openssl 1.1.1k on RHEL 8" },
   { ecosystem: "apk", coordinate: "alpine://3.18:libssl3:3.1.4-r5", label: "libssl3 3.1.4-r5 on Alpine 3.18" },
+  { ecosystem: "generic", coordinate: "cpp://openssl:1.1.1k", label: "openssl 1.1.1k found as a program file" },
 ];

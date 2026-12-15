@@ -19,8 +19,7 @@ export interface VerifiedIngestToken {
    * offering it as just another option.
    *
    * Tokens configured in INGEST_TOKENS are always null here: they have no database row to
-   * carry a binding. They keep working against the default environment, because the
-   * alternative is that upgrading breaks every pipeline that predates environments.
+   * carry a binding, so they upload to any environment and each upload must name one.
    */
   environmentId: string | null;
 }
@@ -132,6 +131,7 @@ export class IngestTokenService {
     const fromDb: IngestTokenSummary[] = rows.map(({ token: r, environmentName }) => ({
       id: r.id,
       name: r.name,
+      description: r.description,
       tokenSuffix: r.tokenSuffix,
       isActive: r.isActive,
       source: "db",
@@ -145,6 +145,7 @@ export class IngestTokenService {
     const fromEnv: IngestTokenSummary[] = this.deps.config.INGEST_TOKENS.map((t) => ({
       id: null,
       name: t.name,
+      description: null,
       tokenSuffix: tokenSuffix(t.token),
       isActive: true,
       source: "env",
@@ -173,6 +174,7 @@ export class IngestTokenService {
   async create(opts: {
     name: string;
     environmentId: string | null;
+    description?: string | null;
     createdByUserId?: string | null;
   }): Promise<{ token: string; id: string }> {
     const token = generateToken(32);
@@ -181,6 +183,7 @@ export class IngestTokenService {
       .values({
         name: opts.name,
         environmentId: opts.environmentId,
+        description: opts.description ?? null,
         tokenHash: sha256Hex(token),
         tokenSuffix: tokenSuffix(token),
         createdByUserId: opts.createdByUserId ?? null,
@@ -188,6 +191,35 @@ export class IngestTokenService {
       .returning({ id: ingestToken.id });
     if (!row) throw new Error("failed to create ingest token");
     return { token, id: row.id };
+  }
+
+  /**
+   * Changes a token's environment (null: any environment) and/or its description; a field left
+   * undefined is kept. The environment is read again on every upload, so a change applies from
+   * the next one; the token's secret stays the same. Returns what it was before.
+   */
+  async update(
+    id: string,
+    patch: { environmentId?: string | null; description?: string | null },
+  ): Promise<{ name: string; environmentId: string | null; description: string | null } | null> {
+    return this.deps.db.transaction(async (tx) => {
+      const [before] = await tx
+        .select({
+          name: ingestToken.name,
+          environmentId: ingestToken.environmentId,
+          description: ingestToken.description,
+        })
+        .from(ingestToken)
+        .where(eq(ingestToken.id, id))
+        .for("update")
+        .limit(1);
+      if (!before) return null;
+      const set: { environmentId?: string | null; description?: string | null } = {};
+      if (patch.environmentId !== undefined) set.environmentId = patch.environmentId;
+      if (patch.description !== undefined) set.description = patch.description;
+      if (Object.keys(set).length > 0) await tx.update(ingestToken).set(set).where(eq(ingestToken.id, id));
+      return before;
+    });
   }
 
   async revoke(id: string): Promise<boolean> {

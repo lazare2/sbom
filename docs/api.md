@@ -29,8 +29,14 @@ over the tables below.
 
 **Which environment a build goes to.** A token made for one environment always uploads there, and
 naming a different one is refused (403). A token made for any environment must be sent with
-`environment` (400 without it). Tokens from the server's `INGEST_TOKENS` setting use the default
-environment when none is named.
+`environment` (400 without it). Tokens from the server's `INGEST_TOKENS` setting are tokens for any
+environment: there is no default environment. An administrator can change a token's environment
+later (**Admin → Integrations → CI tokens → Edit**, or `PATCH /admin/ingest-tokens/:id`); the
+token stays the same and the change applies from its next upload.
+
+**A new `app_name` creates the project in every environment.** Projects are platform-wide: name,
+status, attributes, squads, tribes, aliases, access and accepted risks are the project's. Only the
+scan is stored in the environment the upload went to.
 
 ```bash
 curl -f -H "Authorization: Bearer $SBOM_TOKEN" \
@@ -235,7 +241,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /projects`, `GET /projects/:id` | Projects, and one project across its environments |
 | `GET /projects/:id/deploy-diff` | What deploying one environment's build to another would change |
 | `GET /environments/overview` | Every project with its build in each environment |
-| `GET /my-projects`, `GET /my-teams` | A person's own projects, and the squads they lead |
+| `GET /my-projects`, `GET /my-teams` | A person's own projects (no longer shown by the web app), and the squads they lead |
 | `GET /projects/:id/environments/:environment/action-plan` | What to do in this project |
 | `GET /find` | The header search: projects, packages, CVEs |
 | `GET /exports/projects/:id/environments/:environment` | SBOM download (CycloneDX or SPDX); add `/vex` for a VEX document. Also for scans and groups |
@@ -252,8 +258,8 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /components/packages` | Package-first search: one row per package per environment, with usage and advisory counts |
 | `GET /components/packages/detail` | One package in one environment: its versions and every project that uses or used it |
 | `GET /components/search` | Cross-project package search, one row per project and version (`scope=current\|historical\|all`) |
-| `POST /components/bulk-search` | Search a pasted package list; returns a verdict per line and a saved-list id |
-| `GET /components/bulk-search/:id` | Re-run a saved list, with its original text |
+| `POST /components/bulk-search` | Search a pasted package list; returns a verdict per line, the package rows per line (`packages`, the one-package search's rows with a `line`) and a saved-list id. Takes `environments` like the one-package search |
+| `GET /components/bulk-search/:id` | Re-run a saved list, with its original text. Same options |
 | `GET /components/bulk-search/:id/export.xlsx` | The results as a four-sheet Excel workbook |
 | `GET /components/bulk-search` | Recently searched lists |
 | `GET /dashboard/stats` | Estate counters |
@@ -292,7 +298,8 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET/POST/PATCH/DELETE /admin/users[/:id]` | Account management |
 | `POST /admin/users/:id/reset-password` | Issue a new password, returned once |
 | `POST/PATCH/DELETE /admin/attribute-definitions[/:id]` | Attribute schema |
-| `GET/POST/DELETE /admin/ingest-tokens[/:id]` | CI credentials. DELETE revokes; `?permanent=true` deletes and frees the name |
+| `GET/POST/PATCH/DELETE /admin/ingest-tokens[/:id]` | CI credentials, each with an optional `description`. PATCH changes `description` and/or `environmentId` (null: any environment). DELETE revokes; `?permanent=true` deletes and frees the name |
+| `GET /admin/projects/scans?project=<id>` | Each project's last scan and scan count in every environment, never added up |
 | `GET/POST/PATCH/DELETE /admin/squads[/:id]` | Squads |
 | `PUT /admin/squads/:id/members`, `PUT /admin/squads/:id/access` | A squad's members, and its granted groups and projects |
 | `GET/PUT /admin/users/:id/squads` | One account's squads |

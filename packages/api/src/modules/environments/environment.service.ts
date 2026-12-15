@@ -128,6 +128,21 @@ export const UNRESTRICTED_READ: ReadAccess = readAccessOf(
  * is the whole promise, and now also the cases where one account's dashboard must not count
  * services it cannot open.
  */
+/**
+ * Whether a project takes part in its environment's counts.
+ *
+ * Projects are platform-wide, so every project is in every environment, but one with no scan
+ * in an environment has nothing there to count: it is left out of that environment's totals,
+ * rankings and stale lists, and listed as "no scan yet". The exception is a project with no scan
+ * anywhere yet - a new one - which still counts as never scanned, so it is not lost.
+ */
+export function takesPart(alias: string): SQL {
+  const a = sql.raw(alias);
+  return sql`(${a}.scan_count > 0 OR NOT EXISTS (
+    SELECT 1 FROM project_instance tp_o WHERE tp_o.project_id = ${a}.project_id AND tp_o.scan_count > 0
+  ))`;
+}
+
 export function instanceInScope(alias: string, scope: ReadScope): SQL {
   return sql`${sql.raw(alias)}.environment_id = ${scope.id}::uuid
     AND ${visibleInstances(scope.visibility, alias)}`;
@@ -287,7 +302,8 @@ export class EnvironmentService {
     const result = await this.deps.db.execute<Row<EnvironmentRow>>(sql`
       SELECT
         e.id, e.name, e.description, e.stage_order, e.is_production, e.created_at, e.updated_at,
-        count(DISTINCT a.id) AS project_count,
+        -- Counted as the dashboard counts: a build here, or no build anywhere yet.
+        count(DISTINCT a.id) FILTER (WHERE ${takesPart("a")}) AS project_count,
         coalesce(sum(a.scan_count), 0) AS scan_count
       FROM environment e
       LEFT JOIN project_instance a ON a.environment_id = e.id
@@ -407,6 +423,28 @@ export class EnvironmentService {
     `);
     const id = rowsOf(result)[0]?.id;
     if (!id) throw new NotFoundError("Environment");
+
+    /*
+      Projects are platform-wide: every existing project is in the new environment from the
+      start, with its own status and attributes (the same in every environment) and no scans.
+      Its aliases come along, so a pipeline using an old name lands right here too.
+    */
+    await this.deps.db.execute(sql`
+      INSERT INTO project_instance (environment_id, project_id, name, status, attributes, created_by_label)
+      SELECT DISTINCT ON (i.project_id) ${id}::uuid, i.project_id, p.name, i.status, i.attributes, 'new environment'
+        FROM project_instance i JOIN project p ON p.id = i.project_id
+       ORDER BY i.project_id, i.created_at
+      ON CONFLICT DO NOTHING
+    `);
+    await this.deps.db.execute(sql`
+      INSERT INTO project_alias (environment_id, alias_name, instance_id, created_by_user_id, created_at)
+      SELECT DISTINCT ON (lower(a.alias_name)) ${id}::uuid, a.alias_name, n.id, a.created_by_user_id, a.created_at
+        FROM project_alias a
+        JOIN project_instance src ON src.id = a.instance_id
+        JOIN project_instance n ON n.project_id = src.project_id AND n.environment_id = ${id}::uuid
+       ORDER BY lower(a.alias_name), a.created_at
+      ON CONFLICT DO NOTHING
+    `);
     return this.get(id, UNRESTRICTED_READ);
   }
 
@@ -508,16 +546,16 @@ export class EnvironmentService {
       SELECT
         e.id, e.name,
         (SELECT count(*) FROM project_instance a
-          WHERE a.environment_id = e.id)::int AS app_total,
+          WHERE a.environment_id = e.id AND ${takesPart("a")})::int AS app_total,
         (SELECT count(*) FROM project_instance a
-          WHERE a.environment_id = e.id AND a.status = 'active')::int AS app_active,
+          WHERE a.environment_id = e.id AND a.status = 'active' AND ${takesPart("a")})::int AS app_active,
         (SELECT count(*) FROM project_instance a
           WHERE a.environment_id = e.id
             AND a.status = 'active'
             AND a.last_scan_at IS NOT NULL
             AND a.last_scan_at < now() - ${staleInterval})::int AS app_stale,
         (SELECT count(*) FROM project_instance a
-          WHERE a.environment_id = e.id AND a.latest_scan_id IS NULL)::int AS app_never_scanned,
+          WHERE a.environment_id = e.id AND a.latest_scan_id IS NULL AND ${takesPart("a")})::int AS app_never_scanned,
         (SELECT count(*) FROM scan s JOIN project_instance a ON a.id = s.instance_id
           WHERE a.environment_id = e.id)::int AS scan_total,
         (SELECT count(*) FROM scan s JOIN project_instance a ON a.id = s.instance_id

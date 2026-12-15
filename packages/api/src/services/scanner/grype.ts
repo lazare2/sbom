@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../config.js";
+import { certificatesIn } from "../../lib/ca-certificates.js";
 import { buildScanDocument, parseGrypeReport } from "./grype-output.js";
 import { resolveGrypeBinary, type BinaryResolution } from "./grype-binary.js";
 import type {
@@ -55,7 +56,7 @@ export class GrypeScanner implements VulnerabilityScanner {
   // -------------------------------------------------------------------------
 
   /** Extensions a dropped-in certificate plausibly carries. */
-  private static readonly CA_EXTENSIONS = [".crt", ".pem", ".cer"];
+  private static readonly CA_EXTENSIONS = [".crt", ".pem", ".cer", ".der"];
 
   /** Resolved once per process; `null` means none configured and none found. */
   private caCert: string | null | undefined;
@@ -108,21 +109,31 @@ export class GrypeScanner implements VulnerabilityScanner {
       this.caCert = null;
       return null;
     }
-    if (certs.length === 1) {
-      this.caCert = certs[0] ?? null;
-      return this.caCert;
-    }
-
-    // Written beside the database rather than into the mount, which is read-only.
-    const bundle = path.join(path.resolve(this.config.GRYPE_DB_CACHE_DIR), "ca-bundle.pem");
+    /*
+      Every file is read as a certificate, not passed on as it is: Grype, Trivy and osv-scanner
+      read PEM only, and Windows exports a CA as binary DER (.cer) by default, or as UTF-16 when
+      saved again in Notepad. Those are converted to PEM; files with no certificate are left out.
+    */
     const parts: string[] = [];
+    let onePlainPem: string | null = null;
     for (const file of certs) {
       try {
-        parts.push((await readFile(file, "utf8")).trim());
+        const buf = await readFile(file);
+        const found = certificatesIn(buf);
+        parts.push(...found.map((pem) => pem.trim()));
+        if (certs.length === 1 && found.length > 0 && buf.toString("utf8").startsWith("-----BEGIN")) onePlainPem = file;
       } catch {
         // One unreadable file must not discard the others.
       }
     }
+    // A single PEM file is used where it is.
+    if (onePlainPem) {
+      this.caCert = onePlainPem;
+      return onePlainPem;
+    }
+
+    // Written beside the database rather than into the mount, which is read-only.
+    const bundle = path.join(path.resolve(this.config.GRYPE_DB_CACHE_DIR), "ca-bundle.pem");
     if (parts.length === 0) {
       this.caCert = null;
       return null;

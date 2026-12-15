@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { SquadDetail, SquadSummary, TeamRef, TribeDetail, TribeSummary } from "@sbom/shared";
 import { useCreateSquad, useCreateTribe, useUpdateSquad, useUpdateTribe } from "../lib/mutations.ts";
 import { useSquadSettings, useTribes } from "../lib/queries.ts";
-import { Button, Checkbox, FormError, FormRow, LoadingBlock, Modal, Textarea, TextInput } from "./ui.tsx";
+import { Button, Checkbox, FormError, FormRow, LoadingBlock, Modal, Select, Textarea, TextInput } from "./ui.tsx";
 
 /**
  * The squad and tribe forms, shared by the Access pages and by the attribute field that offers
@@ -137,20 +137,26 @@ export function SquadFormModal({
           <TextInput id="squad-name" value={name} onChange={setName} placeholder="Payments" autoFocus />
         </FormRow>
         <FormRow
-          label={requireTribe ? "Tribes" : "Tribes (optional)"}
+          label={requireTribe ? "Tribe" : "Tribe (optional)"}
           hint={
             missingTribe
-              ? "Choose at least one: every squad must belong to a tribe."
-              : "A squad can sit under several tribes. Its members see the projects assigned to each."
+              ? "Choose one: every squad must belong to a tribe."
+              : "A squad belongs to one tribe. Its members see the projects assigned to it."
           }
         >
-          <TeamChecklist
-            items={tribes.data?.tribes ?? []}
-            selected={tribeIds}
-            onChange={setTribeIds}
-            noun="tribe"
-            loading={tribes.isLoading}
-          />
+          {tribes.isLoading ? (
+            <LoadingBlock label="Loading tribes" />
+          ) : (
+            <Select
+              ariaLabel="Tribe"
+              value={tribeIds[0] ?? ""}
+              onChange={(v) => setTribeIds(v ? [v] : [])}
+              options={[
+                { value: "", label: "No tribe" },
+                ...[...(tribes.data?.tribes ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map((t) => ({ value: t.id, label: t.name })),
+              ]}
+            />
+          )}
         </FormRow>
         <FormRow
           label="Team email (optional)"

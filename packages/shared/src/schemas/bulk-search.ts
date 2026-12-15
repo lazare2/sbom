@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { paginationQuerySchema } from "./common.js";
-import { componentSearchSort, nameMatchSchema, type ComponentSearchHit } from "./component.js";
+import {
+  componentSearchSort,
+  nameMatchSchema,
+  type ComponentSearchHit,
+  type PackageSearchRow,
+} from "./component.js";
 
 /**
  * Bulk package search: take a pasted list, report which of those packages exist
@@ -166,9 +171,24 @@ export interface BulkSearchSummary {
   notFound: number;
   /** Entries in some project's current build - the number that usually matters. */
   inCurrentUse: number;
-  /** Distinct projects touched by any entry, within the requested scope. */
+  /**
+   * Distinct projects touched by any entry, within the requested scope. Only meaningful when
+   * one environment was searched; with several, read `affectedByEnvironment` - a figure over
+   * several environments would add them up.
+   */
   projectsAffected: number;
+  /** Projects touched, per environment searched, in environment name order. */
+  affectedByEnvironment: Array<{ environmentId: string; environmentName: string; projects: number }>;
 }
+
+/**
+ * The one-package search's row, for one line of the list: one per package, ecosystem and
+ * environment the line matched. A line that matched nothing has none.
+ */
+export type BulkPackageRow = PackageSearchRow & { line: number };
+
+/** Ceiling on package rows one list returns; past it the result says it was cut. */
+export const BULK_PACKAGE_ROWS_MAX = 5000;
 
 const bulkOptionsSchema = z.object({
   scope: z.enum(["current", "historical", "all"]).default("current"),
@@ -190,6 +210,14 @@ const bulkOptionsSchema = z.object({
    * re-opening one cannot silently change its answer.
    */
   match: nameMatchSchema.default("exact"),
+  /**
+   * Environments to search; absent means every one the caller can read, as in the one-package
+   * search. Results are labelled with their environment and never added up across them.
+   */
+  environments: z
+    .union([z.string(), z.array(z.string())])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : Array.isArray(v) ? v : [v])),
 });
 
 /**
@@ -225,6 +253,13 @@ export interface BulkSearchResult {
   parse: BulkParseSummary;
   summary: BulkSearchSummary;
   rollup: BulkRollupRow[];
+  /** Present only for `view=rollup`: the results table, one-package search rows by line. */
+  packages?: {
+    rows: BulkPackageRow[];
+    /** True when the list matched more than BULK_PACKAGE_ROWS_MAX rows. */
+    truncated: boolean;
+    vulnScanningEnabled: boolean;
+  };
   /** Present only for `view=matches`. */
   matches?: {
     items: ComponentSearchHit[];

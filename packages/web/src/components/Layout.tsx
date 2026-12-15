@@ -247,7 +247,7 @@ export function Layout() {
 
       <div className="flex gap-6 px-5">
         {/*
-          The side menu, by role: your own work first (My teams for team leads, My projects), then
+          The side menu, by role: your own work first (My Teams for team leads), then
           the estate, then reports, then Administration for administrators.
         */}
         <nav

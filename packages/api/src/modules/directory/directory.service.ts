@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import type { DirectoryConnection, DirectoryDiagnosis, DirectoryGroup, DirectoryPasswordSignIn, DirectorySettings } from "@sbom/shared";
+import type { DirectoryConnection, DirectoryDetectResponse, DirectoryDiagnosis, DirectoryGroup, DirectoryPasswordSignIn, DirectorySettings } from "@sbom/shared";
+import { jsonSafe } from "../../lib/json-safe.js";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { setting } from "../../db/schema.js";
@@ -97,7 +98,9 @@ export class DirectoryService {
     };
   }
 
-  private async write(next: Stored): Promise<void> {
+  private async write(stored: Stored): Promise<void> {
+    // Directory answers can carry a null character, which jsonb refuses (see jsonSafe).
+    const next = jsonSafe(stored);
     await this.deps.db
       .insert(setting)
       .values({ key: DIRECTORY_SETTING_KEY, value: next })
@@ -281,6 +284,43 @@ export class DirectoryService {
     if (draft) return { ...result, saved: false };
     await this.write({ ...(await this.read()), lastTest: result });
     return { ...result, saved: true };
+  }
+
+  /**
+   * The domain's base DN, asked from the server, for the Base DN field. With `draft`, on the form
+   * as it is (an empty password means the saved one); its base DN is not used. Never throws.
+   */
+  async detectBaseDn(draft?: Omit<DirectoryConnection, "baseDn"> & { baseDn?: string }): Promise<DirectoryDetectResponse> {
+    const current = await this.read();
+    const security = (draft ?? current.connection)?.security ?? "ldaps";
+    try {
+      let connector: DirectoryConnector;
+      if (draft) {
+        requireConsentForPlain(draft as DirectoryConnection);
+        const { bindPassword, ...rest } = draft;
+        const connection = { ...rest, baseDn: rest.baseDn ?? "" } as StoredConnection;
+        if (connection.caCertificate === "") delete connection.caCertificate;
+        if (bindPassword) connector = this.build(connection, bindPassword);
+        else if (current.passwordEnvelope) connector = this.build(connection, this.storedPassword(current.passwordEnvelope));
+        else throw new DirectoryError("not_configured", "Enter the service account's password first.");
+      } else {
+        connector = await this.connector();
+      }
+      if (!connector.detectBaseDn) throw new DirectoryError("search_failed", "This directory cannot be asked for its base DN.");
+      const found = await withTimeout(connector.detectBaseDn(), TEST_TIMEOUT_MS);
+      if (!found.baseDn) {
+        return { ok: false, baseDn: null, server: found.server, message: "The server did not say which domain it serves.", hint: "Ask IT for the domain's base DN, e.g. DC=corp,DC=example,DC=com." };
+      }
+      return { ok: true, baseDn: found.baseDn, server: found.server, message: null, hint: null };
+    } catch (error) {
+      const e =
+        error instanceof DirectoryError
+          ? error
+          : error instanceof BadRequestError
+            ? new DirectoryError("not_configured", error.message)
+            : new DirectoryError("search_failed", "The server could not be asked.", String(error));
+      return { ok: false, baseDn: null, server: null, message: e.message, hint: hintFor(e.code, security) };
+    }
   }
 
   async findGroups(query: string): Promise<DirectoryGroup[]> {

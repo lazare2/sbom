@@ -104,7 +104,7 @@ export function LoginPage() {
   }
   // Administrators land on the overview, team leads on their teams, developers on their own
   // projects. A link that sent somebody to sign in still wins.
-  const home = user?.role === "admin" ? "/" : user?.isTeamLead ? "/my-teams" : "/my-projects";
+  const home = user?.role === "admin" ? "/" : user?.isTeamLead ? "/my-teams" : "/projects";
   if (user) return <Navigate to={from ? redirectTo : home} replace />;
 
   /*

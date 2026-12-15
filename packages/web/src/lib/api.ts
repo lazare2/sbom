@@ -14,9 +14,8 @@ const BASE = "/api/v1";
  *
  * Held in a module variable rather than threaded through each call, because the alternative
  * is adding an argument to roughly ninety call sites and relying on nobody ever forgetting
- * one. A request that goes out without it is answered from the caller's default environment,
- * which is a plausible-looking answer about the wrong estate -- the exact failure this whole
- * feature exists to prevent. Setting it in one place means it cannot be omitted.
+ * one. A request that goes out without it is refused by the API (there is no default
+ * environment). Setting it in one place means it cannot be omitted.
  *
  * Endpoints that are not estate-scoped -- the session, user administration, the
  * vulnerability database -- ignore the parameter, so sending it everywhere costs nothing and

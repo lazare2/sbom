@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
+  IngestTokenSummary,
   RolesOverviewResponse,
   SetUserRoles,
   UpdateRoleLabels,
@@ -535,7 +536,12 @@ export function useDeleteUser() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/admin/users/${id}`),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
+      // Drop what was loaded about the deleted account first: refreshing it would only ask
+      // the server about a user who no longer exists (404).
+      qc.removeQueries({
+        predicate: (q) => q.queryKey[0] === "admin" && q.queryKey.includes(id),
+      });
       void qc.invalidateQueries({ queryKey: ["admin"] });
     },
   });
@@ -669,11 +675,41 @@ export function useCreateIngestToken() {
   const qc = useQueryClient();
   return useMutation({
     /** `environmentId` null means a token for any environment, whose uploads must each name one. */
-    mutationFn: ({ name, environmentId }: { name: string; environmentId: string | null }) =>
+    mutationFn: ({
+      name,
+      environmentId,
+      description,
+    }: {
+      name: string;
+      environmentId: string | null;
+      description?: string | null;
+    }) =>
       api.post<CreateIngestTokenResponse>(
         "/admin/ingest-tokens",
-        environmentId ? { name, environmentId } : { name, unrestricted: true },
+        environmentId ? { name, environmentId, description } : { name, unrestricted: true, description },
       ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.ingestTokens });
+      void qc.invalidateQueries({ queryKey: ["admin", "audit-log"] });
+    },
+  });
+}
+
+/**
+ * Changes a CI token's description and/or environment (null: any environment). Fields left out
+ * are kept. An environment change applies from the token's next upload.
+ */
+export function useUpdateIngestToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...body
+    }: {
+      id: string;
+      environmentId?: string | null;
+      description?: string | null;
+    }) => api.patch<{ token: IngestTokenSummary }>(`/admin/ingest-tokens/${id}`, body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.ingestTokens });
       void qc.invalidateQueries({ queryKey: ["admin", "audit-log"] });

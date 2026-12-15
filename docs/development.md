@@ -57,6 +57,10 @@ Run the first two after every change, and the next two before a release. Point t
 .\scripts\smoke-test.ps1 -BaseUrl http://127.0.0.1:3310 -EnvFile <file>
 ```
 
+The env file needs `INGEST_TOKENS`, `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`; for the
+demo, keep it in `var/` and add the same `INGEST_TOKENS` line to `var/demo-api.env`. Uploads and reads
+go to the first environment listed, or to `-Environment <name>`.
+
 `ui-drive.mjs` reads `UI_DRIVE_BASE`, `UI_DRIVE_EMAIL` and `UI_DRIVE_PASSWORD`. Both scripts take the
 administrator's login from `.env` unless told otherwise; neither contains a password.
 

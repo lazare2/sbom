@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type {
   BulkEntry,
+  BulkPackageRow,
   BulkRollupRow,
   BulkSearchQuery,
   BulkSearchResult,
@@ -9,9 +10,10 @@ import type {
   SavedPackageList,
   SortDirection,
 } from "@sbom/shared";
-import { BULK_MATCH_CAP_PER_ENTRY } from "@sbom/shared";
+import { BULK_MATCH_CAP_PER_ENTRY, BULK_PACKAGE_ROWS_MAX } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
+import { instanceInAnyScope, type ReadScope } from "../environments/environment.service.js";
+import { packageRowsSql, toPackageRow, type SearchRow } from "./package-search.service.js";
 import { sha256Hex } from "../../lib/crypto.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
@@ -150,7 +152,11 @@ export class BulkSearchService {
     input: string;
     query: BulkSearchQuery;
     userId: string | null;
+    /** The environment the list is saved under: the one picked in the page header. */
     scope: ReadScope;
+    /** The environments searched. */
+    scopes: ReadScope[];
+    vulnScanningEnabled: boolean;
   }): Promise<BulkSearchResult> {
     const { entries, summary } = parseBulkInput(args.input);
 
@@ -161,7 +167,14 @@ export class BulkSearchService {
       scope: args.scope,
     });
 
-    return this.run({ queryId, entries, parse: summary, query: args.query, scope: args.scope });
+    return this.run({
+      queryId,
+      entries,
+      parse: summary,
+      query: args.query,
+      scopes: args.scopes,
+      vulnScanningEnabled: args.vulnScanningEnabled,
+    });
   }
 
   /**
@@ -174,8 +187,9 @@ export class BulkSearchService {
   async rerun(args: {
     queryId: string;
     query: BulkSearchQuery;
-    /* Re-running a saved list reads the estate it was saved in. */
-    scope: ReadScope;
+    /** The environments searched. */
+    scopes: ReadScope[];
+    vulnScanningEnabled: boolean;
   }): Promise<BulkSearchResult> {
     const { db } = this.deps;
 
@@ -195,7 +209,8 @@ export class BulkSearchService {
       entries,
       parse: summary,
       query: args.query,
-      scope: args.scope,
+      scopes: args.scopes,
+      vulnScanningEnabled: args.vulnScanningEnabled,
     });
   }
 
@@ -281,29 +296,33 @@ export class BulkSearchService {
     entries: readonly BulkEntry[];
     parse: BulkSearchResult["parse"];
     query: BulkSearchQuery;
-    /* A saved list belongs to one estate, so its results do too. */
-    scope: ReadScope;
+    scopes: ReadScope[];
+    vulnScanningEnabled: boolean;
   }): Promise<BulkSearchResult> {
-    const { queryId, entries, parse, query } = args;
+    const { queryId, entries, parse, query, scopes } = args;
 
     if (entries.length === 0) {
       return {
         queryId,
         scope: query.scope,
         parse,
-        summary: { found: 0, notFound: 0, inCurrentUse: 0, projectsAffected: 0 },
+        summary: { found: 0, notFound: 0, inCurrentUse: 0, projectsAffected: 0, affectedByEnvironment: [] },
         rollup: [],
+        ...(query.view === "rollup"
+          ? { packages: { rows: [], truncated: false, vulnScanningEnabled: args.vulnScanningEnabled } }
+          : {}),
         ...(query.view === "matches"
           ? { matches: { items: [], page: query.page, pageSize: query.pageSize, total: 0, totalPages: 0 } }
           : {}),
       };
     }
 
-    const { rows: rollup, projectsAffected } = await this.rollup(entries, query, args.scope);
-    const summary = summarise(rollup, projectsAffected);
+    const { rows: rollup, projectsAffected, affectedByEnvironment } = await this.rollup(entries, query, scopes);
+    const summary = summarise(rollup, projectsAffected, affectedByEnvironment);
 
-    const matches =
-      query.view === "matches" ? await this.matches(entries, query, args.scope) : undefined;
+    const matches = query.view === "matches" ? await this.matches(entries, query, scopes) : undefined;
+    const packages =
+      query.view === "rollup" ? await this.packageRows(entries, query, scopes, args.vulnScanningEnabled) : undefined;
 
     return {
       queryId,
@@ -311,6 +330,7 @@ export class BulkSearchService {
       parse,
       summary,
       rollup,
+      ...(packages ? { packages } : {}),
       ...(matches ? { matches } : {}),
     };
   }
@@ -327,8 +347,12 @@ export class BulkSearchService {
   private async rollup(
     entries: readonly BulkEntry[],
     query: BulkSearchQuery,
-    scope: ReadScope,
-  ): Promise<{ rows: BulkRollupRow[]; projectsAffected: number }> {
+    scopes: readonly ReadScope[],
+  ): Promise<{
+    rows: BulkRollupRow[];
+    projectsAffected: number;
+    affectedByEnvironment: BulkSearchSummary["affectedByEnvironment"];
+  }> {
     const lines = entries.map((e) => e.line);
     const names = this.nameKeys(entries, query);
     // Only an `exact` entry constrains the version. A dropped specifier matches
@@ -450,12 +474,13 @@ export class BulkSearchService {
           m.version,
           m.ecosystem,
           m.version_matches,
-          u.instance_id,
+          a.id AS instance_id,
+          a.environment_id,
           (u.last_seen_scan_id = a.latest_scan_id) AS in_latest
         FROM capped m
         LEFT JOIN usage u      ON u.component_id = m.component_id
         LEFT JOIN project_instance a ON a.id = u.instance_id
-          AND ${instanceInScope("a", scope)} ${statusCondition}
+          AND ${instanceInAnyScope("a", scopes)} ${statusCondition}
       ),
       /* Overflow is a property of the match, so it is read off matched, before the cap. */
       overflow AS (
@@ -473,10 +498,21 @@ export class BulkSearchService {
         SELECT count(DISTINCT instance_id)::int AS projects_affected
         FROM hits
         WHERE instance_id IS NOT NULL AND version_matches ${affectedScope}
+      ),
+      /* The same count per environment: with several searched, this is the figure to show. */
+      affected_env AS (
+        SELECT coalesce(jsonb_object_agg(environment_id, n), '{}'::jsonb) AS by_env
+        FROM (
+          SELECT environment_id, count(DISTINCT instance_id)::int AS n
+          FROM hits
+          WHERE instance_id IS NOT NULL AND version_matches ${affectedScope}
+          GROUP BY environment_id
+        ) t
       )
       SELECT
         h.line,
         (SELECT projects_affected FROM affected) AS projects_affected,
+        (SELECT by_env FROM affected_env) AS affected_by_env,
         -- The name exists in the inventory, at any version.
         bool_or(h.component_id IS NOT NULL) AS name_found,
         -- The query as asked matched, pinned version included.
@@ -502,6 +538,11 @@ export class BulkSearchService {
     // The same scalar on every row; zero when the list matched nothing at all and
     // there are no rows to read it from.
     const projectsAffected = Number(resultRows[0]?.projects_affected ?? 0);
+    const byEnv = (resultRows[0]?.affected_by_env ?? {}) as Record<string, number | string>;
+    // Every environment searched, a zero included: "none here" is an answer too.
+    const affectedByEnvironment = [...scopes]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((scope) => ({ environmentId: scope.id, environmentName: scope.name, projects: Number(byEnv[scope.id] ?? 0) }));
 
     // Driven off `entries`, not the query result, so the output order matches the
     // order the list was pasted in. A reader checking their own list against the
@@ -529,7 +570,70 @@ export class BulkSearchService {
       };
     });
 
-    return { rows: mapped, projectsAffected };
+    return { rows: mapped, projectsAffected, affectedByEnvironment };
+  }
+
+  /**
+   * The results table: for every line, the one-package search's rows - one per package,
+   * ecosystem and environment - with exactly its counting rules, from the same query.
+   *
+   * A line is matched as the rollup matches it (exact or contains, its ecosystem, libraries
+   * only, the per-line cap). A pinned version narrows the line to that version when it is in
+   * the inventory; when it is not, the line shows the versions that are, which is the useful
+   * answer to "other version".
+   */
+  private async packageRows(
+    entries: readonly BulkEntry[],
+    query: BulkSearchQuery,
+    scopes: readonly ReadScope[],
+    vulnScanningEnabled: boolean,
+  ): Promise<NonNullable<BulkSearchResult["packages"]>> {
+    const lines = entries.map((e) => e.line);
+    const names = this.nameKeys(entries, query);
+    const versions = entries.map((e) => (e.versionKind === "exact" ? e.version : null));
+    const ecosystems = entries.map((e) => e.ecosystem);
+    const { condition: nameCondition, cap } = this.nameMatch(query);
+
+    const rows = await this.deps.db.execute<Row<SearchRow>>(
+      packageRowsSql({
+        matched: sql`
+          SELECT line AS grp, id, name, version, ecosystem, kind, vuln_scanned_at
+          FROM (
+            SELECT q.line, c.id, c.name, c.version, c.ecosystem, c.kind, c.vuln_scanned_at,
+                   (q.want_version IS NULL OR c.version = q.want_version) AS version_matches,
+                   bool_or(q.want_version IS NULL OR c.version = q.want_version)
+                     OVER (PARTITION BY q.line) AS line_has_version,
+                   dense_rank() OVER (PARTITION BY q.line ORDER BY lower(c.name) ASC) AS rn
+            FROM unnest(
+              ${sql.param(lines)}::int[],
+              ${sql.param(names)}::text[],
+              ${sql.param(versions)}::text[],
+              ${sql.param(ecosystems)}::text[]
+            ) AS q(line, name_key, want_version, want_ecosystem)
+            JOIN component c
+              ON ${nameCondition(sql`q.name_key`)}
+             AND (q.want_ecosystem IS NULL OR c.ecosystem = q.want_ecosystem)
+             AND c.kind = 'library'
+          ) x
+          WHERE (version_matches OR NOT line_has_version)
+            ${cap ? sql`AND rn <= ${cap}` : sql``}`,
+        scopes,
+        scope: query.scope,
+        includeInactive: query.includeInactive,
+        vulnScanningEnabled,
+        tail: sql`ORDER BY pkg.grp, lower(e.name), lower(pv.name), pkg.ecosystem
+          LIMIT ${BULK_PACKAGE_ROWS_MAX + 1}`,
+      }),
+    );
+
+    const result = rowsOf(rows);
+    return {
+      rows: result
+        .slice(0, BULK_PACKAGE_ROWS_MAX)
+        .map((r): BulkPackageRow => ({ ...toPackageRow(r, vulnScanningEnabled), line: Number(r.grp) })),
+      truncated: result.length > BULK_PACKAGE_ROWS_MAX,
+      vulnScanningEnabled,
+    };
   }
 
   /**
@@ -542,7 +646,7 @@ export class BulkSearchService {
   private async matches(
     entries: readonly BulkEntry[],
     query: BulkSearchQuery,
-    scope: ReadScope,
+    scopes: readonly ReadScope[],
   ): Promise<NonNullable<BulkSearchResult["matches"]>> {
     const names = this.nameKeys(entries, query);
     const versions = entries.map((e) => (e.versionKind === "exact" ? e.version : null));
@@ -618,7 +722,7 @@ export class BulkSearchService {
         count(*) OVER () AS total
       FROM usage u
       JOIN matched m      ON m.id = u.component_id
-      JOIN project_instance a  ON a.id = u.instance_id AND ${instanceInScope("a", scope)}
+      JOIN project_instance a  ON a.id = u.instance_id AND ${instanceInAnyScope("a", scopes)}
       JOIN environment e  ON e.id = a.environment_id
       JOIN scan s         ON s.id = u.last_seen_scan_id
       WHERE true ${scopeCondition} ${statusCondition}
@@ -641,9 +745,9 @@ export class BulkSearchService {
     entries: readonly BulkEntry[],
     query: BulkSearchQuery,
     cap: number,
-    scope: ReadScope,
+    scopes: readonly ReadScope[],
   ): Promise<{ items: ComponentSearchHit[]; truncated: boolean }> {
-    const page = await this.matches(entries, { ...query, page: 1, pageSize: cap + 1 }, scope);
+    const page = await this.matches(entries, { ...query, page: 1, pageSize: cap + 1 }, scopes);
     return {
       items: page.items.slice(0, cap),
       truncated: page.items.length > cap,
@@ -659,6 +763,7 @@ export class BulkSearchService {
 function summarise(
   rollup: readonly BulkRollupRow[],
   projectsAffected: number,
+  affectedByEnvironment: BulkSearchSummary["affectedByEnvironment"],
 ): BulkSearchSummary {
   let found = 0;
   let inCurrentUse = 0;
@@ -673,12 +778,14 @@ function summarise(
     // Comes from the query, not from summing the rows: one project shipping
     // several of the listed packages must count once.
     projectsAffected,
+    affectedByEnvironment,
   };
 }
 
 interface RollupRow {
   line: number | string;
   projects_affected: number | string;
+  affected_by_env: unknown;
   found: boolean | null;
   name_found: boolean | null;
   ecosystems: unknown;

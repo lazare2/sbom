@@ -21,7 +21,9 @@
 [CmdletBinding()]
 param(
     [string]$BaseUrl = "http://127.0.0.1:3000",
-    [string]$EnvFile = ".env"
+    [string]$EnvFile = ".env",
+    # The environment CI uploads go to. Empty: the first environment the API lists.
+    [string]$Environment = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -96,6 +98,24 @@ function Invoke-Api {
       forward occasionally drops a response, which used to fail a random assertion. A write is
       never repeated, because the server may already have done it.
     #>
+    <#
+      There is no default environment: a CI upload names one. Uploads to /api/v1/scans that do
+      not say get the run's environment, unless a test turns this off to check the refusal.
+    #>
+    if ($script:autoEnvironment -and $script:smokeEnvironment -and ($CurlArgs -contains "$BaseUrl/api/v1/scans") -and
+        ($CurlArgs -contains $script:smokeAuth) -and
+        ($CurlArgs -contains "-F") -and -not @($CurlArgs | Where-Object { $_ -like "environment=*" }).Count) {
+        $CurlArgs = $CurlArgs + @("-F", "environment=$($script:smokeEnvironment)")
+    }
+    # Reads name the environment too (the API ignores it where it does not apply).
+    if ($script:autoEnvironment -and $script:smokeEnvironment) {
+        $prefix = "$BaseUrl/api/v1/"
+        $CurlArgs = @($CurlArgs | ForEach-Object {
+            if ($_ -is [string] -and $_.StartsWith($prefix) -and $_ -notmatch "environment") {
+                $_ + $(if ($_.Contains("?")) { "&" } else { "?" }) + "environment=" + [uri]::EscapeDataString($script:smokeEnvironment)
+            } else { $_ }
+        })
+    }
     $hasBody = @($CurlArgs | Where-Object { $_ -in @("-d", "--data", "--data-binary", "-F", "--form", "-T") }).Count -gt 0
     # The list search is a POST only because the list is long: the same list gets the same answer.
     $isListSearch = @($CurlArgs | Where-Object { $_ -like "*/components/bulk-search" }).Count -gt 0
@@ -236,6 +256,30 @@ try {
 
     $scansUrl = "$BaseUrl/api/v1/scans"
     $auth = "Authorization: Bearer $token"
+
+    $script:autoEnvironment = $true
+    # Only uploads with the INGEST_TOKENS token get the environment added; a token made for
+    # one environment needs none.
+    $script:smokeAuth = $auth
+    $script:smokeEnvironment = $Environment
+    if (-not $script:smokeEnvironment) {
+        $ej = Join-Path $workDir "env-cookies.txt"
+        $ep = New-JsonFile -Name "env-login.json" -Data @{ email = $adminEmail; password = $adminPassword }
+        [void](Invoke-Api @("-X", "POST", "$BaseUrl/api/v1/auth/login", "-H", "Content-Type: application/json", "--data-binary", "@$ep", "-c", $ej))
+        $el = Invoke-Api @("$BaseUrl/api/v1/environments", "-b", $ej)
+        $script:smokeEnvironment = @($el.Json.environments)[0].name
+    }
+    if (-not $script:smokeEnvironment) { throw "No environment to upload to; pass -Environment <name>." }
+    Write-Host "  uploads go to environment '$($script:smokeEnvironment)'" -ForegroundColor DarkGray
+
+    Assert-That "refuses a CI upload that names no environment (400)" {
+        $script:autoEnvironment = $false
+        try {
+            $r = Invoke-Api @("-X", "POST", $scansUrl, "-H", $auth, "-F", "sbom=@$PSCommandPath", "-F", "app_name=no-environment-given")
+        } finally { $script:autoEnvironment = $true }
+        Show-Body $r 400
+        $r.Status -eq 400
+    }
 
     # A structurally faithful Syft-style CycloneDX document.
     $sbom = @{
@@ -1245,17 +1289,19 @@ try {
         # outnumber dependencies by orders of magnitude on real images, so a single total
         # would be a base-image-age metric wearing a dependency label.
         if ($null -eq $v.app -or $null -eq $v.baseImage) { return $false }
+        # A project is listed when it has findings in either half; the runtime image only
+        # breaks ties, so one with nothing in its application dependencies sorts below.
         foreach ($row in @($v.topVulnerableProjects)) {
-            if ($row.findings -le 0) {
-                Write-Host "        a ranked project has no application-dependency findings" -ForegroundColor DarkYellow
+            if ($row.findings -le 0 -and $row.baseImageFindings -le 0) {
+                Write-Host "        a ranked project has no findings at all" -ForegroundColor DarkYellow
                 return $false
             }
         }
-        # Descending by app findings, ignoring base-image counts entirely.
-        $ordered = @($v.topVulnerableProjects | ForEach-Object { $_.findings })
+        # Descending by the application half's critical + high, never by the sum of both halves.
+        $ordered = @($v.topVulnerableProjects | ForEach-Object { $_.critical + $_.high })
         for ($i = 1; $i -lt $ordered.Count; $i++) {
             if ($ordered[$i] -gt $ordered[$i - 1]) {
-                Write-Host "        ranking is not descending by application-dependency findings" -ForegroundColor DarkYellow
+                Write-Host "        ranking is not descending by application critical + high" -ForegroundColor DarkYellow
                 return $false
             }
         }
@@ -2021,7 +2067,7 @@ try {
         $pdfPath = Join-Path $workDir "estate-report.pdf"
         $hdrPath = Join-Path $workDir "estate-report.headers"
         $code = & curl.exe -s -o $pdfPath -D $hdrPath -w "%{http_code}" `
-            "$BaseUrl/api/v1/analytics/report.pdf?periodDays=30" -b $script:platJar
+            "$BaseUrl/api/v1/analytics/report.pdf?periodDays=30&environment=$($script:smokeEnvironment)" -b $script:platJar
         if ("$code" -ne "200") {
             Write-Host "        status $code" -ForegroundColor DarkYellow
             return $false
@@ -2084,9 +2130,9 @@ try {
         $raceName = "$appName-race"
         $out = & curl.exe -s --parallel --parallel-immediate `
             -w "%{http_code} " -o NUL -X POST -H $auth `
-            "-F" "sbom=@$sbomPath" "-F" "app_name=$raceName" "-F" "build_number=race-a" $scansUrl `
+            "-F" "sbom=@$sbomPath" "-F" "app_name=$raceName" "-F" "build_number=race-a" "-F" "environment=$($script:smokeEnvironment)" $scansUrl `
             --next -s -w "%{http_code}" -o NUL -X POST -H $auth `
-            "-F" "sbom=@$sbomPath" "-F" "app_name=$raceName" "-F" "build_number=race-b" $scansUrl
+            "-F" "sbom=@$sbomPath" "-F" "app_name=$raceName" "-F" "build_number=race-b" "-F" "environment=$($script:smokeEnvironment)" $scansUrl
         $codes = ($out -join " ").Trim()
         if ($codes -notmatch "^201\s*201$") {
             Write-Host "        expected '201 201', got '$codes'" -ForegroundColor DarkYellow
@@ -2289,7 +2335,10 @@ try {
     Assert-That "lists projects with a total and pagination envelope" {
         $r = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects", "-b", $readJar)
         Show-Body $r 200
-        $script:appPath = "projects/$($r.Json.items[0].id)/environments/$($r.Json.items[0].environment.id)"
+        # Projects exist in every environment; the read checks need one with a build here.
+        $withScan = @($r.Json.items | Where-Object { $_.latestScanId })[0]
+        if (-not $withScan) { $withScan = $r.Json.items[0] }
+        $script:appPath = "projects/$($withScan.id)/environments/$($withScan.environment.id)"
         $r.Status -eq 200 -and $r.Json.total -ge 1 -and $null -ne $r.Json.totalPages
     }
 
@@ -3185,7 +3234,7 @@ try {
         $r = Invoke-Api @("$adminUrl/audit-log?pageSize=100", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
         $actions = @($r.Json.items | ForEach-Object { $_.action })
-        foreach ($expected in @("project_instance.create", "project_instance.merge_always", "user.create",
+        foreach ($expected in @("project_instance.create", "project.merge_always", "user.create",
                                 "user.reset_password", "attribute_definition.create", "ingest_token.create")) {
             if ($actions -notcontains $expected) {
                 Write-Host "        missing audit entry: $expected" -ForegroundColor DarkYellow
@@ -3196,7 +3245,7 @@ try {
     }
 
     Assert-That "the merge audit entry explains where the scans went" {
-        $r = Invoke-Api @("$adminUrl/audit-log?action=project_instance.merge_always&pageSize=5", "-b", $readJar)
+        $r = Invoke-Api @("$adminUrl/audit-log?action=project.merge_always&pageSize=5", "-b", $readJar)
         $entry = $r.Json.items[0]
         # Without this, "why does this app have someone else's history" is
         # unanswerable once the source record is deleted.
@@ -3671,7 +3720,7 @@ try {
         return $script:isoTokenA -and $script:isoTokenB
     }
 
-    Assert-That "the same project name is accepted in both estates, as two projects" {
+    Assert-That "the same project name in two estates is one project with a build in each" {
         # Neither upload names an environment. A bound token uploading to its own estate is
         # exactly what every pipeline written before environments existed does.
         $ra = Invoke-Api @("-X", "POST", $scansUrl, "-H", "Authorization: Bearer $($script:isoTokenA)",
@@ -3688,10 +3737,10 @@ try {
         $script:isoAppBId = $rb.Json.applicationId
         $script:isoAppBPath = "projects/$($rb.Json.projectId)/environments/$($rb.Json.environmentId)"
 
-        # Two ids for one name. Under the old global unique index the second upload would
-        # have been filed against the first project, and a test build would have become
-        # part of production's history.
-        return $script:isoAppAId -and $script:isoAppBId -and $script:isoAppAId -ne $script:isoAppBId
+        # Projects are platform-wide: one project, but each environment keeps its own builds
+        # (its own instance id), so a test build never joins production's history.
+        return $script:isoAppAId -and $script:isoAppBId -and $script:isoAppAId -ne $script:isoAppBId -and
+               $ra.Json.projectId -eq $rb.Json.projectId -and $ra.Json.environmentId -ne $rb.Json.environmentId
     }
 
     Assert-That "a token bound to one estate cannot upload to another (403)" {
@@ -3743,11 +3792,17 @@ try {
         $db = Invoke-Api @("$BaseUrl/api/v1/dashboard/stats?environment=$($script:envBId)", "-b", $readJar)
         if ($da.Status -ne 200 -or $db.Status -ne 200) { return $false }
 
-        # Each estate holds exactly the one project this section put there.
-        if ([int]$da.Json.projects.total -ne 1 -or [int]$db.Json.projects.total -ne 1) {
-            Write-Host "        A total=$($da.Json.projects.total) B total=$($db.Json.projects.total), expected 1 and 1" -ForegroundColor DarkYellow
+        # Each estate holds the one build this section put there. Projects are listed in every
+        # environment, and those built nowhere yet count in each, so the two totals agree.
+        if ([int]$da.Json.scans.total -ne 1 -or [int]$db.Json.scans.total -ne 1) {
+            Write-Host "        A scans=$($da.Json.scans.total) B scans=$($db.Json.scans.total), expected 1 and 1" -ForegroundColor DarkYellow
             return $false
         }
+        if ([int]$da.Json.projects.total -ne [int]$db.Json.projects.total) {
+            Write-Host "        A total=$($da.Json.projects.total) B total=$($db.Json.projects.total), expected equal" -ForegroundColor DarkYellow
+            return $false
+        }
+        $script:isoDashTotal = [int]$da.Json.projects.total
 
         <#
           Packages are the figure most likely to leak, because `component` is a shared
@@ -3808,8 +3863,10 @@ try {
         $a = @($r.Json.environments | Where-Object { $_.name -eq $envAName })
         $b = @($r.Json.environments | Where-Object { $_.name -eq $envBName })
         if ($a.Count -ne 1 -or $b.Count -ne 1) { return $false }
-        if ([int]$a[0].projects.total -ne 1 -or [int]$b[0].projects.total -ne 1) {
-            Write-Host "        A=$($a[0].projects.total) B=$($b[0].projects.total), expected 1 and 1" -ForegroundColor DarkYellow
+        # The same figures as each estate's own dashboard, one build each.
+        if ([int]$a[0].projects.total -ne $script:isoDashTotal -or [int]$b[0].projects.total -ne $script:isoDashTotal -or
+            [int]$a[0].scans.total -ne 1 -or [int]$b[0].scans.total -ne 1) {
+            Write-Host "        A=$($a[0].projects.total)/$($a[0].scans.total) B=$($b[0].projects.total)/$($b[0].scans.total), expected $($script:isoDashTotal)/1 each" -ForegroundColor DarkYellow
             return $false
         }
         # No summed field exists, and this pins that: a `total` appearing on the payload later
@@ -3927,7 +3984,7 @@ try {
         $r = Invoke-Api @("$adminUrl/audit-log?action=environment.delete&pageSize=50", "-b", $readJar)
         if ($r.Status -ne 200) { return $false }
         $row = @($r.Json.items | Where-Object { $_.metadata.name -eq $envAName })
-        return $row.Count -eq 1 -and [int]$row[0].metadata.projects -eq 1
+        return $row.Count -eq 1 -and [int]$row[0].metadata.projects -eq $script:isoDashTotal
     }
 
     Assert-That "removes the second environment" {

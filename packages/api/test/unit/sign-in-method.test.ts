@@ -257,3 +257,18 @@ describe("asking for the method it already has", () => {
     ).rejects.toThrow(ConflictError);
   });
 });
+
+describe("an account an administrator creates", () => {
+  it("sees only what is granted until someone switches it to all projects", async () => {
+    const h = harness(row({ authProvider: "oidc", passwordHash: null }));
+    let values: Record<string, unknown> | null = null;
+    (h.service as unknown as { deps: { db: Record<string, unknown> } }).deps.db.insert = () => ({
+      values: (v: Record<string, unknown>) => {
+        values = v;
+        return { returning: async () => [{ id: "user-1", email: "new@example.com", role: "user", mustChangePassword: false }] };
+      },
+    });
+    await h.service.create({ email: "new@example.com", role: "user", authProvider: "oidc", mustChangePassword: false } as never, ACTOR);
+    expect(values).toMatchObject({ projectAccessRestricted: true, passwordHash: null });
+  });
+});

@@ -451,8 +451,8 @@ describe("CompositeScanner", () => {
     };
   }
 
-  function composite(members: () => ScannerMember[]) {
-    let stored: { fingerprint: string; at: Date } | null = null;
+  function composite(members: () => ScannerMember[], initial: { fingerprint: string; at: Date } | null = null) {
+    let stored: { fingerprint: string; at: Date } | null = initial;
     const scanner = new CompositeScanner({
       members: async () => members(),
       settings: async () => ({ grype: true, trivy: true, osv: true, xray: false }),
@@ -481,6 +481,27 @@ describe("CompositeScanner", () => {
     scanner.invalidate();
     const second = await scanner.watermark();
     expect(second!.getTime()).toBeGreaterThan(first!.getTime());
+  });
+
+  it("matches everything again with Xray after Xray's names change", async () => {
+    // The fingerprint a 0.8.0 server stored, before the names were corrected.
+    const built = new Date("2026-11-01T00:00:00Z");
+    const before = { fingerprint: `grype@${built.toISOString()}|merge@2|xray@${built.toISOString()}`, at: built };
+    const withXray = composite(
+      () => [
+        { name: "grype", scanner: fake("grype", built) },
+        { name: "xray", scanner: fake("xray", built) },
+      ],
+      before,
+    );
+    expect((await withXray.watermark())!.getTime()).toBeGreaterThan(built.getTime());
+
+    // Without Xray nothing is re-queued.
+    const grypeOnly = composite(() => [{ name: "grype", scanner: fake("grype", built) }], {
+      fingerprint: `grype@${built.toISOString()}|merge@2`,
+      at: built,
+    });
+    expect(await grypeOnly.watermark()).toEqual(built);
   });
 
   it("runs only the usable scanners and merges what they found", async () => {

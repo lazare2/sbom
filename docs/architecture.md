@@ -40,7 +40,7 @@ project ──< project_instance >── environment
 | Table | Holds |
 |---|---|
 | `project` | The project and its name. Access, accepted risks and group membership point here. |
-| `project_instance` | The project in one environment: status, attributes, current build (`latest_scan_id`). |
+| `project_instance` | The project in one environment: its current build (`latest_scan_id`) and scans there. Every project has one in every environment. Status and attributes are stored here too but are the project's: they are always written to all of a project's rows together. |
 | `environment` | Name, order on the way to production, which one is production. |
 | `scan` | One build: commit, branch, image, who uploaded it. |
 | `component` | One exact package version, identified by its purl. |
@@ -76,7 +76,7 @@ Switching one off hides it and pauses its jobs. Its data stays.
 
 | Id | Adds | Can be switched off |
 |---|---|---|
-| `developer` | My Projects, My Teams, the action plan, the search box in the header | no |
+| `developer` | My Teams, the action plan, the search box in the header | no |
 | `vulnerabilities` | Scanners, findings, recommendations, accepted risks | yes, off at first |
 | `malicious` | The malicious-package feed and its alerts | yes, off at first |
 | `reports` | Inventory, Analytics, the monthly report, the nightly history | yes |

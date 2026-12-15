@@ -89,7 +89,12 @@ function summarySheet(book: ExcelJS.Workbook, input: BulkXlsxInput): void {
     // though the package itself may be deployed.
     ["No match", result.summary.notFound],
     ["In a current build", result.summary.inCurrentUse],
-    ["Projects affected", result.summary.projectsAffected],
+    // One figure per environment when several were searched: never added up across them.
+    ...(result.summary.affectedByEnvironment.length > 1
+      ? result.summary.affectedByEnvironment.map(
+          (e): [string, number] => [`Projects affected – ${e.environmentName}`, e.projects],
+        )
+      : [["Projects affected", result.summary.projectsAffected] as [string, number]]),
     ["", ""],
     ["Lines submitted", result.parse.lines],
     ["Duplicates collapsed", result.parse.duplicatesCollapsed],
@@ -116,51 +121,92 @@ function summarySheet(book: ExcelJS.Workbook, input: BulkXlsxInput): void {
 }
 
 /**
- * One row per submitted package - the sheet the export exists for.
+ * The results table of the screen: for every submitted line, one row per package, ecosystem
+ * and environment it matched, with the one-package search's columns.
  *
- * Not-found rows are kept and highlighted rather than filtered out. If three of
- * forty packages are present, the other thirty-seven are the answer, and a
+ * Lines that matched nothing keep one row and are highlighted rather than filtered out. If
+ * three of forty packages are present, the other thirty-seven are the answer, and a
  * spreadsheet that dropped them would leave the reader diffing lists by hand.
  */
 function rollupSheet(book: ExcelJS.Workbook, result: BulkSearchResult): void {
+  const vulns = result.packages?.vulnScanningEnabled === true;
   const sheet = book.addWorksheet("Packages");
   sheet.columns = [
     { header: "Line", key: "line", width: 7 },
     { header: "Submitted as", key: "raw", width: 34 },
-    { header: "Package", key: "name", width: 30 },
     { header: "Version asked for", key: "version", width: 20 },
     { header: "Match", key: "kind", width: 16 },
     { header: "Result", key: "result", width: 14 },
-    { header: "Ecosystems", key: "ecosystems", width: 18 },
-    { header: "Versions present", key: "versions", width: 40 },
-    // Project counts, deliberately not reusing the verdict words.
+    { header: "Package", key: "name", width: 30 },
+    { header: "Ecosystem", key: "ecosystem", width: 12 },
+    { header: "Environment", key: "environment", width: 16 },
+    { header: "Versions in use", key: "versions", width: 40 },
     { header: "Projects now", key: "current", width: 12 },
     { header: "Projects dropped", key: "historical", width: 14 },
+    ...(vulns
+      ? [
+          { header: "Advisories", key: "advisories", width: 11 },
+          { header: "Critical", key: "critical", width: 9 },
+          { header: "High", key: "high", width: 9 },
+          { header: "Medium", key: "medium", width: 9 },
+          { header: "Low", key: "low", width: 9 },
+          { header: "Vulnerable projects", key: "vulnerable", width: 18 },
+        ]
+      : []),
   ];
   styleHeader(sheet);
 
-  for (const row of result.rollup) {
-    const verdict = verdictOf(row);
-    const added = sheet.addRow({
-      line: row.line,
-      raw: row.raw,
-      name: row.name,
-      version: row.version ?? "any",
-      kind: VERSION_KIND_LABELS[row.versionKind],
-      result: verdict.label,
-      ecosystems: row.ecosystems.join(", "),
-      versions: row.versionsFound.join(", ") + (row.versionsTruncated ? ", …" : ""),
-      current: row.currentProjects,
-      historical: row.historicalProjects,
-    });
+  const byLine = new Map<number, NonNullable<BulkSearchResult["packages"]>["rows"]>();
+  for (const row of result.packages?.rows ?? []) {
+    const list = byLine.get(row.line) ?? [];
+    list.push(row);
+    byLine.set(row.line, list);
+  }
 
-    // Colour carries the verdict at a glance, which is how a 200-row sheet is
-    // actually read.
-    added.eachCell((cell) => {
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: verdict.fill } };
-      cell.border = BORDER;
-    });
-    added.getCell("result").font = { bold: true, color: { argb: verdict.text } };
+  for (const line of result.rollup) {
+    const verdict = verdictOf(line);
+    const asked = {
+      line: line.line,
+      raw: line.raw,
+      version: line.version ?? "any",
+      kind: VERSION_KIND_LABELS[line.versionKind],
+      result: verdict.label,
+    };
+    const packages = byLine.get(line.line) ?? [];
+    const rows =
+      packages.length === 0
+        ? [{ ...asked, name: line.name }]
+        : packages.map((p) => ({
+            ...asked,
+            name: p.name,
+            ecosystem: p.ecosystem,
+            environment: p.environmentName,
+            versions: p.versionSample.join(", "),
+            current: p.currentProjects,
+            historical: p.historicalProjects,
+            ...(vulns && p.vulnerabilities
+              ? {
+                  // A version nobody has checked is not zero advisories.
+                  advisories: p.vulnerabilities.assessed ? p.vulnerabilities.advisories : "not checked",
+                  critical: p.vulnerabilities.critical,
+                  high: p.vulnerabilities.high,
+                  medium: p.vulnerabilities.medium,
+                  low: p.vulnerabilities.low,
+                  vulnerable: `${p.vulnerabilities.vulnerableProjects} of ${p.currentProjects}`,
+                }
+              : {}),
+          }));
+
+    for (const values of rows) {
+      const added = sheet.addRow(values);
+      // Colour carries the verdict at a glance, which is how a 200-row sheet is
+      // actually read.
+      added.eachCell((cell) => {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: verdict.fill } };
+        cell.border = BORDER;
+      });
+      added.getCell("result").font = { bold: true, color: { argb: verdict.text } };
+    }
   }
 
   // Freeze the header and turn on filters: a reader's first action on this sheet

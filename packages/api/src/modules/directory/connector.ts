@@ -12,6 +12,8 @@ import type { DirectoryDiagnosis, DirectoryGroup, DirectoryPerson } from "@sbom/
 export interface DirectoryConnector {
   /** Connects, signs in, finds the base and runs one sample search. Never throws. */
   test(): Promise<DirectoryDiagnosis>;
+  /** Signs in and reads the domain's base DN from the server's root entry. Optional for test doubles. */
+  detectBaseDn?(): Promise<{ baseDn: string | null; server: string }>;
   /** Groups whose name contains `query`, at most `limit`. */
   findGroups(query: string, limit?: number): Promise<DirectoryGroup[]>;
   /**

@@ -108,13 +108,19 @@ describe("mapping a package to an Xray coordinate", () => {
     ).toBe("go://golang.org/x/text:v0.3.0");
   });
 
-  it("puts the architecture in a deb identifier, and leaves the distribution out", () => {
-    /*
-      JFrog's form is `deb://[dist:]<arch>:<name>:<version>`. The dist segment is optional and
-      is omitted deliberately: their examples use release codenames (`lucid`), while Syft
-      supplies `debian-10`. Those are different vocabularies, and a wrong dist matches nothing
-      while reading perfectly well in a log.
-    */
+  it("writes Debian packages by code name and source package", () => {
+    // Proven forms: `deb://debian:buster:openssl:...`; the binary name matched only sometimes.
+    expect(
+      toXrayCoordinate(
+        pkg({
+          ecosystem: "deb",
+          name: "libssl3",
+          version: "3.0.11-1~deb12u2",
+          purl: "pkg:deb/debian/libssl3@3.0.11-1~deb12u2?arch=amd64&distro=debian-12.11&upstream=openssl",
+        }),
+      ),
+    ).toBe("deb://debian:bookworm:openssl:3.0.11-1~deb12u2");
+    // No upstream qualifier: Syft leaves it out when the source name equals the binary name.
     expect(
       toXrayCoordinate(
         pkg({
@@ -124,27 +130,152 @@ describe("mapping a package to an Xray coordinate", () => {
           purl: "pkg:deb/debian/openssl@1.1.1n-0+deb10u3?distro=debian-10&arch=amd64",
         }),
       ),
-    ).toBe("deb://amd64:openssl:1.1.1n-0+deb10u3");
+    ).toBe("deb://debian:buster:openssl:1.1.1n-0+deb10u3");
   });
 
-  it("refuses an OS package with no architecture rather than guessing one", () => {
-    // An OS package assessed against the wrong architecture is worse than one honestly
-    // reported as unassessed: the fix state genuinely differs between builds.
+  it("takes the source version when Syft gives one, and keeps the epoch", () => {
     expect(
       toXrayCoordinate(
-        pkg({ ecosystem: "deb", name: "openssl", version: "1.1.1n", purl: "pkg:deb/debian/openssl@1.1.1n" }),
+        pkg({
+          ecosystem: "deb",
+          name: "bind9-libs",
+          version: "1:9.18.19-1~deb12u1",
+          purl: "pkg:deb/debian/bind9-libs@1%3A9.18.19-1~deb12u1?distro=debian-12&upstream=bind9%401%3A9.18.19-1~deb12u1",
+        }),
+      ),
+    ).toBe("deb://debian:bookworm:bind9:1:9.18.19-1~deb12u1");
+  });
+
+  it("falls back to the Debian release number for a release newer than the table", () => {
+    expect(
+      toXrayCoordinate(
+        pkg({ ecosystem: "deb", name: "acl", version: "2.3.2", purl: "pkg:deb/debian/acl@2.3.2?distro=debian-15" }),
+      ),
+    ).toBe("deb://debian:15:acl:2.3.2");
+  });
+
+  it("writes Ubuntu packages by code name only, and refuses an unknown Ubuntu release", () => {
+    expect(
+      toXrayCoordinate(
+        pkg({
+          ecosystem: "deb",
+          name: "libcurl4",
+          version: "7.81.0-1ubuntu1",
+          purl: "pkg:deb/ubuntu/libcurl4@7.81.0-1ubuntu1?arch=amd64&distro=ubuntu-22.04&upstream=curl",
+        }),
+      ),
+    ).toBe("deb://ubuntu:jammy:curl:7.81.0-1ubuntu1");
+    // `ubuntu:22.04` matched nothing, so a release with no known code name is not sent.
+    expect(
+      toXrayCoordinate(
+        pkg({ ecosystem: "deb", name: "acl", version: "2.3.2", purl: "pkg:deb/ubuntu/acl@2.3.2?distro=ubuntu-31.04" }),
       ),
     ).toBeNull();
   });
 
-  it("uses pip, not pypi, for Python packages", () => {
-    // Corrected against JFrog's published examples after being written from memory the other
-    // way round. `pip://` is also the form the original manual investigation used.
+  it("refuses an OS package with no distribution release rather than guessing one", () => {
+    expect(
+      toXrayCoordinate(
+        pkg({ ecosystem: "deb", name: "openssl", version: "1.1.1n", purl: "pkg:deb/debian/openssl@1.1.1n?arch=amd64" }),
+      ),
+    ).toBeNull();
+    expect(
+      toXrayCoordinate(
+        pkg({ ecosystem: "rpm", name: "openssl", version: "1.1.1k-4.el8", purl: "pkg:rpm/rhel/openssl@1.1.1k-4.el8" }),
+      ),
+    ).toBeNull();
+  });
+
+  it("writes RPM packages by major release with the epoch", () => {
+    expect(
+      toXrayCoordinate(
+        pkg({
+          ecosystem: "rpm",
+          name: "openssl-libs",
+          version: "1.0.2k-19.amzn2.0.6",
+          purl: "pkg:rpm/amzn/openssl-libs@1.0.2k-19.amzn2.0.6?arch=x86_64&epoch=1&distro=amzn-2",
+        }),
+      ),
+    ).toBe("rpm://2:openssl-libs:1:1.0.2k-19.amzn2.0.6");
+    // Epoch already in the version: not added twice.
+    expect(
+      toXrayCoordinate(
+        pkg({
+          ecosystem: "rpm",
+          name: "openssl",
+          version: "1:1.1.1k-4.el8",
+          purl: "pkg:rpm/rhel/openssl@1.1.1k-4.el8?arch=x86_64&epoch=1&distro=rhel-8.9",
+        }),
+      ),
+    ).toBe("rpm://8:openssl:1:1.1.1k-4.el8");
+    expect(
+      toXrayCoordinate(
+        pkg({ ecosystem: "rpm", name: "curl", version: "8.0.1-1.amzn2023.0.1", purl: "pkg:rpm/amzn/curl@8.0.1-1.amzn2023.0.1?distro=amzn-2023" }),
+      ),
+    ).toBe("rpm://2023:curl:8.0.1-1.amzn2023.0.1");
+  });
+
+  it("refuses RPM distributions Xray did not recognise", () => {
+    for (const distro of ["fedora-39", "photon-3.0", "mariner-2.0"]) {
+      expect(
+        toXrayCoordinate(pkg({ ecosystem: "rpm", name: "openssl", version: "1:3.1.1-4", purl: `pkg:rpm/x/openssl@3.1.1-4?distro=${distro}` })),
+      ).toBeNull();
+    }
+  });
+
+  it("uses pypi, and dashes instead of underscores, for Python packages", () => {
+    // `pip://` and `flask_cors` matched nothing on a live Xray; `pypi://flask-cors` did.
     expect(
       toXrayCoordinate(
         pkg({ ecosystem: "pypi", name: "django", version: "2.2.0", purl: "pkg:pypi/django@2.2.0" }),
       ),
-    ).toBe("pip://django:2.2.0");
+    ).toBe("pypi://django:2.2.0");
+    expect(
+      toXrayCoordinate(
+        pkg({ ecosystem: "pypi", name: "flask_cors", version: "3.0.8", purl: "pkg:pypi/flask_cors@3.0.8" }),
+      ),
+    ).toBe("pypi://flask-cors:3.0.8");
+  });
+
+  it("uses rubygems for Ruby packages", () => {
+    expect(
+      toXrayCoordinate(pkg({ ecosystem: "gem", name: "rack", version: "2.0.7", purl: "pkg:gem/rack@2.0.7" })),
+    ).toBe("rubygems://rack:2.0.7");
+  });
+
+  it("writes the Go standard library as github.com/golang/go", () => {
+    expect(
+      toXrayCoordinate(pkg({ ecosystem: "golang", name: "stdlib", version: "go1.20.0", purl: "pkg:golang/stdlib@1.20.0" })),
+    ).toBe("go://github.com/golang/go:1.20.0");
+  });
+
+  it("sends proven programs found as plain files, and nothing else", () => {
+    expect(
+      toXrayCoordinate(pkg({ ecosystem: "generic", name: "node", version: "16.13.0", purl: "pkg:generic/node@16.13.0" })),
+    ).toBe("cpp://nodejs:16.13.0");
+    expect(
+      toXrayCoordinate(pkg({ ecosystem: "generic", name: "openjdk", version: "11.0.10", purl: "pkg:generic/oracle/openjdk@11.0.10" })),
+    ).toBe("cpp://openjdk:11.0.10");
+    expect(
+      toXrayCoordinate(pkg({ ecosystem: "generic", name: "busybox", version: "1.36.1", purl: "pkg:generic/busybox@1.36.1" })),
+    ).toBe("cpp://busybox:1.36.1");
+    // Unproven name, and a commit hash instead of a version.
+    expect(toXrayCoordinate(pkg({ ecosystem: "generic", name: "brotli", version: "1.1.0", purl: "pkg:generic/brotli@1.1.0" }))).toBeNull();
+    expect(
+      toXrayCoordinate(pkg({ ecosystem: "generic", name: "zlib", version: "6154446fccef", purl: "pkg:generic/zlib@6154446fccef" })),
+    ).toBeNull();
+  });
+
+  it("writes Conan, Dart and Swift packages", () => {
+    expect(toXrayCoordinate(pkg({ ecosystem: "conan", name: "zlib", version: "1.2.11", purl: "pkg:conan/zlib@1.2.11" }))).toBe(
+      "conan://zlib:1.2.11",
+    );
+    expect(toXrayCoordinate(pkg({ ecosystem: "pub", name: "http", version: "0.12.2", purl: "pkg:pub/http@0.12.2" }))).toBe(
+      "pub://http:0.12.2",
+    );
+    expect(
+      toXrayCoordinate(pkg({ ecosystem: "swift", name: "swift-nio", version: "2.29.0", purl: "pkg:swift/github.com/apple/swift-nio@2.29.0" })),
+    ).toBe("swift://github.com/apple/swift-nio:2.29.0");
   });
 
   it("refuses maven without a group rather than guessing one", () => {
@@ -165,10 +296,9 @@ describe("mapping a package to an Xray coordinate", () => {
   });
 
   it("refuses an ecosystem it has no coordinate form for", () => {
-    // `generic` is Syft's bucket for binaries it recognised but cannot place. There is no
-    // Xray identifier for it, and inventing one would produce a confident empty answer.
-    expect(toXrayCoordinate(pkg({ ecosystem: "generic", purl: "pkg:generic/busybox@1.36.1" }))).toBeNull();
-    expect(toXrayCoordinate(pkg({ ecosystem: "swift", purl: "pkg:swift/example/pkg@1.0.0" }))).toBeNull();
+    // These matched nothing in any form on a live Xray.
+    expect(toXrayCoordinate(pkg({ ecosystem: "conda", purl: "pkg:conda/numpy@1.21.0" }))).toBeNull();
+    expect(toXrayCoordinate(pkg({ ecosystem: "cocoapods", purl: "pkg:cocoapods/Alamofire@4.0.0" }))).toBeNull();
   });
 
   it("prefers the purl's type over the stored ecosystem", () => {
@@ -259,10 +389,13 @@ describe("Alpine packages, against identifiers a real Xray produced", () => {
       distro qualifier gives nothing to derive one from - in both cases the coordinate would
       match nothing while reporting as assessed.
     */
+    expect(toXrayCoordinate(apk("musl", "1.2.4-r2", "pkg:apk/alpine/musl@1.2.4-r2?arch=x86_64"))).toBeNull();
+  });
+
+  it("sends edge as a release of its own", () => {
     expect(
       toXrayCoordinate(apk("musl", "1.2.4-r2", "pkg:apk/alpine/musl@1.2.4-r2?arch=x86_64&distro=alpine-edge")),
-    ).toBeNull();
-    expect(toXrayCoordinate(apk("musl", "1.2.4-r2", "pkg:apk/alpine/musl@1.2.4-r2?arch=x86_64"))).toBeNull();
+    ).toBe("alpine://edge:musl:1.2.4-r2");
   });
 
   it("accepts a release with no distribution name in front of it", () => {
@@ -285,57 +418,33 @@ describe("the coverage canaries", () => {
     expect(unproven).toEqual([]);
   });
 
-  it("uses coordinates this module would itself produce", () => {
+  it("uses exactly the coordinates this module produces", () => {
     /*
-      This assertion used to be `/^[a-z]+:\/\/.+:.+$/`, and the broken Alpine canary passed
-      it: `alpine://openssl:1.1.1k-r0` is well formed, just in a different ecosystem's shape.
-      So the probe reported Alpine as uncovered, which read as a fact about the server rather
-      than a bug here, and every apk package went unassessed behind a plausible explanation.
-
-      Checking each canary against a coordinate the mapper genuinely builds is what turns this
-      from a spelling check into a proof that the probe tests what the sweep submits.
+      A canary in a shape the mapper does not produce proves nothing about what the sweep
+      submits (the old Alpine canary did exactly that). So each canary must be what the mapper
+      builds for the same package.
     */
     const samples: Record<string, ScannablePackage> = {
+      maven: pkg({ ecosystem: "maven", name: "log4j-core", version: "2.14.1", purl: "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1" }),
       npm: pkg({ purl: "pkg:npm/axios@0.21.4", name: "axios", version: "0.21.4" }),
-      apk: pkg({
-        ecosystem: "apk",
-        name: "libssl3",
-        version: "3.1.4-r5",
-        purl: "pkg:apk/alpine/libssl3@3.1.4-r5?arch=x86_64&distro=alpine-3.18.6",
-      }),
-      deb: pkg({
-        ecosystem: "deb",
-        name: "openssl",
-        version: "1.1.1n-0+deb10u3",
-        purl: "pkg:deb/debian/openssl@1.1.1n-0%2Bdeb10u3?arch=amd64",
-      }),
-      rpm: pkg({
-        ecosystem: "rpm",
-        name: "openssl",
-        version: "1.1.1k-4.el8",
-        purl: "pkg:rpm/rhel/openssl@1.1.1k-4.el8?arch=x86_64",
-      }),
-      maven: pkg({
-        ecosystem: "maven",
-        name: "log4j-core",
-        version: "2.14.1",
-        purl: "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
-      }),
+      pypi: pkg({ ecosystem: "pypi", name: "django", version: "2.2.0", purl: "pkg:pypi/django@2.2.0" }),
+      golang: pkg({ ecosystem: "golang", name: "text", version: "v0.3.0", purl: "pkg:golang/golang.org/x/text@v0.3.0" }),
+      nuget: pkg({ ecosystem: "nuget", name: "Newtonsoft.Json", version: "12.0.2", purl: "pkg:nuget/Newtonsoft.Json@12.0.2" }),
+      gem: pkg({ ecosystem: "gem", name: "rack", version: "2.0.7", purl: "pkg:gem/rack@2.0.7" }),
+      composer: pkg({ ecosystem: "composer", name: "guzzle", version: "6.5.0", purl: "pkg:composer/guzzlehttp/guzzle@6.5.0" }),
+      cargo: pkg({ ecosystem: "cargo", name: "time", version: "0.1.44", purl: "pkg:cargo/time@0.1.44" }),
+      conan: pkg({ ecosystem: "conan", name: "openssl", version: "1.1.1k", purl: "pkg:conan/openssl@1.1.1k" }),
+      pub: pkg({ ecosystem: "pub", name: "http", version: "0.12.2", purl: "pkg:pub/http@0.12.2" }),
+      swift: pkg({ ecosystem: "swift", name: "swift-nio", version: "2.29.0", purl: "pkg:swift/github.com/apple/swift-nio@2.29.0" }),
+      deb: pkg({ ecosystem: "deb", name: "openssl", version: "1.1.1n-0+deb10u3", purl: "pkg:deb/debian/openssl@1.1.1n-0%2Bdeb10u3?arch=amd64&distro=debian-10" }),
+      rpm: pkg({ ecosystem: "rpm", name: "openssl", version: "1.1.1k-4.el8", purl: "pkg:rpm/rhel/openssl@1.1.1k-4.el8?arch=x86_64&epoch=1&distro=rhel-8.9" }),
+      apk: pkg({ ecosystem: "apk", name: "libssl3", version: "3.1.4-r5", purl: "pkg:apk/alpine/libssl3@3.1.4-r5?arch=x86_64&distro=alpine-3.18.6" }),
+      generic: pkg({ ecosystem: "generic", name: "openssl", version: "1.1.1k", purl: "pkg:generic/openssl@1.1.1k" }),
     };
-
-    /** How many colon-separated fields follow the scheme - the part that differs per shape. */
-    const fields = (coordinate: string) =>
-      coordinate.slice(coordinate.indexOf("://") + 3).split(":").length;
-
-    const wrongShape = Object.entries(samples)
-      .filter(([ecosystem, sample]) => {
-        const produced = toXrayCoordinate(sample);
-        const canary = XRAY_CANARIES.find((c) => c.ecosystem === ecosystem)!;
-        return produced === null || fields(produced) !== fields(canary.coordinate);
-      })
-      .map(([ecosystem]) => ecosystem);
-
-    expect(wrongShape).toEqual([]);
+    expect(Object.keys(samples).sort()).toEqual(XRAY_CANARIES.map((c) => c.ecosystem).sort());
+    for (const canary of XRAY_CANARIES) {
+      expect(toXrayCoordinate(samples[canary.ecosystem]!)).toBe(canary.coordinate);
+    }
   });
 
   it("includes the operating-system ecosystems, which are the point", () => {

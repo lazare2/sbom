@@ -237,6 +237,7 @@ const COUNT_TONE: Record<ColumnSeverity, string> = {
 export function SeverityHeads({
   severities,
   narrow = false,
+  full = false,
   width,
   first = "",
   onSort,
@@ -244,6 +245,8 @@ export function SeverityHeads({
 }: {
   severities: ColumnSeverity[];
   narrow?: boolean;
+  /** The severity spelled out (Critical, not Crit), for tables with room for it. */
+  full?: boolean;
   /** A wider column for tables whose counts run to thousands. */
   width?: string;
   first?: string;
@@ -256,12 +259,12 @@ export function SeverityHeads({
         <Th
           key={severity}
           align="right"
-          width={width ?? (narrow ? "52px" : "56px")}
+          width={width ?? (narrow ? "52px" : full ? "72px" : "56px")}
           className={i === 0 ? first : ""}
           onSort={onSort ? () => onSort(severity) : undefined}
           sorted={sorted?.(severity)}
         >
-          <span title={SEVERITY_LABEL[severity]}>{narrow ? SEVERITY_LABEL[severity][0] : COLUMN_SHORT[severity]}</span>
+          <span title={SEVERITY_LABEL[severity]}>{narrow ? SEVERITY_LABEL[severity][0] : full ? SEVERITY_LABEL[severity] : COLUMN_SHORT[severity]}</span>
         </Th>
       ))}
     </>

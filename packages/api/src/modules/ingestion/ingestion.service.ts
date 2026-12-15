@@ -23,7 +23,7 @@ import { sbomBlobKey, type BlobStore } from "../../services/blob-store/index.js"
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { parseCycloneDx, type ParsedComponent } from "./cyclonedx.js";
 import { platformSummary } from "./platform.js";
-import { ensureProject } from "../projects/project-sql.js";
+import { ensureEverywhere, ensureProject } from "../projects/project-sql.js";
 
 /**
  * Postgres allows at most 65535 bind parameters per statement. `component` has 6
@@ -524,39 +524,33 @@ export class IngestionService {
     }
 
     /*
-     * Two builds of a brand-new project can arrive concurrently and race on
-     * the unique lower(name) index. The loser re-reads the winner's row rather
-     * than failing the upload.
+     * A new project: created in every environment at once, because projects are platform-wide.
+     * Only this build's scan goes to the environment it was sent to.
      *
-     * `ON CONFLICT DO NOTHING` rather than catching the unique violation, which is
-     * what this used to do and which did not work: Postgres aborts the entire
-     * transaction on a failed statement, so the recovering `findByName` below
-     * errored with 25P02 and the loser got a 500. Verified with a probe posting two
-     * concurrent scans for an unseen app_name - one 201, one 500. DO NOTHING never
-     * raises, so the transaction stays usable; under READ COMMITTED it blocks until
-     * the competing insert resolves, then returns zero rows if that insert
-     * committed, or inserts normally if it rolled back.
+     * Two builds of a brand-new project can arrive concurrently and race on the unique
+     * lower(name) indexes. Every insert is ON CONFLICT DO NOTHING, which never aborts the
+     * transaction (catching a unique violation did: Postgres refused every statement after it,
+     * so the loser got a 500). Under READ COMMITTED the loser blocks until the winner commits,
+     * inserts nothing, and then reads the winner's row below.
      *
-     * No conflict target: the only unique constraint here besides the primary key
-     * is an expression index on lower(name), which cannot be named as a target
-     * without repeating the expression.
+     * The same path repairs a project that is missing from this environment - one created
+     * before an environment existed, say - by adding it here with the project's own status.
      */
-    const [created] = await tx
-      .insert(projectInstance)
-      .values({
-        environmentId: scope.id,
-        projectId: await ensureProject(tx, appName),
-        name: appName,
-        status: "pending_confirmation",
-        createdByUserId: creator.userId,
-        createdByLabel: creator.label,
-      })
-      .onConflictDoNothing()
-      .returning();
-    if (created) return { app: created, created: true, redirectedFrom: null };
-
-    const existing = await this.findByName(tx, appName, scope);
-    if (existing) return { app: existing, created: false, redirectedFrom: null };
+    const projectId = await ensureProject(tx, appName);
+    await ensureEverywhere(tx, projectId, {
+      name: appName,
+      status: "pending_confirmation",
+      createdByUserId: creator.userId,
+      createdByLabel: creator.label,
+    });
+    const created = await this.findByName(tx, appName, scope);
+    if (created) {
+      // New when no scan has been stored on it in any environment yet.
+      const fresh = await tx.execute<Row<{ n: number }>>(sql`
+        SELECT count(*)::int AS n FROM project_instance WHERE project_id = ${projectId}::uuid AND scan_count > 0
+      `);
+      return { app: created, created: Number(rowsOf(fresh)[0]?.n ?? 0) === 0, redirectedFrom: null };
+    }
 
     throw new Error(`could not resolve or create project "${appName}"`);
   }

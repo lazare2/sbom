@@ -148,6 +148,7 @@ export class TribesService {
   async setSquads(id: string, squadIds: string[], actor: Actor): Promise<TribeDetail> {
     const existing = await this.get(id);
     await this.assertKnown("squad", squadIds);
+    const added = squadIds.filter((s) => !existing.squads.some((x) => x.id === s));
 
     await this.deps.db.transaction(async (tx) => {
       await tx.execute(sql`
@@ -155,6 +156,17 @@ export class TribesService {
          WHERE tribe_id = ${id}::uuid
            AND NOT (squad_id = ANY(${sql.param(squadIds)}::uuid[]))
       `);
+      /*
+        A squad belongs to one tribe: one added here leaves the tribe it was in. Squads already
+        in this tribe keep any other tribes they had from before, until an admin picks one.
+      */
+      if (added.length > 0) {
+        await tx.execute(sql`
+          DELETE FROM squad_tribe
+           WHERE squad_id = ANY(${sql.param(added)}::uuid[])
+             AND tribe_id <> ${id}::uuid
+        `);
+      }
       for (const squadId of squadIds) {
         await tx.execute(sql`
           INSERT INTO squad_tribe (squad_id, tribe_id) VALUES (${squadId}::uuid, ${id}::uuid)
@@ -170,7 +182,7 @@ export class TribesService {
       targetType: "tribe",
       targetId: id,
       metadata: {
-        added: squadIds.filter((s) => !before.includes(s)),
+        added,
         removed: before.filter((s) => !squadIds.includes(s)),
       },
     });

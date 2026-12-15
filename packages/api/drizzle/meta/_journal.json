@@ -281,6 +281,20 @@
       "when": 1797248386337,
       "tag": "0039_sign_in_directory_id",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797340263544,
+      "tag": "0040_projects_everywhere",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797340323544,
+      "tag": "0041_ingest_token_description",
+      "breakpoints": true
     }
   ]
 }
