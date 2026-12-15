@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Not released yet (after 0.8.0)
+## 0.9.0 (2026-12-16)
 
 ### Changed
 
@@ -86,6 +86,11 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - **Directory: saving or testing a connection gave "Internal server error"** when AD's reply held
   a null character (its `RefErr` referral does). The result is now saved, and a referral reads
   "The base DN is not in this domain", with how to write it.
+
+### Updated
+
+- fastify 5.12.10, vite 8.4.4; the API image's download stage uses Alpine 3.25. Grype 0.122.1,
+  Trivy 0.77.0 and osv-scanner 2.7.1 are still the newest releases.
 
 ### Before upgrading a server to this version
 

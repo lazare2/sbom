@@ -19,7 +19,7 @@ FROM aquasec/trivy:0.77.0 AS trivy
 # osv-scanner, the third. Its image keeps the binary at no stable path, so the release
 # binary is fetched instead and checked against the SHA-256 the project publishes in
 # osv-scanner_SHA256SUMS - a build that downloads something else stops here.
-FROM alpine:3.24 AS osv
+FROM alpine:3.25 AS osv
 ARG TARGETARCH
 RUN set -eu; \
     case "${TARGETARCH:-amd64}" in \

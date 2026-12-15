@@ -567,7 +567,7 @@ existing volumes and your data carries over. Migrations run automatically on
 startup and are transactional - a failed migration rolls back rather than
 leaving a half-applied schema.
 
-**The first upgrade to a version with platform-wide projects** (after 0.8.0) puts every
+**The first upgrade to 0.9.0 or later** (platform-wide projects) puts every
 project in every environment and makes their status and attributes agree; see *Before
 upgrading* in CHANGELOG.md for which value is kept. There is no default environment any more:
 pipelines that use an `INGEST_TOKENS` token must send `-F environment=<name>`, and scripts that
