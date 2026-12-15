@@ -17,14 +17,8 @@ same controls, so a value set in either place shows in both.
 
 ## Your Work
 
-**My Projects** lists the projects a person works on, each with a status in words:
-
-| Status | Meaning |
-|---|---|
-| Fix now | A fix exists, and the vulnerability is used in real attacks, or is critical and can be attacked over the network |
-| Fix soon | A fix exists for something critical or high |
-| No recent build | Nothing uploaded for longer than the limit |
-| Nothing to do | None of the above |
+Members start on **Projects**, which lists only the projects they may see. (My Projects was folded
+into it after 0.8.0; old `/my-projects` links open Projects.)
 
 **My Teams** is for squad leads, tribe managers and administrators. A search box finds squads by
 name. Each squad opens on cards for its projects, its findings (App and Runtime image on separate
@@ -51,7 +45,8 @@ would bring in, and which packages change.
 
 Environments, their order and which one is production are set under **Admin → Projects →
 Environments**. That page shows the Environments table first and, under it, **Side By Side**: each
-environment's figures in its own column, never totalled.
+environment's figures in its own column, never totalled. An environment's project count is
+the projects with a build there, plus those not built anywhere yet, as on the Overview.
 
 ## The main pages
 
@@ -169,8 +164,12 @@ Clicking a row opens its popup (see [Clicking a row](#clicking-a-row)):
 
 | Row | Left | Right |
 |---|---|---|
-| A package | Environment · Ecosystem, Advisories, Vulnerable Projects | Versions In Use, Vulnerabilities |
-| A project under an opened package | Advisories, Usage · Last Seen In | Package (name and the version this project uses, e.g. `openssl 1.1.1f-1ubuntu2.8`), Vulnerabilities |
+| A package | Environment · Ecosystem, Advisories – N, Vulnerable Projects – X of Y (every one, scrolling, with a filter box from 12) | Vulnerabilities, then Versions In Use – N (every version, one per line) |
+| A project under an opened package (squad · tribe under its name) | Advisories, Last Seen In | Package (name and the version this project uses, e.g. `openssl 1.1.1f-1ubuntu2.8`), Vulnerabilities |
+
+The projects table under an opened package shows Project, Squad and Tribe first, then the severity
+columns spelled out (Critical, High …). Squads that do not fit end in "…" and show in full on hover.
+A project that dropped the package carries a grey **dropped** tag.
 
 An upgrade is not a removal: a project that moved from 1.0 to 1.1 still uses the
 package. The usage selector decides which packages are listed:
@@ -194,14 +193,14 @@ administrator, most urgent first.
 
 | Section | Page | What it is for |
 |---|---|---|
-| **Projects** | Projects | Register, edit, delete. Deleting destroys the scan history; set a project to *inactive* when it is only no longer built |
-| | Awaiting confirmation | Projects a build created because its name matched nothing. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete |
+| **Projects** | Projects | Register, edit, delete. A project is in every environment: registering, editing, status, aliases, merging and deleting apply to all of them. Deleting destroys the scan history; set a project to *inactive* when it is only no longer built. An **Environments** picker next to the search chooses which environments' last scans are shown, one column each under **Last Scan** ("never" where nothing was uploaded, as on the Projects page); scan counts are never added up across environments |
+| | Awaiting confirmation | Projects a build created because its name matched nothing, created in every environment. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete; each applies in every environment |
 | | Attributes | The fields a project has, and which are required. See [Squad and tribe attributes](access.md#squad-and-tribe-attributes) |
 | | Environments | Create, order, mark as production. Under the table, Side By Side compares the environments |
-| **People & access** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Directory, Roles, Sign-in | See [Accounts, roles and access](access.md) |
+| **People & access** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Directory, Roles, Sign-in | Users, squads and tribes each open a **Manage** window; their rows do not open a popup. See [Accounts, roles and access](access.md#the-manage-window) |
 | **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners, accepted risks. See [scanning](scanning.md) |
 | | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory). Their data is kept |
-| **Integrations** | CI tokens | Create, revoke and delete the tokens pipelines upload with. Tokens set in the server's environment are listed too |
+| **Integrations** | CI tokens | Create, revoke and delete the tokens pipelines upload with. Each token can have a description, shown after its name. **Edit** changes the description and which environment a token uploads to, or lets it upload to any (each upload must then name one); the token stays the same and the change applies from its next upload. Tokens set in the server's environment are listed too, always as *Any environment*, and cannot be edited |
 | | Monthly Report | Generate, switch sending on or off, see what was sent. See [the monthly report](#the-monthly-management-report) |
 | **System** | Configuration | Values set once: see below |
 | | Audit log | Every administrative change, kept forever. It explains, for example, why a project has another one's builds after a merge |
@@ -451,6 +450,20 @@ express runs at 4.19.2 in four projects is a different and far more useful
 result than a bare "not found", and collapsing them would answer a security
 question wrongly.
 
+**The results table is the one-package search's table**, with the same columns, dropdowns and
+popups: one row per package, ecosystem and environment. Three columns lead it: **#** (the line),
+**Asked** (the name; the line as typed shows on hover) and **Result** (the verdict). They are one
+merged cell per line, centered over all of that line's rows, opened dropdowns included. A line
+that matches several packages (contains mode) has a row for each. A line with no rows keeps one,
+saying it was never seen, or that nothing is in the environments and usage chosen. A pinned
+version narrows the line to that version; on "other version" the rows show the versions in use.
+Sorting a column sorts within each line; the lines stay in the order they were pasted.
+
+The **Environments** row above the list is the one-package search's: every environment you can see
+by default, or the ones you tick. **Projects affected** shows one figure per environment when more
+than one is searched, never a sum. The **One package** / **A list** switch stays in the same place
+in both modes, and keeps the environments chosen.
+
 Three properties worth knowing:
 
 - **Every list gets a shareable URL.** The list travels in a POST body - several
@@ -462,8 +475,8 @@ Three properties worth knowing:
   wearing a current URL.
 - **Excel, not CSV.** `GET /components/bulk-search/:id/export.xlsx` returns a real
   `.xlsx` - which earns its place by carrying four sheets in one file: provenance
-  and totals, the per-package verdict, the flat package × project matrix, and
-  the lines that could not be parsed. Headers are frozen and filtered, because the
+  and totals, the results table as on screen (a row per line, package and environment,
+  with the verdict), the flat package × project matrix, and the lines that could not be parsed. Headers are frozen and filtered, because the
   first thing anyone does with a 200-row audit is filter it to the misses.
 - **Scope narrows the projects, not the verdict.** Whether a package exists at
   all is always answered against full retained history, so "not found" means never

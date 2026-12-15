@@ -140,7 +140,19 @@ export function ProjectDetailPage() {
 
   const attributeEntries = (definitions ?? [])
     .filter((d) => d.isActive)
-    .map((d) => ({ label: d.label, value: app.attributes[d.key] }));
+    /*
+      Squad and Tribe come from the assignments themselves, as on the Projects list, so the two
+      pages always agree. The stored attribute text is a copy of them and can lag behind.
+    */
+    .map((d) => ({
+      label: d.label,
+      value:
+        d.key === "squad" && app.squads.length > 0
+          ? app.squads.join(", ")
+          : d.key === "tribe" && app.tribes.length > 0
+            ? app.tribes.join(", ")
+            : app.attributes[d.key],
+    }));
 
   return (
     <>
@@ -218,7 +230,8 @@ export function ProjectDetailPage() {
               <p className="col-span-full text-xs text-text-muted">No attributes defined.</p>
             ) : (
               attributeEntries.map((entry) => (
-                <Field key={entry.label} label={entry.label}>
+                // Attribute values are shown whole: every squad, and long names wrap rather than end in "…".
+                <Field key={entry.label} label={entry.label} wrap>
                   {entry.value === null || entry.value === undefined || entry.value === "" ? (
                     <span className="text-text-faint">Not set</span>
                   ) : (

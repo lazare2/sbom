@@ -1,3 +1,6 @@
+import { sql } from "drizzle-orm";
+import { rowsOf, type Row } from "../../lib/rows.js";
+import { UNRESTRICTED_READ } from "../environments/environment.service.js";
 import { readAccess, requireScope } from "../environments/scope.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -7,6 +10,9 @@ import {
   createProjectRequestSchema,
   createGroupRequestSchema,
   createIngestTokenRequestSchema,
+  updateIngestTokenRequestSchema,
+  projectScansQuerySchema,
+  type ProjectScansResponse,
   createSquadSchema,
   createTribeSchema,
   setTribeProjectsSchema,
@@ -448,6 +454,33 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   // Projects
   // -------------------------------------------------------------------------
 
+  /**
+   * The last scan of each project in every environment, for Admin -> Projects. One entry per
+   * environment, never a total: scans belong to their environment.
+   */
+  fastify.get("/projects/scans", async (request, reply) => {
+    const { project: ids } = parseOrThrow(projectScansQuerySchema, request.query, "Query");
+    const rows = await fastify.ctx.db.execute<
+      Row<{ project_id: string; environment_id: string; environment_name: string; id: string; last_scan_at: Date | string | null; scan_count: number }>
+    >(sql`
+      SELECT a.project_id, a.environment_id, e.name AS environment_name, a.id, a.last_scan_at, a.scan_count
+        FROM project_instance a JOIN environment e ON e.id = a.environment_id
+       WHERE a.project_id = ANY(${sql.param(ids)}::uuid[])
+       ORDER BY e.stage_order, lower(e.name)
+    `);
+    const projects: ProjectScansResponse["projects"] = {};
+    for (const r of rowsOf(rows)) {
+      (projects[r.project_id] ??= []).push({
+        environmentId: r.environment_id,
+        environmentName: r.environment_name,
+        instanceId: r.id,
+        lastScanAt: r.last_scan_at ? new Date(r.last_scan_at).toISOString() : null,
+        scanCount: Number(r.scan_count),
+      });
+    }
+    return reply.send({ projects } satisfies ProjectScansResponse);
+  });
+
   projectRoute(fastify, { method: "POST", project: "/environments/:environment/projects" }, async (request, reply) => {
     const body = parseOrThrow(createProjectRequestSchema, request.body);
     const created = await adminProjects.create(body, actorOf(request), await requireScope(request));
@@ -662,6 +695,7 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     const created = await ingestTokens.create({
       name: body.name,
       environmentId,
+      description: body.description ?? null,
       createdByUserId: getUser(request).id,
     });
 
@@ -678,6 +712,42 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     if (!summary) throw new Error("created ingest token not found in listing");
 
     return reply.status(201).send({ token: summary, plaintext: created.token });
+  });
+
+  /**
+   * Change which environment a token uploads to. A token from INGEST_TOKENS has no row and
+   * cannot be changed here; it is always untied.
+   */
+  fastify.patch("/ingest-tokens/:id", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const body = parseOrThrow(updateIngestTokenRequestSchema, request.body);
+    // Checked against the environments that exist, so a token is never tied to nothing.
+    if (body.environmentId) await fastify.ctx.environments.resolve(body.environmentId, UNRESTRICTED_READ);
+    const before = await ingestTokens.update(id, body);
+    if (!before) throw new NotFoundError("Ingest token");
+
+    if (body.environmentId !== undefined && body.environmentId !== before.environmentId) {
+      await audit.record({
+        actor: actorOf(request),
+        action: "ingest_token.environment",
+        targetType: "ingest_token",
+        targetId: id,
+        metadata: { name: before.name, from: before.environmentId, to: body.environmentId },
+      });
+    }
+    if (body.description !== undefined && body.description !== before.description) {
+      await audit.record({
+        actor: actorOf(request),
+        action: "ingest_token.description",
+        targetType: "ingest_token",
+        targetId: id,
+        metadata: { name: before.name, from: before.description, to: body.description },
+      });
+    }
+
+    const summary = (await ingestTokens.list()).find((t) => t.id === id);
+    if (!summary) throw new NotFoundError("Ingest token");
+    return reply.send({ token: summary });
   });
 
   fastify.delete("/ingest-tokens/:id", async (request, reply) => {

@@ -2,6 +2,105 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Not released yet (after 0.8.0)
+
+### Changed
+
+- **Users, squads and tribes: one Manage window each.** Their table rows no longer open a popup;
+  the **Manage** button at the end of the row opens tabs, with **Delete** at the right of the tab
+  row. Users: Access (Sees: Only what is granted or All projects; Squads, Projects, Groups, Has
+  Access To), Role, Details (name, sign-in method, reset password, deactivate). Squads: Access
+  (Members, Projects, Tribe, AD Group) and Details. Tribes: Access (Squads, Projects, Tribe
+  managers) and Details. The separate Roles side panel and the row menus are gone.
+- **Users table**: no Access column; the Roles column shows the role only.
+- **A squad belongs to one tribe.** New squads have none until an administrator sets one. Adding a
+  squad on a tribe's Squads tab moves it from its old tribe. Squads in several tribes today keep
+  them until one is picked; nothing changes on upgrade.
+- **Accounts an administrator creates see only what is granted**, like accounts made at first
+  sign-in. Existing accounts keep what they have.
+- **My Projects is gone.** Members start on Projects, which lists only what they may see; old
+  `/my-projects` links open Projects.
+- **Package search popups**: a package's popup lists every vulnerable project ("Vulnerable
+  Projects – X of Y", scrolling, with a filter box) and every version in use ("Versions In Use – N",
+  one per line), with Vulnerabilities above the versions. The projects table under an opened
+  package drops Usage and shows Squad and Tribe after the project, severity headings in full, and a
+  grey **dropped** tag; its popup shows squad · tribe under the project name. The export has Squad,
+  Tribe and Dropped It columns instead of Usage.
+- **Package search, A list: the results are the one-package search's table.** One row per package,
+  ecosystem and environment, with the same dropdowns and popups, led by #, Asked and Result merged
+  over each line's rows. Lines that matched nothing keep one row. The Projects Dropped column is
+  gone. The Excel Packages sheet has the same rows.
+- **Package search, A list: an Environments row**, the same as the one-package search's. Projects
+  affected shows one figure per environment when several are searched.
+- **Package search**: the One package / A list switch stays in the same place in both modes.
+- **Projects are platform-wide.** A project is in every environment, whichever way it was created
+  (an upload, Register project, or a new environment). Its name, status, attributes, squads,
+  tribes, aliases and accepted risks are the same everywhere, and editing, confirming, merging or
+  deleting it applies in every environment. Only scans and their findings belong to one
+  environment. Where a project has no scan in an environment yet, it is listed with "never" as its last scan
+  and left out of that environment's counts, rankings and stale lists.
+- **No default environment.** Tokens from `INGEST_TOKENS` must send `environment=` (400 without it),
+  and API calls about project data must name the environment (`?environment=` or
+  `/environments/<name>/`), or get a 400. The web app's starting environment is unchanged.
+- **Admin → Projects**: an Environments picker next to the search, and a **Last Scan** column per
+  chosen environment instead of one Last Scan and a Scans total.
+
+### New
+
+- **Directory: Detect** next to Base DN asks the AD server for its domain and fills it in
+  (`POST /api/v1/admin/directory/detect-base-dn`).
+- **CI tokens: descriptions, and changing a token's environment.** Each token can have a
+  description, shown in a column after its name and given when it is created. **Edit** changes the
+  description, and ties the token to one environment or lets it upload to any
+  (`PATCH /api/v1/admin/ingest-tokens/:id`). The token stays the same; an environment change
+  applies from its next upload. Migration 0041 adds the description; existing tokens have none.
+- `GET /api/v1/admin/projects/scans`: each project's last scan in every environment.
+
+### Fixed
+
+- **JFrog Xray checked far fewer packages than it could.** Debian, Ubuntu, Red Hat-family and
+  Amazon Linux packages, Python and Ruby packages, and PHP packages were sent under names Xray
+  does not know, and came back with nothing found. They are now sent in the forms a live Xray
+  answered for (see [docs/scanning.md](docs/scanning.md#what-jfrog-xray-can-check)). Xray now also
+  checks the Go standard library, Conan, Dart and Swift packages, and Node, Java, Python and other
+  programs found as files in an image. After the upgrade every package is matched with Xray once
+  more, so expect more Xray findings on Debian, Ubuntu and Amazon images: they were missing, not new.
+  `scripts/xray-probe.py` tests which forms an Xray server knows.
+- **Environments**: an environment's project count (Admin → Environments, and the confirmation
+  when deleting one) counts as the Overview does: projects with a build there, plus those not
+  built anywhere yet. It used to count every project in every environment.
+- **Audit log**: project merges, deletions and alias changes recorded since projects became
+  platform-wide show their names and details again, and CI token edits are labeled.
+- **Package search**: from a saved list (`/search/list/…`), **One package** did nothing; it now
+  switches. The list's Excel download now follows the exact-name setting shown on screen.
+- **Project page, Attributes card**: values show in full, wrapping onto more lines instead of ending
+  in "…". Squad and Tribe list every squad and tribe the project is assigned to, as the Projects list
+  does, even where the stored attribute text had fallen behind.
+- **Directory: "certificate not trusted" with the root CA in place.** The `ca` folder now reads
+  binary DER `.cer` files (Windows' default export) and files saved as Unicode, which were skipped
+  without a word. When a certificate is still refused, Test connection names the CA that issued
+  it (usually an issuing CA under the root, which the domain controller does not send), lists what
+  was read from the `ca` folder and which files were not certificates, and says when a certificate
+  has expired instead of calling it untrusted. The scanners' database downloads through a TLS-inspecting proxy read
+  the `ca` folder the same way.
+- **Directory: saving or testing a connection gave "Internal server error"** when AD's reply held
+  a null character (its `RefErr` referral does). The result is now saved, and a referral reads
+  "The base DN is not in this domain", with how to write it.
+
+### Before upgrading a server to this version
+
+- **Make a backup.** Migration 0040 makes every project platform-wide: it adds the project to every
+  environment it was missing from, and where its environments disagreed it keeps one value:
+  status is Active if it was active anywhere, else Inactive, and Unconfirmed only if it was
+  unconfirmed everywhere; attributes come from the environment with the newest scan, gaps filled
+  from the others; aliases are kept from all environments. Each change is in the audit log
+  (`project.unify`).
+- **Pipelines using an `INGEST_TOKENS` token must add `-F environment=<name>`**, or tie the work to
+  a database token made for one environment. Without it their uploads get 400.
+- **Scripts that read the API must name the environment** (`?environment=<name>`), or get 400.
+- **With JFrog Xray switched on**, the first sweep after the upgrade matches every package with
+  Xray again (5,000 per request; about 22 seconds each on Xray 3.150). Nothing to do by hand.
+
 ## 0.8.0 (2026-12-14)
 
 Upgrades from 0.7.6 (and earlier 0.7.x). The database changes; see *Before upgrading a server* below.

@@ -46,6 +46,65 @@ export async function ensureProject(db: Executor, name: string): Promise<string>
   return id;
 }
 
+/**
+ * Puts a project in every environment it is missing from, and returns how many were added.
+ *
+ * Projects are platform-wide: a project exists in every environment, with one status and one set
+ * of attributes. Only scans and findings belong to an environment. A new environment row copies
+ * its status and attributes from the project's other environments, which always agree; `initial`
+ * is used only when the project has none yet.
+ */
+export async function ensureEverywhere(
+  db: Executor,
+  projectId: string,
+  initial: {
+    name: string;
+    status: string;
+    attributes?: Record<string, unknown>;
+    createdByUserId?: string | null;
+    createdByLabel?: string | null;
+  },
+): Promise<number> {
+  const result = await db.execute(sql`
+    WITH current AS (
+      SELECT status, attributes FROM project_instance
+       WHERE project_id = ${projectId}::uuid
+       ORDER BY created_at LIMIT 1
+    )
+    INSERT INTO project_instance
+      (environment_id, project_id, name, status, attributes, created_by_user_id, created_by_label)
+    SELECT e.id, ${projectId}::uuid, ${initial.name},
+           coalesce((SELECT status FROM current), ${initial.status}),
+           coalesce((SELECT attributes FROM current), ${JSON.stringify(initial.attributes ?? {})}::jsonb),
+           ${initial.createdByUserId ?? null}::uuid, ${initial.createdByLabel ?? null}
+      FROM environment e
+     WHERE NOT EXISTS (
+       SELECT 1 FROM project_instance i WHERE i.project_id = ${projectId}::uuid AND i.environment_id = e.id
+     )
+    ON CONFLICT DO NOTHING
+  `);
+  // Every alias the project has elsewhere leads to it here too.
+  await db.execute(sql`
+    INSERT INTO project_alias (environment_id, alias_name, instance_id, created_by_user_id, created_at)
+    SELECT DISTINCT ON (i.environment_id, lower(a.alias_name))
+           i.environment_id, a.alias_name, i.id, a.created_by_user_id, a.created_at
+      FROM project_alias a
+      JOIN project_instance src ON src.id = a.instance_id AND src.project_id = ${projectId}::uuid
+      JOIN project_instance i ON i.project_id = src.project_id
+     ORDER BY i.environment_id, lower(a.alias_name), a.created_at
+    ON CONFLICT DO NOTHING
+  `);
+  return result.rowCount ?? 0;
+}
+
+/** Every environment row of a project. */
+export async function instancesOf(db: Executor, projectId: string): Promise<Array<{ id: string; environmentId: string }>> {
+  const rows = await db.execute<Row<{ id: string; environment_id: string }>>(sql`
+    SELECT id, environment_id FROM project_instance WHERE project_id = ${projectId}::uuid
+  `);
+  return rowsOf(rows).map((r) => ({ id: r.id, environmentId: r.environment_id }));
+}
+
 /** The id of a different project already carrying this name, or null. */
 export async function otherProjectNamed(db: Executor, name: string, projectId: string): Promise<string | null> {
   const rows = await db.execute<Row<{ id: string }>>(

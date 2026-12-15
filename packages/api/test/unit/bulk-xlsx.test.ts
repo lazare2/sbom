@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
-import type { BulkRollupRow, BulkSearchResult, ComponentSearchHit } from "@sbom/shared";
+import type { BulkPackageRow, BulkRollupRow, BulkSearchResult, ComponentSearchHit } from "@sbom/shared";
 import { renderBulkXlsx } from "../../src/modules/components/bulk-xlsx.js";
 
 /**
@@ -43,6 +43,22 @@ function rollupRow(overrides: Partial<BulkRollupRow> & { name: string }): BulkRo
   };
 }
 
+function pkgRow(overrides: Partial<BulkPackageRow> & { line: number; name: string }): BulkPackageRow {
+  return {
+    environmentId: "env-1",
+    environmentName: "Production",
+    ecosystem: "npm",
+    kind: "library",
+    currentProjects: 1,
+    historicalProjects: 0,
+    versionsInUse: 1,
+    versionsEver: 1,
+    versionSample: [],
+    vulnerabilities: null,
+    ...overrides,
+  };
+}
+
 function hit(overrides: Partial<ComponentSearchHit> = {}): ComponentSearchHit {
   return {
     instanceId: "app-1",
@@ -73,7 +89,20 @@ function result(overrides: Partial<BulkSearchResult> = {}): BulkSearchResult {
       problems: [],
       truncated: false,
     },
-    summary: { found: 2, notFound: 2, inCurrentUse: 1, projectsAffected: 3 },
+    summary: {
+      found: 2,
+      notFound: 2,
+      inCurrentUse: 1,
+      projectsAffected: 3,
+      affectedByEnvironment: [{ environmentId: "env-1", environmentName: "Production", projects: 3 }],
+    },
+    packages: {
+      rows: [
+        pkgRow({ line: 3, name: "express", versionSample: ["4.18.2", "4.19.2"], currentProjects: 2 }),
+      ],
+      truncated: false,
+      vulnScanningEnabled: false,
+    },
     rollup: [
       // One row per verdict, so the labelling of all four is asserted at once.
       rollupRow({
@@ -151,7 +180,7 @@ describe("renderBulkXlsx", () => {
     const verdicts: string[] = [];
     sheet.eachRow((row, n) => {
       if (n === 1) return;
-      verdicts.push(String(row.getCell(6).value ?? ""));
+      verdicts.push(String(row.getCell(5).value ?? ""));
     });
 
     // "Other version" must not collapse into "Not found": having the package but
@@ -168,8 +197,40 @@ describe("renderBulkXlsx", () => {
   it("names the versions that ARE present on a miss", async () => {
     const sheet = (await build()).getWorksheet("Packages")!;
     const row = sheet.getRow(4);
-    expect(String(row.getCell(4).value)).toBe("4.0.0");
-    expect(String(row.getCell(8).value)).toBe("4.18.2, 4.19.2");
+    expect(String(row.getCell(3).value)).toBe("4.0.0");
+    expect(String(row.getCell(9).value)).toBe("4.18.2, 4.19.2");
+  });
+
+  it("gives a line one row per environment, and the affected count per environment", async () => {
+    const book = await build({
+      packages: {
+        rows: [
+          pkgRow({ line: 1, name: "express", environmentName: "Production" }),
+          pkgRow({ line: 1, name: "express", environmentId: "env-2", environmentName: "test" }),
+        ],
+        truncated: false,
+        vulnScanningEnabled: false,
+      },
+      summary: {
+        found: 2,
+        notFound: 2,
+        inCurrentUse: 1,
+        projectsAffected: 5,
+        affectedByEnvironment: [
+          { environmentId: "env-1", environmentName: "Production", projects: 3 },
+          { environmentId: "env-2", environmentName: "test", projects: 2 },
+        ],
+      },
+    });
+    const sheet = book.getWorksheet("Packages")!;
+    expect(String(sheet.getRow(2).getCell(8).value)).toBe("Production");
+    expect(String(sheet.getRow(3).getCell(8).value)).toBe("test");
+    expect(String(sheet.getRow(3).getCell(1).value)).toBe("1");
+    const summary = textOf(book.getWorksheet("Summary")!);
+    // Never a figure added up across environments.
+    expect(summary).toContain("Projects affected – Production | 3");
+    expect(summary).toContain("Projects affected – test | 2");
+    expect(summary).not.toContain("| 5");
   });
 
   it("freezes the header and enables filtering on the data sheets", async () => {
@@ -220,7 +281,7 @@ describe("renderBulkXlsx", () => {
     const book = await build({
       rollup: [],
       parse: { lines: 0, entries: 0, duplicatesCollapsed: 0, constraintsDropped: 0, problems: [], truncated: false },
-      summary: { found: 0, notFound: 0, inCurrentUse: 0, projectsAffected: 0 },
+      summary: { found: 0, notFound: 0, inCurrentUse: 0, projectsAffected: 0, affectedByEnvironment: [] },
     }, []);
     expect(book.getWorksheet("Packages")).toBeDefined();
   });

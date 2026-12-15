@@ -110,6 +110,9 @@ export async function componentRoutes(fastify: FastifyInstance): Promise<void> {
         query,
         userId: getUser(request).id,
         scope: await requireScope(request),
+        // Spans environments like the one-package search; rows say which one each is from.
+        scopes: await selectedScopes(request, query.environments),
+        vulnScanningEnabled: await fastify.ctx.settings.vulnScanningEnabled(),
       }),
     );
   });
@@ -124,8 +127,12 @@ export async function componentRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.get("/bulk-search/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const query = parseOrThrow(bulkSearchQuerySchema, request.query, "Query");
-    const scope = await requireScope(request);
-    const result = await bulkSearch.rerun({ queryId: id, query, scope });
+    const result = await bulkSearch.rerun({
+      queryId: id,
+      query,
+      scopes: await selectedScopes(request, query.environments),
+      vulnScanningEnabled: await fastify.ctx.settings.vulnScanningEnabled(),
+    });
     // The raw text goes back too, so opening a shared link repopulates the input
     // box - including the lines that failed to parse, which are the ones the
     // recipient will want to fix.
@@ -153,10 +160,12 @@ export async function componentRoutes(fastify: FastifyInstance): Promise<void> {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const query = parseOrThrow(bulkSearchQuerySchema, request.query, "Query");
 
-    const scope = await requireScope(request);
-    const result = await bulkSearch.rerun({ queryId: id, query, scope });
+    const scopes = await selectedScopes(request, query.environments);
+    const vulnScanningEnabled = await fastify.ctx.settings.vulnScanningEnabled();
+    // The workbook is the screen's results: the package rows by line, whatever view is open.
+    const result = await bulkSearch.rerun({ queryId: id, query: { ...query, view: "rollup" }, scopes, vulnScanningEnabled });
     const { entries } = bulkSearch.parse(await bulkSearch.savedInput(id));
-    const matches = await bulkSearch.allMatches(entries, query, XLSX_MATCH_CAP, scope);
+    const matches = await bulkSearch.allMatches(entries, query, XLSX_MATCH_CAP, scopes);
 
     const user = getUser(request);
     const workbook = await renderBulkXlsx({

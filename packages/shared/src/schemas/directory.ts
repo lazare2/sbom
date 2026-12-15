@@ -90,6 +90,26 @@ export const directoryTestRequestSchema = z.object({
   connection: directoryConnectionInputSchema.optional(),
 });
 
+/**
+ * Asks the server for its domain's base DN (the defaultNamingContext every AD domain controller
+ * publishes). Uses the form as it is, so it works before anything is saved; the base DN on the
+ * form is not needed for this and is ignored.
+ */
+export const directoryDetectRequestSchema = z.object({
+  connection: directoryConnectionInputSchema.extend({ baseDn: z.string().trim().max(500).default("") }).optional(),
+});
+
+export const directoryDetectResponseSchema = z.object({
+  ok: z.boolean(),
+  /** The domain's base, e.g. DC=corp,DC=example,DC=com. Null when it could not be read. */
+  baseDn: z.string().nullable(),
+  server: z.string().nullable(),
+  /** Why it failed, in plain words, and what to do. */
+  message: z.string().nullable(),
+  hint: z.string().nullable(),
+});
+export type DirectoryDetectResponse = z.infer<typeof directoryDetectResponseSchema>;
+
 export const directoryGroupSearchSchema = z.object({
   q: z.string().trim().min(2, "at least two characters").max(100),
 });

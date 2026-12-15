@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type {
   ProjectInstanceDetail,
   Attributes,
@@ -11,7 +11,7 @@ import type {
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { UNRESTRICTED_READ, type ReadScope } from "../environments/environment.service.js";
-import { projectInstance, projectAlias, attributeDefinition, project } from "../../db/schema.js";
+import { projectInstance, attributeDefinition, project } from "../../db/schema.js";
 import {
   BadRequestError,
   ConflictError,
@@ -30,7 +30,9 @@ import { assertRequiredPresent, mergeAttributes, validateAttributes } from "./at
 import type { Actor, AuditService } from "./audit.service.js";
 import {
   dropProjectIfEmpty,
+  ensureEverywhere,
   ensureProject,
+  instancesOf,
   otherProjectNamed,
   projectEnvironmentNames,
   renameProject,
@@ -77,18 +79,22 @@ export class AdminProjectInstancesService {
     let created;
     try {
       created = await this.deps.db.transaction(async (tx) => {
+        const projectId = await ensureProject(tx, input.name);
+        // A name already in use, in any environment, is an existing project.
+        if ((await instancesOf(tx, projectId)).length > 0) throw nameTakenOnCreate(input.name);
+        // Projects are platform-wide: registered in every environment at once.
+        await ensureEverywhere(tx, projectId, {
+          name: input.name,
+          status: input.status,
+          attributes,
+          createdByUserId: actor.id,
+          createdByLabel: actor.email,
+        });
         const [row] = await tx
-          .insert(projectInstance)
-          .values({
-            environmentId: scope.id,
-            projectId: await ensureProject(tx, input.name),
-            name: input.name,
-            status: input.status,
-            attributes,
-            createdByUserId: actor.id,
-            createdByLabel: actor.email,
-          })
-          .returning();
+          .select()
+          .from(projectInstance)
+          .where(and(eq(projectInstance.projectId, projectId), eq(projectInstance.environmentId, scope.id)))
+          .limit(1);
         if (!row) throw new Error("insert returned no row");
         await this.deps.teams.assign(row.id, assignments, tx);
         await this.deps.teams.refresh([row.id], tx);
@@ -108,7 +114,7 @@ export class AdminProjectInstancesService {
       action: "project_instance.create",
       targetType: "project_instance",
       targetId: created.id,
-      metadata: { name: created.name, status: created.status, attributes, teams: assignments },
+      metadata: { name: created.name, status: created.status, attributes, teams: assignments, everyEnvironment: true },
     });
 
     // Behind requireAdmin, so every estate is already readable by this caller.
@@ -147,7 +153,8 @@ export class AdminProjectInstancesService {
     const renamed = input.name !== undefined && input.name !== existing.name;
     try {
       await this.deps.db.transaction(async (tx) => {
-        await tx.update(projectInstance).set(patch).where(eq(projectInstance.id, id));
+        // Status and attributes are the project's: written to every environment together.
+        await tx.update(projectInstance).set(patch).where(eq(projectInstance.projectId, existing.projectId));
         if (renamed) {
           if (await otherProjectNamed(tx, input.name!, existing.projectId)) throw nameTaken(input.name!);
           await renameProject(tx, existing.projectId, input.name!);
@@ -261,26 +268,33 @@ export class AdminProjectInstancesService {
    */
   async remove(id: string, actor: Actor): Promise<{ scansDeleted: number }> {
     const existing = await this.requireInstance(id);
+    // Projects are platform-wide, so deleting one deletes it in every environment.
+    const all = await this.deps.db
+      .select({ scanCount: projectInstance.scanCount })
+      .from(projectInstance)
+      .where(eq(projectInstance.projectId, existing.projectId));
+    const scansDeleted = all.reduce((n, r) => n + r.scanCount, 0);
 
     await this.deps.audit.record({
       actor,
-      action: "project_instance.delete",
-      targetType: "project_instance",
-      targetId: id,
+      action: "project.delete",
+      targetType: "project",
+      targetId: existing.projectId,
       metadata: {
         name: existing.name,
         status: existing.status,
-        scanCount: existing.scanCount,
+        environments: all.length,
+        scanCount: scansDeleted,
         attributes: existing.attributes,
       },
     });
 
     await this.deps.db.transaction(async (tx) => {
-      await tx.delete(projectInstance).where(eq(projectInstance.id, id));
-      // The project goes too once no environment has it; its grants go with it.
+      await tx.delete(projectInstance).where(eq(projectInstance.projectId, existing.projectId));
+      // Its grants, group memberships and accepted risks go with it.
       await dropProjectIfEmpty(tx, existing.projectId);
     });
-    return { scansDeleted: existing.scanCount };
+    return { scansDeleted };
   }
 
   // -------------------------------------------------------------------------
@@ -304,17 +318,14 @@ export class AdminProjectInstancesService {
     try {
       await this.deps.db.transaction(async (tx) => {
         if (renamed) {
-          /*
-            The name decides the project. One already used in another environment means this is
-            that service, so it joins that project; a new one renames this record's project.
-            The same name in this environment is a duplicate, refused by the unique index below.
-          */
-          const joined = await otherProjectNamed(tx, input.name!, existing.projectId);
-          if (joined) patch.projectId = joined;
-          else await renameProject(tx, existing.projectId, input.name!);
+          // The name decides the project. One another project already has means this is that
+          // service: merging into it is how its scans move over, not a rename.
+          if (await otherProjectNamed(tx, input.name!, existing.projectId)) throw nameTaken(input.name!);
+          await renameProject(tx, existing.projectId, input.name!);
+          delete patch.name;
         }
-        await tx.update(projectInstance).set(patch).where(eq(projectInstance.id, id));
-        if (patch.projectId) await dropProjectIfEmpty(tx, existing.projectId, patch.projectId);
+        // Confirming confirms the project, in every environment.
+        await tx.update(projectInstance).set(patch).where(eq(projectInstance.projectId, existing.projectId));
         await this.deps.teams.assign(id, assignments, tx);
         await this.deps.teams.refresh([id], tx);
       });
@@ -354,10 +365,6 @@ export class AdminProjectInstancesService {
   async merge(id: string, input: { targetInstanceId: string; always: boolean }, actor: Actor): Promise<Omit<MergeProjectResponse, "targetProjectId">> {
     const source = await this.requirePending(id);
 
-    if (source.id === input.targetInstanceId) {
-      throw new BadRequestError("A project cannot be merged into itself.");
-    }
-
     const [target] = await this.deps.db
       .select()
       .from(projectInstance)
@@ -365,8 +372,8 @@ export class AdminProjectInstancesService {
       .limit(1);
     if (!target) throw new NotFoundError("Target project");
 
-    if (target.environmentId !== source.environmentId) {
-      throw new BadRequestError("A project can only be merged into one in the same environment.");
+    if (target.projectId === source.projectId) {
+      throw new BadRequestError("A project cannot be merged into itself.");
     }
     if (target.status === "pending_confirmation") {
       throw new BadRequestError(
@@ -374,23 +381,40 @@ export class AdminProjectInstancesService {
       );
     }
 
+    /*
+      Projects are platform-wide, so a merge is too: in every environment, the source's scans
+      move to the target there, and the source project is removed everywhere. The whole thing
+      runs in one transaction - a half-applied merge would leave scans pointing at a deleted
+      project, or a project whose latest_scan_id is someone else's scan.
+    */
     const result = await this.deps.db.transaction(async (tx) => {
-      // Move the history. `scan_component.instance_id` is denormalised from
-      // `scan` for the global-search index, so it has to move in step or
-      // cross-project package search would keep attributing these packages
-      // to a project that no longer exists.
+      // The target is in every environment the source is (both are everywhere; this repairs
+      // one that is not, rather than dropping scans on the floor).
+      await ensureEverywhere(tx, target.projectId, { name: target.name, status: target.status });
+
+      // scan_component.instance_id is denormalised from scan for the global-search index, so
+      // it has to move in step or package search would keep naming a project that is gone.
       const moved = await tx.execute(sql`
-        UPDATE scan SET instance_id = ${target.id}::uuid
-        WHERE instance_id = ${source.id}::uuid
+        WITH pairs AS (
+          SELECT s.id AS from_id, t.id AS to_id
+            FROM project_instance s
+            JOIN project_instance t ON t.environment_id = s.environment_id AND t.project_id = ${target.projectId}::uuid
+           WHERE s.project_id = ${source.projectId}::uuid
+        )
+        UPDATE scan SET instance_id = pairs.to_id FROM pairs WHERE scan.instance_id = pairs.from_id
       `);
       await tx.execute(sql`
-        UPDATE scan_component SET instance_id = ${target.id}::uuid
-        WHERE instance_id = ${source.id}::uuid
+        WITH pairs AS (
+          SELECT s.id AS from_id, t.id AS to_id
+            FROM project_instance s
+            JOIN project_instance t ON t.environment_id = s.environment_id AND t.project_id = ${target.projectId}::uuid
+           WHERE s.project_id = ${source.projectId}::uuid
+        )
+        UPDATE scan_component SET instance_id = pairs.to_id FROM pairs WHERE scan_component.instance_id = pairs.from_id
       `);
 
-      // Full recompute rather than an increment: the merged scans may interleave
-      // with the target's own history, so the newest scan overall - and
-      // therefore the current state - can come from either side.
+      // Full recompute rather than an increment: the merged scans may interleave with the
+      // target's own history, so the newest scan - the current state - can come from either side.
       await tx.execute(sql`
         UPDATE project_instance a SET
           scan_count = (SELECT count(*) FROM scan s WHERE s.instance_id = a.id),
@@ -400,49 +424,46 @@ export class AdminProjectInstancesService {
             ORDER BY s.created_at DESC, s.id DESC LIMIT 1
           ),
           updated_at = now()
-        WHERE a.id = ${target.id}::uuid
+        WHERE a.project_id = ${target.projectId}::uuid
       `);
+
+      // Safe only because the scans were reassigned above: scan.instance_id is ON DELETE
+      // CASCADE, so deleting first would destroy the history this operation exists to keep.
+      await tx.delete(projectInstance).where(eq(projectInstance.projectId, source.projectId));
+      await dropProjectIfEmpty(tx, source.projectId, target.projectId);
 
       let aliasCreated: string | null = null;
       if (input.always) {
-        try {
-          await tx
-            .insert(projectAlias)
-            .values({
-              // The target's estate, not a passed-in one: an alias that resolved in a
-              // different environment from the project it points at would send a
-              // pipeline's build across the boundary.
-              environmentId: target.environmentId,
-              aliasName: source.name,
-              instanceId: target.id,
-              createdByUserId: actor.id,
-            });
-          aliasCreated = source.name;
-        } catch (err) {
-          if (isPgError(err, PG_UNIQUE_VIOLATION)) {
-            throw new ConflictError(
-              `An alias for "${source.name}" already exists and points somewhere else. ` +
-                "Remove it first, or merge without creating a permanent alias.",
-            );
-          }
-          throw err;
+        // In every environment, so a pipeline still sending the old name lands on the target
+        // wherever it uploads.
+        const taken = await tx.execute<Row<{ n: number }>>(sql`
+          SELECT count(*)::int AS n FROM project_alias a
+            JOIN project_instance i ON i.id = a.instance_id
+           WHERE lower(a.alias_name) = lower(${source.name}) AND i.project_id <> ${target.projectId}::uuid
+        `);
+        if (Number(rowsOf(taken)[0]?.n ?? 0) > 0) {
+          throw new ConflictError(
+            `An alias for "${source.name}" already exists and points somewhere else. ` +
+              "Remove it first, or merge without creating a permanent alias.",
+          );
         }
+        await tx.execute(sql`
+          INSERT INTO project_alias (environment_id, alias_name, instance_id, created_by_user_id)
+          SELECT i.environment_id, ${source.name}, i.id, ${actor.id}::uuid
+            FROM project_instance i WHERE i.project_id = ${target.projectId}::uuid
+          ON CONFLICT DO NOTHING
+        `);
+        aliasCreated = source.name;
       }
-
-      // Safe only because the scans were reassigned above: `scan.instance_id`
-      // is ON DELETE CASCADE, so deleting first would destroy the history this
-      // operation exists to preserve.
-      await tx.delete(projectInstance).where(eq(projectInstance.id, source.id));
-      await dropProjectIfEmpty(tx, source.projectId, target.projectId);
 
       await this.deps.audit.record(
         {
           actor,
-          action: input.always ? "project_instance.merge_always" : "project_instance.merge_once",
-          targetType: "project_instance",
-          targetId: target.id,
+          action: input.always ? "project.merge_always" : "project.merge_once",
+          targetType: "project",
+          targetId: target.projectId,
           metadata: {
-            sourceInstanceId: source.id,
+            sourceProjectId: source.projectId,
             sourceName: source.name,
             targetName: target.name,
             scansMoved: moved.rowCount ?? 0,
@@ -462,23 +483,16 @@ export class AdminProjectInstancesService {
   // Aliases
   // -------------------------------------------------------------------------
 
+  /** Adds an alias to the project, in every environment: aliases are platform-wide. */
   async addAlias(instanceId: string, aliasName: string, actor: Actor): Promise<void> {
     const app = await this.requireInstance(instanceId);
 
-    // An alias that shadows a real project name is unreachable: ingest
-    // matches names before aliases, so the scan would never get here. Rejecting
-    // is better than storing a rule that silently never fires.
+    // An alias that shadows a real project name is unreachable: ingest matches names before
+    // aliases, so the scan would never get here. Names are platform-wide, so any project counts.
     const [clash] = await this.deps.db
-      .select({ id: projectInstance.id, name: projectInstance.name })
-      .from(projectInstance)
-      /*
-        Scoped to the project's own estate. The same name in another environment is a
-        different project entirely, and refusing the alias because of it would block a
-        legitimate rename in test on the grounds that production has a service by that name.
-      */
-      .where(
-        sql`lower(${projectInstance.name}) = lower(${aliasName}) AND ${projectInstance.environmentId} = ${app.environmentId}::uuid`,
-      )
+      .select({ id: project.id, name: project.name })
+      .from(project)
+      .where(sql`lower(${project.name}) = lower(${aliasName})`)
       .limit(1);
     if (clash) {
       throw new ConflictError(
@@ -486,45 +500,47 @@ export class AdminProjectInstancesService {
       );
     }
 
-    try {
-      await this.deps.db.insert(projectAlias).values({
-        environmentId: app.environmentId,
-        aliasName,
-        instanceId,
-        createdByUserId: actor.id,
-      });
-    } catch (err) {
-      if (isPgError(err, PG_UNIQUE_VIOLATION)) {
+    await this.deps.db.transaction(async (tx) => {
+      const taken = await tx.execute<Row<{ n: number }>>(sql`
+        SELECT count(*)::int AS n FROM project_alias WHERE lower(alias_name) = lower(${aliasName})
+      `);
+      if (Number(rowsOf(taken)[0]?.n ?? 0) > 0) {
         throw new ConflictError(`An alias named "${aliasName}" already exists.`);
       }
-      throw err;
-    }
+      await tx.execute(sql`
+        INSERT INTO project_alias (environment_id, alias_name, instance_id, created_by_user_id)
+        SELECT i.environment_id, ${aliasName}, i.id, ${actor.id}::uuid
+          FROM project_instance i WHERE i.project_id = ${app.projectId}::uuid
+      `);
+    });
 
     await this.deps.audit.record({
       actor,
-      action: "project_instance.alias_add",
-      targetType: "project_instance",
-      targetId: instanceId,
-      metadata: { aliasName },
+      action: "project.alias_add",
+      targetType: "project",
+      targetId: app.projectId,
+      metadata: { name: app.name, aliasName },
     });
   }
 
+  /** Removes an alias from the project, in every environment. */
   async removeAlias(instanceId: string, aliasName: string, actor: Actor): Promise<void> {
-    const deleted = await this.deps.db
-      .delete(projectAlias)
-      .where(
-        sql`${projectAlias.instanceId} = ${instanceId}::uuid AND lower(${projectAlias.aliasName}) = lower(${aliasName})`,
-      )
-      .returning({ id: projectAlias.id });
+    const app = await this.requireInstance(instanceId);
+    const deleted = await this.deps.db.execute(sql`
+      DELETE FROM project_alias a
+       USING project_instance i
+       WHERE i.id = a.instance_id AND i.project_id = ${app.projectId}::uuid
+         AND lower(a.alias_name) = lower(${aliasName})
+    `);
 
-    if (deleted.length === 0) throw new NotFoundError("Alias");
+    if ((deleted.rowCount ?? 0) === 0) throw new NotFoundError("Alias");
 
     await this.deps.audit.record({
       actor,
-      action: "project_instance.alias_remove",
-      targetType: "project_instance",
-      targetId: instanceId,
-      metadata: { aliasName },
+      action: "project.alias_remove",
+      targetType: "project",
+      targetId: app.projectId,
+      metadata: { name: app.name, aliasName },
     });
   }
 
@@ -564,6 +580,11 @@ export class AdminProjectInstancesService {
     }
     return row;
   }
+}
+
+/** Registering a name that is already a project. */
+function nameTakenOnCreate(name: string): ConflictError {
+  return new ConflictError(`A project named "${name}" already exists. Names are matched case-insensitively.`);
 }
 
 /** A rename onto a name another project uses: joining the two is what merge is for. */

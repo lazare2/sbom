@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { UserSummary } from "@sbom/shared";
-import { Badge, Button, Checkbox, ErrorBanner, LoadingBlock, Select, TextInput } from "../../components/ui.tsx";
+import { Button, ErrorBanner, FormError, LoadingBlock, Select, TextInput } from "../../components/ui.tsx";
 import { formatNumber } from "../../lib/format.ts";
 import {
   useSetSquadLead,
   useSetUserProjectAccess,
   useSetUserSquads,
+  useUpdateUser,
 } from "../../lib/mutations.ts";
 import {
   useProjectAccessPreview,
@@ -16,9 +17,20 @@ import {
   useRoleName,
 } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
-import { ManageDialog, TwoPane, TypeTag, changeWords } from "../../components/ManageDialog.tsx";
+import { AccessFrame, InnerTabs, ManageDialog, TwoPane, TypeTag, changeWords } from "../../components/ManageDialog.tsx";
+import { UserRolesTab, type TabState } from "./UserRolesPanel.tsx";
 
 type Tab = "squads" | "projects" | "groups" | "reach";
+type Section = "access" | "role" | "details";
+
+/** What the window can ask the page to do: these have their own small windows there. */
+export interface UserActions {
+  onDelete: (user: UserSummary) => void;
+  onResetPassword: (user: UserSummary) => void;
+  onChangeSignIn: (user: UserSummary) => void;
+  onToggleActive: (user: UserSummary) => void;
+  toggling: boolean;
+}
 
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 const changes = (a: readonly string[], b: readonly string[]) =>
@@ -37,7 +49,20 @@ const changes = (a: readonly string[], b: readonly string[]) =>
  * Saved in order: the grants, then squads, then any team-lead changes - each audited by the
  * server.
  */
-export function UserAccessDialog({ target, onClose }: { target: UserSummary | null; onClose: () => void }) {
+export function UserAccessDialog({
+  target,
+  isSelf,
+  actions,
+  onClose,
+}: {
+  target: UserSummary | null;
+  isSelf: boolean;
+  actions: UserActions;
+  onClose: () => void;
+}) {
+  const [section, setSection] = useState<Section>("access");
+  const [roleState, setRoleState] = useState<TabState | null>(null);
+  const [detailsState, setDetailsState] = useState<TabState | null>(null);
   const access = useUserProjectAccess(target?.id ?? null);
   const squads = useSquads();
   const userSquads = useUserSquads(target?.id ?? null);
@@ -120,6 +145,9 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
     setAppSearch("");
     setGroupSearch("");
     setTab("squads");
+    setSection("access");
+    setRoleState(null);
+    setDetailsState(null);
     saveAccess.reset();
     saveSquads.reset();
     saveLead.reset();
@@ -148,7 +176,7 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
     { id: "squads", label: `Squads (${currentSquads.length})` },
     { id: "projects", label: `Projects (${currentApps.length})` },
     { id: "groups", label: `Groups (${currentGroups.length})` },
-    { id: "reach", label: isAdmin ? "Has access to (everything)" : `Has access to (${preview.data ? formatNumber(reachNow) : "…"})` },
+    { id: "reach", label: isAdmin ? "Has Access To (everything)" : `Has Access To (${preview.data ? formatNumber(reachNow) : "…"})` },
   ];
 
   // Names for what is granted: the grantable list, else the live preview (a project beyond
@@ -178,6 +206,49 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
     </div>
   );
 
+  // The footer saves the tab in view; leaving a tab with unsaved changes asks first.
+  const accessChanges = unsaved > 0 ? changeList : [];
+  const footer =
+    section === "access"
+      ? { changes: accessChanges, saving, error: saveAccess.error ?? saveSquads.error ?? saveLead.error, onSave: () => void save(), label: "Save access" }
+      : section === "role"
+        ? { changes: roleState?.changes ?? [], saving: roleState?.saving ?? false, error: roleState?.error, onSave: () => void roleState?.submit(), label: "Save role" }
+        : { changes: detailsState?.changes ?? [], saving: detailsState?.saving ?? false, error: detailsState?.error, onSave: () => void detailsState?.submit(), label: "Save details" };
+  function switchSection(next: Section) {
+    if (next === section) return;
+    if (footer.changes.length > 0 && !window.confirm("Leave this tab without saving its changes?")) return;
+    if (section === "access") {
+      setRestricted(null);
+      setGroupIds(null);
+      setAppIds(null);
+      setSquadIds(null);
+      setLeadIds(null);
+    }
+    if (section === "role") setRoleState(null);
+    if (section === "details") setDetailsState(null);
+    setSection(next);
+  }
+
+  const sees = (
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="text-xs font-semibold text-text-muted">Sees</span>
+      <InnerTabs
+        label="What this person sees"
+        tabs={[
+          { id: "granted", label: "Only what is granted" },
+          { id: "all", label: "All projects" },
+        ]}
+        tab={currentRestricted ? "granted" : "all"}
+        onTab={(v) => setRestricted(v === "granted")}
+      />
+      <span className="text-[11px] text-text-faint">
+        {currentRestricted
+          ? "Sees the projects of the squads, projects and groups below. A project covers every environment it is in."
+          : "Sees every project. Squads still decide My Teams; project and group grants are not needed."}
+      </span>
+    </div>
+  );
+
   return (
     <ManageDialog
       open={target !== null}
@@ -187,26 +258,31 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
       }}
       kind="User"
       title={target?.email ?? ""}
-      subtitle={isAdmin ? "An administrator: reaches everything. What is set here applies only if the account becomes a read-only user." : undefined}
-      tabs={tabs}
-      tab={tab}
-      onTab={(t) => setTab(t as Tab)}
-      changes={unsaved > 0 ? changeList : []}
-      saving={saving}
-      error={saveAccess.error ?? saveSquads.error ?? saveLead.error}
-      onSave={() => void save()}
-      saveLabel="Save access"
+      subtitle={isAdmin ? "An administrator reaches everything. What is set under Access applies only if the account becomes a member." : undefined}
+      tabs={[
+        { id: "access", label: "Access" },
+        { id: "role", label: "Role" },
+        { id: "details", label: "Details" },
+      ]}
+      tab={section}
+      onTab={(t) => switchSection(t as Section)}
+      changes={footer.changes}
+      saving={footer.saving}
+      error={footer.error}
+      onSave={footer.onSave}
+      saveLabel={footer.label}
       loading={loading}
-      top={
-        loading ? null : (
-          <div className="mb-2 space-y-1.5">
-            {/* Always in view: these decide what every tab means. */}
-            <section className="flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-md border border-border-base bg-bg-subtle px-3 py-2">
-              <span className="text-xs font-medium text-text-muted">Sees</span>
-              <Checkbox checked={!currentRestricted} onChange={() => setRestricted(false)} label="All projects" />
-              <Checkbox checked={currentRestricted} onChange={() => setRestricted(true)} label="Only what I grant" />
-              <span className="text-[11px] text-text-faint">A project grant covers every environment the project is in.</span>
-            </section>
+      onDelete={isSelf || !target ? undefined : () => actions.onDelete(target)}
+    >
+      {!target ? null : section === "role" ? (
+        <UserRolesTab user={target} isSelf={isSelf} onState={setRoleState} />
+      ) : section === "details" ? (
+        <UserDetailsTab key={target.id} user={target} isSelf={isSelf} actions={actions} onState={setDetailsState} />
+      ) : (
+      <AccessFrame
+        head={
+          <>
+            {sees}
             {currentRestricted && currentGroups.length === 0 && currentApps.length === 0 && currentSquads.length === 0 ? (
               <p className="text-[11px] text-warn">Nothing is granted, so this person will see no projects at all.</p>
             ) : null}
@@ -216,10 +292,10 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
                 projects, so granting {preview.data.emptyGroups.length === 1 ? "it" : "them"} reaches nothing.
               </p>
             ) : null}
-          </div>
-        )
-      }
-    >
+            <InnerTabs label="Access" tabs={tabs} tab={tab} onTab={(t) => setTab(t as Tab)} />
+          </>
+        }
+      >
       {tab === "squads" ? (
         <TwoPane
           leftTitle="Squads"
@@ -343,6 +419,8 @@ export function UserAccessDialog({ target, onClose }: { target: UserSummary | nu
           <ReachTab preview={preview.data ?? null} loading={preview.isLoading} error={preview.error} isAdmin={isAdmin} lost={lost} />
         </div>
       )}
+      </AccessFrame>
+      )}
     </ManageDialog>
   );
 }
@@ -408,36 +486,11 @@ function ReachTab({
         ) : (
           <ul className="divide-y divide-border-base">
             {visible.map((row) => (
-              <li key={row.id} className="flex items-start justify-between gap-2 px-2.5 py-1.5">
-                <span className="text-xs text-text-base">
-                  {row.name}
-                  {row.environmentNames.length > 0 ? (
-                    <span className="ml-1.5 text-[10px] text-text-faint">{row.environmentNames.join(" · ")}</span>
-                  ) : null}
-                </span>
-                <span className="flex shrink-0 flex-wrap justify-end gap-1">
-                  {row.direct ? <Badge tone="accent">granted directly</Badge> : null}
-                  {row.viaGroups.map((group) => (
-                    <Badge key={group} tone="neutral" title={`Reached through the group ${group}`}>
-                      group: {group}
-                    </Badge>
-                  ))}
-                  {row.viaSquads.map((squad) => (
-                    <Badge key={`squad-${squad}`} tone="info" title={`Reached through the squad ${squad}`}>
-                      squad: {squad}
-                    </Badge>
-                  ))}
-                  {row.viaTribes.map((tribe) => (
-                    <Badge key={`tribe-${tribe}`} tone="info" title={`Assigned to the tribe ${tribe}, which one of this person's squads is under`}>
-                      tribe: {tribe}
-                    </Badge>
-                  ))}
-                  {!row.direct && row.viaGroups.length === 0 && row.viaSquads.length === 0 && row.viaTribes.length === 0 ? (
-                    <Badge tone="neutral" title="Sees all projects">
-                      all projects
-                    </Badge>
-                  ) : null}
-                </span>
+              <li key={row.id} className="px-2.5 py-1.5 text-xs text-text-base">
+                {row.name}
+                {row.environmentNames.length > 0 ? (
+                  <span className="ml-1.5 text-[10px] text-text-faint">{row.environmentNames.join(" · ")}</span>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -450,4 +503,96 @@ function ReachTab({
       ) : null}
     </div>
   );
+}
+
+/**
+ * The Details tab: the account's name (saved from the window's footer), how it signs in, and
+ * whether it may. Changing the sign-in method and resetting a password open their own small
+ * windows, because both can hand out a new password that must be shown once.
+ */
+function UserDetailsTab({
+  user,
+  isSelf,
+  actions,
+  onState,
+}: {
+  user: UserSummary;
+  isSelf: boolean;
+  actions: UserActions;
+  onState: (s: TabState) => void;
+}) {
+  const update = useUpdateUser();
+  const [firstName, setFirstName] = useState(user.firstName ?? "");
+  const [lastName, setLastName] = useState(user.lastName ?? "");
+  const dirty = firstName.trim() !== (user.firstName ?? "") || lastName.trim() !== (user.lastName ?? "");
+
+  const stateKey = `${dirty}|${update.isPending}|${String(update.error)}|${firstName}|${lastName}`;
+  useEffectOnce(stateKey, () =>
+    onState({
+      changes: dirty ? ["name changed"] : [],
+      saving: update.isPending,
+      error: update.error,
+      submit: async () => {
+        await update.mutateAsync({ id: user.id, body: { firstName: firstName.trim() || null, lastName: lastName.trim() || null } });
+        return true;
+      },
+    }),
+  );
+
+  return (
+    <div className="flex h-full flex-col gap-3 overflow-y-auto px-5 py-4">
+      <Section title="Name" hint="A directory account's name arrives at its first sign-in; what is typed here wins from then on.">
+        <div className="grid max-w-lg grid-cols-2 gap-2">
+          <TextInput value={firstName} onChange={setFirstName} placeholder="First name" ariaLabel="First name" />
+          <TextInput value={lastName} onChange={setLastName} placeholder="Last name" ariaLabel="Last name" />
+        </div>
+      </Section>
+      <Section title="Sign-in method">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm">
+            {user.authProvider === "local" ? "A password issued here" : "The organization's sign-in (single sign-on or AD)"}
+          </span>
+          <Button size="sm" onClick={() => actions.onChangeSignIn(user)}>
+            Change
+          </Button>
+          {user.authProvider === "local" ? (
+            <Button size="sm" onClick={() => actions.onResetPassword(user)}>
+              Reset password
+            </Button>
+          ) : null}
+        </div>
+      </Section>
+      <Section title="Status">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm">{user.isActive ? "Active" : "Deactivated"}</span>
+          {isSelf ? (
+            <span className="text-[11px] text-text-faint">Your own account cannot be deactivated here.</span>
+          ) : (
+            <>
+              <Button size="sm" disabled={actions.toggling} onClick={() => actions.onToggleActive(user)}>
+                {user.isActive ? "Deactivate" : "Reactivate"}
+              </Button>
+              <span className="text-[11px] text-text-faint">A deactivated account cannot sign in; everything it did is kept.</span>
+            </>
+          )}
+        </div>
+      </Section>
+      <FormError error={update.error} />
+    </div>
+  );
+}
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-border-base bg-bg-subtle/60 p-4">
+      <h3 className="text-[11px] font-semibold tracking-wide text-text-muted uppercase">{title}</h3>
+      {hint ? <p className="mt-0.5 mb-3 text-xs text-text-muted">{hint}</p> : <div className="mb-3" />}
+      {children}
+    </section>
+  );
+}
+
+/** Runs `effect` whenever `key` changes (the tab's state as one string). */
+function useEffectOnce(key: string, effect: () => void) {
+  useEffect(effect, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 }

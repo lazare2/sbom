@@ -9,6 +9,7 @@ import type {
   DirectoryRulePreview,
   DirectoryRulePreviewInput,
   DirectoryDiagnosis,
+  DirectoryDetectResponse,
   DirectoryGroup,
   DirectoryPasswordSignIn,
   DirectorySettings,
@@ -64,6 +65,18 @@ export function useTestDirectoryConnection() {
     mutationFn: async (connection?: DirectoryConnectionInput) =>
       (await api.post<{ diagnosis: DirectoryDiagnosis }>("/admin/directory/test", connection ? { connection } : {})).diagnosis,
     onSuccess: () => void qc.invalidateQueries({ queryKey: SETTINGS_KEY }),
+  });
+}
+
+/**
+ * Asks the server for its domain (its default naming context), to fill in the Base DN. With a
+ * connection, uses what is typed (an empty password means the saved one); with none, the saved
+ * connection. Resolves with a message rather than failing when the server cannot be asked.
+ */
+export function useDetectBaseDn() {
+  return useMutation({
+    mutationFn: async (connection?: DirectoryConnectionInput) =>
+      api.post<DirectoryDetectResponse>("/admin/directory/detect-base-dn", connection ? { connection } : {}),
   });
 }
 

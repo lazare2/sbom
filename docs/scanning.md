@@ -89,6 +89,35 @@ and it matches Debian packages only by their *source* package. So each batch is 
 distribution, and the source name is taken from Syft's `upstream` purl qualifier. OSV
 matches Debian by source package too.
 
+### What JFrog Xray can check
+
+Xray is asked with its dependency scan (`POST /xray/api/v1/scan/graph`), up to
+`GRYPE_BATCH_SIZE` packages per request (5,000 took 22 seconds on Xray 3.150). Each package is
+sent under Xray's own name for it, and a name Xray does not know comes back with nothing found,
+so only forms proven against a live Xray (3.150, December 2026) are sent. Packages that cannot be
+named stay **not checked** by Xray.
+
+| Packages | Sent as | Notes |
+|---|---|---|
+| Debian | `deb://debian:bookworm:openssl:3.0.11-1~deb12u2` | code name and *source* package (Syft's `upstream`); release number for a release newer than the table |
+| Ubuntu | `deb://ubuntu:jammy:curl:7.81.0-1ubuntu1` | code name and source package; an Ubuntu release with no known code name is not sent |
+| RHEL, CentOS, Rocky, Alma, Oracle, Amazon Linux, SUSE | `rpm://8:openssl:1:1.1.1k-4.el8` | major release (`2` and `2023` for Amazon Linux), epoch kept |
+| Alpine | `alpine://3.18:libssl3:3.1.4-r5` | release to two parts, or `edge` |
+| Maven, npm, Go, NuGet, Cargo | `gav://g:a:v`, `npm://@scope/name:v`, `go://module:v`, ... | |
+| PHP (Composer) | `composer://vendor/package:v` | |
+| Python, Ruby | `pypi://flask-cors:v`, `rubygems://rack:v` | underscores become dashes |
+| Go standard library | `go://github.com/golang/go:1.20.0` | |
+| Conan, Dart, Swift | `conan://name:v`, `pub://name:v`, `swift://github.com/owner/name:v` | |
+| Programs found as files | `cpp://nodejs:16.13.0` | Node, Java (OpenJDK), Python, curl, nginx, busybox, redis, PostgreSQL, SQLite, zlib, OpenSSL |
+
+**Not checked by Xray:** Fedora, Photon and Mariner packages, Conda, CocoaPods, Hex, CRAN and
+Bower, and other programs found as files; they matched nothing in any form. The epoch matters:
+without it Xray compares against epoch 0 and reports fixed versions as affected.
+
+`scripts/xray-probe.py` repeats the test against any Xray: it sends only public, known-vulnerable
+packages, and prints neither the address nor the token. When the forms change, raise
+`XRAY_NAMING` in `xray-coordinates.ts`: every package is then matched again with Xray.
+
 Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.7.1, SHA-256-checked) ship in the API
 image beside Grype. On a native install, `npm run scanners:install` fetches both into
 `var/bin/`, checksum-verified. **Import from file** accepts Grype's `.tar.zst` or Trivy's

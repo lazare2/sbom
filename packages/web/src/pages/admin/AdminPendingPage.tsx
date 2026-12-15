@@ -205,7 +205,7 @@ export function AdminPendingPage() {
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
         confirmWord={deleteTarget?.name ?? ""}
-        title={`Delete unconfirmed project from ${deleteTarget?.environment.name ?? ""}`}
+        title="Delete Unconfirmed Project"
         busy={deleteApp.isPending}
         onConfirm={() => {
           if (!deleteTarget) return;
@@ -218,9 +218,8 @@ export function AdminPendingPage() {
       >
         <FormError error={actionError} />
         <p>
-          Deletes <strong className="text-text-base">{deleteTarget?.name}</strong> and its{" "}
-          {formatNumber(deleteTarget?.scanCount ?? 0)} scan
-          {deleteTarget?.scanCount === 1 ? "" : "s"}.
+          Deletes <strong className="text-text-base">{deleteTarget?.name}</strong> from every environment,
+          with all of its scans.
         </p>
         <p>
           If the pipeline that produced these is still running, it will recreate this record on its next
@@ -288,9 +287,8 @@ function ConfirmModal({ target, onClose }: { target: ProjectInEnvironment | null
         <FormError error={confirmApp.error} />
 
         <p className="text-sm text-text-muted">
-          Marks this as a real project and makes it active. Its{" "}
-          {formatNumber(target?.scanCount ?? 0)} existing scan
-          {target?.scanCount === 1 ? "" : "s"} are kept.
+          Marks this as a real project and makes it active in every environment. Its existing scans are
+          kept.
         </p>
 
         <FormRow
@@ -298,7 +296,7 @@ function ConfirmModal({ target, onClose }: { target: ProjectInEnvironment | null
           htmlFor="confirm-name"
           hint={
             name !== target?.name
-              ? "This renames the project in every environment. If another environment already has a project with this name, this one joins it. Future scans under the old CI name will create a new unconfirmed record. Merge with an alias instead if the CI name is not going to change."
+              ? "This renames the project in every environment. Future scans under the old CI name will create a new unconfirmed project. If the name is already taken, or the CI name is not going to change, merge with an alias instead."
               : "Leave as-is unless the CI name is wrong; this is the name CI posts."
           }
         >
@@ -392,10 +390,10 @@ function MergeModal({ target, onClose }: { target: ProjectInEnvironment | null; 
         <FormError error={mergeApp.error} />
 
         <p className="text-sm text-text-muted">
-          Moves all {formatNumber(target?.scanCount ?? 0)} scan
-          {target?.scanCount === 1 ? "" : "s"} from{" "}
-          <code className="font-mono text-xs text-text-base">{target?.name}</code> into the project
-          you choose, then deletes this record. No SBOM data is lost.
+          Moves the scans of{" "}
+          <code className="font-mono text-xs text-text-base">{target?.name}</code> into the project you
+          choose, in every environment (each scan stays in its own environment), then deletes this project.
+          No SBOM data is lost.
         </p>
 
         <FormRow label="Search" htmlFor="merge-search">

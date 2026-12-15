@@ -6,8 +6,9 @@ import { projectSort, sortDirections } from "@sbom/shared";
 import { useServerSort } from "../../lib/useSort.ts";
 import { formatDayMonthYear, formatNumber, formatRelative, humanizeKey } from "../../lib/format.ts";
 import { useDeleteProject } from "../../lib/mutations.ts";
-import { useProjects, useAttributeDefinitions } from "../../lib/queries.ts";
-import { readEnum, readNumber, readString, useUrlState } from "../../lib/useUrlState.ts";
+import { useProjects, useAttributeDefinitions, useEnvironments, useLastScansEverywhere } from "../../lib/queries.ts";
+import { readEnum, readNumber, readString, readStringList, useUrlState } from "../../lib/useUrlState.ts";
+import { EnvironmentMultiPicker } from "../../components/EnvironmentMultiPicker.tsx";
 import { useDebounced } from "../../lib/useDebounced.ts";
 import { attributeText, ExportTableButton, exportDate, exportList, fetchAllPages } from "../../components/ExportTable.tsx";
 import {
@@ -33,6 +34,10 @@ import { ProjectFormModal } from "./ProjectFormModal.tsx";
 
 const STATUSES = ["", "active", "inactive", "pending_confirmation"] as const;
 
+/** The heading over the environment columns, as on the Projects page's App and Runtime image. */
+const GROUP_HEAD =
+  "border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase";
+
 const spec = {
   defaults: {
     search: "",
@@ -41,6 +46,8 @@ const spec = {
     sortDir: projectSort.defaultDirection,
     sortAttribute: "",
     page: 1,
+    /** Environments whose last scan is shown; empty means all. */
+    environments: [] as string[],
   },
   parse: (p: URLSearchParams) => ({
     search: readString(p, "search"),
@@ -49,6 +56,7 @@ const spec = {
     sortDir: readEnum(p, "sortDir", sortDirections, projectSort.defaultDirection),
     sortAttribute: readString(p, "sortAttribute"),
     page: readNumber(p, "page", 1),
+    environments: readStringList(p, "environments"),
   }),
 };
 
@@ -90,6 +98,23 @@ export function AdminProjectsPage() {
 
   const attributeColumns = (definitions.data ?? []).filter((d) => d.isActive).slice(0, 2);
 
+  /*
+    Projects are platform-wide: every project is in every environment, so the list is the same
+    whichever is chosen. The Environments picker decides which environments' last scans are
+    shown, one column each under Last Scan - never a total across them.
+  */
+  const { data: environmentList } = useEnvironments();
+  const allEnvironments = [...(environmentList?.environments ?? [])].sort(
+    (a, b) => a.stageOrder - b.stageOrder || a.name.localeCompare(b.name),
+  );
+  const shown =
+    state.environments.length === 0
+      ? allEnvironments
+      : allEnvironments.filter((e) => state.environments.includes(e.id));
+  const scans = useLastScansEverywhere((projects.data?.items ?? []).map((p) => p.id));
+  const scanIn = (projectId: string, environmentId: string) =>
+    scans.data?.[projectId]?.find((e) => e.environmentId === environmentId);
+
   return (
     <>
       <Card>
@@ -118,8 +143,12 @@ export function AdminProjectsPage() {
                   ...(definitions.data ?? [])
                     .filter((d) => d.isActive)
                     .map((d) => ({ header: d.label, value: (a: ProjectInEnvironment) => attributeText(a.attributes[d.key]), width: 18 })),
-                  { header: "Scans", value: (a) => a.scanCount, width: 8 },
-                  { header: "Last Scan", value: (a) => exportDate(a.lastScanAt), width: 18 },
+                  // One column per environment shown, as on screen.
+                  ...shown.map((e) => ({
+                    header: `Last Scan – ${e.name}`,
+                    value: (a: ProjectInEnvironment) => exportDate(scanIn(a.id, e.id)?.lastScanAt ?? null),
+                    width: 18,
+                  })),
                   { header: "Created", value: (a) => exportDate(a.createdAt), width: 18 },
                   { header: "Created By", value: (a) => a.createdBy ?? "", width: 28 },
                 ]}
@@ -137,6 +166,16 @@ export function AdminProjectsPage() {
               ariaLabel="Search projects"
             />
           </div>
+          {allEnvironments.length > 1 ? (
+            <EnvironmentMultiPicker
+              environments={allEnvironments}
+              selected={shown.map((e) => e.id)}
+              // Every one ticked is stored as "all", so environments added later show up too.
+              onChange={(ids) =>
+                setState({ environments: ids.length === allEnvironments.length || ids.length === 0 ? [] : ids })
+              }
+            />
+          ) : null}
           <Select
             value={state.status}
             ariaLabel="Filter by status"
@@ -173,7 +212,14 @@ export function AdminProjectsPage() {
               <Table>
                 <thead>
                   <tr>
-                    <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
+                    <th colSpan={2 + attributeColumns.length} className="border-b border-border-base bg-bg-subtle" />
+                    <th colSpan={shown.length} className={GROUP_HEAD}>
+                      Last Scan
+                    </th>
+                    <th colSpan={2} className="border-b border-l border-border-base bg-bg-subtle" />
+                  </tr>
+                  <tr>
+                    <Th wide onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
                       Name
                     </Th>
                     <Th onSort={() => sort.toggle("status")} sorted={sort.stateOf("status")}>
@@ -188,13 +234,16 @@ export function AdminProjectsPage() {
                         {d.label || humanizeKey(d.key)}
                       </Th>
                     ))}
-                    <Th onSort={() => sort.toggle("scanCount")} sorted={sort.stateOf("scanCount")} align="right">
-                      Scans
-                    </Th>
-                    <Th onSort={() => sort.toggle("lastScanAt")} sorted={sort.stateOf("lastScanAt")}>
-                      Last Scan
-                    </Th>
-                    <Th onSort={() => sort.toggle("createdAt")} sorted={sort.stateOf("createdAt")}>
+                    {shown.map((e, i) => (
+                      <Th key={e.id} className={i === 0 ? "border-l border-border-base" : ""}>
+                        {e.name}
+                      </Th>
+                    ))}
+                    <Th
+                      className="border-l border-border-base"
+                      onSort={() => sort.toggle("createdAt")}
+                      sorted={sort.stateOf("createdAt")}
+                    >
                       Created
                     </Th>
                     <Th />
@@ -221,11 +270,32 @@ export function AdminProjectsPage() {
                             : String(app.attributes[d.key])}
                         </Td>
                       ))}
-                      <Td align="right" className="nums">
-                        {formatNumber(app.scanCount)}
-                      </Td>
-                      <Td title={app.lastScanAt ?? ""}>{formatRelative(app.lastScanAt)}</Td>
-                      <Td className="nums" title={app.createdBy ? `Created by ${app.createdBy}` : undefined}>
+                      {shown.map((e, i) => {
+                        const there = scanIn(app.id, e.id);
+                        return (
+                          <Td
+                            key={e.id}
+                            className={i === 0 ? "border-l border-border-base" : ""}
+                            title={
+                              there?.lastScanAt
+                                ? `${formatNumber(there.scanCount)} scan${there.scanCount === 1 ? "" : "s"} in ${e.name}`
+                                : `No SBOM uploaded to ${e.name} yet`
+                            }
+                          >
+                            {there?.lastScanAt ? (
+                              <Link to={projectPath(app.id, e.id)} className="hover:text-accent hover:underline">
+                                {formatRelative(there.lastScanAt)}
+                              </Link>
+                            ) : (
+                              <span className="text-text-faint">{scans.isLoading ? "…" : "never"}</span>
+                            )}
+                          </Td>
+                        );
+                      })}
+                      <Td
+                        className="nums border-l border-border-base"
+                        title={app.createdBy ? `Created by ${app.createdBy}` : undefined}
+                      >
                         {formatDayMonthYear(app.createdAt)}
                       </Td>
                       <Td align="right">
@@ -283,7 +353,7 @@ export function AdminProjectsPage() {
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
         confirmWord={deleteTarget?.name ?? ""}
-        title={`Delete from ${deleteTarget?.environment.name ?? ""}`}
+        title="Delete Project"
         busy={deleteApp.isPending}
         onConfirm={() => {
           if (!deleteTarget) return;
@@ -298,9 +368,8 @@ export function AdminProjectsPage() {
         <p>
           This permanently deletes{" "}
           <strong className="text-text-base">{deleteTarget?.name}</strong> from{" "}
-          <strong className="text-text-base">{deleteTarget?.environment.name}</strong>, with all{" "}
-          <strong className="text-text-base">{formatNumber(deleteTarget?.scanCount ?? 0)}</strong> of its
-          scans there. Other environments keep theirs. There is no undo, and the history cannot be reconstructed.
+          <strong className="text-text-base">every environment</strong>, with all of its scans in each. There is
+          no undo, and the history cannot be reconstructed.
         </p>
         <p>
           If the project is simply no longer built, mark it{" "}

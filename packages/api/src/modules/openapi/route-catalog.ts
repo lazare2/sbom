@@ -11,6 +11,7 @@ import {
   createProjectRequestSchema,
   createGroupRequestSchema,
   createIngestTokenRequestSchema,
+  updateIngestTokenRequestSchema,
   createSquadSchema,
   createSuppressionSchema,
   createUserRequestSchema,
@@ -700,40 +701,47 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     body: updateProjectRequestSchema,
     notes:
       "`squads` and `tribes` are complete lists of names, not additions; a name that does not " +
-      "exist is refused (400) rather than created. Status and other attributes are kept per " +
-      "environment: see PATCH /api/v1/admin/projects/:id/environments/:environment.",
+      "exist is refused (400) rather than created. Status and other attributes: see " +
+      "PATCH /api/v1/admin/projects/:id/environments/:environment, which also applies everywhere.",
+  },
+  "GET /api/v1/admin/projects/scans": {
+    summary: "Each project's last scan in every environment, for Admin -> Projects.",
+    tag: "Admin: projects",
+    auth: "admin",
+    notes:
+      "`?project=<id>` repeated, up to 200. One entry per environment, in stage order, never a " +
+      "total: scans belong to their environment.",
   },
 
   // --- admin: projects in an environment --------------------------------------------------
   "POST /api/v1/admin/environments/:environment/projects": {
-    summary: "Register a project in one environment before any scan arrives.",
+    summary: "Register a project before any scan arrives. It is created in every environment.",
     tag: "Admin: projects",
     auth: "admin",
     body: createProjectRequestSchema,
   },
   "PATCH /api/v1/admin/projects/:id/environments/:environment": {
-    summary: "Change a project's status or attributes in one environment.",
+    summary: "Change a project's status or attributes. Applies in every environment.",
     tag: "Admin: projects",
     auth: "admin",
     body: updateProjectInstanceRequestSchema,
     notes:
-      "Status and attributes apply in this environment only. `name`, `squad` and `tribe` are still " +
-      "accepted here and apply to the project in every environment; prefer " +
-      "PATCH /api/v1/admin/projects/:id for those. Clearing a required attribute is refused.",
+      "Projects are platform-wide: status, attributes, name, squad and tribe apply to the project in " +
+      "every environment, whichever environment the address names. Clearing a required attribute is refused.",
   },
   "DELETE /api/v1/admin/projects/:id/environments/:environment": {
-    summary: "Delete a project and its scan history from one environment. Others keep theirs.",
+    summary: "Delete a project and its scan history, in every environment.",
     tag: "Admin: projects",
     auth: "admin",
   },
   "POST /api/v1/admin/projects/:id/environments/:environment/confirm": {
-    summary: "Accept an auto-created project, optionally renaming it.",
+    summary: "Accept an auto-created project, in every environment, optionally renaming it.",
     tag: "Admin: projects",
     auth: "admin",
     body: confirmProjectRequestSchema,
   },
   "POST /api/v1/admin/projects/:id/environments/:environment/merge": {
-    summary: "Merge this project into another in the same environment, moving its scan history.",
+    summary: "Merge this project into another, moving its scans in every environment.",
     tag: "Admin: projects",
     auth: "admin",
     body: mergeProjectRequestSchema,
@@ -742,12 +750,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "without a record 'where did this app go' is unanswerable.",
   },
   "POST /api/v1/admin/projects/:id/environments/:environment/aliases": {
-    summary: "Add an alias, so a differently-named CI job lands here.",
+    summary: "Add an alias, so a differently-named CI job lands on this project. Applies in every environment.",
     tag: "Admin: projects",
     auth: "admin",
   },
   "DELETE /api/v1/admin/projects/:id/environments/:environment/aliases/:aliasName": {
-    summary: "Remove an alias.",
+    summary: "Remove an alias, in every environment.",
     tag: "Admin: projects",
     auth: "admin",
   },
@@ -999,7 +1007,9 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Admin: tribes",
     auth: "admin",
     body: setTribeSquadsSchema,
-    notes: "A squad can sit under several tribes. Members of every squad listed see the tribe's projects.",
+    notes:
+      "A squad belongs to one tribe: a squad added here leaves any other tribe it was in. Squads already " +
+      "listed keep other tribes they had from before. Members of every squad listed see the tribe's projects.",
   },
   "PUT /api/v1/admin/tribes/:id/projects": {
     summary: "Replace the projects assigned to a tribe directly.",
@@ -1101,6 +1111,17 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     notes:
       "Bind it to an environment: a bound token cannot write into another estate, which makes " +
       "the pipeline unable to put a test build into production's inventory.",
+  },
+  "PATCH /api/v1/admin/ingest-tokens/:id": {
+    summary: "Change a CI token's description, or which environment it uploads to.",
+    tag: "Admin: platform",
+    auth: "admin",
+    body: updateIngestTokenRequestSchema,
+    notes:
+      "Send `description`, `environmentId`, or both; what is left out is kept. " +
+      "`environmentId: null` unties it: every upload must then name its environment. The secret " +
+      "stays the same and the change applies from the next upload. Tokens from INGEST_TOKENS have no " +
+      "row and cannot be changed here.",
   },
   "DELETE /api/v1/admin/ingest-tokens/:id": {
     summary: "Revoke a CI ingest token, or delete it.",

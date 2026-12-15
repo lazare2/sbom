@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { rootCertificates } from "node:tls";
 import {
   AndFilter,
   Client,
@@ -22,6 +19,10 @@ import {
   type DirectorySecurity,
 } from "@sbom/shared";
 import { DirectoryError, type DirectoryConnector, type PasswordCheck } from "./connector.js";
+import { readCaFolder, subjectOf, trustedCertificates } from "../../lib/ca-certificates.js";
+import { servedChain, type ServedCertificate } from "./server-chain.js";
+
+export { trustedCertificates };
 
 /**
  * Active Directory over LDAP.
@@ -92,24 +93,6 @@ export function isDisabled(userAccountControl: string | null): boolean {
   return Number.isFinite(n) && (n & ACCOUNTDISABLE) !== 0;
 }
 
-/** CA certificates trusted besides the public ones: every PEM file in `dir`, plus `extra`. */
-export function trustedCertificates(dir: string | null, extra: string | null | undefined): string[] {
-  const found: string[] = [];
-  if (dir) {
-    try {
-      for (const name of readdirSync(dir)) {
-        if (!/\.(pem|crt|cer)$/i.test(name)) continue;
-        const text = readFileSync(join(dir, name), "utf8");
-        if (text.includes("-----BEGIN CERTIFICATE-----")) found.push(text);
-      }
-    } catch {
-      // No folder: only the public authorities and the pasted certificate.
-    }
-  }
-  if (extra && extra.trim() !== "") found.push(extra);
-  return [...rootCertificates, ...found];
-}
-
 function text(entry: Entry, attribute: string): string | null {
   const v = entry[attribute];
   if (v === undefined) return null;
@@ -138,6 +121,20 @@ export function explain(error: unknown): DirectoryError {
   }
   if (error instanceof NoSuchObjectError) {
     return new DirectoryError("base_dn_not_found", "The base DN does not exist in this directory.", message);
+  }
+  /*
+    A referral (LDAP result 10, AD's "0000202B: RefErr"): the base DN names a place outside this
+    domain, and the server points elsewhere. Nearly always a base DN with parts missing, such as
+    DC=corp for corp.example.com.
+  */
+  if ((error as { code?: unknown })?.code === 10 || /RefErr|0000202B/.test(message)) {
+    return new DirectoryError("base_dn_not_found", "The base DN is not in this domain.", message);
+  }
+  if (code === "CERT_HAS_EXPIRED") {
+    return new DirectoryError("tls_untrusted", "The server's certificate has expired.", `${code}: ${message}`);
+  }
+  if (code === "CERT_NOT_YET_VALID") {
+    return new DirectoryError("tls_untrusted", "The server's certificate is not valid yet. Check the clocks.", `${code}: ${message}`);
   }
   if (/CERT|SELF_SIGNED|UNABLE_TO_(GET|VERIFY)/.test(code)) {
     return new DirectoryError("tls_untrusted", "The server's certificate is not trusted.", `${code}: ${message}`);
@@ -175,12 +172,13 @@ const HINTS: Record<DirectoryDiagnosis["code"], string | null> = {
   unreachable:
     "Check the server name and port (636 for LDAPS, 389 for StartTLS and plain), and that the firewall lets this installation reach it. On Windows Server the request comes from the platform's virtual machine.",
   tls_untrusted:
-    "Put your organization's root CA certificate in the installation's ca folder (or paste it here), and use the name the certificate was issued for.",
+    "Put the CA that issued the server's certificate in the installation's ca folder (or paste it here), with the root CA above it if they differ, and use the name the certificate was issued for. PEM or DER (.cer) files both work.",
   tls_failed: null,
   encryption_required: "Use StartTLS on 389 or LDAPS on 636. This server allows signing in over an encrypted connection only.",
   bind_rejected:
     "Check the account (user@domain, DOMAIN\\name or its DN) and the password. An expired or locked password is refused the same way.",
-  base_dn_not_found: "Use your domain's base, e.g. DC=corp,DC=example.",
+  base_dn_not_found:
+    "Write the whole domain, one DC= per part: corp.example.com is DC=corp,DC=example,DC=com. Detect, next to the field, fills it in from the server.",
   search_failed: "The account may lack read rights there. A normal domain account can read users and groups.",
 };
 
@@ -235,6 +233,7 @@ export class LdapConnector implements DirectoryConnector {
         return await work(client, entry);
       } catch (error) {
         last = explain(error);
+        if (last.code === "tls_untrusted" && host) last = await this.whyUntrusted(last, host, Number(port), ca);
         // Another server can help only when this one could not be reached or not secured;
         // a wrong password or base is wrong everywhere.
         if (!["unreachable", "tls_failed", "tls_untrusted", "encryption_required"].includes(last.code)) throw last;
@@ -243,6 +242,22 @@ export class LdapConnector implements DirectoryConnector {
       }
     }
     throw last ?? new DirectoryError("not_configured", "No server is configured.");
+  }
+
+  /**
+   * Adds to a refused certificate what the server sent and what this installation trusts, so the
+   * message names the missing CA. The usual cause, once the root is in place, is a server that
+   * does not send the intermediate CA between its certificate and the root.
+   */
+  private async whyUntrusted(error: DirectoryError, host: string, port: number, ca: string[]): Promise<DirectoryError> {
+    if (/expired|not valid yet/.test(error.message)) return error;
+    const chain = await servedChain(host, port, this.security);
+    const folder = readCaFolder(this.caDir).report;
+    const pasted = this.conn.caCertificate?.trim() ? subjectOf(this.conn.caCertificate) : null;
+    const trustedSubjects = new Set(
+      ca.map((pem) => subjectOf(pem)).filter((x): x is string => x !== null).map(normalizeDn),
+    );
+    return untrustedExplained(error, chain, folder, pasted, trustedSubjects);
   }
 
   private async search(client: Client, filter: string | Filter, attributes: string[], sizeLimit = 0, base = this.conn.baseDn): Promise<Entry[]> {
@@ -323,6 +338,15 @@ export class LdapConnector implements DirectoryConnector {
         at,
       };
     }
+  }
+
+  /** The domain's base DN, read from the server's root entry (defaultNamingContext). */
+  async detectBaseDn(): Promise<{ baseDn: string | null; server: string }> {
+    return this.session(async (client, server) => {
+      const { searchEntries } = await client.search("", { scope: "base", filter: "(objectClass=*)", attributes: ["defaultNamingContext"] });
+      const entry = searchEntries[0];
+      return { baseDn: entry ? text(entry, "defaultNamingContext") : null, server };
+    });
   }
 
   async findGroups(query: string, limit = 25): Promise<DirectoryGroup[]> {
@@ -462,4 +486,42 @@ export class LdapConnector implements DirectoryConnector {
       throw explain(error);
     });
   }
+}
+
+/** Distinguished names compared without spacing or case differences. */
+function normalizeDn(dn: string): string {
+  return dn.replace(/\s*,\s*/g, ",").toLowerCase();
+}
+
+/** The refused-certificate error, with the served chain and the trusted CAs in words. */
+export function untrustedExplained(
+  error: DirectoryError,
+  chain: ServedCertificate[] | null,
+  folder: { loaded: { file: string; subject: string | null }[]; skipped: string[] },
+  pasted: string | null,
+  trustedSubjects: Set<string>,
+): DirectoryError {
+  const lines: string[] = [];
+  let summary = error.message;
+  if (chain && chain.length > 0) {
+    const leaf = chain[0]!;
+    lines.push(`The server sent: ${chain.map((c, i) => `${i + 1}. ${c.subject} (issued by ${c.issuer})`).join("; ")}.`);
+    // The first issuer in the chain that is neither sent nor trusted is the one missing.
+    const sent = new Set(chain.map((c) => normalizeDn(c.subject)));
+    const missing = chain.find((c) => !sent.has(normalizeDn(c.issuer)) && !trustedSubjects.has(normalizeDn(c.issuer)));
+    if (missing) {
+      summary = `The server's certificate is not trusted: its issuer, ${missing.issuer}, is not among the trusted CA certificates.`;
+    } else if (chain.length === 1 && normalizeDn(leaf.subject) === normalizeDn(leaf.issuer)) {
+      summary = "The server's certificate is self-signed and not trusted.";
+    }
+  }
+  if (folder.loaded.length > 0) {
+    lines.push(`Trusted from the ca folder: ${folder.loaded.map((c) => `${c.subject ?? "unreadable certificate"} (${c.file})`).join("; ")}.`);
+  } else {
+    lines.push("No certificates were found in the ca folder.");
+  }
+  if (folder.skipped.length > 0) lines.push(`Not certificates, so ignored: ${folder.skipped.join(", ")}.`);
+  if (pasted) lines.push(`Pasted on this screen: ${pasted}.`);
+  if (error.detail) lines.push(error.detail);
+  return new DirectoryError(error.code, summary, lines.join("\n"));
 }

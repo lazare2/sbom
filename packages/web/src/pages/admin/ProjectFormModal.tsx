@@ -68,7 +68,8 @@ export function ProjectFormModal({
     e.preventDefault();
     try {
       if (existing) {
-        // Name, squads and tribes belong to the project everywhere; the rest to this environment.
+        // Everything here belongs to the project and the server writes it to every environment.
+        // Name, squads and tribes go through the project address, the rest through this one.
         const { squad, tribe, ...own } = attributes;
         const everywhere = {
           ...(renaming ? { name } : {}),
@@ -154,7 +155,7 @@ export function ProjectFormModal({
           <FormRow
             label="Status"
             htmlFor="app-status"
-            hint={`Applies in ${existing?.environment.name ?? "this environment"} only. Inactive projects are hidden from the default list but keep their full scan history.`}
+            hint="Applies in every environment. Inactive projects are hidden from the default list but keep their full scan history."
           >
             <Select
               id="app-status"
@@ -169,12 +170,11 @@ export function ProjectFormModal({
         )}
 
         <div className="border-t border-border-base pt-3">
-          {existing ? (
-            <p className="mb-2 text-xs text-text-muted">
-              Squad and tribe apply in every environment. The other attributes apply in{" "}
-              {existing.environment.name} only.
-            </p>
-          ) : null}
+          <p className="mb-2 text-xs text-text-muted">
+            {existing
+              ? "Changes apply in every environment."
+              : "The project is created in every environment. Each environment gets its own scans."}
+          </p>
           <AttributeFields
             definitions={definitions.data ?? []}
             values={attributes}

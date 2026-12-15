@@ -5,7 +5,6 @@ import type { AccessRequest, UserSummary } from "@sbom/shared";
 import { sortDirections, userSort } from "@sbom/shared";
 import { useServerSort } from "../../lib/useSort.ts";
 import { useAuth } from "../../auth/AuthProvider.tsx";
-import { SquadBadges } from "../../components/SquadBadges.tsx";
 import { ExportTableButton, exportDate, exportList, fetchAllPages } from "../../components/ExportTable.tsx";
 import { formatDate, formatRelative } from "../../lib/format.ts";
 import {
@@ -24,21 +23,19 @@ import {
   useUsers,
 } from "../../lib/queries.ts";
 import { UserAccessDialog } from "./UserAccessDialog.tsx";
-import { RoleChips, UserRolesPanel } from "./UserRolesPanel.tsx";
+import { RoleChips } from "./UserRolesPanel.tsx";
 import { readEnum, readNumber, readString, useUrlState } from "../../lib/useUrlState.ts";
 import {
   Badge,
   Button,
   Card,
   CardHeader,
-  Checkbox,
   ConfirmDeleteModal,
   EmptyState,
   ErrorBanner,
   FormError,
   FormRow,
   LoadingBlock,
-  MenuButton,
   Modal,
   Pagination,
   SecretReveal,
@@ -129,8 +126,6 @@ function AccountsTab() {
   const [accessTarget, setAccessTarget] = useState<UserSummary | null>(null);
   const [methodTarget, setMethodTarget] = useState<UserSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<UserSummary | null>(null);
-  const [nameTarget, setNameTarget] = useState<UserSummary | null>(null);
-  const [rolesTarget, setRolesTarget] = useState<UserSummary | null>(null);
   const roleName = useRoleName();
   /** Shown once, after a create or reset. Cleared when the modal closes. */
   const [issued, setIssued] = useState<{ email: string; password: string } | null>(null);
@@ -344,7 +339,8 @@ function AccountsTab() {
         ) : (
           <>
             <TableWrap>
-              <Table>
+              {/* Not clickable: everything about an account is behind Manage. */}
+              <Table rowPopup={false}>
                 <thead>
                   <tr>
                     <Th onSort={() => sort.toggle("email")} sorted={sort.stateOf("email")}>
@@ -373,8 +369,6 @@ function AccountsTab() {
                     <Th onSort={() => sort.toggle("createdAt")} sorted={sort.stateOf("createdAt")}>
                       Created
                     </Th>
-                    {/* Not sortable: the grants are per user and not part of the list query. */}
-                    <Th>Access</Th>
                     {/* Sized to its buttons: unsized, automatic layout squeezes it to nothing and they spill off the edge. */}
                     <Th width="150px" className="sticky right-0 z-10" />
                   </tr>
@@ -430,17 +424,7 @@ function AccountsTab() {
                           </span>
                         </Td>
                         <Td>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActionError(null);
-                              setRolesTarget(u);
-                            }}
-                            title="Change roles"
-                            className="rounded-md p-1 -m-1 text-left hover:bg-bg-subtle"
-                          >
-                            <RoleChips user={u} name={roleName} />
-                          </button>
+                          <RoleChips user={u} name={roleName} scopes={false} />
                         </Td>
                         <Td>
                           {u.isActive ? (
@@ -454,80 +438,17 @@ function AccountsTab() {
                           {u.activeSessions}
                         </Td>
                         <Td title={u.createdAt} className="whitespace-nowrap">{formatDate(u.createdAt)}</Td>
-                        <Td>
-                          <AccessCell
-                            user={u}
-                            onEdit={() => {
+                        <Td align="right" className="sticky right-0 bg-bg-raised shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.15)]">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => {
                               setActionError(null);
                               setAccessTarget(u);
                             }}
-                          />
-                        </Td>
-                        <Td align="right" className="sticky right-0 bg-bg-raised shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.15)]">
-                          <div className="flex flex-nowrap justify-end gap-1.5 whitespace-nowrap [&_button]:whitespace-nowrap">
-                            {/* The everyday action as a button; the rest in one menu, so a row stays one line high. */}
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              onClick={() => {
-                                setActionError(null);
-                                setRolesTarget(u);
-                              }}
-                            >
-                              Roles
-                            </Button>
-                            <MenuButton
-                              ariaLabel={`More actions for ${u.email}`}
-                              items={[
-                                {
-                                  label: "Edit name",
-                                  onSelect: () => {
-                                    setActionError(null);
-                                    setNameTarget(u);
-                                  },
-                                },
-                                // Only for a password account: a directory account has none to reset.
-                                ...(u.authProvider === "local"
-                                  ? [
-                                      {
-                                        label: "Reset password",
-                                        onSelect: () => {
-                                          setIssued(null);
-                                          setActionError(null);
-                                          setResetTarget(u);
-                                        },
-                                      },
-                                    ]
-                                  : []),
-                                {
-                                  label: "Sign-in method",
-                                  onSelect: () => {
-                                    setIssued(null);
-                                    setActionError(null);
-                                    setMethodTarget(u);
-                                  },
-                                },
-                                // Your own status and account are not yours to change: the API refuses it.
-                                ...(!isSelf
-                                  ? [
-                                      {
-                                        label: u.isActive ? "Deactivate" : "Reactivate",
-                                        disabled: updateUser.isPending,
-                                        onSelect: () => void toggleActive(u),
-                                      },
-                                      {
-                                        label: "Delete",
-                                        danger: true,
-                                        onSelect: () => {
-                                          setActionError(null);
-                                          setDeleteTarget(u);
-                                        },
-                                      },
-                                    ]
-                                  : []),
-                              ]}
-                            />
-                          </div>
+                          >
+                            Manage
+                          </Button>
                         </Td>
                       </Tr>
                     );
@@ -548,21 +469,30 @@ function AccountsTab() {
         )}
       </Card>
 
-      <UserAccessDialog target={accessTarget} onClose={() => setAccessTarget(null)} />
-
-      {rolesTarget ? (
-        <UserRolesPanel
-          key={rolesTarget.id}
-          user={rolesTarget}
-          isSelf={rolesTarget.id === me?.id}
-          onClose={() => setRolesTarget(null)}
-        />
-      ) : null}
-
-      <EditNameModal
-        key={nameTarget?.id ?? "none"}
-        target={nameTarget}
-        onClose={() => setNameTarget(null)}
+      {/* The fresh row, so Details shows a change (deactivated, renamed) as soon as it is saved. */}
+      <UserAccessDialog
+        key={accessTarget?.id ?? "none"}
+        target={accessTarget ? (users.data?.items.find((x) => x.id === accessTarget.id) ?? accessTarget) : null}
+        isSelf={accessTarget?.id === me?.id}
+        onClose={() => setAccessTarget(null)}
+        actions={{
+          onDelete: (u) => {
+            setActionError(null);
+            setDeleteTarget(u);
+          },
+          onResetPassword: (u) => {
+            setIssued(null);
+            setActionError(null);
+            setResetTarget(u);
+          },
+          onChangeSignIn: (u) => {
+            setIssued(null);
+            setActionError(null);
+            setMethodTarget(u);
+          },
+          onToggleActive: (u) => void toggleActive(u),
+          toggling: updateUser.isPending,
+        }}
       />
 
       {/*
@@ -622,7 +552,10 @@ function AccountsTab() {
           if (!deleteTarget) return;
           setActionError(null);
           deleteUser.mutate(deleteTarget.id, {
-            onSuccess: () => setDeleteTarget(null),
+            onSuccess: () => {
+              setDeleteTarget(null);
+              setAccessTarget(null);
+            },
             onError: (err) => setActionError(err),
           });
         }}
@@ -1123,133 +1056,7 @@ function ResetPasswordModal({
   );
 }
 
-/**
- * What this account can reach, in the list.
- *
- * An administrator is shown as reaching everything rather than as a list of ticked boxes,
- * because that is what the role means: an admin gains an environment created tomorrow,
- * whereas a user granted every environment today does not. Rendering the two identically
- * would hide a difference that only shows up weeks later, when a new estate is invisible to
- * half the people who expected to see it.
- *
- * The grants themselves are not in the list payload and are deliberately not fetched per
- * row - twenty-five rows would mean twenty-five requests to render a column. They are read
- * when the editor opens.
- */
-function AccessCell({ user, onEdit }: { user: UserSummary; onEdit: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {/*
-        The button comes first, so it sits in the same place on every row whatever the badges
-        after it say. One label for both states: what the control needs to say is what pressing
-        it does; the badges already describe the grants.
-      */}
-      <Button size="sm" onClick={onEdit}>
-        Edit Access
-      </Button>
-      {/*
-        Administrators get the badge and the button, not the badge alone.
-
-        The badge is the honest summary -- the role reaches everything, whatever is stored --
-        but withholding the button made the one column that is a control look like a column of
-        text on half the rows, and left no way to see or pre-set the grants that would apply if
-        the account were ever demoted. The dialog says all of that in a sentence.
-      */}
-      {user.role === "admin" ? (
-        <Badge
-          tone="accent"
-          title="Administrators reach every environment, group and project, including ones created later."
-        >
-          Everything
-        </Badge>
-      ) : null}
-      {/*
-        Whether the account is narrowed is worth a badge; *what* it is narrowed to is not,
-        because it cannot be rendered honestly here. The grants are not in the list payload
-        and fetching them per row would mean twenty-five requests to draw one column - and a
-        count of groups would be the misleading half of the answer anyway, since groups
-        overlap and say nothing about how many projects they reach.
-      */}
-      {/*
-        "No access" outranks "Restricted": it is the state of every account directory sign-in
-        has just created, and the one an administrator scanning this column is looking for.
-      */}
-      {user.role !== "admin" && !user.hasAccess ? (
-        <Badge tone="danger" title="This account can sign in but reaches no project yet.">
-          No access
-        </Badge>
-      ) : user.role !== "admin" && user.projectAccessRestricted ? (
-        <Badge tone="warn" title="This account sees only the groups and projects granted to it.">
-          Restricted
-        </Badge>
-      ) : null}
-      <SquadBadges squads={user.squads} />
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
-
-/**
- * Correcting a person's name.
- *
- * Its own small dialog rather than inline cells: the table is already wide, and a name typed
- * into a cell and lost to a stray click is worse than one more modal. A directory account's
- * name arrives from its first sign-in; anything typed here wins from then on.
- */
-function EditNameModal({ target, onClose }: { target: UserSummary | null; onClose: () => void }) {
-  const update = useUpdateUser();
-  const [firstName, setFirstName] = useState(target?.firstName ?? "");
-  const [lastName, setLastName] = useState(target?.lastName ?? "");
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    if (!target) return;
-    try {
-      await update.mutateAsync({
-        id: target.id,
-        body: { firstName: firstName.trim() || null, lastName: lastName.trim() || null },
-      });
-      onClose();
-    } catch {
-      // Rendered from the mutation's error state.
-    }
-  }
-
-  return (
-    <Modal
-      open={target !== null}
-      onClose={onClose}
-      title={target ? `Name for ${target.email}` : "Name"}
-      footer={
-        <>
-          <Button onClick={onClose} disabled={update.isPending}>
-            Cancel
-          </Button>
-          <Button variant="primary" type="submit" form="edit-name-form" disabled={update.isPending}>
-            {update.isPending ? "Saving…" : "Save"}
-          </Button>
-        </>
-      }
-    >
-      <form id="edit-name-form" onSubmit={save} className="space-y-3" noValidate>
-        <FormError error={update.error} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <FormRow label="First name" htmlFor="edit-first-name">
-            <TextInput id="edit-first-name" value={firstName} onChange={setFirstName} autoFocus />
-          </FormRow>
-          <FormRow label="Last name" htmlFor="edit-last-name">
-            <TextInput id="edit-last-name" value={lastName} onChange={setLastName} />
-          </FormRow>
-        </div>
-        <p className="text-xs text-text-faint">
-          Leave a field empty to clear it. Names are for people reading this list; nobody signs in
-          with them.
-        </p>
-      </form>
-    </Modal>
-  );
-}
 
 // ---------------------------------------------------------------------------
 
@@ -1363,7 +1170,7 @@ function AccessRequestsCard({
         </div>
       ) : (
         <TableWrap>
-          <Table>
+          <Table rowPopup={false}>
             <thead>
               <Tr>
                 <Th>Person</Th>

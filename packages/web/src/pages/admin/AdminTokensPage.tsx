@@ -7,6 +7,7 @@ import {
   useCreateIngestToken,
   useDeleteIngestToken,
   useRevokeIngestToken,
+  useUpdateIngestToken,
 } from "../../lib/mutations.ts";
 import { useIngestTokens } from "../../lib/queries.ts";
 import { useEnvironment } from "../../environments/EnvironmentProvider.tsx";
@@ -20,9 +21,9 @@ function tokenEnvironment(t: IngestTokenSummary): { label: string; hint: string;
   }
   if (t.source === "env") {
     return {
-      label: "Default environment",
-      hint: "Set in INGEST_TOKENS, so it cannot be tied to one. Uploads go to the default environment unless they name another.",
-      unbound: false,
+      label: "Any environment",
+      hint: "Set in INGEST_TOKENS, so it cannot be tied to one here. Every upload must name its environment with an `environment` field.",
+      unbound: true,
     };
   }
   return { label: "Any environment", hint: "Every upload must name its environment with an `environment` field.", unbound: true };
@@ -40,6 +41,7 @@ import {
   Modal,
   SecretReveal,
   Select,
+  Textarea,
   Table,
   TableWrap,
   Td,
@@ -64,6 +66,7 @@ import {
  */
 const TOKEN_COLUMNS = {
   name: "text",
+  description: "text",
   source: "text",
   status: "text",
   lastUsedAt: "date",
@@ -77,6 +80,8 @@ export function AdminTokensPage() {
   const [createOpen, setCreateOpen] = useState(false);
   /** The token awaiting confirmation of deletion, held whole so the dialog can name it. */
   const [deleteTarget, setDeleteTarget] = useState<IngestTokenSummary | null>(null);
+  /** The token whose description or environment is being changed. */
+  const [editTarget, setEditTarget] = useState<IngestTokenSummary | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
 
   const sort = useClientSort(
@@ -85,6 +90,8 @@ export function AdminTokensPage() {
     { sortBy: "name" },
     (token, field) => {
       switch (field) {
+        case "description":
+          return token.description;
         case "source":
           return token.source;
         // Sorts on the word the cell shows, so the order matches what is on screen rather
@@ -131,6 +138,7 @@ export function AdminTokensPage() {
                 rows={sort.rows}
                 columns={[
                   { header: "Name", value: (t) => t.name, width: 28 },
+                  { header: "Description", value: (t) => t.description ?? "", width: 48 },
                   { header: "Ends In", value: (t) => t.tokenSuffix, width: 10 },
                   { header: "Environment", value: (t) => tokenEnvironment(t).label, width: 20 },
                   { header: "Defined In", value: (t) => (t.source === "env" ? "Environment" : "Database"), width: 12 },
@@ -169,6 +177,9 @@ export function AdminTokensPage() {
                   <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
                     Name
                   </Th>
+                  <Th wide onSort={() => sort.toggle("description")} sorted={sort.stateOf("description")}>
+                    Description
+                  </Th>
                   {/* The visible suffix is four characters of random hex; ordering it is noise. */}
                   <Th>Token</Th>
                   <Th>Environment</Th>
@@ -184,13 +195,20 @@ export function AdminTokensPage() {
                   <Th onSort={() => sort.toggle("createdAt")} sorted={sort.stateOf("createdAt")}>
                     Created
                   </Th>
-                  <Th width="150px" />
+                  <Th />
                 </tr>
               </thead>
               <tbody>
                 {sort.rows.map((token) => (
                   <Tr key={token.id ?? `env-${token.name}`}>
                     <Td className="font-medium text-text-base">{token.name}</Td>
+                    <Td title={token.description ?? undefined}>
+                      {token.description ? (
+                        <span className="text-text-muted">{token.description}</span>
+                      ) : (
+                        <span className="text-text-faint">–</span>
+                      )}
+                    </Td>
                     <Td>
                       <code className="font-mono text-xs text-text-muted">…{token.tokenSuffix}</code>
                     </Td>
@@ -230,6 +248,17 @@ export function AdminTokensPage() {
                     <Td>{token.createdAt ? formatDate(token.createdAt) : " - "}</Td>
                     <Td align="right">
                       <div className="flex min-h-[25px] items-center justify-end gap-1.5">
+                        {token.source === "db" ? (
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              setActionError(null);
+                              setEditTarget(token);
+                            }}
+                          >
+                            Edit
+                          </Button>
+                        ) : null}
                         {token.source === "db" && token.isActive ? (
                           <Button size="sm" variant="ghost" onClick={() => void handleRevoke(token)} disabled={revoke.isPending}>
                             Revoke
@@ -263,6 +292,7 @@ export function AdminTokensPage() {
       </Card>
 
       <CreateTokenModal open={createOpen} onClose={() => setCreateOpen(false)} />
+      <TokenEditModal token={editTarget} onClose={() => setEditTarget(null)} />
 
       <Modal
         open={deleteTarget !== null}
@@ -308,10 +338,106 @@ export function AdminTokensPage() {
   );
 }
 
+/**
+ * Changes which environment a token uploads to. The secret stays the same, so CI needs no change
+ * unless the new setting refuses what the pipeline sends - which the window says before saving.
+ */
+function TokenEditModal({ token, onClose }: { token: IngestTokenSummary | null; onClose: () => void }) {
+  const save = useUpdateIngestToken();
+  const { environments } = useEnvironment();
+  const [choice, setChoice] = useState<string | null>(null);
+  const [descriptionEdit, setDescriptionEdit] = useState<string | null>(null);
+  const current = token?.environmentId ?? ANY_ENVIRONMENT;
+  const value = choice ?? current;
+  const target = environments.find((e) => e.id === value);
+  const was = token?.environmentName ?? "any environment";
+  const description = descriptionEdit ?? token?.description ?? "";
+  const descriptionChanged = description.trim() !== (token?.description ?? "");
+  const environmentChanged = value !== current;
+
+  function close() {
+    setChoice(null);
+    setDescriptionEdit(null);
+    save.reset();
+    onClose();
+  }
+
+  return (
+    <Modal
+      open={token !== null}
+      onClose={close}
+      title={`Edit Token ${token?.name ?? ""}`}
+      footer={
+        <>
+          <Button onClick={close} disabled={save.isPending}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={(!environmentChanged && !descriptionChanged) || save.isPending}
+            onClick={() => {
+              if (!token?.id) return;
+              save.mutate(
+                {
+                  id: token.id,
+                  ...(environmentChanged ? { environmentId: value === ANY_ENVIRONMENT ? null : value } : {}),
+                  ...(descriptionChanged ? { description: description.trim() || null } : {}),
+                },
+                { onSuccess: close },
+              );
+            }}
+          >
+            {save.isPending ? "Saving…" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <FormError error={save.error} />
+        <FormRow label="Description" htmlFor="token-edit-description" hint="What the token is for, such as which pipeline or team uses it.">
+          <Textarea id="token-edit-description" value={description} onChange={setDescriptionEdit} rows={2} />
+        </FormRow>
+        <p className="text-sm text-text-muted">
+          <strong className="text-text-base">{token?.name}</strong> uploads to{" "}
+          <strong className="text-text-base">{was}</strong> now. The token itself stays the same, so nothing in CI
+          needs to be replaced. The change applies from its next upload.
+        </p>
+        <FormRow label="Environment">
+          <Select
+            ariaLabel="Environment"
+            value={value}
+            onChange={setChoice}
+            options={[
+              ...environments.map((e) => ({ value: e.id, label: e.name })),
+              { value: ANY_ENVIRONMENT, label: "Any environment (upload names it)" },
+            ]}
+          />
+        </FormRow>
+        {environmentChanged ? (
+          <div className="rounded-md border border-warn bg-warn-subtle px-3 py-2 text-xs text-warn">
+            {value === ANY_ENVIRONMENT ? (
+              <>
+                Uploads with this token that do not send <code className="font-mono">environment=</code> will be
+                refused (400) until the pipeline names one. A leaked token could then write to every environment.
+              </>
+            ) : (
+              <>
+                Uploads that send no environment will go to <strong>{target?.name}</strong>. Uploads that name a
+                different environment will be refused (403).
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
 function CreateTokenModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const createToken = useCreateIngestToken();
   const { environments, current } = useEnvironment();
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
   const [envChoice, setEnvChoice] = useState<string | null>(null);
   const environmentId = envChoice ?? current.id;
   const [issuedAny, setIssuedAny] = useState(false);
@@ -319,6 +445,7 @@ function CreateTokenModal({ open, onClose }: { open: boolean; onClose: () => voi
 
   function close() {
     setName("");
+    setDescription("");
     setEnvChoice(null);
     setIssued(null);
     createToken.reset();
@@ -331,6 +458,7 @@ function CreateTokenModal({ open, onClose }: { open: boolean; onClose: () => voi
       const result = await createToken.mutateAsync({
         name,
         environmentId: environmentId === ANY_ENVIRONMENT ? null : environmentId,
+        description: description.trim() || null,
       });
       setIssuedAny(environmentId === ANY_ENVIRONMENT);
       setIssued({ name: result.token.name, token: result.plaintext });
@@ -403,6 +531,13 @@ curl -f -X POST "$SBOM_URL/api/v1/scans" \\
             hint="Identifies the CI system. Recorded on every scan it submits, so keep it recognisable - e.g. jenkins-prod."
           >
             <TextInput id="token-name" value={name} onChange={setName} placeholder="jenkins" autoFocus required />
+          </FormRow>
+          <FormRow
+            label="Description (optional)"
+            htmlFor="token-description"
+            hint="What the token is for, such as which pipeline or team uses it."
+          >
+            <Textarea id="token-description" value={description} onChange={setDescription} rows={2} />
           </FormRow>
           <FormRow
             label="Environment"

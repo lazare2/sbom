@@ -1,4 +1,5 @@
 import { open } from "node:fs/promises";
+import { XRAY_NAMING } from "./xray-coordinates.js";
 import type { FastifyBaseLogger } from "fastify";
 import type { VulnScanner, VulnScannerSettings, VulnScannerStatus, VulnDbUpdateOutcome } from "@sbom/shared";
 import { vulnScanners, VULN_SCANNER_LABELS } from "@sbom/shared";
@@ -196,7 +197,11 @@ export class CompositeScanner implements VulnerabilityScanner {
 
   /** Which scanners and which database builds the current findings come from. */
   private fingerprint(usable: MemberState[]): string {
-    return [...usable.map((s) => `${s.name}@${s.db.builtAt!.toISOString()}`).sort(), `merge@${MERGE_RULES}`].join("|");
+    const parts = [...usable.map((s) => `${s.name}@${s.db.builtAt!.toISOString()}`).sort(), `merge@${MERGE_RULES}`];
+    // Packages sent to Xray under names it did not know came back "nothing found"; a change
+    // in how names are written must match them all again.
+    if (usable.some((s) => s.name === "xray")) parts.push(`xray-names@${XRAY_NAMING}`);
+    return parts.join("|");
   }
 
   async watermark(): Promise<Date | null> {

@@ -4,6 +4,7 @@ import {
   directoryPasswordSignInSchema,
   directoryRulePreviewSchema,
   directoryTestRequestSchema,
+  directoryDetectRequestSchema,
   directorySyncRequestSchema,
   directorySyncSettingsSchema,
   linkSquadToDirectorySchema,
@@ -77,6 +78,16 @@ export const directoryModule: PlatformModule = {
         "encryption_required, bind_rejected, base_dn_not_found ...) with a hint. With no body, tests the saved " +
         "connection and keeps the result for the admin screen. With { connection }, tests that one without " +
         "saving it (an omitted password means the saved one) and keeps nothing. Gives up after 45 seconds.",
+    },
+    "POST /api/v1/admin/directory/detect-base-dn": {
+      summary: "Asks the directory server for its domain (defaultNamingContext), to fill in the base DN.",
+      tag: "Directory",
+      auth: "admin",
+      body: directoryDetectRequestSchema,
+      notes:
+        "Always 200: { ok, baseDn, server, message, hint }. With no body, asks through the saved connection; " +
+        "with { connection }, through that one (base DN may be empty; an omitted password means the saved one). " +
+        "Saves nothing. Gives up after 45 seconds.",
     },
     "GET /api/v1/admin/directory/groups": {
       summary: "Searches the directory's groups by name (q, at least two characters), for linking squads.",

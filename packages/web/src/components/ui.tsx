@@ -248,11 +248,20 @@ export function PageHeader({
 }
 
 /** A labelled value, for detail panels. */
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({
+  label,
+  children,
+  wrap = false,
+}: {
+  label: string;
+  children: ReactNode;
+  /** Wraps onto more lines instead of ending in "…": for values that must be read in full. */
+  wrap?: boolean;
+}) {
   return (
     <div className="min-w-0">
       <dt className="text-[11px] font-medium uppercase tracking-wide text-text-faint">{label}</dt>
-      <dd className="mt-0.5 truncate text-sm text-text-base">{children}</dd>
+      <dd className={`mt-0.5 text-sm text-text-base ${wrap ? "break-words whitespace-normal" : "truncate"}`}>{children}</dd>
     </div>
   );
 }
@@ -537,9 +546,17 @@ function fitToBox(widths: number[], base: number[], pinned: number, manual: Manu
  * reload while the other columns size themselves around it. Double-clicking any handle returns
  * the table to its default layout.
  */
-export function Table({ children }: { children: ReactNode }) {
+export function Table({
+  children,
+  rowPopup = true,
+}: {
+  children: ReactNode;
+  /** False: a click on a row opens nothing (a table whose rows hold nothing more than the row shows). */
+  rowPopup?: boolean;
+}) {
   const ref = useRef<HTMLTableElement>(null);
   const fullText = useContext(FullTextContext);
+  const opensRows = rowPopup && !fullText;
   const [layout, setLayout] = useState<(Layout & { key: string }) | null>(null);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -669,14 +686,14 @@ export function Table({ children }: { children: ReactNode }) {
         ref={ref}
         data-resized={widths ? "" : undefined}
         onClick={
-          fullText
-            ? undefined
-            : (e) => {
+          opensRows
+            ? (e) => {
                 const next = readRowDetails(e);
                 if (next) setDetails(next);
               }
+            : undefined
         }
-        className={`border-collapse text-sm ${widths ? "" : "w-full"} ${fullText ? "" : "[&_tbody_tr]:cursor-pointer"}`}
+        className={`border-collapse text-sm ${widths ? "" : "w-full"} ${opensRows ? "[&_tbody_tr]:cursor-pointer" : ""}`}
         style={widths ? { tableLayout: "fixed", width: `${widths.reduce((sum, w) => sum + w, 0)}px` } : undefined}
       >
         {widths ? (
@@ -843,6 +860,11 @@ function readRowDetails(e: React.MouseEvent<HTMLTableElement>): RowDetails | nul
     if (i === titleAt) {
       const copy = copyLinked(td, linked);
       copy.querySelectorAll("[data-detail-only]").forEach((n) => n.remove());
+      // A line the popup shows under the name, hidden in the table (squad · tribe).
+      copy.querySelectorAll<HTMLElement>("[data-detail-subtitle]").forEach((n) => {
+        n.removeAttribute("hidden");
+        n.className = "mt-1 block text-xs font-normal text-text-muted";
+      });
       d.title = contents([...copy.childNodes]);
       d.open = d.title.querySelector("a");
       for (const x of extras) {
@@ -1223,11 +1245,14 @@ export function Td({
   title,
   detail,
   detailLabel,
+  rowSpan,
 }: {
   children: ReactNode;
   align?: "left" | "right" | "center";
   className?: string;
   title?: string;
+  /** Spans this many rows, centred in their height: one cell for a group of rows. */
+  rowSpan?: number;
   /** Where this cell goes in the row popup; set on any cell of a table to use the two-column popup. */
   detail?: DetailSide;
   /** The cell's label in the row popup, when it should differ from the column heading. */
@@ -1241,7 +1266,8 @@ export function Td({
       data-detail-side={detail}
       data-detail-label={detailLabel}
       onMouseEnter={title || fullText ? undefined : showFullTextWhenCut}
-      className={`border-b border-border-base px-3 py-2 ${fullText ? "[overflow-wrap:anywhere]" : `h-10 ${ONE_LINE_CELL}`} ${alignClass} ${className}`}
+      rowSpan={rowSpan}
+      className={`border-b border-border-base px-3 py-2 ${rowSpan && rowSpan > 1 ? "align-middle" : ""} ${fullText ? "[overflow-wrap:anywhere]" : `h-10 ${ONE_LINE_CELL}`} ${alignClass} ${className}`}
     >
       {children}
     </td>

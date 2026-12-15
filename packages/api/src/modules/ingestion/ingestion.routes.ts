@@ -189,9 +189,10 @@ export async function ingestionRoutes(fastify: FastifyInstance): Promise<void> {
  *
  *   unbound token, environment named    -> that estate.
  *
- *   unbound token, nothing named        -> refused, 400 -- unless the token came from
- *       INGEST_TOKENS, which has no database row to carry a binding and therefore falls
- *       back to the default estate rather than breaking a deployment on upgrade.
+ *   unbound token, nothing named        -> refused, 400.
+ *       Tokens from INGEST_TOKENS are unbound too: they have no database row to carry an
+ *       environment. There is no default environment to fall back on - a build landing in an
+ *       environment nobody named is the mistake this table exists to prevent.
  */
 async function resolveIngestScope(
   environments: EnvironmentService,
@@ -217,8 +218,6 @@ async function resolveIngestScope(
   }
 
   if (requested) return environments.resolve(requested, unrestricted);
-
-  if (token.source === "env") return environments.requireDefault(unrestricted);
 
   throw new BadRequestError(
     "This token can upload to any environment, so the scan must say which one. " +

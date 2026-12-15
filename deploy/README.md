@@ -425,13 +425,19 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
     and ask IT to give them a certificate. The Directory page asks you to accept this before it
     saves a plain connection. Some domains refuse to sign in over plain LDAP; the test then says
     so.
-- The **base DN**, for example `DC=corp,DC=example`, or the OU that holds people and groups.
+- The **base DN**: the whole domain, one `DC=` per part (`corp.example.com` is
+  `DC=corp,DC=example,DC=com`), or the OU that holds people and groups. **Detect**, next to the
+  field, asks the server and fills it in. A base DN missing a part gives "The base DN is not in
+  this domain" (AD's `RefErr`).
 - A **read-only service account** (`svc-sbom@corp.example`) and its password, ideally one that
   does not expire: when it does, the sync stops until the new one is entered.
 - For LDAPS and StartTLS, the organization's **root CA certificate**, put in the installation's `ca`
   folder (on Windows Server: inside the machine, `/opt/sbom-platform/ca`), or pasted on the
   Directory page. Any Windows PC in the domain has it: `certmgr.msc` → Trusted Root Certification
-  Authorities → the company's CA → Export, "Base-64 encoded X.509".
+  Authorities → the company's CA → Export. Base-64 (PEM) and binary DER `.cer` files both work.
+  If the domain controllers' certificates come from an **issuing CA** under the root (Intermediate
+  Certification Authorities in `certmgr.msc`), add that one too: a domain controller often sends
+  only its own certificate.
 - **Which AD groups are the development teams**, and what their names have in common (they all
   start with `adm`, say), or the OU they are in.
 - Whether **single sign-on gives the same address as AD's `mail`**. If SSO uses the sign-in name
@@ -561,6 +567,12 @@ existing volumes and your data carries over. Migrations run automatically on
 startup and are transactional - a failed migration rolls back rather than
 leaving a half-applied schema.
 
+**The first upgrade to a version with platform-wide projects** (after 0.8.0) puts every
+project in every environment and makes their status and attributes agree; see *Before
+upgrading* in CHANGELOG.md for which value is kept. There is no default environment any more:
+pipelines that use an `INGEST_TOKENS` token must send `-F environment=<name>`, and scripts that
+read the API must add `?environment=<name>`. Either gets a 400 otherwise.
+
 **The first upgrade to a version with the management report** (Analytics → Report) also
 starts its vulnerability history. About two minutes after the platform starts, it rebuilds
 the past from every project's builds; on a large installation that takes a few minutes and
@@ -585,7 +597,10 @@ a new colleague). If many people are "not in the platform" although they have ac
 sign-on and AD give different addresses: switch the Directory page to `userPrincipalName`.
 
 **Directory: the sync failed or says "certificate not trusted"** - nothing was changed. Run
-**Test connection** on the Directory page; it names the step and what to do.
+**Test connection** on the Directory page; it names the step and what to do. For an untrusted
+certificate it lists the certificates the server sent and who issued them, the certificates read
+from the `ca` folder, and files there that are not certificates. The issuer it names is the CA
+to add.
 
 **It started but the page will not load** - `docker compose logs api --tail=50`.
 The API waits for PostgreSQL to report healthy, so a few seconds of connection

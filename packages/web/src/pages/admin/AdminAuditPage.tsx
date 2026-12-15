@@ -36,6 +36,13 @@ const ACTIONS: Record<string, { label: string; tone: "neutral" | "ok" | "warn" |
   "project_instance.merge_always": { label: "Merged (permanent alias)", tone: "warn" },
   "project_instance.alias_add": { label: "Added alias", tone: "neutral" },
   "project_instance.alias_remove": { label: "Removed alias", tone: "warn" },
+  // Since 0.9.0 projects are platform-wide, and these are recorded against the project.
+  "project.delete": { label: "Deleted project", tone: "danger" },
+  "project.merge_once": { label: "Merged (once)", tone: "warn" },
+  "project.merge_always": { label: "Merged (permanent alias)", tone: "warn" },
+  "project.alias_add": { label: "Added alias", tone: "neutral" },
+  "project.alias_remove": { label: "Removed alias", tone: "warn" },
+  "project.unify": { label: "Made platform-wide", tone: "info" },
   "user.create": { label: "Created account", tone: "ok" },
   "user.update": { label: "Changed account", tone: "neutral" },
   "user.reset_password": { label: "Reset password", tone: "warn" },
@@ -45,6 +52,9 @@ const ACTIONS: Record<string, { label: string; tone: "neutral" | "ok" | "warn" |
   "attribute_definition.delete": { label: "Deleted attribute", tone: "danger" },
   "ingest_token.create": { label: "Created CI token", tone: "ok" },
   "ingest_token.revoke": { label: "Revoked CI token", tone: "warn" },
+  "ingest_token.delete": { label: "Deleted CI token", tone: "danger" },
+  "ingest_token.environment": { label: "Changed CI token environment", tone: "warn" },
+  "ingest_token.description": { label: "Changed CI token description", tone: "neutral" },
 };
 
 const spec = {
@@ -212,7 +222,8 @@ function str(value: unknown): string | null {
 }
 
 function AuditTarget({ entry }: { entry: AuditLogEntry }) {
-  const name = str(entry.metadata.name) ?? str(entry.metadata.email) ?? str(entry.metadata.key);
+  const name =
+    str(entry.metadata.name) ?? str(entry.metadata.targetName) ?? str(entry.metadata.email) ?? str(entry.metadata.key);
 
   // Deleted projects keep their id in the row but have no page to link to;
   // rendering a dead link would be worse than plain text.
@@ -224,7 +235,7 @@ function AuditTarget({ entry }: { entry: AuditLogEntry }) {
     );
   }
 
-  if (entry.targetType === "project" && entry.targetId) {
+  if (entry.targetType === "project" && entry.targetId && entry.action !== "project.delete") {
     return (
       <Link to={`/projects/${entry.targetId}`} className="text-accent hover:underline">
         {name ?? entry.targetId.slice(0, 8)}
@@ -239,7 +250,7 @@ function AuditTarget({ entry }: { entry: AuditLogEntry }) {
 function AuditDetail({ entry }: { entry: AuditLogEntry }) {
   const m = entry.metadata;
 
-  if (entry.action.startsWith("project_instance.merge")) {
+  if (entry.action.startsWith("project_instance.merge") || entry.action.startsWith("project.merge")) {
     const alias = str(m.aliasCreated);
     return (
       <>

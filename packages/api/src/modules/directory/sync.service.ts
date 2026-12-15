@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
+import { jsonSafe } from "../../lib/json-safe.js";
 import {
   directorySyncSettingsSchema,
   type DirectoryGroup,
@@ -162,7 +163,9 @@ export class DirectorySyncService {
     };
   }
 
-  private async write(next: Stored): Promise<void> {
+  private async write(stored: Stored): Promise<void> {
+    // Directory answers can carry a null character, which jsonb refuses (see jsonSafe).
+    const next = jsonSafe(stored);
     await this.deps.db
       .insert(setting)
       .values({ key: DIRECTORY_SYNC_KEY, value: next })

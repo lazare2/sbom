@@ -28,6 +28,7 @@ import {
   useSaveDirectoryConnection,
   useTestDirectoryConnection,
   useSetPasswordSignIn,
+  useDetectBaseDn,
 } from "../../lib/directory.ts";
 import { useSquads } from "../../lib/queries.ts";
 import { useSetModuleEnabled } from "../../lib/mutations.ts";
@@ -133,6 +134,7 @@ function ConnectionCard() {
   const settings = useDirectorySettings();
   const save = useSaveDirectoryConnection();
   const test = useTestDirectoryConnection();
+  const detect = useDetectBaseDn();
   const stored = settings.data?.connection ?? null;
 
   const [servers, setServers] = useState("");
@@ -265,8 +267,44 @@ function ConnectionCard() {
           </FormRow>
         </div>
 
-        <FormRow label="Base DN" htmlFor="dir-base" hint="Where people and groups are searched: your domain, or an OU in it.">
-          <TextInput id="dir-base" value={baseDn} onChange={setBaseDn} placeholder="DC=corp,DC=example" />
+        <FormRow
+          label="Base DN"
+          htmlFor="dir-base"
+          hint="Where people and groups are searched: your domain written as DC= parts (corp.example.com is DC=corp,DC=example,DC=com), or an OU in it. Detect asks the server."
+        >
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <TextInput id="dir-base" value={baseDn} onChange={setBaseDn} placeholder="DC=corp,DC=example,DC=com" />
+            </div>
+            <Button
+              size="sm"
+              disabled={detect.isPending || (serverList.length === 0 && !stored)}
+              title="Ask the AD server for its domain"
+              onClick={() =>
+                void detect
+                  .mutateAsync(serverList.length > 0 ? { ...form(), baseDn: baseDn.trim() } : undefined)
+                  .then((r) => {
+                    if (r.ok && r.baseDn) setBaseDn(r.baseDn);
+                  })
+                  .catch(() => undefined)
+              }
+            >
+              {detect.isPending ? "Asking…" : "Detect"}
+            </Button>
+          </div>
+          {detect.data ? (
+            detect.data.ok && detect.data.baseDn ? (
+              <p className="mt-1.5 text-[11px] text-text-muted">
+                Filled in from {detect.data.server}. Narrow it to an OU if you like.
+              </p>
+            ) : (
+              <div className="mt-1.5 rounded-md border border-danger/40 bg-danger-subtle p-2 text-xs text-danger">
+                <strong>{detect.data.message}</strong>
+                {detect.data.hint ? <span className="mt-0.5 block text-text-muted">{detect.data.hint}</span> : null}
+              </div>
+            )
+          ) : null}
+          <FormError error={detect.error} />
         </FormRow>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -355,7 +393,7 @@ function Verdict({ verdict }: { verdict: DirectoryDiagnosis }) {
       <p className="text-sm text-text-base">{verdict.summary}</p>
       {verdict.hint ? <p className="text-xs text-text-muted">{verdict.hint}</p> : null}
       {verdict.detail ? (
-        <p className="text-xs text-text-faint">
+        <p className="whitespace-pre-line break-words text-xs text-text-faint">
           <Mono>{verdict.detail}</Mono>
         </p>
       ) : null}

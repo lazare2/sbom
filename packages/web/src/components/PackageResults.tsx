@@ -1,5 +1,5 @@
 import { projectHref } from "../lib/projectPaths.ts";
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type {
   PackageAdvisoryCounts,
@@ -15,6 +15,7 @@ import { formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
 import type { SortControl } from "../lib/useSort.ts";
 import { useClientSort } from "../lib/useSort.ts";
 import { exportDate, ExportTableButton, type ExportColumn } from "./ExportTable.tsx";
+import { PackageRowDialog } from "./PackageRowDialog.tsx";
 import { SeverityBadge, SeverityBreakdown, SeverityCells, SeverityHeads, useShownSeverities } from "./Severity.tsx";
 import {
   Badge,
@@ -46,7 +47,7 @@ export const PACKAGE_EXPORT_COLUMNS: ExportColumn<PackageSearchRow>[] = [
   { header: "Projects Using It Now", value: (r) => r.currentProjects, width: 14 },
   { header: "Versions In Use", value: (r) => r.versionsInUse, width: 10 },
   { header: "Versions Ever Used", value: (r) => r.versionsEver, width: 10 },
-  { header: "Sample Of Versions In Use", value: (r) => r.versionSample.join(", "), width: 40 },
+  { header: "Version List", value: (r) => r.versionSample.join(", "), width: 40 },
   { header: "Advisories (Current Use)", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.advisories : null), width: 12 },
   { header: "Critical", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.critical : null), width: 10 },
   { header: "High", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.high : null), width: 10 },
@@ -66,15 +67,34 @@ export const PACKAGE_EXPORT_COLUMNS: ExportColumn<PackageSearchRow>[] = [
  * a package with nothing against it is still listed, and still drills down to every
  * project that uses it.
  */
-export function PackagesTable({
+export function PackagesTable<R extends PackageSearchRow>({
   rows,
   sort,
   showEnvironment,
   showVulns,
   includeInactive,
   initiallyOpen,
+  lead,
+  gaps = [],
+  keyOf = rowKey,
 }: {
-  rows: readonly PackageSearchRow[];
+  rows: readonly R[];
+  /**
+   * Columns before Package, for the list search: the line number and what was asked. `cells`
+   * renders them for a row; `count` is how many there are.
+   */
+  lead?: {
+    heads: ReactNode;
+    /** The lead cells of a group's first row, spanning `span` table rows (its open dropdowns included). */
+    cells: (row: R, index: number, span: number) => ReactNode;
+    count: number;
+    /** Rows with the same group share one set of lead cells. Default: every row its own. */
+    groupOf?: (index: number) => string;
+  };
+  /** Rows with no package, placed before `rows[at]`: a list line that matched nothing. */
+  gaps?: ReadonlyArray<{ key: string; at: number; cells: ReactNode; text: ReactNode }>;
+  /** A row's identity; the list search can hold one package twice, under two lines. */
+  keyOf?: (row: R, index: number) => string;
   sort: SortControl<PackageSortField>;
   showEnvironment: boolean;
   showVulns: boolean;
@@ -83,7 +103,7 @@ export function PackagesTable({
   initiallyOpen: boolean;
 }) {
   const [open, setOpen] = useState<Set<string>>(
-    () => new Set(initiallyOpen && rows.length === 1 ? [rowKey(rows[0]!)] : []),
+    () => new Set(initiallyOpen && rows.length === 1 ? [keyOf(rows[0]!, 0)] : []),
   );
   const toggle = (key: string) =>
     setOpen((prev) => {
@@ -94,13 +114,35 @@ export function PackagesTable({
     });
 
   const severities = useShownSeverities();
-  const columnCount = 3 + (showEnvironment ? 1 : 0) + (showVulns ? 2 + severities.length : 0);
+  const columnCount = (lead?.count ?? 0) + 3 + (showEnvironment ? 1 : 0) + (showVulns ? 2 + severities.length : 0);
+  // Where each group of rows starts, and how many table rows it covers (an open dropdown is one more).
+  const groupOf = lead?.groupOf ?? ((i: number) => String(i));
+  const spanAt = new Map<number, number>();
+  let start = -1;
+  rows.forEach((row, i) => {
+    if (i === 0 || groupOf(i) !== groupOf(i - 1) || gaps.some((g) => g.at === i)) start = i;
+    spanAt.set(start, (spanAt.get(start) ?? 0) + 1 + (open.has(keyOf(row, i)) ? 1 : 0));
+  });
+  const gapRow = (g: { key: string; cells: ReactNode; text: ReactNode }) => (
+    <tr key={g.key}>
+      {g.cells}
+      <td colSpan={columnCount - (lead?.count ?? 0)} className="border-b border-border-base px-3 py-2 text-xs text-text-muted">
+        {g.text}
+      </td>
+    </tr>
+  );
+  const [popup, setPopup] = useState<PackageSearchRow | null>(null);
 
   return (
     <TableWrap>
-      <Table>
+      {popup ? (
+        <PackageRowDialog row={popup} showEnvironment={showEnvironment} showVulns={showVulns} onClose={() => setPopup(null)} />
+      ) : null}
+      {/* Its own popup (PackageRowDialog): the lists in it are whole and have a filter. */}
+      <Table rowPopup={false}>
         <thead>
           <tr>
+            {lead?.heads}
             <Th onSort={() => sort.toggle("name")} sorted={sort.stateOf("name")}>
               Package
             </Th>
@@ -134,13 +176,22 @@ export function PackagesTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
-            const key = rowKey(row);
+          {rows.map((row, index) => {
+            const key = keyOf(row, index);
             const isOpen = open.has(key);
             const v = row.vulnerabilities;
             return (
               <Fragment key={key}>
-                <Tr>
+                {gaps.filter((g) => g.at === index).map(gapRow)}
+                <tr
+                  className="cursor-pointer hover:bg-bg-subtle"
+                  onClick={(e) => {
+                    // The name opens the dropdown and links go where they say; the rest of the row opens the popup.
+                    if ((e.target as HTMLElement).closest("a,button,input")) return;
+                    setPopup(row);
+                  }}
+                >
+                  {lead && spanAt.has(index) ? lead.cells(row, index, spanAt.get(index)!) : null}
                   <Td>
                     <button
                       type="button"
@@ -162,21 +213,15 @@ export function PackagesTable({
                       </span>
                     ) : null}
                   </Td>
-                  {/* In the popup, environment and ecosystem are one tile, on the left above the advisories. */}
-                  <Td detail="left" detailLabel={showEnvironment ? "Environment · Ecosystem" : "Ecosystem"}>
-                    {showEnvironment ? (
-                      <span data-detail-only="" hidden className="mr-2 text-sm font-medium">
-                        {row.environmentName}
-                      </span>
-                    ) : null}
+                  <Td>
                     <EcosystemBadge ecosystem={row.ecosystem} />
                   </Td>
                   {showEnvironment ? (
-                    <Td className="text-xs text-text-muted" detail="skip">
+                    <Td className="text-xs text-text-muted">
                       {row.environmentName}
                     </Td>
                   ) : null}
-                  <Td className="text-xs" title={row.versionSample.join(", ")} detail="right">
+                  <Td className="text-xs" title={row.versionSample.join(", ")}>
                     {row.versionsInUse > 0 ? (
                       <>
                         <span className="nums font-medium">{formatNumber(row.versionsInUse)}</span>
@@ -191,53 +236,27 @@ export function PackagesTable({
                   </Td>
                   {showVulns ? (
                     <>
-                      <Td detail="left">
+                      <Td>
                         <AdvisoryCell summary={v} inUse={row.currentProjects > 0} />
-                        {/* Popup only: each advisory, CVE first, most severe first. */}
-                        {v && v.assessed && row.currentProjects > 0 ? (
-                          <span data-detail-list="wrap" hidden>
-                            {v.advisoryList.map(advisoryEntry)}
-                          </span>
-                        ) : null}
                       </Td>
-                      <SeverityCells
-                        severities={severities}
-                        counts={v && v.assessed && row.currentProjects > 0 ? v : null}
-                        detail="skip"
-                      />
-                      <Td align="right" className="nums" detail="left">
+                      <SeverityCells severities={severities} counts={v && v.assessed && row.currentProjects > 0 ? v : null} />
+                      <Td align="right" className="nums">
                         {v && v.assessed && row.currentProjects > 0 ? (
-                          <>
-                            <span className={v.vulnerableProjects > 0 ? "font-medium" : "text-text-faint"}>
-                              {formatNumber(v.vulnerableProjects)} of {formatNumber(row.currentProjects)}
-                            </span>
-                            <span data-detail-list="wrap" hidden>
-                              {v.vulnerableProjectList.map((n) => (
-                                <Link
-                                  key={n}
-                                  to={`/projects?search=${encodeURIComponent(n)}`}
-                                  className="font-mono text-xs text-accent hover:underline"
-                                >
-                                  {n}
-                                </Link>
-                              ))}
-                            </span>
-                            {/* Popup only: every severity in one tile, under the others on the right. */}
-                            <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
-                              <SeverityBreakdown counts={v} />
-                            </span>
-                          </>
+                          <span className={v.vulnerableProjects > 0 ? "font-medium" : "text-text-faint"}>
+                            {formatNumber(v.vulnerableProjects)} of {formatNumber(row.currentProjects)}
+                          </span>
                         ) : (
                           <span className="text-text-faint">-</span>
                         )}
                       </Td>
                     </>
                   ) : null}
-                </Tr>
+                </tr>
                 {isOpen ? (
                   // Holds a table of its own, so a click around it is not a click on this row.
                   <tr data-row-action="">
-                    <td colSpan={columnCount} className="border-b border-border-base bg-bg-subtle px-3 py-3">
+                    {/* The lead cells of its group span this row too, so it starts after them. */}
+                    <td colSpan={columnCount - (lead?.count ?? 0)} className="border-b border-border-base bg-bg-subtle px-3 py-3">
                       <PackageDetailPanel
                         name={row.name}
                         ecosystem={row.ecosystem}
@@ -251,6 +270,7 @@ export function PackagesTable({
               </Fragment>
             );
           })}
+          {gaps.filter((g) => g.at >= rows.length).map(gapRow)}
         </tbody>
       </Table>
     </TableWrap>
@@ -322,7 +342,9 @@ const APP_EXPORT_COLUMNS: ExportColumn<PackageProjectEntry>[] = [
     value: (a) => (a.projectStatus === "pending_confirmation" ? "Unconfirmed" : a.projectStatus === "active" ? "Active" : "Inactive"),
     width: 14,
   },
-  { header: "Usage", value: (a) => (a.usage === "current" ? "Uses it now" : "Dropped it"), width: 14 },
+  { header: "Squad", value: (a) => a.squads.join(", "), width: 24 },
+  { header: "Tribe", value: (a) => a.tribes.join(", "), width: 24 },
+  { header: "Dropped It", value: (a) => (a.usage === "historical" ? "Yes" : ""), width: 10 },
   { header: "Versions", value: (a) => versionsText(a.versions), width: 30 },
   { header: "Critical", value: (a) => a.vulnerabilities?.critical ?? null, width: 10 },
   { header: "High", value: (a) => a.vulnerabilities?.high ?? null, width: 10 },
@@ -331,15 +353,13 @@ const APP_EXPORT_COLUMNS: ExportColumn<PackageProjectEntry>[] = [
   { header: "Last Seen", value: (a) => exportDate(a.lastSeenAt), width: 18 },
 ];
 
-function UsageBadge({ usage }: { usage: PackageProjectEntry["usage"] }) {
-  return usage === "current" ? (
-    <Badge tone="ok" title="The latest build ships this package.">
-      uses now
-    </Badge>
-  ) : (
-    <Badge tone="warn" title="An earlier build shipped it; the latest ships no version of it.">
-      dropped
-    </Badge>
+/** Squad or tribe names: one line, cut with "…" when they do not fit, every name on hover. */
+function TeamCell({ names, empty }: { names: string[]; empty: string }) {
+  const text = names.join(", ");
+  return (
+    <Td title={text || empty} detail="skip">
+      {names.length ? <span className="block truncate">{text}</span> : <span className="text-text-faint">{empty}</span>}
+    </Td>
   );
 }
 
@@ -471,7 +491,7 @@ export function PackageDetailPanel({
                     <Th width="110px" onSort={() => versionSort.toggle("advisories")} sorted={versionSort.stateOf("advisories")}>
                       Advisories
                     </Th>
-                    <SeverityHeads severities={severities} narrow />
+                    <SeverityHeads severities={severities} full />
                   </>
                 ) : null}
               </tr>
@@ -540,15 +560,14 @@ export function PackageDetailPanel({
                 >
                   Project
                 </Th>
-                <Th width="110px" onSort={() => appSort.toggle("usage")} sorted={appSort.stateOf("usage")}>
-                  Usage
-                </Th>
+                <Th>Squad</Th>
+                <Th>Tribe</Th>
                 <Th onSort={() => appSort.toggle("versions")} sorted={appSort.stateOf("versions")}>
                   Version
                 </Th>
                 {showVulns ? (
                   <>
-                    <SeverityHeads severities={severities} narrow />
+                    <SeverityHeads severities={severities} full />
                   </>
                 ) : null}
                 <Th width="170px" onSort={() => appSort.toggle("lastSeenAt")} sorted={appSort.stateOf("lastSeenAt")}>
@@ -568,6 +587,17 @@ export function PackageDetailPanel({
                         <StatusBadge status={a.projectStatus} />
                       </span>
                     ) : null}
+                    {a.usage === "historical" ? (
+                      <span className="ml-1.5">
+                        <Badge tone="neutral" title="An earlier build shipped it; the latest ships no version of it.">
+                          dropped
+                        </Badge>
+                      </span>
+                    ) : null}
+                    {/* Popup only: squad · tribe under the project's name. */}
+                    <span data-detail-subtitle="" hidden>
+                      {(a.squads.length ? a.squads.join(", ") : "No squad") + " · " + (a.tribes.length ? a.tribes.join(", ") : "No tribe")}
+                    </span>
                     {/* Popup only: the advisories, then usage under them; the package and version, then severities, on the right. */}
                     {a.vulnerabilities ? (
                       <span data-detail-part="left" data-detail-label="Advisories" data-detail-columns="" hidden>
@@ -580,13 +610,8 @@ export function PackageDetailPanel({
                         )}
                       </span>
                     ) : null}
-                    <span data-detail-part="left" data-detail-label="Usage · Last Seen In" hidden>
-                      <span className="inline-flex items-center gap-2">
-                        <UsageBadge usage={a.usage} />
-                        <span>
-                          <LastSeen entry={a} />
-                        </span>
-                      </span>
+                    <span data-detail-part="left" data-detail-label="Last Seen In" hidden>
+                      <LastSeen entry={a} />
                     </span>
                     <span data-detail-part="right" data-detail-label="Package" hidden>
                       <span className="font-mono">
@@ -599,9 +624,8 @@ export function PackageDetailPanel({
                       </span>
                     ) : null}
                   </Td>
-                  <Td detail="skip">
-                    <UsageBadge usage={a.usage} />
-                  </Td>
+                  <TeamCell names={a.squads} empty="No squad" />
+                  <TeamCell names={a.tribes} empty="No tribe" />
                   <Td className="nums font-mono text-xs text-text-muted" detail="skip">
                     {/* One per line and unbroken: a distro version wraps at its hyphens into nonsense. */}
                     {a.versions.map((v) => (

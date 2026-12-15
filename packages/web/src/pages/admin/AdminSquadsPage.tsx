@@ -9,6 +9,7 @@ import {
   useSetSquadAccess,
   useSetSquadMembers,
   useSetSquadLead,
+  useUpdateSquad,
   useUpdateSquadSettings,
 } from "../../lib/mutations.ts";
 import {
@@ -16,12 +17,14 @@ import {
   useSquad,
   useSquadSettings,
   useSquads,
+  useTribes,
   useUsers,
   useRoleName,
 } from "../../lib/queries.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
 import { SquadFormModal } from "../../components/TeamForms.tsx";
-import { ManageDialog, TwoPane, TypeTag, changeWords, diffCount } from "../../components/ManageDialog.tsx";
+import { AccessFrame, InnerTabs, ManageDialog, TwoPane, TypeTag, changeWords, diffCount } from "../../components/ManageDialog.tsx";
+import { sameDetails, TeamDetailsTab, TribeChoice, type TeamDetails } from "../../components/TeamManage.tsx";
 import {
   Badge,
   Button,
@@ -120,11 +123,12 @@ export function AdminSquadsPage() {
           <EmptyState title="No squad matches that search" hint={`Nothing is named like "${search.trim()}".`} />
         ) : (
           <TableWrap>
-            <Table>
+            {/* Not clickable: everything about a squad is behind Manage. */}
+            <Table rowPopup={false}>
               <thead>
                 <tr>
                   <Th>Squad</Th>
-                  <Th>Tribes</Th>
+                  <Th>Tribe</Th>
                   <Th>Email</Th>
                   <Th align="right">Members</Th>
                   <Th align="right">Groups</Th>
@@ -195,24 +199,9 @@ export function AdminSquadsPage() {
                       )}
                     </Td>
                     <Td align="right">
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button size="sm" variant="primary" onClick={() => setManaging(squad.id)}>
-                          Members & access
-                        </Button>
-                        <Button size="sm" onClick={() => setEditing(squad)}>
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            remove.reset();
-                            setDeleteTarget(squad);
-                          }}
-                        >
-                          Delete
-                        </Button>
-                      </div>
+                      <Button size="sm" variant="primary" onClick={() => setManaging(squad.id)}>
+                        Manage
+                      </Button>
                     </Td>
                   </Tr>
                 ))}
@@ -232,7 +221,18 @@ export function AdminSquadsPage() {
         }}
       />
 
-      {managing ? <ManageSquadModal squadId={managing} onClose={() => setManaging(null)} /> : null}
+      {managing ? (
+        <ManageSquadModal
+          squadId={managing}
+          onClose={() => setManaging(null)}
+          onDelete={() => {
+            const target = all.find((x) => x.id === managing);
+            if (!target) return;
+            remove.reset();
+            setDeleteTarget(target);
+          }}
+        />
+      ) : null}
 
       <ConfirmDeleteModal
         open={deleteTarget !== null}
@@ -242,7 +242,12 @@ export function AdminSquadsPage() {
         busy={remove.isPending}
         onConfirm={() => {
           if (!deleteTarget) return;
-          remove.mutate(deleteTarget.id, { onSuccess: () => setDeleteTarget(null) });
+          remove.mutate(deleteTarget.id, {
+            onSuccess: () => {
+              setDeleteTarget(null);
+              setManaging(null);
+            },
+          });
         }}
       >
         <FormError error={remove.error} />
@@ -287,7 +292,7 @@ function RequireTribeSwitch() {
  * Saved in order: members first (a lead mark needs the membership), then lead marks, then
  * access - each its own audited call, so a failure part-way names the step that failed.
  */
-function ManageSquadModal({ squadId, onClose }: { squadId: string; onClose: () => void }) {
+function ManageSquadModal({ squadId, onClose, onDelete }: { squadId: string; onClose: () => void; onDelete: () => void }) {
   const squad = useSquad(squadId);
   const detail = squad.data?.squad ?? null;
   if (!detail) {
@@ -297,7 +302,7 @@ function ManageSquadModal({ squadId, onClose }: { squadId: string; onClose: () =
       </ManageDialog>
     );
   }
-  return <SquadEditor key={detail.updatedAt} squad={detail} onClose={onClose} />;
+  return <SquadEditor key={detail.updatedAt} squad={detail} onClose={onClose} onDelete={onDelete} />;
 }
 
 interface Person {
@@ -312,12 +317,19 @@ interface Person {
   neverSignedIn: boolean;
 }
 
-function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => void }) {
+function SquadEditor({ squad, onClose, onDelete }: { squad: SquadDetail; onClose: () => void; onDelete: () => void }) {
   const saveMembers = useSetSquadMembers();
   const saveLead = useSetSquadLead();
   const saveAccess = useSetSquadAccess();
+  const update = useUpdateSquad();
   const roleName = useRoleName();
-  const [tab, setTab] = useState<"members" | "access" | "directory">("members");
+  const tribes = useTribes();
+  const squadSettings = useSquadSettings();
+  const [section, setSection] = useState<"access" | "details">("access");
+  const [tab, setTab] = useState<"members" | "access" | "tribe" | "directory">("members");
+  const savedDetails: TeamDetails = { name: squad.name, email: squad.email ?? "", description: squad.description ?? "" };
+  const [details, setDetails] = useState<TeamDetails>(savedDetails);
+  const [tribe, setTribe] = useState<string | null | "keep">("keep");
   // The AD Group tab, once a directory is set up (or the squad is still linked to one).
   const directory = useDirectorySettings();
   const showDirectory = !!directory.data?.connection || !!squad.directoryLink;
@@ -348,12 +360,19 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
     people.filter((p) => !savedIds.includes(p.id) && p.lead).length;
   const groupDiff = diffCount(squad.groups.map((g) => g.id), groups.map((g) => g.id));
   const appDiff = diffCount(squad.projects.map((a) => a.id), apps.map((a) => a.id));
-  const changes = changeWords(
-    memberDiff.added + groupDiff.added + appDiff.added,
-    memberDiff.removed + groupDiff.removed + appDiff.removed,
-    roleChanges,
-  );
-  const saving = saveMembers.isPending || saveLead.isPending || saveAccess.isPending;
+  const savedTribe = squad.tribes.length === 1 ? squad.tribes[0]!.id : squad.tribes.length === 0 ? null : "keep";
+  const tribeChanged = tribe !== "keep" && tribe !== savedTribe;
+  const detailsChanged = !sameDetails(details, savedDetails);
+  const changes = [
+    ...changeWords(
+      memberDiff.added + groupDiff.added + appDiff.added,
+      memberDiff.removed + groupDiff.removed + appDiff.removed,
+      roleChanges,
+    ),
+    ...(tribeChanged ? ["tribe changed"] : []),
+    ...(detailsChanged ? ["details changed"] : []),
+  ];
+  const saving = saveMembers.isPending || saveLead.isPending || saveAccess.isPending || update.isPending;
 
   async function save() {
     if (memberDiff.added + memberDiff.removed > 0) await saveMembers.mutateAsync({ id: squad.id, userIds: people.map((p) => p.id) });
@@ -363,6 +382,15 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
     }
     if (groupDiff.added + groupDiff.removed + appDiff.added + appDiff.removed > 0) {
       await saveAccess.mutateAsync({ id: squad.id, body: { groupIds: groups.map((g) => g.id), projectIds: apps.map((a) => a.id) } });
+    }
+    if (tribeChanged || detailsChanged) {
+      await update.mutateAsync({
+        id: squad.id,
+        body: {
+          ...(detailsChanged ? { name: details.name.trim(), email: details.email.trim(), description: details.description.trim() } : {}),
+          ...(tribeChanged ? { tribeIds: tribe ? [tribe as string] : [] } : {}),
+        },
+      });
     }
     onClose();
   }
@@ -381,22 +409,53 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
         .filter(Boolean)
         .join(" · ")}
       tabs={[
-        { id: "members", label: `Members (${people.length})` },
-        { id: "access", label: `Access (${groups.length + apps.length})` },
-        ...(showDirectory ? [{ id: "directory", label: "AD Group" }] : []),
+        { id: "access", label: "Access" },
+        { id: "details", label: "Details" },
       ]}
-      tab={tab}
-      onTab={(t) => {
-        setTab(t as typeof tab);
-        setSearch("");
-      }}
+      tab={section}
+      onTab={(t) => setSection(t as typeof section)}
       changes={changes}
       saving={saving}
-      error={saveMembers.error ?? saveLead.error ?? saveAccess.error}
+      error={saveMembers.error ?? saveLead.error ?? saveAccess.error ?? update.error}
       onSave={() => void save()}
       onClose={onClose}
+      onDelete={onDelete}
     >
-      {tab === "directory" ? (
+      {section === "details" ? (
+        <TeamDetailsTab
+          kind="squad"
+          value={details}
+          onChange={setDetails}
+          nameHint="Commas are not allowed: a project's squad attribute lists squads separated by commas."
+        />
+      ) : (
+      <AccessFrame
+        head={
+          <InnerTabs
+            label="Access"
+            tabs={[
+              { id: "members", label: `Members (${people.length})` },
+              { id: "access", label: `Projects (${groups.length + apps.length})` },
+              { id: "tribe", label: "Tribe" },
+              ...(showDirectory ? [{ id: "directory", label: "AD Group" }] : []),
+            ]}
+            tab={tab}
+            onTab={(t) => {
+              setTab(t as typeof tab);
+              setSearch("");
+            }}
+          />
+        }
+      >
+      {tab === "tribe" ? (
+        <TribeChoice
+          tribes={(tribes.data?.tribes ?? []).map((t) => ({ id: t.id, name: t.name })).sort((a, b) => a.name.localeCompare(b.name))}
+          current={squad.tribes}
+          value={tribe}
+          onChange={setTribe}
+          required={squadSettings.data?.settings.requireTribe === true}
+        />
+      ) : tab === "directory" ? (
         <SquadDirectoryTab squad={squad} enabled={directory.data?.enabled ?? false} />
       ) : tab === "members" ? (
         <TwoPane
@@ -556,6 +615,8 @@ function SquadEditor({ squad, onClose }: { squad: SquadDetail; onClose: () => vo
               : "A project grant covers every environment the project is deployed to."
           }
         />
+      )}
+      </AccessFrame>
       )}
     </ManageDialog>
   );

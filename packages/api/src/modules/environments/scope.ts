@@ -1,5 +1,6 @@
 import type { FastifyRequest } from "fastify";
 import { getUser } from "../../plugins/auth.plugin.js";
+import { BadRequestError } from "../../lib/errors.js";
 import { readAccessOf, type ReadAccess, type ReadScope } from "./environment.service.js";
 
 /**
@@ -64,21 +65,24 @@ function requestedRef(request: FastifyRequest): string | null {
  * environment they cannot reach reads as absent rather than as forbidden, so the response
  * does not confirm that an estate they are not allowed to know about exists.
  *
- * With nothing named, falls back to the caller's oldest environment. That path exists for
- * API clients written before environments existed: on every upgraded deployment the oldest
- * is the migrated `Production`, so those callers keep reading what they always read. The web
- * client never relies on it, because it carries the environment in the URL.
+ * With nothing named, the request is refused (400). There is no default environment: data that
+ * belongs to one environment (scans, results, findings) is always asked for by naming it, so an
+ * answer can never come silently from an environment the caller did not mean. The web client
+ * always names it, in the address or as `?environment=`.
  */
 export async function requireScope(request: FastifyRequest): Promise<ReadScope> {
   if (request.resolvedScope) return request.resolvedScope;
 
+  const ref = requestedRef(request);
+  if (!ref) {
+    throw new BadRequestError(
+      "Name the environment: add ?environment=<name or id>, or use an address with /environments/<name>/. " +
+        "There is no default environment.",
+    );
+  }
   const { environments } = request.server.ctx;
   const access = await readAccess(request);
-  const ref = requestedRef(request);
-
-  const scope = ref
-    ? await environments.resolve(ref, access)
-    : await environments.requireDefault(access);
+  const scope = await environments.resolve(ref, access);
 
   request.resolvedScope = scope;
   return scope;

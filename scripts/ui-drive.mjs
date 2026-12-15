@@ -596,6 +596,18 @@ if (!/^package-list-\d{4}-\d{2}-\d{2}\.xlsx$/.test(xlsx.suggestedFilename())) {
   problems.push(`unexpected workbook filename: ${xlsx.suggestedFilename()}`);
 }
 
+log("13j2. a saved list switches back to one package");
+// It used to stay put: the saved list lives at /search/list/:id, which forced list mode.
+await page.goto(listUrl, { waitUntil: "networkidle" });
+await page.getByRole("button", { name: "One package" }).click();
+await page.waitForTimeout(800);
+if (!/\/search(\?|$)/.test(page.url()) || /mode=list|\/search\/list\//.test(page.url())) {
+  problems.push(`One package from a saved list stayed on ${page.url()}`);
+  log("  FAIL One package from a saved list did not switch");
+} else {
+  log("  OK   One package from a saved list switched");
+}
+
 log("13k. recent lists are offered on a fresh list search");
 await page.goto(`${BASE}/search?mode=list`, { waitUntil: "networkidle" });
 await expectText("Recent lists");
@@ -978,13 +990,18 @@ log("18a. granting an account access to particular groups");
   if ((await row.count()) === 0) {
     problems.push("the account created above is not in the users table");
   } else {
-    await row.getByRole("button", { name: "Edit Access" }).first().click();
-    await page.waitForTimeout(900);
+    const openManage = async () => {
+      await row.getByRole("button", { name: "Manage" }).first().click();
+      await page.waitForTimeout(1200);
+    };
+    await openManage();
 
     const dialog = page.locator("dialog[open]");
-    const everything = dialog.getByLabel("All projects");
-    const onlyGranted = dialog.getByLabel("Only what I grant");
-    const tab = (name) => dialog.getByRole("tab", { name });
+    const sees = dialog.getByRole("tablist", { name: "What this person sees" });
+    const everything = sees.getByRole("tab", { name: "All projects" });
+    const onlyGranted = sees.getByRole("tab", { name: "Only what is granted" });
+    const selected = async (t) => (await t.getAttribute("aria-selected")) === "true";
+    const tab = (name) => dialog.getByRole("tablist", { name: "Access" }).getByRole("tab", { name });
     const save = async () => {
       await dialog.getByRole("button", { name: "Save access" }).click();
       await page.waitForTimeout(1500);
@@ -992,23 +1009,16 @@ log("18a. granting an account access to particular groups");
     };
 
     await expectText(`User: ${TEST_USER}`, "the access window");
-    // A new account starts unrestricted, and the screen has to say so rather than opening
-    // on a restriction nobody chose.
-    if (!(await everything.isChecked())) {
-      problems.push("a new account does not open as seeing all projects");
+    // A new account sees only what it is granted, like one made at first sign-in.
+    if (!(await selected(onlyGranted))) {
+      problems.push("a new account does not open as seeing only what is granted");
     } else {
-      log("  OK   a new account opens as seeing all projects");
+      log("  OK   a new account opens as seeing only what is granted");
     }
-
-    /*
-      The figure has to follow the choices rather than the last save: that is the whole point
-      of showing it beside them.
-    */
-    await onlyGranted.click();
     await expectText("will see no projects at all", "the warning that nothing is granted yet");
     await page.waitForTimeout(1200);
-    if (!/\(0\)/.test(await tab(/^Has access to/).innerText())) {
-      problems.push("the reach did not fall to nothing when access was narrowed");
+    if (!/\(0\)/.test(await tab(/^Has Access To/).innerText())) {
+      problems.push("a new account with nothing granted does not reach nothing");
     }
 
     // Grant exactly one project, save, reopen, and read it back from the server.
@@ -1018,28 +1028,19 @@ log("18a. granting an account access to particular groups");
     await dialog.getByText(TEST_APP, { exact: true }).first().waitFor({ timeout: 10000 });
     await dialog.getByRole("button", { name: /^Add/ }).first().click();
     await page.waitForTimeout(1200);
-    if (!/\(1\)/.test(await tab(/^Has access to/).innerText())) {
+    if (!/\(1\)/.test(await tab(/^Has Access To/).innerText())) {
       problems.push("the reach does not count a project that was just granted");
     } else {
       log("  OK   the reach follows the choices before anything is saved");
     }
     await save();
 
-    // The list has to show that the account is narrowed, or an administrator scanning the
-    // table cannot tell a restricted account from an unrestricted one.
-    if ((await row.getByText("Restricted", { exact: true }).count()) === 0) {
-      problems.push("a restricted account is not marked as restricted in the users table");
-    } else {
-      log("  OK   the users table marks the account as restricted");
-    }
-
     // Reopened, so this reads what was stored rather than what was typed.
-    await row.getByRole("button", { name: "Edit Access" }).first().click();
-    await page.waitForTimeout(1200);
-    if (!(await onlyGranted.isChecked())) {
+    await openManage();
+    if (!(await selected(onlyGranted))) {
       problems.push("the restriction did not persist");
     } else {
-      await tab(/^Has access to/).click();
+      await tab(/^Has Access To/).click();
       await page.waitForTimeout(500);
       if ((await dialog.getByText(TEST_APP).count()) === 0) {
         problems.push("the project grant did not persist");
@@ -1049,15 +1050,19 @@ log("18a. granting an account access to particular groups");
     }
     await shot("admin-user-access");
 
-    // Put it back, so the account this run created is left as it was found.
+    // Switch to all projects and back, so the switch itself is shown to store.
     await everything.click();
     await page.waitForTimeout(300);
     await save();
-    if ((await row.getByText("Restricted", { exact: true }).count()) > 0) {
-      problems.push("clearing the restriction did not take effect");
+    await openManage();
+    if (!(await selected(everything))) {
+      problems.push("switching to all projects did not take effect");
     } else {
-      log("  OK   the restriction can be cleared again");
+      log("  OK   the account can be switched to all projects");
     }
+    await onlyGranted.click();
+    await page.waitForTimeout(300);
+    await save();
   }
 
   /*
@@ -1144,10 +1149,16 @@ const UI_ENV = `ui-drive-env-${SUFFIX}`;
 
   await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page.waitForTimeout(800);
-  // The estate was created seconds ago and nothing has ever been uploaded to it. An
-  // project appearing here is data from the other estate that was never dropped.
-  await expectText(/No projects/, "the empty new estate");
-  await expectHidden(TEST_APP, "the other estate's project");
+  // The estate was created seconds ago and nothing has ever been uploaded to it. Projects are
+  // platform-wide, so every project is listed, but with none of the other estate's scans: its
+  // row must say it was never scanned here.
+  await expectText(TEST_APP, "the project, which is in every estate");
+  {
+    const row = page.locator("tbody tr", { hasText: TEST_APP }).first();
+    const text = (await row.innerText().catch(() => "")).replace(/\s+/g, " ");
+    if (/\bnever\b/.test(text)) log("  OK   its row says it was never scanned here");
+    else problems.push(`the new estate shows another estate's scan for ${TEST_APP}: ${text}`);
+  }
   await shot("projects-empty-estate");
 
   log("18e. switching back restores the original estate");
@@ -2147,14 +2158,16 @@ for (let attempt = 0; attempt < 10; attempt += 1) {
   await page.waitForTimeout(900);
   await settled();
 
-  const menus = page.getByRole("button", { name: /^More actions for ui-drive-user/ });
-  if ((await menus.count()) === 0) break;
+  const rows = page.locator("tbody tr", { hasText: "ui-drive-user" });
+  if ((await rows.count()) === 0) break;
 
-  await menus.first().click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
+  // Delete sits at the right of the Manage window's tab row, and asks in a window of its own.
+  await rows.first().getByRole("button", { name: "Manage" }).click();
+  await page.waitForTimeout(800);
+  await page.locator("dialog[open]").first().getByRole("button", { name: "Delete", exact: true }).click();
   await page.waitForTimeout(400);
 
-  const dialog = page.locator("dialog[open]");
+  const dialog = page.locator("dialog[open]").last();
   // The dialog names its own target, so the confirmation text is read from it rather than
   // assumed - that is what makes deleting an account this run did not create still work.
   const prompt = await dialog.locator("label").first().innerText();

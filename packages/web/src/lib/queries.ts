@@ -14,7 +14,6 @@ import type {
   MyTeamsIndex,
   MyTeamsResponse,
   TargetDates,
-  MyProjectsResponse,
   AttentionSettings,
   ModuleListResponse,
   InventoryReport,
@@ -52,6 +51,7 @@ import type {
   EnvironmentComparison,
   GroupAdvisory,
   IngestTokenSummary,
+  ProjectScansResponse,
   NameMatchMode,
   Paginated,
   PlatformBreakdown,
@@ -166,7 +166,6 @@ export const queryKeys = {
   // --- modules ---
   modules: ["modules"] as const,
   // --- developer view ---
-  myProjects: ["developer", "my-projects"] as const,
   actionPlan: (id: string) => ["developer", "action-plan", id] as const,
   // --- vulnerabilities ---
   vulnStatus: ["vuln", "status"] as const,
@@ -559,10 +558,14 @@ export interface BulkSearchOptions {
   sortBy: (typeof componentSearchSort)["fields"][number];
   sortDir: SortDirection;
   page: number;
+  /** Environments to search; empty means every one the reader can see. */
+  environments: string[];
 }
 
 function bulkParams(options: BulkSearchOptions): Record<string, unknown> {
   return {
+    // Omitted rather than sent empty: the API reads an absent selection as every environment.
+    environments: options.environments.length > 0 ? options.environments : undefined,
     scope: options.scope,
     view: options.view,
     includeInactive: options.includeInactive || undefined,
@@ -608,7 +611,15 @@ export function useRecentPackageLists() {
 
 /** Excel workbook for a saved list. A plain link, so the browser does the download. */
 export function bulkSearchXlsxUrl(id: string, options: BulkSearchOptions): string {
-  const params = { scope: options.scope, includeInactive: options.includeInactive || undefined };
+  // Everything that decides the rows on screen, so the file holds what the reader is looking at.
+  const params = {
+    scope: options.scope,
+    includeInactive: options.includeInactive || undefined,
+    match: options.match,
+    environments: options.environments.length > 0 ? options.environments : undefined,
+    sortBy: options.sortBy,
+    sortDir: options.sortDir,
+  };
   return `/api/v1/components/bulk-search/${id}/export.xlsx${toQueryString(params)}`;
 }
 
@@ -908,6 +919,18 @@ export function useApiErrorSummary() {
   });
 }
 
+/** Each project's last scan in every environment, for Admin -> Projects. */
+export function useLastScansEverywhere(projectIds: readonly string[]) {
+  const ids = [...projectIds].sort();
+  return useQuery({
+    queryKey: ["admin", "project-scans", ids],
+    queryFn: () => api.get<ProjectScansResponse>(`/admin/projects/scans${toQueryString({ project: ids })}`),
+    enabled: ids.length > 0,
+    select: (data) => data.projects,
+    placeholderData: (previous) => previous,
+  });
+}
+
 export function useIngestTokens() {
   return useQuery({
     queryKey: queryKeys.ingestTokens,
@@ -1063,14 +1086,6 @@ export function useMyTeams() {
   return useQuery({
     queryKey: ["developer", "my-teams"],
     queryFn: () => api.get<MyTeamsResponse>("/my-teams"),
-  });
-}
-
-/** The signed-in person's own projects, most urgent first. */
-export function useMyProjects() {
-  return useQuery({
-    queryKey: queryKeys.myProjects,
-    queryFn: () => api.get<MyProjectsResponse>("/my-projects"),
   });
 }
 

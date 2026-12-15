@@ -56,14 +56,14 @@ describe("matching a batch against Xray", () => {
   it("marks only the packages it actually submitted as assessed", async () => {
     /*
       The regression this whole file exists for. Four packages, two of which cannot be
-      expressed: `generic` has no Xray identifier at all, and a deb package with no
-      architecture cannot be identified correctly. Both must be left out of the submitted
+      expressed: a program file Xray was not proven to know, and a deb package with no
+      release cannot be identified correctly. Both must be left out of the submitted
       list so the sweep leaves them unassessed.
     */
     const scanner = scannerWith(EMPTY);
     const result = await scanner.match([
       pkg({ componentId: 1 }),
-      pkg({ componentId: 2, ecosystem: "generic", purl: "pkg:generic/busybox@1.36.1", name: "busybox" }),
+      pkg({ componentId: 2, ecosystem: "generic", purl: "pkg:generic/brotli@1.1.0", name: "brotli" }),
       pkg({
         componentId: 3,
         ecosystem: "deb",
@@ -76,7 +76,7 @@ describe("matching a batch against Xray", () => {
         ecosystem: "deb",
         name: "openssl",
         version: "1.1.1n",
-        purl: "pkg:deb/debian/openssl@1.1.1n?arch=amd64",
+        purl: "pkg:deb/debian/openssl@1.1.1n?arch=amd64&distro=debian-10",
       }),
     ]);
 

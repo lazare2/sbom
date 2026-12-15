@@ -6,8 +6,10 @@
 - **Administrators** see and change everything.
 - Everyone else sees the projects they were given: directly, through a group, through a squad they
   are on, or through a tribe above one of their squads.
-- An account an administrator creates **sees every project to begin with**. To limit it, open
-  **Admin → People & access → Users**, find the person and use **Edit Access**.
+- An account an administrator creates **sees only what is granted**, like one made at first
+  sign-in. To change that, open **Admin → People & access → Users**, press **Manage** on the person,
+  and under **Access** switch *Sees* to **All projects**. (Up to 0.8.0, new accounts
+  saw every project; existing accounts keep what they have.)
 - An account created by single sign-on sees **nothing** until it is given a project or a squad.
   Someone AD puts in a linked squad gets an account at their first sign-in, already on that squad.
 
@@ -18,7 +20,7 @@
 | Administrator | Everything | Change every setting, person and team; accept risks anywhere |
 | Tribe manager | Every project of the tribes they manage | Use My Teams for every squad in them; accept risks on those projects |
 | Squad lead | The projects of the squads they lead | Use My Teams for those squads; accept risks on those projects |
-| Member | The projects of the squads they are on | Use My Projects and each project's action plan |
+| Member | The projects of the squads they are on | Use Projects and each project's action plan |
 
 **Admin → People & access → Roles** can rename a role and change its description. What a role may
 do is fixed. In the database the account is only `admin` or `user`; *squad lead* is a mark on a
@@ -127,23 +129,30 @@ re-ticked. Group grants follow the group, so a project added to it later is
 visible to every member.
 
 Squads are managed under **Admin → People & access → Squads**, or from the person's side in
-their *Edit Access* dialog, whose preview names the squad (and tribe) each project
-is reached through. The team email is stored for reporting about the squad's
-projects; nothing is sent to it yet. A squad can sit under several tribes; the
-*Every squad must belong to a tribe* switch on the Squads tab (off by default) makes
-choosing at least one mandatory when a squad is created or its tribes are edited.
+their **Manage** window. The team email is stored for reporting about the squad's
+projects; nothing is sent to it yet.
 
-On **Admin → People & access → Users** an account's squads take at most one line: the first two
-alphabetically, then a **+N more** badge that opens the full list (searchable from ten
-squads up). The **Squad** filter beside the role and access filters lists the members of
-one squad, or the accounts on no squad at all (`GET /admin/users?squad=<id>|none`).
+A squad belongs to **one tribe**. A new squad has none until an administrator sets it (Squads →
+Manage → Access → Tribe, or by adding the squad on a tribe's Squads tab, which moves it from the
+tribe it was in). Squads that sat under several tribes before keep them until one is picked. The
+*Every squad must belong to a tribe* switch on the Squads tab (off by default) makes choosing one
+mandatory when a squad is created or its tribe is changed.
 
-In *Edit Access*, squads are picked from a searchable list rather than a block of
-checkboxes. The search matches squad **and tribe** names, so "commerce" lists every squad
-in that tribe. Each row shows the squad's tribes, how many projects it reaches and
-how many members it has. The current squads sit above the list as chips with a remove
-button, so they stay visible while the list is filtered. **Selected only** and
-**Select shown** cover the bulk cases.
+### The Manage window
+
+Users, squads and tribes are each changed in one **Manage** window, opened from the button at the
+end of their row. Their table rows do not open a popup. The window has two or three tabs, with
+**Delete** at the right of the tab row, and one Save for the tab in view.
+
+| Window | Tabs |
+|---|---|
+| User | **Access**: *Sees* (Only what is granted, or All projects), then Squads, Projects, Groups and Has Access To (a plain list of every project the person will see). **Role**: the role, with the squads they lead or tribes they manage when the role needs them. **Details**: name, sign-in method (and reset password for local accounts), deactivate or reactivate |
+| Squad | **Access**: Members, Projects (groups and projects granted), Tribe (one, or none), AD Group when a directory is set up. **Details**: name, email, description |
+| Tribe | **Access**: Squads, Projects, Tribe managers. **Details**: name, email, description |
+
+The Users table shows each account's role without its squads or tribes; the **Squad** filter
+lists the members of one squad, or the accounts on no squad at all
+(`GET /admin/users?squad=<id>|none`).
 
 ## Tribes
 
@@ -159,7 +168,7 @@ reach. Managed under
 A project's **Squad** and **Tribe** attributes are the squads and tribes it is assigned
 to directly, kept in step with those assignments in both directions:
 
-- Granting a squad a project (Squads → *Members & access*), or assigning a project to
+- Granting a squad a project (Squads → Manage → Access → Projects), or assigning a project to
   a tribe, writes the name into the project's attribute. Removing the grant, renaming
   the squad or tribe, or deleting it updates every attribute that named it.
 - Typing names into the attribute - on the edit form, through the API, or with

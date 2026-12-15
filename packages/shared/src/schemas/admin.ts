@@ -100,6 +100,15 @@ export interface ApiErrorLogSummary {
 
 // --- CI ingest tokens -------------------------------------------------------
 
+/** What a token is for, in the administrator's words. Blank means none. */
+export const INGEST_TOKEN_DESCRIPTION_MAX = 500;
+const ingestTokenDescriptionSchema = z
+  .string()
+  .trim()
+  .max(INGEST_TOKEN_DESCRIPTION_MAX)
+  .transform((v) => (v === "" ? null : v))
+  .nullable();
+
 export const createIngestTokenRequestSchema = z.object({
   /** Identifies the CI system, e.g. `jenkins` or `gitlab-prod`. Recorded on every scan it submits. */
   name: z
@@ -122,13 +131,54 @@ export const createIngestTokenRequestSchema = z.object({
    * unrestricted reach should look like asking for it.
    */
   unrestricted: z.boolean().optional(),
+  description: ingestTokenDescriptionSchema.optional(),
 });
 export type CreateIngestTokenRequest = z.infer<typeof createIngestTokenRequestSchema>;
+
+/**
+ * Change which environment a token uploads to: one environment, or any (`environmentId: null`,
+ * after which every upload must name its environment). The secret does not change, and the new
+ * setting applies from the next upload.
+ */
+export const updateIngestTokenRequestSchema = z
+  .object({
+    environmentId: uuidSchema.nullable().optional(),
+    description: ingestTokenDescriptionSchema.optional(),
+  })
+  .refine((b) => b.environmentId !== undefined || b.description !== undefined, {
+    message: "Send environmentId, description, or both.",
+  });
+export type UpdateIngestTokenRequest = z.infer<typeof updateIngestTokenRequestSchema>;
+
+/** Which projects' scans to report, for Admin -> Projects. */
+export const projectScansQuerySchema = z.object({
+  project: z
+    .union([uuidSchema, z.array(uuidSchema)])
+    .transform((v) => (Array.isArray(v) ? v : [v]))
+    .pipe(z.array(uuidSchema).max(200)),
+});
+
+/** A project's scans in one environment: never added up across environments. */
+export interface ProjectEnvironmentScans {
+  environmentId: string;
+  environmentName: string;
+  /** The project's own id in that environment. */
+  instanceId: string;
+  lastScanAt: string | null;
+  scanCount: number;
+}
+
+export interface ProjectScansResponse {
+  /** By project id; every environment the project is in, in stage order. */
+  projects: Record<string, ProjectEnvironmentScans[]>;
+}
 
 export interface IngestTokenSummary {
   /** Null for tokens configured via the INGEST_TOKENS environment variable. */
   id: string | null;
   name: string;
+  /** What the token is for. Null when none was given, and always for INGEST_TOKENS tokens. */
+  description: string | null;
   /** Last 4 characters of the plaintext, so two tokens can be told apart. */
   tokenSuffix: string;
   isActive: boolean;
@@ -138,9 +188,8 @@ export interface IngestTokenSummary {
    */
   source: "db" | "env";
   /**
-   * The environment this token uploads to. Null on a database token means it may upload to
-   * any environment and every upload must name one; on an INGEST_TOKENS token it means the
-   * default environment unless the upload names another.
+   * The environment this token uploads to. Null means it may upload to any environment, and
+   * every upload must name one. INGEST_TOKENS tokens are always null: there is no default.
    */
   environmentId: string | null;
   environmentName: string | null;
