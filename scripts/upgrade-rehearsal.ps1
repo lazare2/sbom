@@ -222,13 +222,15 @@ function New-Sbom {
 }
 
 function Send-Sbom {
-    param([string]$App, [int]$Variant, [string]$Token)
+    # -Environment: from 0.9.0 an upload with a token not made for one environment must name one.
+    param([string]$App, [int]$Variant, [string]$Token, [string]$Environment)
     $file = Join-Path $work "sbom-$App-$Variant.json"
     New-Sbom -App $App -Variant $Variant -Path $file
+    $envArgs = if ($Environment) { @("-F", "environment=$Environment") } else { @() }
     $raw = (& curl.exe -s --noproxy "*" -m 120 -X POST "$baseUrl/api/v1/scans" `
             -H "Authorization: Bearer $Token" `
             -F "sbom=@$file" -F "app_name=$App" -F "commit_sha=rehearsal$Variant" `
-            -F "build_number=$Variant" -F "branch=main" -w "$STATUS%{http_code}") -join "`n"
+            -F "build_number=$Variant" -F "branch=main" @envArgs -w "$STATUS%{http_code}") -join "`n"
     $idx = $raw.LastIndexOf($STATUS)
     return [pscustomobject]@{
         Status = [int]$raw.Substring($idx + $STATUS.Length)
@@ -501,6 +503,7 @@ $null = Assert-Status (Invoke-Api POST "/api/v1/admin/environments" @{ name = "r
 $envList = (Assert-Status (Invoke-Api GET "/api/v1/environments") 200 "list environments").Json.environments
 $otherEnv = ($envList | Where-Object { $_.name -eq "rehearsal-other" }).id
 $mainEnv = ($envList | Where-Object { $_.name -ne "rehearsal-other" } | Select-Object -First 1).id
+$mainEnvName = ($envList | Where-Object { $_.id -eq $mainEnv }).name
 $null = Assert-Status (Invoke-Api POST "/api/v1/admin/applications?environment=$otherEnv" @{ name = "other-only"; attributes = @{} }) 201 "register in the second environment"
 $otherApp = (Invoke-Sql -Sql "SELECT id FROM application WHERE name = 'other-only';") | Select-Object -Last 1
 $limited = [ordered]@{
@@ -638,9 +641,12 @@ SELECT coalesce(string_agg(DISTINCT p.name, ',' ORDER BY p.name), '')
 Add-Result "accounts limited by environment gained no access" ($reachErrors.Count -eq 0) ($reachErrors -join "; ")
 $r = Invoke-Api GET "/api/v1/auth/me" -Bearer $apiToken
 Add-Result "existing personal API token works" ($r.Status -eq 200)
-$r = Send-Sbom -App "payments-api" -Variant 4 -Token $ciToken
+# There is no default environment from 0.9.0: these tokens must now name one, and say so clearly.
+$r = Send-Sbom -App "payments-api" -Variant 5 -Token $ciToken
+Add-Result "an upload naming no environment is refused (400)" ($r.Status -eq 400) "HTTP $($r.Status)"
+$r = Send-Sbom -App "payments-api" -Variant 4 -Token $ciToken -Environment $mainEnvName
 Add-Result "existing ingest token from .env uploads" ($r.Status -eq 201)
-$r = Send-Sbom -App "checkout-web" -Variant 4 -Token $dbToken
+$r = Send-Sbom -App "checkout-web" -Variant 4 -Token $dbToken -Environment $mainEnvName
 Add-Result "existing database ingest token uploads" ($r.Status -eq 201)
 $r = Invoke-Api GET "/api/v1/admin/vuln/suppressions"
 Add-Result "existing accepted risk is listed" ($r.Status -eq 200 -and $r.Text -match [regex]::Escape($suppression))
