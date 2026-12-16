@@ -160,6 +160,10 @@ function Invoke-Api {
         [switch]$NoSession,
         [string]$OutFile
     )
+    # From 0.9.0 there is no default environment: a call that names none gets the one this run uses.
+    if ($script:apiEnvironment -and $Path -like "/api/v1/*" -and $Path -notmatch "environment") {
+        $Path += $(if ($Path.Contains("?")) { "&" } else { "?" }) + "environment=$([uri]::EscapeDataString($script:apiEnvironment))"
+    }
     $curlArgs = @("-s", "--noproxy", "*", "-m", "120", "-X", $Method, "$baseUrl$Path")
     if (-not $NoSession -and -not $Bearer) { $curlArgs += @("-b", $cookieJar, "-c", $cookieJar) }
     if ($Bearer) { $curlArgs += @("-H", "Authorization: Bearer $Bearer") }
@@ -482,24 +486,27 @@ $null = Assert-Status (Invoke-Api POST "/api/v1/auth/login" @{ email = "admin@sb
 # data is made with the calls of the version being upgraded from.
 $projectEra = [version]$fromVersion -ge [version]"0.8.0"
 $idField = if ($projectEra) { "projectIds" } else { "applicationIds" }
+# From 0.9.0 there is no default environment: uploads with a token not made for one name it.
+$firstEnvName = ((Assert-Status (Invoke-Api GET "/api/v1/environments") 200 "list environments").Json.environments | Select-Object -First 1).name
+$seedEnv = if ([version]$fromVersion -ge [version]"0.9.0") { $firstEnvName } else { "" }
+$script:apiEnvironment = $seedEnv
 
 $apps = @("payments-api", "checkout-web", "ledger-service", "unconfirmed-tool")
 $appIds = @{}; $scanIds = New-Object System.Collections.Generic.List[string]
 foreach ($app in $apps) {
     foreach ($v in 1..2) {
-        $r = Assert-Status (Send-Sbom -App $app -Variant $v -Token $ciToken) 201 "upload $app build $v"
+        $r = Assert-Status (Send-Sbom -App $app -Variant $v -Token $ciToken -Environment $seedEnv) 201 "upload $app build $v"
         $appIds[$app] = if ($projectEra) { $r.Json.projectId } else { $r.Json.applicationId }
         $scanIds.Add($r.Json.scanId)
     }
 }
-$firstEnvName = ((Assert-Status (Invoke-Api GET "/api/v1/environments") 200 "list environments").Json.environments | Select-Object -First 1).name
 foreach ($app in $apps | Where-Object { $_ -ne "unconfirmed-tool" }) {
     $confirmPath = if ($projectEra) { "/api/v1/admin/projects/$($appIds[$app])/environments/$firstEnvName/confirm" } else { "/api/v1/admin/applications/$($appIds[$app])/confirm" }
     $null = Assert-Status (Invoke-Api POST $confirmPath @{}) 200, 201 "confirm $app"
 }
 
 $dbToken = (Assert-Status (Invoke-Api POST "/api/v1/admin/ingest-tokens" @{ name = "rehearsal-db" }) 201 "create ingest token").Json.plaintext
-$null = Assert-Status (Send-Sbom -App "payments-api" -Variant 3 -Token $dbToken) 201 "upload with the database token"
+$null = Assert-Status (Send-Sbom -App "payments-api" -Variant 3 -Token $dbToken -Environment $seedEnv) 201 "upload with the database token"
 
 $devPassword = New-Secret 20
 $dev1 = (Assert-Status (Invoke-Api POST "/api/v1/admin/users" @{ email = "dev.one@rehearsal"; password = $devPassword; mustChangePassword = $false }) 201 "create user").Json.user.id
@@ -526,9 +533,11 @@ if ($projectEra) {
         $id = (Assert-Status (Invoke-Api POST "/api/v1/admin/users" @{ email = $email; password = $devPassword; mustChangePassword = $false }) 201 "create $email").Json.user.id
         $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/users/$id/project-access" $limited[$email].Access) 200 "access of $email"
     }
+    # From 0.9.0 an account an administrator creates starts with only what it is granted: none here.
+    $everything = if ([version]$fromVersion -ge [version]"0.9.0") { "" } else { "checkout-web,ledger-service,other-only,payments-api,unconfirmed-tool" }
     $expectedReach = @{
-        "dev.one@rehearsal"       = "checkout-web,ledger-service,other-only,payments-api,unconfirmed-tool"
-        "dev.two@rehearsal"       = "checkout-web,ledger-service,other-only,payments-api,unconfirmed-tool"
+        "dev.one@rehearsal"       = $everything
+        "dev.two@rehearsal"       = $everything
         "limited.one@rehearsal"   = "payments-api"
         "limited.none@rehearsal"  = ""
         "limited.grant@rehearsal" = "checkout-web,other-only"
