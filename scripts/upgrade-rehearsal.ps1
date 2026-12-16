@@ -478,16 +478,24 @@ if (-not (Wait-Healthy)) { throw "$fromVersion did not become healthy." }
 Write-Step "Filling it with data through the API"
 $null = Assert-Status (Invoke-Api POST "/api/v1/auth/login" @{ email = "admin@sbom.local"; password = $adminPassword }) 200 "admin sign-in"
 
+# 0.8.0 renamed applications to projects and dropped per-account environment limits, so the
+# data is made with the calls of the version being upgraded from.
+$projectEra = [version]$fromVersion -ge [version]"0.8.0"
+$idField = if ($projectEra) { "projectIds" } else { "applicationIds" }
+
 $apps = @("payments-api", "checkout-web", "ledger-service", "unconfirmed-tool")
 $appIds = @{}; $scanIds = New-Object System.Collections.Generic.List[string]
 foreach ($app in $apps) {
     foreach ($v in 1..2) {
         $r = Assert-Status (Send-Sbom -App $app -Variant $v -Token $ciToken) 201 "upload $app build $v"
-        $appIds[$app] = $r.Json.applicationId; $scanIds.Add($r.Json.scanId)
+        $appIds[$app] = if ($projectEra) { $r.Json.projectId } else { $r.Json.applicationId }
+        $scanIds.Add($r.Json.scanId)
     }
 }
+$firstEnvName = ((Assert-Status (Invoke-Api GET "/api/v1/environments") 200 "list environments").Json.environments | Select-Object -First 1).name
 foreach ($app in $apps | Where-Object { $_ -ne "unconfirmed-tool" }) {
-    $null = Assert-Status (Invoke-Api POST "/api/v1/admin/applications/$($appIds[$app])/confirm" @{}) 200, 201 "confirm $app"
+    $confirmPath = if ($projectEra) { "/api/v1/admin/projects/$($appIds[$app])/environments/$firstEnvName/confirm" } else { "/api/v1/admin/applications/$($appIds[$app])/confirm" }
+    $null = Assert-Status (Invoke-Api POST $confirmPath @{}) 200, 201 "confirm $app"
 }
 
 $dbToken = (Assert-Status (Invoke-Api POST "/api/v1/admin/ingest-tokens" @{ name = "rehearsal-db" }) 201 "create ingest token").Json.plaintext
@@ -504,41 +512,67 @@ $envList = (Assert-Status (Invoke-Api GET "/api/v1/environments") 200 "list envi
 $otherEnv = ($envList | Where-Object { $_.name -eq "rehearsal-other" }).id
 $mainEnv = ($envList | Where-Object { $_.name -ne "rehearsal-other" } | Select-Object -First 1).id
 $mainEnvName = ($envList | Where-Object { $_.id -eq $mainEnv }).name
-$null = Assert-Status (Invoke-Api POST "/api/v1/admin/applications?environment=$otherEnv" @{ name = "other-only"; attributes = @{} }) 201 "register in the second environment"
-$otherApp = (Invoke-Sql -Sql "SELECT id FROM application WHERE name = 'other-only';") | Select-Object -Last 1
-$limited = [ordered]@{
-    "limited.one@rehearsal"   = @{ Environments = @($mainEnv); Access = $null }
-    "limited.none@rehearsal"  = @{ Environments = @(); Access = $null }
-    "limited.grant@rehearsal" = @{ Environments = @($mainEnv); Access = @{ restricted = $true; groupIds = @(); applicationIds = @($appIds["checkout-web"], $otherApp) } }
+if ($projectEra) {
+    $otherEnvName = ($envList | Where-Object { $_.id -eq $otherEnv }).name
+    $null = Assert-Status (Invoke-Api POST "/api/v1/admin/environments/$otherEnvName/projects" @{ name = "other-only"; attributes = @{} }) 201 "register in the second environment"
+    $otherApp = (Invoke-Sql -Sql "SELECT id FROM project WHERE name = 'other-only';") | Select-Object -Last 1
+    # No environment limits since 0.8.0: what an account reaches is its project grants alone.
+    $limited = [ordered]@{
+        "limited.one@rehearsal"   = @{ Access = @{ restricted = $true; groupIds = @(); projectIds = @($appIds["payments-api"]) } }
+        "limited.none@rehearsal"  = @{ Access = @{ restricted = $true; groupIds = @(); projectIds = @() } }
+        "limited.grant@rehearsal" = @{ Access = @{ restricted = $true; groupIds = @(); projectIds = @($appIds["checkout-web"], $otherApp) } }
+    }
+    foreach ($email in $limited.Keys) {
+        $id = (Assert-Status (Invoke-Api POST "/api/v1/admin/users" @{ email = $email; password = $devPassword; mustChangePassword = $false }) 201 "create $email").Json.user.id
+        $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/users/$id/project-access" $limited[$email].Access) 200 "access of $email"
+    }
+    $expectedReach = @{
+        "dev.one@rehearsal"       = "checkout-web,ledger-service,other-only,payments-api,unconfirmed-tool"
+        "dev.two@rehearsal"       = "checkout-web,ledger-service,other-only,payments-api,unconfirmed-tool"
+        "limited.one@rehearsal"   = "payments-api"
+        "limited.none@rehearsal"  = ""
+        "limited.grant@rehearsal" = "checkout-web,other-only"
+    }
 }
-foreach ($email in $limited.Keys) {
-    $id = (Assert-Status (Invoke-Api POST "/api/v1/admin/users" @{ email = $email; password = $devPassword; mustChangePassword = $false }) 201 "create $email").Json.user.id
-    if ($limited[$email].Access) { $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/users/$id/application-access" $limited[$email].Access) 200 "access of $email" }
-    $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/users/$id/environments" @{ environmentIds = $limited[$email].Environments }) 200 "environments of $email"
-}
-$expectedReach = @{
-    # Created before the second environment existed, so 0.7.6 never showed it to them.
-    "dev.one@rehearsal"       = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
-    "dev.two@rehearsal"       = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
-    "limited.one@rehearsal"   = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
-    "limited.none@rehearsal"  = ""
-    "limited.grant@rehearsal" = "checkout-web"
+else {
+    $null = Assert-Status (Invoke-Api POST "/api/v1/admin/applications?environment=$otherEnv" @{ name = "other-only"; attributes = @{} }) 201 "register in the second environment"
+    $otherApp = (Invoke-Sql -Sql "SELECT id FROM application WHERE name = 'other-only';") | Select-Object -Last 1
+    $limited = [ordered]@{
+        "limited.one@rehearsal"   = @{ Environments = @($mainEnv); Access = $null }
+        "limited.none@rehearsal"  = @{ Environments = @(); Access = $null }
+        "limited.grant@rehearsal" = @{ Environments = @($mainEnv); Access = @{ restricted = $true; groupIds = @(); applicationIds = @($appIds["checkout-web"], $otherApp) } }
+    }
+    foreach ($email in $limited.Keys) {
+        $id = (Assert-Status (Invoke-Api POST "/api/v1/admin/users" @{ email = $email; password = $devPassword; mustChangePassword = $false }) 201 "create $email").Json.user.id
+        if ($limited[$email].Access) { $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/users/$id/application-access" $limited[$email].Access) 200 "access of $email" }
+        $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/users/$id/environments" @{ environmentIds = $limited[$email].Environments }) 200 "environments of $email"
+    }
+    $expectedReach = @{
+        # Created before the second environment existed, so 0.7.6 never showed it to them.
+        "dev.one@rehearsal"       = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
+        "dev.two@rehearsal"       = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
+        "limited.one@rehearsal"   = "checkout-web,ledger-service,payments-api,unconfirmed-tool"
+        "limited.none@rehearsal"  = ""
+        "limited.grant@rehearsal" = "checkout-web"
+    }
 }
 
 $tribe = (Assert-Status (Invoke-Api POST "/api/v1/admin/tribes" @{ name = "Rehearsal tribe" }) 201 "create tribe").Json.tribe.id
 $squad = (Assert-Status (Invoke-Api POST "/api/v1/admin/squads" @{ name = "Payments"; email = "payments@example.test"; tribeIds = @($tribe) }) 201 "create squad").Json.squad.id
 $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/squads/$squad/members" @{ userIds = @($dev1, $dev2) }) 200 "squad members"
-$group = (Assert-Status (Invoke-Api POST "/api/v1/admin/groups" @{ name = "Rehearsal group"; applicationIds = @($appIds["ledger-service"]) }) 201 "create group").Json
+$group = (Assert-Status (Invoke-Api POST "/api/v1/admin/groups" @{ name = "Rehearsal group"; $idField = @($appIds["ledger-service"]) }) 201 "create group").Json
 $groupId = if ($group.group) { $group.group.id } else { $group.id }
-$null = Assert-Status (Invoke-Api PUT "/api/v1/admin/squads/$squad/access" @{ applicationIds = @($appIds["payments-api"]); groupIds = @($groupId) }) 200 "squad access"
+$null = Assert-Status (Invoke-Api PUT "/api/v1/admin/squads/$squad/access" @{ $idField = @($appIds["payments-api"]); groupIds = @($groupId) }) 200 "squad access"
 
 $apiToken = (Assert-Status (Invoke-Api POST "/api/v1/auth/api-tokens" @{ name = "rehearsal"; scope = "read" }) 201 "create API token").Json.secret
 
-$suppression = (Assert-Status (Invoke-Api POST "/api/v1/admin/vuln/suppressions" @{
-            vulnerabilityId = "CVE-2021-44228"; applicationId = $appIds["payments-api"]
+$suppressionBody = @{
+            vulnerabilityId = "CVE-2021-44228"
             reason = "Rehearsal: JNDI lookups are disabled in this service."; expiresAt = "2027-06-30T00:00:00Z"
             vexStatus = "not_affected"; vexJustification = "code_not_reachable"
-        }) 201 "create accepted risk").Json.id
+        }
+$suppressionBody[$(if ($projectEra) { "projectId" } else { "applicationId" })] = $appIds["payments-api"]
+$suppression = (Assert-Status (Invoke-Api POST "/api/v1/admin/vuln/suppressions" $suppressionBody) 201 "create accepted risk").Json.id
 
 $null = Assert-Status (Invoke-Api PATCH "/api/v1/admin/settings" @{ staleThresholdDays = 45 }) 200 "change platform settings"
 $attention = (Assert-Status (Invoke-Api GET "/api/v1/admin/settings/attention") 200 "read attention settings").Json
@@ -638,7 +672,7 @@ SELECT coalesce(string_agg(DISTINCT p.name, ',' ORDER BY p.name), '')
 "@) | Select-Object -Last 1
     if ("$seen".Trim() -ne $expectedReach[$email]) { $reachErrors += "$email reaches '$seen', expected '$($expectedReach[$email])'" }
 }
-Add-Result "accounts limited by environment gained no access" ($reachErrors.Count -eq 0) ($reachErrors -join "; ")
+Add-Result "limited accounts gained no access" ($reachErrors.Count -eq 0) ($reachErrors -join "; ")
 $r = Invoke-Api GET "/api/v1/auth/me" -Bearer $apiToken
 Add-Result "existing personal API token works" ($r.Status -eq 200)
 # There is no default environment from 0.9.0: these tokens must now name one, and say so clearly.
@@ -648,7 +682,7 @@ $r = Send-Sbom -App "payments-api" -Variant 4 -Token $ciToken -Environment $main
 Add-Result "existing ingest token from .env uploads" ($r.Status -eq 201)
 $r = Send-Sbom -App "checkout-web" -Variant 4 -Token $dbToken -Environment $mainEnvName
 Add-Result "existing database ingest token uploads" ($r.Status -eq 201)
-$r = Invoke-Api GET "/api/v1/admin/vuln/suppressions"
+$r = Invoke-Api GET "/api/v1/admin/vuln/suppressions?environment=$mainEnvName"
 Add-Result "existing accepted risk is listed" ($r.Status -eq 200 -and $r.Text -match [regex]::Escape($suppression))
 $r = Invoke-Api GET "/api/v1/admin/settings"
 Add-Result "platform setting kept" ($r.Status -eq 200 -and $r.Text -match '"staleThresholdDays"\s*:\s*45')
