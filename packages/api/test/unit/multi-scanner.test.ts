@@ -7,6 +7,8 @@ import { buildOsvDocument, osvFix, osvPurl, parseOsvReport } from "../../src/ser
 import { linkNames, mergeFindings } from "../../src/services/scanner/merge.js";
 import { CompositeScanner, type ScannerMember } from "../../src/services/scanner/composite.js";
 import type { VulnerabilityScanner } from "../../src/services/scanner/types.js";
+import { XrayScanner } from "../../src/services/scanner/xray.js";
+import type { XrayClient } from "../../src/services/scanner/xray-client.js";
 
 /**
  * Tests for merging several scanners' findings.
@@ -502,6 +504,51 @@ describe("CompositeScanner", () => {
       at: built,
     });
     expect(await grypeOnly.watermark()).toEqual(built);
+  });
+
+  it("asks the real Xray scanner, not only a stand-in with a database date", async () => {
+    /*
+      The stand-ins above report a build date. The real Xray scanner reported none, so the
+      merging scanner took it for a scanner with no database: Xray passed its connection test
+      on a live server and was then left out of every match, finding nothing for months.
+      Only the network is faked here.
+    */
+    const asked: string[][] = [];
+    const client = {
+      version: async () => "3.150.36",
+      scanGraph: async (coordinates: readonly string[]) => {
+        asked.push([...coordinates]);
+        return {
+          status: "completed",
+          vulnerabilities: [
+            {
+              issue_id: "XRAY-1",
+              severity: "High",
+              cves: [{ cve: "CVE-2020-8203" }],
+              components: { "npm://lodash:4.17.15": { fixed_versions: ["4.17.19"] } },
+            },
+          ],
+        };
+      },
+    } as unknown as XrayClient;
+    const xray = new XrayScanner(
+      { baseUrl: "https://xray.example.org", username: "u", token: "t", allowSelfSigned: false },
+      { logger: { info: () => undefined, warn: () => undefined, debug: () => undefined } as never, client, assessmentEpoch: new Date("2026-12-16T08:00:00Z") },
+    );
+    const scanner = composite(() => [
+      { name: "grype", scanner: fake("grype", new Date()) },
+      { name: "xray", scanner: xray },
+    ]);
+
+    const status = (await scanner.memberStatuses()).find((s) => s.name === "xray");
+    expect(status?.problem).toBeNull();
+    expect(status?.database.builtAt).toBe("2026-12-16T08:00:00.000Z");
+
+    const result = await scanner.match([
+      { componentId: 101, name: "lodash", version: "4.17.15", purl: "pkg:npm/lodash@4.17.15", ecosystem: "npm" },
+    ]);
+    expect(asked).toEqual([["npm://lodash:4.17.15"]]);
+    expect(result.findings.map((f) => [f.vulnerabilityId, f.foundBy])).toEqual([["CVE-2020-8203", ["xray"]]]);
   });
 
   it("runs only the usable scanners and merges what they found", async () => {

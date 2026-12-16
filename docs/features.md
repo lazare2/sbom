@@ -11,6 +11,23 @@ environment it was copied from, also when the reader has to sign in first. With 
 earlier choice, the platform opens on the production environment if it has projects, else the first
 environment that has any.
 
+## Projects and environments
+
+The platform stores the SBOM of every build, makes its packages searchable, checks them for
+vulnerabilities (Grype, Trivy and OSV.dev, merged; JFrog Xray optional) and malicious packages, and
+shows who owns what across environments, squads and tribes.
+
+Since 0.9.0 a **project is platform-wide**: it exists in every environment. Its name, status,
+attributes (squad and tribe included), aliases, confirmation, merges, deletion, access, groups and
+accepted risks are the project's and the same everywhere. **Builds, scan history and findings stay
+in the environment they were uploaded to.** A project with no build in an environment is listed
+there as "never" and left out of that environment's counts. Numbers are never added up across
+environments.
+
+There is **no default environment**: every CI upload and every API read names one
+(`environment=<name>`), except uploads with a CI token made for one environment. The web app always
+has one chosen, at the top.
+
 Lists with many filters show a search and a few main filters above the list and the rest behind
 **More filters**. That panel holds every filter, the search and main filters included: they are the
 same controls, so a value set in either place shows in both.
@@ -61,6 +78,11 @@ badge; inactive ones are hidden until asked for. The table is laid out like the 
 image** apart, each with packages, the severity columns (**C, H**, plus **M, L** when an
 administrator shows Medium and Low) and exploited findings, and the last scan at the end. The two
 halves are never added together. Every column sorts; "–" means not checked.
+
+A project's page opens with two cards. **Attributes** shows its attributes, squad and tribe
+included, with **Last updated** in the corner: when they last changed. It is the same in every
+environment, and builds and other edits do not move it. **Record** shows what it runs on, when and
+by whom it was created, and its CI aliases.
 
 **Package search** has two modes behind one toggle. *One package* answers who
 ships X - one row per package, opening into where it is used - now or at any point
@@ -197,8 +219,8 @@ administrator, most urgent first.
 | | Awaiting confirmation | Projects a build created because its name matched nothing, created in every environment. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete; each applies in every environment |
 | | Attributes | The fields a project has, and which are required. See [Squad and tribe attributes](access.md#squad-and-tribe-attributes) |
 | | Environments | Create, order, mark as production. Under the table, Side By Side compares the environments |
-| **People & access** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Directory, Roles, Sign-in | Users, squads and tribes each open a **Manage** window; their rows do not open a popup. See [Accounts, roles and access](access.md#the-manage-window) |
-| **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners, accepted risks. See [scanning](scanning.md) |
+| **People & access** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Directory, Roles, Sign-in | Users, squads and tribes each open a **Manage** window; their rows do not open a popup. Directory connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA). See [Accounts, roles and access](access.md#the-manage-window) |
+| **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings), accepted risks. See [scanning](scanning.md) |
 | | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory). Their data is kept |
 | **Integrations** | CI tokens | Create, revoke and delete the tokens pipelines upload with. Each token can have a description, shown after its name. **Edit** changes the description and which environment a token uploads to, or lets it upload to any (each upload must then name one); the token stays the same and the change applies from its next upload. Tokens set in the server's environment are listed too, always as *Any environment*, and cannot be edited |
 | | Monthly Report | Generate, switch sending on or off, see what was sent. See [the monthly report](#the-monthly-management-report) |

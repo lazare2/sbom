@@ -25,6 +25,9 @@ const logger = {
   error: vi.fn(),
 } as unknown as FastifyBaseLogger;
 
+/** When the platform last asked Xray to assess everything afresh. */
+const EPOCH = new Date("2026-12-16T08:00:00Z");
+
 function scannerWith(result: XrayScanResult, spy?: (coords: readonly string[]) => void) {
   const client = {
     version: async () => "3.118.24",
@@ -36,7 +39,7 @@ function scannerWith(result: XrayScanResult, spy?: (coords: readonly string[]) =
 
   return new XrayScanner(
     { baseUrl: "https://xray.example.org", username: "u", token: "t", allowSelfSigned: false },
-    { logger, client },
+    { logger, client, assessmentEpoch: EPOCH },
   );
 }
 
@@ -144,15 +147,35 @@ describe("matching a batch against Xray", () => {
 });
 
 describe("what the scanner reports about the database", () => {
-  it("never invents a database build date", async () => {
+  it("dates its data by the assessment epoch, never by the clock", async () => {
     /*
-      Xray publishes no build timestamp. Using the time of the last successful call would put
-      a date on the admin screen that reads as a database age and is not one - and under
-      Grype that same figure decides whether the estate needs re-scanning.
+      Xray publishes no build timestamp, so the date is the epoch this platform keeps: when it
+      last asked for a fresh assessment. It must not be null - the merging scanner reads a
+      member with no date as one with no database and leaves it out of every match, which kept
+      a connected Xray from ever being asked (0.9.1). And it must not be the time of the call,
+      or every package would look stale on every sweep.
     */
     const status = await scannerWith(EMPTY).dbStatus();
-    expect(status.builtAt).toBeNull();
     expect(status.present).toBe(true);
+    expect(status.builtAt).toEqual(EPOCH);
+  });
+
+  it("has no date when Xray cannot be reached", async () => {
+    const scanner = new XrayScanner(
+      { baseUrl: "https://xray.example.org", username: "u", token: "t", allowSelfSigned: false },
+      {
+        logger,
+        assessmentEpoch: EPOCH,
+        client: {
+          version: async () => {
+            throw new Error("No answer within 30 seconds.");
+          },
+        } as unknown as XrayClient,
+      },
+    );
+    const status = await scanner.dbStatus();
+    expect(status.present).toBe(false);
+    expect(status.builtAt).toBeNull();
   });
 
   it("refuses a database update instead of quietly reporting success", async () => {

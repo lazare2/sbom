@@ -3,6 +3,28 @@ import { createPortal } from "react-dom";
 import { TextInput } from "./ui.tsx";
 
 const PANEL_WIDTH = 280;
+const PANEL_MAX_HEIGHT = 360;
+/** Below this much room under the button, the list opens upward if there is more room above. */
+const MIN_ROOM_BELOW = 200;
+const GAP = 4;
+const EDGE = 8;
+
+type Placement = { left: number; maxHeight: number } & ({ top: number } | { bottom: number });
+
+/**
+ * Where the list goes: under the button, or above it when the button sits near the bottom of the
+ * window (the last field of a side panel). Its height is capped to the room it has, so the last
+ * option is never cut off the screen.
+ */
+export function placeBelowOrAbove(rect: { top: number; bottom: number; left: number }, viewport: { width: number; height: number }): Placement {
+  const left = Math.max(EDGE, Math.min(rect.left, viewport.width - PANEL_WIDTH - EDGE));
+  const below = viewport.height - rect.bottom - GAP - EDGE;
+  const above = rect.top - GAP - EDGE;
+  if (below < Math.min(MIN_ROOM_BELOW, PANEL_MAX_HEIGHT) && above > below) {
+    return { left, bottom: viewport.height - rect.top + GAP, maxHeight: Math.min(PANEL_MAX_HEIGHT, above) };
+  }
+  return { left, top: rect.bottom + GAP, maxHeight: Math.min(PANEL_MAX_HEIGHT, Math.max(below, 0)) };
+}
 
 /**
  * A filter that takes several values: a button naming what is chosen, opening a searchable
@@ -32,7 +54,7 @@ export function MultiSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const [position, setPosition] = useState<Placement | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const show = renderOption ?? ((v: string) => v);
@@ -41,7 +63,7 @@ export function MultiSelect({
     if (!open) return;
     const place = () => {
       const rect = buttonRef.current?.getBoundingClientRect();
-      if (rect) setPosition({ top: rect.bottom + 4, left: Math.max(8, Math.min(rect.left, window.innerWidth - PANEL_WIDTH - 8)) });
+      if (rect) setPosition(placeBelowOrAbove(rect, { width: window.innerWidth, height: window.innerHeight }));
     };
     place();
     const onDown = (e: PointerEvent) => {
@@ -105,8 +127,8 @@ export function MultiSelect({
               ref={panelRef}
               role="dialog"
               aria-label={`Filter by ${label}`}
-              style={{ top: position.top, left: position.left, width: PANEL_WIDTH }}
-              className="fixed z-50 flex max-h-[360px] flex-col overflow-hidden rounded-lg border border-border-strong bg-bg-raised shadow-lg"
+              style={{ ...position, width: PANEL_WIDTH }}
+              className="fixed z-50 flex flex-col overflow-hidden rounded-lg border border-border-strong bg-bg-raised shadow-lg"
             >
               <div className="border-b border-border-base p-2">
                 <TextInput

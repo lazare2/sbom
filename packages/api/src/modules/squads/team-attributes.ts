@@ -163,10 +163,15 @@ export class TeamAttributes {
             WHERE id = ANY(${sql.param([...new Set(instanceIds)])}::uuid[])
          )
       )
-      UPDATE project_instance a
-         SET attributes = p.attributes
-        FROM projected p
-       WHERE a.id = p.id AND a.attributes IS DISTINCT FROM p.attributes
+      , changed AS (
+        UPDATE project_instance a
+           SET attributes = p.attributes
+          FROM projected p
+         WHERE a.id = p.id AND a.attributes IS DISTINCT FROM p.attributes
+        RETURNING a.project_id
+      )
+      UPDATE project SET attributes_updated_at = now()
+       WHERE id IN (SELECT project_id FROM changed)
     `);
   }
 

@@ -25,7 +25,7 @@
     "db:backfill:platform": "tsx --env-file-if-exists=../../.env src/db/backfill-platform.ts"
   },
   "dependencies": {
-    "@fastify/cookie": "^11.1.5",
+    "@fastify/cookie": "^11.1.6",
     "@fastify/cors": "^11.4.3",
     "@fastify/helmet": "^13.2.1",
     "@fastify/multipart": "^10.1.10",

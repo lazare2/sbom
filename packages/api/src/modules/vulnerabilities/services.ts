@@ -92,7 +92,11 @@ export function buildVulnerabilityServices(deps: {
           members.push({
             name: "xray",
             scanner: credentials
-              ? new XrayScanner(credentials, { logger, assessmentEpoch: await settings.xrayAssessmentEpoch() })
+              ? new XrayScanner(credentials, {
+                  logger,
+                  assessmentEpoch: await settings.xrayAssessmentEpoch(),
+                  caDir: config.GRYPE_DB_CA_DIR || null,
+                })
               : new UnavailableScanner(
                   config.SECRETS_KEY
                     ? "JFrog Xray is switched on but no connection is configured, or the stored API token could not be decrypted. Re-enter it in Administration."

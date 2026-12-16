@@ -443,6 +443,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
       const scanner = new XrayScanner(credentials, {
         logger: fastify.log,
         assessmentEpoch: new Date(),
+        caDir: config.GRYPE_DB_CA_DIR || null,
       });
       const availability = await scanner.availability();
       if (!availability.available) {
@@ -562,6 +563,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
     const scanner = new XrayScanner(credentials, {
       logger: fastify.log,
       assessmentEpoch: new Date(),
+      caDir: config.GRYPE_DB_CA_DIR || null,
     });
 
     const availability = await scanner.availability();
@@ -571,7 +573,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
         ok: false,
         code: "unreachable",
         summary: `Could not reach JFrog Xray at ${credentials.baseUrl}.`,
-        hint: "Check the URL, the credentials, and whether this server is allowed to reach that host. A private certificate authority needs the checkbox below.",
+        hint: "Check the URL, the credentials, and whether this server is allowed to reach that host (behind a proxy, set HTTPS_PROXY in .env). A certificate from your organization's own CA: put that root CA in the installation's ca folder, or tick the checkbox below.",
         detail: reason,
         version: null,
         coverage: null,

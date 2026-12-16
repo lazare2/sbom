@@ -118,6 +118,15 @@ without it Xray compares against epoch 0 and reports fixed versions as affected.
 packages, and prints neither the address nor the token. When the forms change, raise
 `XRAY_NAMING` in `xray-coordinates.ts`: every package is then matched again with Xray.
 
+**Connecting.** An Xray whose certificate comes from the organization's own CA is trusted once
+that root CA is in the installation's `ca` folder (PEM or DER), as for Active Directory; **Accept
+a private certificate authority** switches the check off instead, for when no CA can be had.
+`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` apply to Xray as to everything else. Xray publishes no
+database date, so its date on the Scanners card is when the platform last asked it to assess
+everything afresh ("assessed ..."): on switching it on, after a connection change, and once per
+update interval. Up to 0.9.0 Xray reported no date at all and was left out of every match although
+its connection test passed.
+
 Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.7.1, SHA-256-checked) ship in the API
 image beside Grype. On a native install, `npm run scanners:install` fetches both into
 `var/bin/`, checksum-verified. **Import from file** accepts Grype's `.tar.zst` or Trivy's

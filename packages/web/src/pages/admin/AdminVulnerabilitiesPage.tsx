@@ -353,8 +353,9 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
             /* What the checkbox gives up, said plainly. Silently disabling verification
                would be worse than not offering it. */
             <p className="text-[11px] text-warn">
-              The certificate will not be verified. Use this only for an internal Xray whose
-              certificate is issued by your own authority.
+              The certificate will not be verified. Better: put your organization's root CA in
+              the installation's <code>ca</code> folder and leave this off, so the certificate is
+              still checked.
             </p>
           ) : null}
 

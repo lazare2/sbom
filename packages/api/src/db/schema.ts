@@ -265,6 +265,12 @@ export const project = pgTable(
     name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * When the project's attributes (squad and tribe included) last changed. Attributes are the
+     * project's and the same in every environment, so the date is kept here once. Builds and other
+     * edits do not move it.
+     */
+    attributesUpdatedAt: timestamp("attributes_updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("project_name_lower_uniq").on(sql`lower(${t.name})`)],
 );
