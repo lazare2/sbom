@@ -22,10 +22,12 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Words
 
-A **project** exists once. A **project instance** is that project in one **environment**, and owns
-builds and findings. Access, groups and accepted risks belong to the project. Up to 0.7.6 an instance
-was called an *application*; that word survives only in old migrations and in what CI uploads send and
-receive (`app_name`, `applicationId`), which must not change.
+A **project** exists once and, since 0.9.0, in every **environment**. A **project instance** is that
+project in one environment, and owns builds, scan history and findings. Everything else belongs to the
+project and is the same in every environment: name, status, attributes, aliases, access, groups,
+accepted risks. There is no default environment: uploads and API reads name one. Up to 0.7.6 an
+instance was called an *application*; that word survives only in old migrations and in what CI uploads
+send and receive (`app_name`, `applicationId`), which must not change.
 
 ## Rules
 

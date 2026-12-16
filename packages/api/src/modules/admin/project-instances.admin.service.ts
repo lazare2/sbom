@@ -26,7 +26,7 @@ import {
   type TeamAttributes,
 } from "../squads/team-attributes.js";
 import type { AttributeDefinitionRow } from "../../db/schema.js";
-import { assertRequiredPresent, mergeAttributes, validateAttributes } from "./attributes.js";
+import { assertRequiredPresent, mergeAttributes, sameAttributes, validateAttributes } from "./attributes.js";
 import type { Actor, AuditService } from "./audit.service.js";
 import {
   dropProjectIfEmpty,
@@ -155,6 +155,9 @@ export class AdminProjectInstancesService {
       await this.deps.db.transaction(async (tx) => {
         // Status and attributes are the project's: written to every environment together.
         await tx.update(projectInstance).set(patch).where(eq(projectInstance.projectId, existing.projectId));
+        if (patch.attributes !== undefined && !sameAttributes(existing.attributes ?? {}, patch.attributes)) {
+          await tx.update(project).set({ attributesUpdatedAt: new Date() }).where(eq(project.id, existing.projectId));
+        }
         if (renamed) {
           if (await otherProjectNamed(tx, input.name!, existing.projectId)) throw nameTaken(input.name!);
           await renameProject(tx, existing.projectId, input.name!);
@@ -326,6 +329,9 @@ export class AdminProjectInstancesService {
         }
         // Confirming confirms the project, in every environment.
         await tx.update(projectInstance).set(patch).where(eq(projectInstance.projectId, existing.projectId));
+        if (patch.attributes !== undefined && !sameAttributes(existing.attributes ?? {}, patch.attributes)) {
+          await tx.update(project).set({ attributesUpdatedAt: new Date() }).where(eq(project.id, existing.projectId));
+        }
         await this.deps.teams.assign(id, assignments, tx);
         await this.deps.teams.refresh([id], tx);
       });

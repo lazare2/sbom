@@ -186,6 +186,10 @@ export class AttributeDefinitionsService {
         // `- text` removes the key from a jsonb object. Restricted to rows that
         // actually have it so this does not rewrite every project row.
         await tx.execute(sql`
+          UPDATE project SET attributes_updated_at = now()
+          WHERE id IN (SELECT project_id FROM ${projectInstance} WHERE attributes ? ${existing.key})
+        `);
+        await tx.execute(sql`
           UPDATE ${projectInstance}
           SET attributes = attributes - ${existing.key}, updated_at = now()
           WHERE attributes ? ${existing.key}

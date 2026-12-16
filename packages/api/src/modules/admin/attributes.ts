@@ -130,3 +130,10 @@ export function mergeAttributes(current: Attributes, patch: Attributes): Attribu
   }
   return next;
 }
+
+/** Whether two attribute sets hold the same values, whatever order their keys are in. */
+export function sameAttributes(a: Attributes, b: Attributes): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
+}

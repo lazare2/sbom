@@ -285,7 +285,10 @@ export type InProjectTerms<T> = Omit<T, "instanceId"> & { projectId: string; env
 
 export interface ProjectInstanceDetail extends ProjectInstanceSummary {
   aliases: string[];
+  /** The last change of any kind in this environment, a build included. */
   updatedAt: string;
+  /** When the project's attributes (squad and tribe included) last changed. The same in every environment. */
+  attributesUpdatedAt: string;
 }
 
 // --- pending-confirmation resolution ---------------------------------------

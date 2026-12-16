@@ -397,7 +397,8 @@ same port for `POST /api/v1/scans`.
 Behind a proxy, set `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in `.env` and restart. Every
 outbound call then goes through the proxy, except the hosts in `NO_PROXY`: keep
 `localhost,127.0.0.1,db,api,web` there and add internal systems reached directly, such as an
-internal JFrog Xray or mail relay.
+internal JFrog Xray or mail relay. (JFrog Xray follows these from 0.9.1; before, it always
+connected directly.)
 
 ---
 

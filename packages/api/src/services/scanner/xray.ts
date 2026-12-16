@@ -56,9 +56,11 @@ export class XrayScanner implements VulnerabilityScanner {
        * and re-scan the entire estate against a shared corporate server continuously.
        */
       assessmentEpoch: Date;
+      /** The installation's ca folder, trusted for Xray's certificate. */
+      caDir?: string | null;
     },
   ) {
-    this.client = deps.client ?? new XrayClient(credentials);
+    this.client = deps.client ?? new XrayClient(credentials, { caDir: deps.caDir ?? null });
   }
 
   /**
@@ -96,20 +98,20 @@ export class XrayScanner implements VulnerabilityScanner {
   /**
    * The remote database, as far as it can be described from here.
    *
-   * `builtAt` is null and stays null: Xray publishes no build timestamp for its feed, and
-   * inventing one - the time of the last successful call, say - would put a date on the
-   * admin screen that looks like a database age and is not one. The platform shows "not
-   * reported" instead, which is true.
+   * Xray publishes no build timestamp for its feed, so `builtAt` is the assessment epoch: when
+   * this platform last asked Xray to assess the estate afresh. The admin screen labels it
+   * "assessed", not "built". It must not be null: the merging scanner takes a member with no
+   * date for one with no database and leaves it out of every match, which is how Xray was
+   * connected and tested yet never asked about a single package (fixed in 0.9.1).
    *
-   * That null has a second consequence worth naming. Grype re-scans the estate when a newer
-   * database build appears; with no build timestamp there is nothing to compare, so under
-   * Xray the re-scan is driven by the configured interval alone.
+   * Grype re-scans the estate when a newer database build appears; under Xray the epoch moves
+   * only when the connection changes or the configured interval passes.
    */
   async dbStatus(): Promise<ScannerDbStatus> {
     const reachable = await this.checkReachable();
     return {
       present: reachable.reachable,
-      builtAt: null,
+      builtAt: reachable.reachable ? this.deps.assessmentEpoch : null,
       schemaVersion: null,
       valid: reachable.reachable,
       error: reachable.reachable ? null : reachable.message,

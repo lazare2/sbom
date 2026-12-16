@@ -1,6 +1,7 @@
-import { Agent, request as httpsRequest } from "node:https";
-import { request as httpRequest } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { URL } from "node:url";
+import { trustedCertificates } from "../../lib/ca-certificates.js";
 
 /**
  * The HTTP conversation with a JFrog Xray server.
@@ -27,8 +28,13 @@ import { URL } from "node:url";
  * fails in a way that looks like bad credentials.
  *
  * Internal Artifactory instances routinely present a certificate from a private authority.
- * That is a real deployment, not a misconfiguration, so `allowSelfSigned` exists - and it is
- * off by default, surfaced in the admin screen, and never assumed.
+ * The organization's root CA in the installation's ca folder is trusted for that, as the AD
+ * connection and the scanner downloads trust it. `allowSelfSigned` stays as the fallback when no
+ * CA can be had: off by default, surfaced in the admin screen, and never assumed.
+ *
+ * The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) are handed to the agents
+ * explicitly. Node's request agents ignore them otherwise, so behind a proxy Xray was asked
+ * directly and timed out.
  */
 
 export interface XrayCredentials {
@@ -89,13 +95,29 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const SCAN_TIMEOUT_MS = 5 * 60_000;
 const POLL_INTERVAL_MS = 2_000;
 
-export class XrayClient {
-  private readonly agent: Agent | undefined;
+export interface XrayClientOptions {
+  /** The installation's ca folder; every certificate in it is trusted besides the public CAs. */
+  caDir?: string | null;
+  /** Where the proxy variables are read from. The process environment unless a test says otherwise. */
+  proxyEnv?: NodeJS.ProcessEnv;
+}
 
-  constructor(private readonly credentials: XrayCredentials) {
-    this.agent = credentials.allowSelfSigned
-      ? new Agent({ rejectUnauthorized: false })
-      : undefined;
+export class XrayClient {
+  private readonly httpsAgent: HttpsAgent;
+  private readonly httpAgent: HttpAgent;
+
+  constructor(
+    private readonly credentials: XrayCredentials,
+    options: XrayClientOptions = {},
+  ) {
+    const proxyEnv = options.proxyEnv ?? process.env;
+    this.httpsAgent = new HttpsAgent({
+      proxyEnv,
+      ...(credentials.allowSelfSigned
+        ? { rejectUnauthorized: false }
+        : { ca: trustedCertificates(options.caDir ?? null, null) }),
+    });
+    this.httpAgent = new HttpAgent({ proxyEnv });
   }
 
   private authHeader(): string {
@@ -133,7 +155,7 @@ export class XrayClient {
               ? { "Content-Type": "application/json", "Content-Length": String(payload.length) }
               : {}),
           },
-          ...(isHttps && this.agent ? { agent: this.agent } : {}),
+          agent: isHttps ? this.httpsAgent : this.httpAgent,
         },
         (res) => {
           const chunks: Buffer[] = [];

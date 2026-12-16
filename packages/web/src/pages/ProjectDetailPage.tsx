@@ -241,6 +241,12 @@ export function ProjectDetailPage() {
               ))
             )}
           </dl>
+          {/* Only the attributes: a build or another edit does not move it. Same in every environment. */}
+          <dl className="flex justify-end px-4 pb-4 text-right">
+            <Field label="Last updated">
+              <span title={formatDateTime(app.attributesUpdatedAt)}>{formatDayMonthYear(app.attributesUpdatedAt)}</span>
+            </Field>
+          </dl>
         </Card>
 
         <Card>
@@ -258,13 +264,14 @@ export function ProjectDetailPage() {
                 <SupportMarks platform={app.platform} />
               </Field>
             </div>
-            <Field label="Created">
-              <span title={formatDateTime(app.createdAt)}>
-                Created on {formatDayMonthYear(app.createdAt)}
-                {app.createdBy ? ` by ${app.createdBy}` : ""}
-              </span>
-            </Field>
-            <Field label="Updated">{formatDateTime(app.updatedAt)}</Field>
+            <div className="col-span-2">
+              <Field label="Created">
+                <span title={formatDateTime(app.createdAt)}>
+                  {formatDayMonthYear(app.createdAt)}
+                  {app.createdBy ? ` by ${app.createdBy}` : ""}
+                </span>
+              </Field>
+            </div>
             <div className="col-span-2">
               <Field label="CI aliases">
                 {app.aliases.length === 0 ? (

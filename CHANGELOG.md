@@ -2,6 +2,45 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## 0.9.1 (2026-12-16)
+
+### Fixed
+
+- **JFrog Xray found nothing.** Xray passed its connection test but was left out of every match:
+  it reports no database date, and the platform read that as "no database installed" (the
+  Scanners card said so). It now dates its data by when it was last asked to assess everything,
+  shown as "assessed ...", and takes part in every sweep. On upgrading, the next sweep sends
+  every package to Xray.
+- **Filter lists near the bottom of the window** (such as **Found by** at the end of the
+  Vulnerabilities filter panel) open upward when there is more room above and never run off
+  the screen, so the last option is no longer cut in half.
+
+### Changed
+
+- **Project page: "Last updated" moved to the Attributes card** and now means only when the
+  attributes (squad and tribe included) last changed, the same in every environment. Builds,
+  confirmations and other edits no longer move it. The Record card drops **Updated** and writes
+  **Created** as "11-12-2026 by ...", as the Admin projects table and the Edit project window do. Migration 0042 adds the date; for existing projects it is
+  the last audited attribute edit, or the creation date when there was none.
+- **JFrog Xray trusts the installation's `ca` folder and the proxy settings.** An Xray with a
+  certificate from the organization's own CA works with that root CA in the `ca` folder, as
+  Active Directory does, and certificate checking can stay on. `HTTP_PROXY`, `HTTPS_PROXY` and
+  `NO_PROXY` now apply to Xray; before, it always connected directly.
+
+### Updated
+
+- @fastify/cookie 11.1.6. Scanners (Grype 0.122.1, Trivy 0.77.0, osv-scanner 2.7.1) and base
+  images were already the newest.
+
+### Before upgrading a server to this version
+
+- Nothing to do by hand. Migration 0042 adds one column (when a project's attributes last
+  changed) and fills it; no existing data changes.
+- **With JFrog Xray switched on**, the first sweep after the upgrade sends every package to Xray,
+  for the first time in practice (see Fixed). Expect Xray findings to appear over the next hour.
+- Optional: put the organization's root CA in the installation's `ca` folder and untick **Accept a
+  private certificate authority**, so Xray's certificate is checked.
+
 ## 0.9.0 (2026-12-16)
 
 ### Changed

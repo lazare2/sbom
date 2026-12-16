@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeAttributes, validateAttributes } from "../../src/modules/admin/attributes.js";
+import { mergeAttributes, sameAttributes, validateAttributes } from "../../src/modules/admin/attributes.js";
 import type { AttributeDefinitionRow } from "../../src/db/schema.js";
 
 function def(overrides: Partial<AttributeDefinitionRow> & { key: string }): AttributeDefinitionRow {
@@ -145,5 +145,18 @@ describe("mergeAttributes", () => {
     const current = { squad: "payments" };
     mergeAttributes(current, { squad: "billing" });
     expect(current).toEqual({ squad: "payments" });
+  });
+});
+
+describe("sameAttributes", () => {
+  // Decides whether "Last updated" on the Attributes card moves: saving unchanged values must not.
+  it("ignores the order of the keys", () => {
+    expect(sameAttributes({ owner: "ana", tier: 1 }, { tier: 1, owner: "ana" })).toBe(true);
+  });
+  it("sees a changed, added or removed value", () => {
+    expect(sameAttributes({ owner: "ana" }, { owner: "bob" })).toBe(false);
+    expect(sameAttributes({ owner: "ana" }, { owner: "ana", tier: 1 })).toBe(false);
+    expect(sameAttributes({ owner: "ana", tier: 1 }, { owner: "ana" })).toBe(false);
+    expect(sameAttributes({ tier: 1 }, { tier: "1" })).toBe(false);
   });
 });

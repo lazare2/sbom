@@ -421,7 +421,7 @@ export class ProjectInstancesService {
     const { db } = this.deps;
     const staleInterval = await this.staleInterval();
 
-    const rows = await db.execute<Row<ProjectListRow & { aliases: string[] | null; updated_at: Date }>>(sql`
+    const rows = await db.execute<Row<ProjectListRow & { aliases: string[] | null; updated_at: Date; attributes_updated_at: Date }>>(sql`
       SELECT
         a.id,
         a.project_id,
@@ -436,6 +436,7 @@ export class ProjectInstancesService {
         a.created_at,
         a.created_by_label,
         a.updated_at,
+        (SELECT p.attributes_updated_at FROM project p WHERE p.id = a.project_id) AS attributes_updated_at,
         s.component_count AS latest_component_count,
         /*
           Group chips. A correlated aggregate rather than a join, for the same reason as the
@@ -474,6 +475,7 @@ export class ProjectInstancesService {
       ...toProjectInstanceSummary(row, await this.deps.settings.vulnScanningEnabled()),
       aliases: row.aliases ?? [],
       updatedAt: new Date(row.updated_at).toISOString(),
+      attributesUpdatedAt: new Date(row.attributes_updated_at).toISOString(),
     };
   }
 
