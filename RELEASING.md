@@ -22,7 +22,8 @@ years old because the Dockerfiles named fixed tags and the build reused cached c
    newest Node LTS, nginx stable and Alpine, and the scanner versions (Grype, Trivy,
    osv-scanner - also in `scripts/install-*.mjs`, with their published checksums).
    PostgreSQL stays on its major version: a new major needs a data migration of its own.
-3. Build with `docker build --pull` so base images are fetched fresh, then scan the result:
+3. Build with `docker build --pull --no-cache` (the bundle script does) so base images and
+   operating system packages are fetched fresh, then scan the result:
    ```powershell
    docker run --rm -v //var/run/docker.sock:/var/run/docker.sock aquasec/trivy image `
        --scanners vuln --severity CRITICAL,HIGH sbom-platform/api:X.Y.Z
