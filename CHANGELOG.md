@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Unreleased
+## 0.9.2 (2026-12-17)
 
 ### Fixed
 
@@ -11,6 +11,11 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   the group's chain, which AD checks against every account under the base. They are now read
   from the group's own member list, nested groups and lists past 1,500 names included: a few
   quick lookups instead of one slow one.
+- **A sync waiting for approval no longer holds back people joining their squads.** Only what
+  takes something away waits: removals, deactivations and changed addresses. Before, one squad
+  that would lose too many people kept everybody else from being added.
+- **Linking an existing squad to an AD group** (its **Members & access**) adds the group's people at
+  once, as approving a waiting group already did, instead of at the next sync.
 
 ### Changed
 
