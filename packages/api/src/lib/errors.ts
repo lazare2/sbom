@@ -55,8 +55,9 @@ export class ForbiddenError extends AppError {
 }
 
 export class NotFoundError extends AppError {
-  constructor(resource = "Resource") {
-    super({ statusCode: 404, code: "not_found", message: `${resource} not found` });
+  /** `message` replaces the default "<resource> not found" when there is more to say. */
+  constructor(resource = "Resource", message?: string) {
+    super({ statusCode: 404, code: "not_found", message: message ?? `${resource} not found` });
   }
 }
 

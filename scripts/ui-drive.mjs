@@ -1220,14 +1220,31 @@ await shot("admin-merge-dialog");
 await page.getByRole("button", { name: "Cancel" }).click();
 await page.waitForTimeout(400);
 
-// --- 21. admin: CI tokens ---------------------------------------------------
-log("21. admin panel, CI tokens");
-await adminPage("Integrations", "CI tokens", /\/admin\/tokens/);
-await expectText("CI ingest tokens");
+// --- 21. pipeline tokens, on the API Tokens page ------------------------------
+log("21. API Tokens: pipeline tokens");
+await page.getByRole("link", { name: "API Tokens" }).first().click();
+await page.waitForURL(/\/api-access/, { timeout: 10000 });
+await settled();
+await expectText("My Tokens");
+await expectText("Pipeline Tokens");
+await expectText("Use this when", "the line saying when to use each kind");
 // Env-configured tokens must be listed, or an operator is told "no tokens" on a
 // deployment where CI is authenticating perfectly well.
 await expectText("environment", "the env-sourced token badge");
+// The Edit window renames a token, beside its description and environment.
+{
+  const pipeline = page.locator("#pipeline-tokens");
+  await pipeline.getByRole("button", { name: "Edit" }).first().click();
+  await page.getByLabel("Name").first().waitFor({ timeout: 10000 });
+  await expectText("Builds already uploaded keep the name", "the rename hint");
+  await shot("pipeline-token-edit");
+  await page.getByRole("button", { name: "Cancel" }).click();
+}
 await shot("admin-tokens");
+// The old Admin address still opens it.
+await page.goto(`${BASE}/admin/tokens`, { waitUntil: "networkidle" });
+if (!/\/api-access/.test(page.url())) problems.push(`the old CI tokens address led to ${page.url()}, not the API Tokens page`);
+else console.log("  OK   the old CI tokens address opens the API Tokens page");
 
 // --- 21b. admin: platform settings ------------------------------------------
 /*
@@ -2395,7 +2412,7 @@ await driveSort("/projects", "Last Scan");
 await driveSort("/projects", "Squad");
 await driveSort("/admin/access/users", "Identifier", { expectRowsChange: false });
 await driveSort("/admin/audit", "Action");
-await driveSort("/admin/tokens", "Name", { expectRowsChange: false });
+await driveSort("/api-access", "Name", { expectRowsChange: false, markerColumn: "Source" });
 await driveSort("/inventory", "Ecosystem", { markerColumn: "Share" });
 await driveSort("/inventory", "Distribution", { markerColumn: "Distribution" });
 await driveSort("/inventory", "Runtime", { markerColumn: "Runtime" });

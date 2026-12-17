@@ -34,7 +34,6 @@ const AdminAuditPage = lazy(() => import("./pages/admin/AdminAuditPage.tsx").the
 const AdminErrorsPage = lazy(() => import("./pages/admin/AdminErrorsPage.tsx").then((m) => ({ default: m.AdminErrorsPage })));
 const AdminPendingPage = lazy(() => import("./pages/admin/AdminPendingPage.tsx").then((m) => ({ default: m.AdminPendingPage })));
 const AdminConfigurationPage = lazy(() => import("./pages/admin/AdminConfigurationPage.tsx").then((m) => ({ default: m.AdminConfigurationPage })));
-const AdminTokensPage = lazy(() => import("./pages/admin/AdminTokensPage.tsx").then((m) => ({ default: m.AdminTokensPage })));
 const AdminEnvironmentsPage = lazy(() => import("./pages/admin/AdminEnvironmentsPage.tsx").then((m) => ({ default: m.AdminEnvironmentsPage })));
 const AdminAuthenticationPage = lazy(() => import("./pages/admin/AdminAuthenticationPage.tsx").then((m) => ({ default: m.AdminAuthenticationPage })));
 const AdminUsersPage = lazy(() => import("./pages/admin/AdminUsersPage.tsx").then((m) => ({ default: m.AdminUsersPage })));
@@ -203,7 +202,8 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="authentication" element={<AdminAuthenticationPage />} />
                 <Route path="environments" element={<AdminEnvironmentsPage />} />
                 <Route path="attributes" element={<AdminAttributesPage />} />
-                <Route path="tokens" element={<AdminTokensPage />} />
+                {/* Pipeline tokens moved to the API Tokens page. Kept as a redirect: bookmarked. */}
+                <Route path="tokens" element={<Navigate to="/api-access#pipeline-tokens" replace />} />
                 <Route path="configuration" element={<AdminConfigurationPage />} />
                 {/*
                   The old single-field Settings page became the Configuration tab. Kept as a

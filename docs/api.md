@@ -6,8 +6,8 @@ over the tables below.
 
 | Who calls | Signs in with |
 |---|---|
-| A pipeline uploading an SBOM | An ingest token, from **Admin → Integrations → CI tokens** |
-| A script | A personal token, from the **API Access** page |
+| A pipeline uploading an SBOM | A pipeline token, from **API Tokens → Pipeline Tokens** (administrators) |
+| A script | A personal token, from **API Tokens → My Tokens** |
 | The web app | A session cookie |
 
 ## Ingestion API
@@ -31,8 +31,22 @@ over the tables below.
 naming a different one is refused (403). A token made for any environment must be sent with
 `environment` (400 without it). Tokens from the server's `INGEST_TOKENS` setting are tokens for any
 environment: there is no default environment. An administrator can change a token's environment
-later (**Admin → Integrations → CI tokens → Edit**, or `PATCH /admin/ingest-tokens/:id`); the
+later (**API Tokens → Pipeline Tokens → Edit**, or `PATCH /admin/ingest-tokens/:id`); the
 token stays the same and the change applies from its next upload.
+
+| Token | Upload sends | Result |
+|---|---|---|
+| Tied to *test* | no `environment` | Stored in *test* |
+| Tied to *test* | `environment=test` (any case) | Stored in *test* |
+| Tied to *test* | `environment=Production` | 403: the token may only upload to "test" |
+| Any environment | no `environment` | 400: add an `environment` field |
+| Any environment | `environment=Production` | Stored in *Production* |
+| Either | a name no environment has | 404: *There is no environment named "prod". Environments: test, preprod, Production.* A tied token is told only its own environment |
+
+**Everything else that is platform-wide names no environment.** Making, renaming and changing
+tokens; registering, changing, confirming, merging, aliasing and deleting projects; groups, users,
+squads, tribes and settings. Only data that belongs to one environment needs one: builds,
+findings, scan history, dashboards and reports.
 
 **A new `app_name` creates the project in every environment.** Projects are platform-wide: name,
 status, attributes, squads, tribes, aliases, access and accepted risks are the project's. Only the
@@ -141,8 +155,10 @@ two ways:
 
 - `INGEST_TOKENS=jenkins:<token>,gitlab:<token>` in the environment (also the
   break-glass path if every DB token is revoked)
-- Named rows in `ingest_token`, created through the admin API, individually
-  revocable
+- Named rows in `ingest_token`, created on the API Tokens page or through
+  `POST /admin/ingest-tokens`, individually revocable and renamable. The body chooses the
+  token's environment: `environmentId`, or `unrestricted: true` for any. Neither is refused
+  (400), so a forgotten field never makes the broader token
 
 Only SHA-256 hashes are stored. A leaked token can write a scan under any
 project name; named tokens exist so the blast radius can be scoped and
@@ -171,7 +187,7 @@ reference must be the last word, which is where docker wants it anyway.
 
 ```bash
 export SBOM_API_URL=https://sbom.example.com
-export SBOM_INGEST_TOKEN=<from Admin -> Ingest tokens>
+export SBOM_INGEST_TOKEN=<from API Tokens -> Pipeline Tokens>
 python scripts/scan_images.py
 ```
 
@@ -286,10 +302,13 @@ Access is given by project and covers every environment it runs in: see [access]
 
 | Route | Purpose |
 |---|---|
-| `POST/PATCH/DELETE /admin/projects/:id/environments/:environment` (register: `POST /admin/environments/:environment/projects`) | Register, edit, delete |
-| `POST /admin/projects/:id/environments/:environment/confirm` | Resolve a pending project |
-| `POST /admin/projects/:id/environments/:environment/merge` | Merge into another, optionally aliasing |
-| `POST/DELETE /admin/projects/:id/environments/:environment/aliases` | Manage CI name aliases |
+| `POST /admin/projects` | Register a project, in every environment |
+| `PATCH /admin/projects/:id` | Change name, status, attributes, squads, tribes; applies everywhere |
+| `DELETE /admin/projects/:id` | Delete a project and its history, everywhere |
+| `POST /admin/projects/:id/confirm` | Resolve a pending project |
+| `POST /admin/projects/:id/merge` | Merge into another, optionally aliasing |
+| `POST/DELETE /admin/projects/:id/aliases[/:aliasName]` | Manage CI name aliases |
+| `.../projects/:id/environments/:environment[/confirm\|/merge\|/aliases]`, `POST /admin/environments/:environment/projects` | The same, at the addresses from before 0.9.2. Still work; the environment changes nothing |
 | `DELETE /admin/scans/:id` | Remove one build from a project's history |
 | `GET/PATCH /admin/malicious/settings` | Enable detection, interval, feed URL, alert recipients |
 | `POST /admin/malicious/update` | Fetch the feed now. 200 with `unreachable` when offline |

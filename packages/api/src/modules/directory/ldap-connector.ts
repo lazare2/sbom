@@ -35,9 +35,11 @@ export { trustedCertificates };
  *   optional certificate pasted on the screen. Never "accept any certificate".
  * - objectGUID is the permanent id of people and groups: names and even DNs change on a rename
  *   or a move between OUs, the GUID does not.
- * - Nested groups in one query each way, with AD's in-chain matching rule
- *   (1.2.840.113556.1.4.1941), instead of walking the tree from the client.
- * - Paged results, so a group past AD's 1,000-entry page limit is read whole.
+ * - A group's members, nested groups included, are read by following its member list (in
+ *   ranges for long lists). The groups a person is in still use AD's in-chain matching rule
+ *   (1.2.840.113556.1.4.1941): run over the members of all groups, that rule outlasted the time
+ *   limit on large domains.
+ * - Paged results, so a search past AD's 1,000-entry page limit is read whole.
  * - Every value placed in a filter is escaped (RFC 4515), so a group or address can never
  *   change the shape of the query.
  */
@@ -77,6 +79,30 @@ export function guidToBytes(guid: string): Buffer {
   if (!/^[0-9a-f]{32}$/.test(hex)) throw new DirectoryError("search_failed", "Not a directory id.", guid);
   const b = (i: number) => hex.slice(i * 2, i * 2 + 2);
   return Buffer.from([3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15].map(b).join(""), "hex");
+}
+
+/** Member names looked up in one search. */
+const DN_BATCH = 100;
+
+function isGroupEntry(entry: Entry): boolean {
+  const v = entry.objectClass;
+  return (Array.isArray(v) ? v : [v]).some((c) => String(c).toLowerCase() === "group");
+}
+
+/**
+ * The member values in one answer and the last position they reach, or null when this was the
+ * end of the list. A server that does not hand out ranges sends a plain "member": all of it.
+ */
+export function memberRange(entry: Entry | undefined): { values: string[]; last: number | null } | null {
+  if (!entry) return null;
+  const key = Object.keys(entry).find((k) => /^member(;range=\d+-(\d+|\*))?$/i.test(k));
+  if (!key) return null;
+  const v = entry[key];
+  const values = (Array.isArray(v) ? v : [v])
+    .filter((x) => x !== undefined)
+    .map((x) => (Buffer.isBuffer(x) ? x.toString("utf8") : String(x)));
+  const end = /;range=\d+-(\d+)$/i.exec(key)?.[1];
+  return { values, last: end === undefined ? null : Number(end) };
 }
 
 /** `classes` (filter text) and objectGUID equal to `guid`. */
@@ -385,17 +411,68 @@ export class LdapConnector implements DirectoryConnector {
     });
   }
 
+  /**
+   * Everyone in a group, people in nested groups included. Read by following the group's member
+   * list, a few cheap lookups by name. Asking AD instead for "everyone in the group's chain"
+   * (the in-chain rule) makes it test every account under the base, which on a large domain
+   * outlasts the time limit: the sync then failed with "operation timed out" while the
+   * connection test and searches worked.
+   */
   async members(groupId: string): Promise<DirectoryPerson[]> {
     return this.session(async (client) => {
       const [group] = await this.search(client, byGuid(GROUP, groupId), ["objectGUID"], 1);
       if (!group) throw new DirectoryError("search_failed", "The group no longer exists in the directory.", groupId);
-      const filter = `(&${PERSON}(memberOf:${IN_CHAIN}:=${escapeFilterValue(group.dn)}))`;
-      return (await this.search(client, filter, this.personAttributes()))
-        .map((e) => this.toPerson(e))
-        .filter((p): p is DirectoryPerson => p !== null);
+      const people = new Map<string, DirectoryPerson>();
+      const groupsSeen = new Set<string>([group.dn.toLowerCase()]);
+      let groups = [group.dn];
+      // Level by level; a group seen once is not read again, so a loop of groups ends.
+      while (groups.length > 0) {
+        const nested: string[] = [];
+        for (const dn of groups) {
+          const listed = await this.memberDns(client, dn);
+          for (let i = 0; i < listed.length; i += DN_BATCH) {
+            const names = listed.slice(i, i + DN_BATCH).map((d) => `(distinguishedName=${escapeFilterValue(d)})`);
+            const filter = `(&(|(&${PERSON})${GROUP})(|${names.join("")}))`;
+            for (const entry of await this.search(client, filter, [...this.personAttributes(), "objectClass"])) {
+              if (isGroupEntry(entry)) {
+                if (!groupsSeen.has(entry.dn.toLowerCase())) {
+                  groupsSeen.add(entry.dn.toLowerCase());
+                  nested.push(entry.dn);
+                }
+                continue;
+              }
+              const person = this.toPerson(entry);
+              if (person) people.set(person.id, person);
+            }
+          }
+        }
+        groups = nested;
+      }
+      return [...people.values()];
     }).catch((error) => {
       throw explain(error);
     });
+  }
+
+  /**
+   * The names on one group's member list. AD hands a long list out in ranges (1,500 values at a
+   * time by default) and says which range it sent: "member;range=0-1499", the last one ending "*".
+   */
+  private async memberDns(client: Client, dn: string): Promise<string[]> {
+    const all: string[] = [];
+    let start = 0;
+    for (;;) {
+      const { searchEntries } = await client.search(dn, {
+        scope: "base",
+        filter: "(objectClass=*)",
+        attributes: [`member;range=${start}-*`],
+      });
+      const sent = memberRange(searchEntries[0]);
+      if (!sent) return all;
+      all.push(...sent.values);
+      if (sent.last === null || sent.values.length === 0) return all;
+      start = sent.last + 1;
+    }
   }
 
   async personByEmail(email: string): Promise<DirectoryPerson | null> {

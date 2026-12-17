@@ -37,6 +37,20 @@ same controls, so a value set in either place shows in both.
 Members start on **Projects**, which lists only the projects they may see. (My Projects was folded
 into it after 0.8.0; old `/my-projects` links open Projects.)
 
+**API Tokens** has both kinds of token, each with a line saying when to use it:
+- **My Tokens**, for everyone: tokens for your own scripts. One acts as you, reaches what your
+  account reaches and stops when your access does; it reads only, or reads and writes, and expires
+  (90 days unless you choose). The API address and a request that works are above the list.
+- **Pipeline Tokens**, for administrators: what CI uploads builds with. A pipeline token can only
+  upload, belongs to no person, and is tied to one environment or works for any (each upload then
+  names one with `environment=`). **New token**, **Edit** (name, description, environment; the
+  secret stays the same, so CI needs no change, and builds already uploaded keep the name they came
+  with), **Revoke**, **Delete**. Tokens set in the server's `INGEST_TOKENS` are listed too, always
+  as *Any environment*, and cannot be edited.
+
+Before 0.9.2 personal tokens were under **API** in the top bar and pipeline tokens under
+**Admin → Integrations → CI tokens**; that address now opens the Pipeline Tokens section.
+
 **My Teams** is for squad leads, tribe managers and administrators. A search box finds squads by
 name. Each squad opens on cards for its projects, its findings (App and Runtime image on separate
 lines, with the severities an administrator chose), then the same table as **Projects** for that
@@ -219,10 +233,10 @@ administrator, most urgent first.
 | | Awaiting confirmation | Projects a build created because its name matched nothing, created in every environment. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete; each applies in every environment |
 | | Attributes | The fields a project has, and which are required. See [Squad and tribe attributes](access.md#squad-and-tribe-attributes) |
 | | Environments | Create, order, mark as production. Under the table, Side By Side compares the environments |
-| **People & access** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Directory, Roles, Sign-in | Users, squads and tribes each open a **Manage** window; their rows do not open a popup. Directory connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA). See [Accounts, roles and access](access.md#the-manage-window) |
+| **People & access** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Directory, Roles, Sign-in | Users, squads and tribes each open a **Manage** window; their rows do not open a popup. Directory connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA); once a connection is saved, a search field at the top of the page finds people and groups in AD. See [Accounts, roles and access](access.md#the-manage-window) |
 | **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings), accepted risks. See [scanning](scanning.md) |
 | | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory). Their data is kept |
-| **Integrations** | CI tokens | Create, revoke and delete the tokens pipelines upload with. Each token can have a description, shown after its name. **Edit** changes the description and which environment a token uploads to, or lets it upload to any (each upload must then name one); the token stays the same and the change applies from its next upload. Tokens set in the server's environment are listed too, always as *Any environment*, and cannot be edited |
+| **Integrations** | Monthly Report (when on) | Pipeline tokens moved to **API Tokens** (Your Work) in 0.9.2. The tab shows only when a module puts a page in it |
 | | Monthly Report | Generate, switch sending on or off, see what was sent. See [the monthly report](#the-monthly-management-report) |
 | **System** | Configuration | Values set once: see below |
 | | Audit log | Every administrative change, kept forever. It explains, for example, why a project has another one's builds after a merge |

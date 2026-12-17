@@ -2,7 +2,7 @@ import { UNRESTRICTED_READ } from "../../modules/environments/environment.servic
 import type { FastifyInstance } from "fastify";
 import { ingestScanFieldsSchema, type IngestScanResponse, type StoredScanResult } from "@sbom/shared";
 import { addProjectIds } from "../projects/project-address.js";
-import { BadRequestError, ForbiddenError, UnauthorizedError, ValidationError } from "../../lib/errors.js";
+import { BadRequestError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../lib/errors.js";
 import type { ReadScope, EnvironmentService } from "../environments/environment.service.js";
 import type { VerifiedIngestToken } from "./ingest-token.service.js";
 import { IngestTokenService } from "./ingest-token.service.js";
@@ -194,7 +194,7 @@ export async function ingestionRoutes(fastify: FastifyInstance): Promise<void> {
  *       environment. There is no default environment to fall back on - a build landing in an
  *       environment nobody named is the mistake this table exists to prevent.
  */
-async function resolveIngestScope(
+export async function resolveIngestScope(
   environments: EnvironmentService,
   token: VerifiedIngestToken,
   requested: string | null,
@@ -203,10 +203,27 @@ async function resolveIngestScope(
   // is bound to, so access is evaluated as unrestricted here and narrowed by the rules below.
   const unrestricted = UNRESTRICTED_READ;
 
+  /*
+    A name that matches no environment says which ones there are: a pipeline log is read long
+    after the build, and the fix should be in it. Only a valid pipeline token gets this far, and
+    environment names are not secrets. A token tied to one environment is told only its own.
+  */
+  const named = async (ref: string, onlyFor: { name: string } | null): Promise<ReadScope> => {
+    try {
+      return await environments.resolve(ref, unrestricted);
+    } catch (err) {
+      if (!(err instanceof NotFoundError)) throw err;
+      const known = onlyFor
+        ? `This token uploads to "${onlyFor.name}".`
+        : `Environments: ${(await environments.list(unrestricted)).map((e) => e.name).join(", ")}.`;
+      throw new NotFoundError(`Environment "${ref}"`, `There is no environment named "${ref}". ${known}`);
+    }
+  };
+
   if (token.environmentId) {
     const bound = await environments.resolve(token.environmentId, unrestricted);
     if (requested) {
-      const asked = await environments.resolve(requested, unrestricted);
+      const asked = await named(requested, bound);
       if (asked.id !== bound.id) {
         throw new ForbiddenError(
           `This token may only upload to "${bound.name}", but the scan named "${asked.name}". ` +
@@ -217,7 +234,7 @@ async function resolveIngestScope(
     return bound;
   }
 
-  if (requested) return environments.resolve(requested, unrestricted);
+  if (requested) return named(requested, null);
 
   throw new BadRequestError(
     "This token can upload to any environment, so the scan must say which one. " +

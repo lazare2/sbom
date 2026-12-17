@@ -2,6 +2,43 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Unreleased
+
+### Fixed
+
+- **Directory sync timed out on a large domain** (*searchRequest: operation timed out*) while the
+  connection test and searches worked. A group's members were found by asking AD for everyone in
+  the group's chain, which AD checks against every account under the base. They are now read
+  from the group's own member list, nested groups and lists past 1,500 names included: a few
+  quick lookups instead of one slow one.
+
+### Changed
+
+- **One API Tokens page.** Under **Your Work** in the side menu, with **My Tokens** (your own, for
+  scripts) and, for administrators, **Pipeline Tokens** (what CI uploads builds with), each with a
+  line saying when to use it and an example. The **API** link in the top bar and **Admin →
+  Integrations → CI tokens** are gone; the old address opens the Pipeline Tokens section.
+- **Pipeline tokens can be renamed** (**Edit**). The secret stays the same, so CI needs no change;
+  builds already uploaded keep the name they came with, and the rename is in the audit log.
+- **Platform-wide calls name no environment.** New addresses: `POST /admin/projects`,
+  `PATCH/DELETE /admin/projects/:id` (the patch now also takes status and attributes),
+  `POST /admin/projects/:id/confirm`, `/merge` and `/aliases`. Groups are made and listed without
+  one (their figures appear only when an environment is named, never added up). The older
+  addresses with `/environments/:environment` keep working, so existing scripts need no change.
+- **Making a pipeline token through the API chooses its environment in the body**
+  (`environmentId`, or `unrestricted: true` for any), never from the request. Neither is refused
+  with a message saying so, rather than quietly making the broader token. The page always asked.
+- **A misspelled environment in an upload** now says *There is no environment named "prod".
+  Environments: test, preprod, Production.* A token tied to one environment is told only its own.
+- **Directory page: the search is at the top**, a plain field instead of a section to unfold.
+
+### Updated
+
+- osv-scanner 2.8.0; react-router 8.5.5. For Linux servers, Docker 29.10.2 and Compose 5.8.1 in
+  the offline bundle; for new Windows Server installs, the Debian 13 image of 09-12-2026. Grype,
+  Trivy, the base images and the other packages were already the newest. PostgreSQL stays on 16:
+  a new major version needs a data migration of its own.
+
 ## 0.9.1 (2026-12-16)
 
 ### Fixed

@@ -1,6 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation } from "react-router";
 import { API_TOKEN_SECRET_PREFIX, type ApiTokenSummary } from "@sbom/shared";
 import { useApiAccess, useApiTokens } from "../lib/queries.ts";
+import { useAuth } from "../auth/AuthProvider.tsx";
+import { PipelineTokens } from "./admin/AdminTokensPage.tsx";
 
 import { ExportTableButton, exportDate, type ExportColumn } from "../components/ExportTable.tsx";
 import { useCreateApiToken, useDeleteApiToken, useRevokeApiToken } from "../lib/mutations.ts";
@@ -40,12 +43,20 @@ import {
 export function ApiAccessPage() {
   const access = useApiAccess();
   const tokens = useApiTokens();
+  const { isAdmin } = useAuth();
+  const { hash } = useLocation();
+  const ready = Boolean(access.data);
+
+  // The old Admin -> CI tokens address lands here with #pipeline-tokens; take the reader there.
+  useEffect(() => {
+    if (ready && hash === "#pipeline-tokens") document.getElementById("pipeline-tokens")?.scrollIntoView();
+  }, [ready, hash]);
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="API Access"
-        subtitle="Query the platform from a script with a personal token. The same endpoints this web app uses."
+        title="API Tokens"
+        subtitle="Two kinds of token: your own, for scripts, and pipeline tokens, for CI uploading builds."
       />
 
       {access.isLoading ? (
@@ -54,15 +65,44 @@ export function ApiAccessPage() {
         <ErrorBanner error={access.error} onRetry={() => void access.refetch()} />
       ) : access.data ? (
         <>
-          <EndpointCard
-            baseUrl={access.data.baseUrl}
-            specPath={access.data.specPath}
-            docsPath={access.data.docsPath}
-          />
-          <TokenCard tokens={tokens} maxDays={access.data.maxExpiryDays} />
+          <TokenSection
+            title="My Tokens"
+            use="a script of yours reads data, or changes it. A token acts as you: it reaches what your account reaches, and stops when your access does."
+          >
+            <EndpointCard
+              baseUrl={access.data.baseUrl}
+              specPath={access.data.specPath}
+              docsPath={access.data.docsPath}
+            />
+            <TokenCard tokens={tokens} maxDays={access.data.maxExpiryDays} />
+          </TokenSection>
+          <div id="pipeline-tokens">
+            {isAdmin ? (
+              <PipelineTokens baseUrl={access.data.baseUrl} />
+            ) : (
+              <p className="text-xs text-text-faint">
+                Pipelines upload builds with a pipeline token, which an administrator makes.
+              </p>
+            )}
+          </div>
         </>
       ) : null}
     </div>
+  );
+}
+
+/** A heading with the one line that says when this kind of token is the right one. */
+function TokenSection({ title, use, children }: { title: string; use: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <div>
+        <h2 className="text-base font-semibold text-text-base">{title}</h2>
+        <p className="text-sm text-text-muted">
+          <strong className="text-text-base">Use this when</strong> {use}
+        </p>
+      </div>
+      {children}
+    </section>
   );
 }
 
