@@ -206,6 +206,24 @@ describe("waiting for an administrator", () => {
     expect((await svc.preview()).holdReasons.join(" ")).toMatch(/remove 12 people/);
   });
 
+  it("adds the people joining while removals wait for approval", async () => {
+    // Five of the eight leave the group (held: over the share), and a ninth person joins it.
+    const { svc, txStatements } = setup(
+      base({
+        users: [...Array.from({ length: 8 }, (_, i) => ({ id: `u${i}`, email: `p${i}@corp.example` })), { id: "u-new", email: "new@corp.example" }],
+        groups: { [G_PAY]: [...Array.from({ length: 3 }, (_, i) => ad(`a${i}`, `p${i}@corp.example`)), ad("a-new", "new@corp.example")] },
+      }),
+    );
+    const run = await svc.run("scheduled", null);
+    expect(run.status).toBe("held");
+    expect(run.addedWhileHeld).toBe(1);
+    const writes = txStatements.join(" ");
+    expect(writes).toContain("INSERT INTO squad_member");
+    expect(writes).toContain("u-new");
+    expect(writes).not.toContain("DELETE FROM squad_member");
+    expect(writes).not.toContain("is_active = false");
+  });
+
   it("applies a held plan once an administrator approves it", async () => {
     const { svc, txStatements, stored } = setup(base({ applied: false }));
     expect((await svc.run("manual", admin)).status).toBe("held");

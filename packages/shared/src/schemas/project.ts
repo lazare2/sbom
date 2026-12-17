@@ -13,3 +13,13 @@ export interface ProjectRef {
   /** Every estate it is deployed to, in stage order. */
   environmentNames: string[];
 }
+
+/**
+ * A project as the platform-wide admin addresses (`/admin/projects/:id`) answer: what is the
+ * same in every environment. Builds and findings are not here; they belong to one environment.
+ */
+export interface PlatformProject extends ProjectRef {
+  status: "active" | "inactive" | "pending_confirmation";
+  attributes: Record<string, string | number | boolean | null>;
+  aliases: string[];
+}

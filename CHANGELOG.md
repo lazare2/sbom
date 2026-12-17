@@ -2,6 +2,60 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## 0.9.2 (2026-12-17)
+
+### Fixed
+
+- **Directory sync timed out on a large domain** (*searchRequest: operation timed out*) while the
+  connection test and searches worked. A group's members were found by asking AD for everyone in
+  the group's chain, which AD checks against every account under the base. They are now read
+  from the group's own member list, nested groups and lists past 1,500 names included: a few
+  quick lookups instead of one slow one.
+- **A sync waiting for approval no longer holds back people joining their squads.** Only what
+  takes something away waits: removals, deactivations and changed addresses. Before, one squad
+  that would lose too many people kept everybody else from being added.
+- **Linking an existing squad to an AD group** (its **Members & access**) adds the group's people at
+  once, as approving a waiting group already did, instead of at the next sync.
+
+### Changed
+
+- **One API Tokens page.** Under **Your Work** in the side menu, with **My Tokens** (your own, for
+  scripts) and, for administrators, **Pipeline Tokens** (what CI uploads builds with), each with a
+  line saying when to use it and an example. The **API** link in the top bar and **Admin →
+  Integrations → CI tokens** are gone; the old address opens the Pipeline Tokens section.
+- **Pipeline tokens can be renamed** (**Edit**). The secret stays the same, so CI needs no change;
+  builds already uploaded keep the name they came with, and the rename is in the audit log.
+- **Platform-wide calls name no environment.** New addresses: `POST /admin/projects`,
+  `PATCH/DELETE /admin/projects/:id` (the patch now also takes status and attributes),
+  `POST /admin/projects/:id/confirm`, `/merge` and `/aliases`. Groups are made and listed without
+  one (their figures appear only when an environment is named, never added up). The older
+  addresses with `/environments/:environment` keep working, so existing scripts need no change.
+- **Making a pipeline token through the API chooses its environment in the body**
+  (`environmentId`, or `unrestricted: true` for any), never from the request. Neither is refused
+  with a message saying so, rather than quietly making the broader token. The page always asked.
+- **A misspelled environment in an upload** now says *There is no environment named "prod".
+  Environments: test, preprod, Production.* A token tied to one environment is told only its own.
+- **Directory page: the search is at the top**, a plain field instead of a section to unfold.
+- **Scan History popup** (click a row): the image at the top, one **Vulnerabilities** tile with
+  the application and the runtime image side by side, each with its packages and the severities
+  the tables show, and the SBOM size at the end. Before, it repeated the table's cells without
+  saying which side they belonged to. The build page is unchanged.
+
+### Updated
+
+- osv-scanner 2.8.0; react-router 8.5.5. For Linux servers, Docker 29.10.2 and Compose 5.8.1 in
+  the offline bundle; for new Windows Server installs, the Debian 13 image of 09-12-2026. Grype,
+  Trivy, the base images and the other packages were already the newest. PostgreSQL stays on 16:
+  a new major version needs a data migration of its own.
+
+### Known
+
+- **Findings inside the scanners.** Grype 0.122.1, Trivy 0.77.0 and osv-scanner 2.8.0, the newest
+  releases, are built with Go 1.27.3 and 1.27.4, and Go advisories published since (fixed in Go
+  1.27.5, 8 December) appear in an image scan of the API image: 22 critical or high, all in those
+  three programs, none in the platform's own code. They run only on the server, on package lists,
+  and take no connections. The next update takes the scanners' releases built with the fixed Go.
+
 ## 0.9.1 (2026-12-16)
 
 ### Fixed

@@ -73,7 +73,11 @@ const TOKEN_COLUMNS = {
   createdAt: "date",
 } as const;
 
-export function AdminTokensPage() {
+/**
+ * Pipeline tokens: the credentials CI uploads builds with. A section of the API Tokens page
+ * (shown to administrators), beside the personal tokens, so both kinds of token are in one place.
+ */
+export function PipelineTokens({ baseUrl }: { baseUrl: string }) {
   const tokens = useIngestTokens();
   const revoke = useRevokeIngestToken();
   const remove = useDeleteIngestToken();
@@ -125,16 +129,16 @@ export function AdminTokensPage() {
     <>
       <Card>
         <CardHeader
-          title="CI Ingest Tokens"
-          subtitle="Presented as an Authorization: Bearer header on POST /api/v1/scans. Store in the Jenkins credentials store or a GitLab group-level CI/CD variable."
+          title="Pipeline Tokens"
+          subtitle="Store one in the Jenkins credentials store or a GitLab group-level CI/CD variable. Tokens set in the server's INGEST_TOKENS setting are listed too."
           actions={
             <>
               <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
                 New token
               </Button>
               <ExportTableButton
-                title="CI ingest tokens"
-                filename="ci-ingest-tokens"
+                title="Pipeline tokens"
+                filename="pipeline-tokens"
                 rows={sort.rows}
                 columns={[
                   { header: "Name", value: (t) => t.name, width: 28 },
@@ -152,6 +156,18 @@ export function AdminTokensPage() {
           }
         />
 
+        <div className="space-y-2 px-4 pt-3">
+          <p className="text-sm text-text-base">
+            <strong>Use this when</strong> a CI pipeline uploads a build's SBOM. It can only upload: it
+            reads nothing and belongs to no person, so it keeps working when people leave.
+          </p>
+          <pre className="overflow-x-auto rounded-md border border-border-base bg-bg-subtle p-3 text-[11px] leading-relaxed text-text-base">
+{`curl -s -H "Authorization: Bearer $SBOM_INGEST_TOKEN" \\
+  -F sbom=@sbom.cdx.json -F app_name=payments-api -F environment=production \\
+  "${baseUrl}/scans"`}
+          </pre>
+        </div>
+
         {actionError ? (
           <div className="px-4 pt-3">
             <FormError error={actionError} />
@@ -166,7 +182,7 @@ export function AdminTokensPage() {
           </div>
         ) : !tokens.data || tokens.data.length === 0 ? (
           <EmptyState
-            title="No ingest tokens"
+            title="No pipeline tokens"
             hint="Without one, no pipeline can submit an SBOM. Create a token, or set INGEST_TOKENS in the environment."
           />
         ) : (
@@ -297,7 +313,7 @@ export function AdminTokensPage() {
       <Modal
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
-        title="Delete CI token"
+        title="Delete pipeline token"
         footer={
           <>
             <Button onClick={() => setDeleteTarget(null)} disabled={remove.isPending}>
@@ -339,14 +355,18 @@ export function AdminTokensPage() {
 }
 
 /**
- * Changes which environment a token uploads to. The secret stays the same, so CI needs no change
- * unless the new setting refuses what the pipeline sends - which the window says before saving.
+ * Renames a token, or changes its description or which environment it uploads to. The secret
+ * stays the same, so CI needs no change unless the new environment refuses what the pipeline
+ * sends - which the window says before saving.
  */
 function TokenEditModal({ token, onClose }: { token: IngestTokenSummary | null; onClose: () => void }) {
   const save = useUpdateIngestToken();
   const { environments } = useEnvironment();
   const [choice, setChoice] = useState<string | null>(null);
   const [descriptionEdit, setDescriptionEdit] = useState<string | null>(null);
+  const [nameEdit, setNameEdit] = useState<string | null>(null);
+  const name = nameEdit ?? token?.name ?? "";
+  const nameChanged = name.trim() !== "" && name.trim() !== (token?.name ?? "");
   const current = token?.environmentId ?? ANY_ENVIRONMENT;
   const value = choice ?? current;
   const target = environments.find((e) => e.id === value);
@@ -358,6 +378,7 @@ function TokenEditModal({ token, onClose }: { token: IngestTokenSummary | null; 
   function close() {
     setChoice(null);
     setDescriptionEdit(null);
+    setNameEdit(null);
     save.reset();
     onClose();
   }
@@ -374,12 +395,13 @@ function TokenEditModal({ token, onClose }: { token: IngestTokenSummary | null; 
           </Button>
           <Button
             variant="primary"
-            disabled={(!environmentChanged && !descriptionChanged) || save.isPending}
+            disabled={(!environmentChanged && !descriptionChanged && !nameChanged) || save.isPending}
             onClick={() => {
               if (!token?.id) return;
               save.mutate(
                 {
                   id: token.id,
+                  ...(nameChanged ? { name: name.trim() } : {}),
                   ...(environmentChanged ? { environmentId: value === ANY_ENVIRONMENT ? null : value } : {}),
                   ...(descriptionChanged ? { description: description.trim() || null } : {}),
                 },
@@ -394,6 +416,13 @@ function TokenEditModal({ token, onClose }: { token: IngestTokenSummary | null; 
     >
       <div className="space-y-3">
         <FormError error={save.error} />
+        <FormRow
+          label="Name"
+          htmlFor="token-edit-name"
+          hint="Letters, digits, dot, dash and underscore. Builds already uploaded keep the name they came with."
+        >
+          <TextInput id="token-edit-name" value={name} onChange={setNameEdit} ariaLabel="Name" />
+        </FormRow>
         <FormRow label="Description" htmlFor="token-edit-description" hint="What the token is for, such as which pipeline or team uses it.">
           <Textarea id="token-edit-description" value={description} onChange={setDescriptionEdit} rows={2} />
         </FormRow>
@@ -471,7 +500,7 @@ function CreateTokenModal({ open, onClose }: { open: boolean; onClose: () => voi
     <Modal
       open={open}
       onClose={close}
-      title={issued ? "Token created" : "New ingest token"}
+      title={issued ? "Token created" : "New pipeline token"}
       footer={
         issued ? (
           <Button variant="primary" onClick={close}>

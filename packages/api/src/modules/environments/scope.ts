@@ -89,6 +89,17 @@ export async function requireScope(request: FastifyRequest): Promise<ReadScope> 
 }
 
 /**
+ * The named environment when the request names one, otherwise null.
+ *
+ * For reads of platform-wide things (groups, say) that can add per-environment figures when
+ * an environment is named, and are complete without them. Never for data that only exists in
+ * one environment: that uses `requireScope`.
+ */
+export async function optionalScope(request: FastifyRequest): Promise<ReadScope | null> {
+  return requestedRef(request) ? requireScope(request) : null;
+}
+
+/**
  * Every estate the caller may read, for the searches that deliberately span them.
  *
  * Used by package search alone. It is the one place a single response mixes environments,

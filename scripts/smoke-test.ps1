@@ -3092,6 +3092,23 @@ try {
         return $true
     }
 
+    Assert-That "a personal token is renamed by its owner, keeps working, and a taken name is refused" {
+        $p = New-JsonFile -Name "token-rename.json" -Data @{ name = "smoke-renamed-$suffix" }
+        $r = Invoke-Api @("-X", "PATCH", "$BaseUrl/api/v1/auth/api-tokens/$($script:readTokenId)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        if ($r.Status -ne 200 -or $r.Json.token.name -ne "smoke-renamed-$suffix") { Show-Body $r 200; return $false }
+        # The same secret still authenticates.
+        $g = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=1", "-H", "Authorization: Bearer $($script:readTokenSecret)")
+        if ($g.Status -ne 200) { Show-Body $g 200; return $false }
+        # Another of the owner's tokens already has this name.
+        $mine = Invoke-Api @("$BaseUrl/api/v1/auth/api-tokens", "-b", $readJar)
+        $other = @($mine.Json.tokens | Where-Object { $_.id -ne $script:readTokenId })[0]
+        if (-not $other) { return $true }
+        $p2 = New-JsonFile -Name "token-rename2.json" -Data @{ name = $other.name }
+        $c = Invoke-Api @("-X", "PATCH", "$BaseUrl/api/v1/auth/api-tokens/$($script:readTokenId)", "-H", $jsonCt, "--data-binary", "@$p2", "-b", $readJar)
+        if ($c.Status -ne 409) { Show-Body $c 409; return $false }
+        return $true
+    }
+
     Assert-That "a revoked token stops working immediately" {
         # Revocation is in the lookup's predicate rather than swept, so there is no window in
         # which a revoked token still authenticates.
@@ -3205,8 +3222,12 @@ try {
         $r.Status -eq 200 -and @($r.Json.tokens | Where-Object { $_.source -eq "env" }).Count -ge 1
     }
 
+    # A token's environment is its own setting, chosen when it is made: the run's environment here.
+    $script:smokeEnvironmentId = @((Invoke-Api @("$BaseUrl/api/v1/environments", "-b", $readJar)).Json.environments |
+        Where-Object { $_.name -eq $script:smokeEnvironment })[0].id
+
     Assert-That "mints a working token and returns its plaintext once" {
-        $p = New-JsonFile -Name "token.json" -Data @{ name = "smoke-ci-$suffix" }
+        $p = New-JsonFile -Name "token.json" -Data @{ name = "smoke-ci-$suffix"; environmentId = $script:smokeEnvironmentId }
         $r = Invoke-Api @("-X", "POST", "$adminUrl/ingest-tokens", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         Show-Body $r 201
         if ($r.Status -ne 201) { return $false }
@@ -3218,7 +3239,7 @@ try {
     }
 
     Assert-That "a revoked token stops working" {
-        $p = New-JsonFile -Name "token2.json" -Data @{ name = "smoke-revoke-$suffix" }
+        $p = New-JsonFile -Name "token2.json" -Data @{ name = "smoke-revoke-$suffix"; environmentId = $script:smokeEnvironmentId }
         $created = Invoke-Api @("-X", "POST", "$adminUrl/ingest-tokens", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
         if ($created.Status -ne 201) { return $false }
         $plaintext = $created.Json.plaintext
@@ -3833,6 +3854,111 @@ try {
         # Groups hold projects, and a project runs in several environments.
         return $seenA.Count -eq 1 -and $seenB.Count -eq 1 -and $seenA[0].id -eq $seenB[0].id -and $d.Status -in 200, 204
     }
+
+    # --- Platform-wide calls name no environment; an upload always lands in exactly one ---
+    # The run normally adds its environment to every call; these check calls that name none.
+    $script:autoEnvironment = $false
+
+    Assert-That "a misspelled environment in an upload says which environments exist (404)" {
+        $r = Invoke-Api @("-X", "POST", $scansUrl, "-H", "Authorization: Bearer $token",
+            "-F", "sbom=@$sbomPath", "-F", "app_name=$isoAppName", "-F", "environment=no-such-env-$isoSuffix")
+        if ($r.Status -ne 404) { Show-Body $r 404; return $false }
+        $m = $r.Json.error.message
+        return $m -like "*There is no environment named ""no-such-env-$isoSuffix""*" -and $m -like "*$envAName*" -and $m -like "*$envBName*"
+    }
+
+    Assert-That "a tied token with a misspelled environment is told only its own (404)" {
+        $r = Invoke-Api @("-X", "POST", $scansUrl, "-H", "Authorization: Bearer $($script:isoTokenA)",
+            "-F", "sbom=@$sbomPath", "-F", "app_name=$isoAppName", "-F", "environment=no-such-env-$isoSuffix")
+        if ($r.Status -ne 404) { Show-Body $r 404; return $false }
+        return $r.Json.error.message -like "*This token uploads to ""$envAName""*" -and $r.Json.error.message -notlike "*$envBName*"
+    }
+
+    Assert-That "making a pipeline token without choosing its environment is refused (400), not given any" {
+        $p = New-JsonFile -Name "tok-nochoice.json" -Data @{ name = "smoke-iso-nochoice-$isoSuffix" }
+        $r = Invoke-Api @("-X", "POST", "$adminUrl/ingest-tokens", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        if ($r.Status -ne 400) { Show-Body $r 400; return $false }
+        $all = Invoke-Api @("$adminUrl/ingest-tokens", "-b", $readJar)
+        return $r.Body -like "*Choose the token's environment*" -and
+               @($all.Json.tokens | Where-Object { $_.name -eq "smoke-iso-nochoice-$isoSuffix" }).Count -eq 0
+    }
+
+    Assert-That "an admin renames a pipeline token, it keeps uploading, and a taken name is refused (409)" {
+        $tokens = (Invoke-Api @("$adminUrl/ingest-tokens", "-b", $readJar)).Json.tokens
+        $a = @($tokens | Where-Object { $_.name -eq "smoke-iso-a-$isoSuffix" })[0]
+        if (-not $a) { return $false }
+        $p = New-JsonFile -Name "tok-rename.json" -Data @{ name = "smoke-iso-a-$isoSuffix-renamed" }
+        $r = Invoke-Api @("-X", "PATCH", "$adminUrl/ingest-tokens/$($a.id)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        if ($r.Status -ne 200) { Show-Body $r 200; return $false }
+        $taken = New-JsonFile -Name "tok-rename-taken.json" -Data @{ name = "smoke-iso-b-$isoSuffix" }
+        $dup = Invoke-Api @("-X", "PATCH", "$adminUrl/ingest-tokens/$($a.id)", "-H", $jsonCt, "--data-binary", "@$taken", "-b", $readJar)
+        # The secret is unchanged, so the pipeline using it needs nothing new.
+        $up = Invoke-Api @("-X", "POST", $scansUrl, "-H", "Authorization: Bearer $($script:isoTokenA)",
+            "-F", "sbom=@$sbomPath", "-F", "app_name=smoke-pw-renamed-$isoSuffix")
+        if ($up.Status -ne 201) { Show-Body $up 201 }
+        # Its own project, so the estate counts checked later are untouched.
+        if ($up.Json.projectId) { $null = Invoke-Api @("-X", "DELETE", "$adminUrl/projects/$($up.Json.projectId)", "-b", $readJar) }
+        return $r.Json.token.name -eq "smoke-iso-a-$isoSuffix-renamed" -and $dup.Status -eq 409 -and $up.Status -eq 201
+    }
+
+    Assert-That "a project is created, changed, aliased and deleted with no environment named" {
+        $name = "smoke-pw-$isoSuffix"
+        $p = New-JsonFile -Name "pw-create.json" -Data @{ name = $name }
+        $c = Invoke-Api @("-X", "POST", "$adminUrl/projects", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        if ($c.Status -ne 201) { Show-Body $c 201; return $false }
+        $id = $c.Json.project.id
+        $everywhere = @($c.Json.project.environmentNames) -contains $envAName -and @($c.Json.project.environmentNames) -contains $envBName
+
+        $u = New-JsonFile -Name "pw-patch.json" -Data @{ status = "inactive"; name = "$name-renamed" }
+        $ch = Invoke-Api @("-X", "PATCH", "$adminUrl/projects/$id", "-H", $jsonCt, "--data-binary", "@$u", "-b", $readJar)
+        if ($ch.Status -ne 200) { Show-Body $ch 200 }
+
+        $al = New-JsonFile -Name "pw-alias.json" -Data @{ aliasName = "$name-ci-alias" }
+        $add = Invoke-Api @("-X", "POST", "$adminUrl/projects/$id/aliases", "-H", $jsonCt, "--data-binary", "@$al", "-b", $readJar)
+        $view = Invoke-Api @("-X", "PATCH", "$adminUrl/projects/$id", "-H", $jsonCt, "--data-binary", "@$u", "-b", $readJar)
+        $rm = Invoke-Api @("-X", "DELETE", "$adminUrl/projects/$id/aliases/$name-ci-alias", "-b", $readJar)
+
+        # The change shows in both environments, read through their own addresses.
+        $inA = Invoke-Api @("$BaseUrl/api/v1/projects/$id/environments/$($script:envAId)", "-b", $readJar)
+        $inB = Invoke-Api @("$BaseUrl/api/v1/projects/$id/environments/$($script:envBId)", "-b", $readJar)
+
+        $d = Invoke-Api @("-X", "DELETE", "$adminUrl/projects/$id", "-b", $readJar)
+        $gone = Invoke-Api @("$BaseUrl/api/v1/projects?q=$name", "-b", $readJar)
+        return $everywhere -and $ch.Status -eq 200 -and $ch.Json.project.status -eq "inactive" -and
+               $ch.Json.project.name -eq "$name-renamed" -and $add.Status -eq 201 -and
+               @($view.Json.project.aliases) -contains "$name-ci-alias" -and $rm.Status -eq 204 -and
+               $inA.Json.status -eq "inactive" -and $inB.Json.status -eq "inactive" -and
+               $d.Status -eq 200 -and @($gone.Json.projects).Count -eq 0
+    }
+
+    Assert-That "a project a build created is confirmed with no environment named, in every environment" {
+        $name = "smoke-pw-pending-$isoSuffix"
+        $up = Invoke-Api @("-X", "POST", $scansUrl, "-H", "Authorization: Bearer $($script:isoTokenA)",
+            "-F", "sbom=@$sbomPath", "-F", "app_name=$name")
+        if ($up.Status -ne 201) { Show-Body $up 201; return $false }
+        $id = $up.Json.projectId
+        $ok = Invoke-Api @("-X", "POST", "$adminUrl/projects/$id/confirm", "-H", $jsonCt, "--data-binary", "{}", "-b", $readJar)
+        if ($ok.Status -ne 200) { Show-Body $ok 200 }
+        $inB = Invoke-Api @("$BaseUrl/api/v1/projects/$id/environments/$($script:envBId)", "-b", $readJar)
+        $d = Invoke-Api @("-X", "DELETE", "$adminUrl/projects/$id", "-b", $readJar)
+        return $ok.Status -eq 200 -and $ok.Json.project.status -eq "active" -and
+               $inB.Json.status -eq "active" -and $d.Status -eq 200
+    }
+
+    Assert-That "groups are made and listed with no environment named, without adding environments up" {
+        $gp = New-JsonFile -Name "pw-group.json" -Data @{ name = "smoke-pw-group-$isoSuffix" }
+        $c = Invoke-Api @("-X", "POST", "$adminUrl/groups", "-H", $jsonCt, "--data-binary", "@$gp", "-b", $readJar)
+        if ($c.Status -ne 201) { Show-Body $c 201; return $false }
+        $list = Invoke-Api @("$BaseUrl/api/v1/groups?pageSize=200", "-b", $readJar)
+        $one = Invoke-Api @("$BaseUrl/api/v1/groups/$($c.Json.group.id)", "-b", $readJar)
+        $seen = @($list.Json.items | Where-Object { $_.name -eq "smoke-pw-group-$isoSuffix" })
+        $d = Invoke-Api @("-X", "DELETE", "$adminUrl/groups/$($c.Json.group.id)", "-b", $readJar)
+        # No environment named: no figures, rather than a sum across environments.
+        return $list.Status -eq 200 -and $seen.Count -eq 1 -and $null -eq $seen[0].vulnerabilities -and
+               $one.Status -eq 200 -and $null -eq $one.Json.group.vulnerabilities -and $d.Status -in 200, 204
+    }
+
+    $script:autoEnvironment = $true
 
     Assert-That "package search spans estates and names the estate on every row" {
         $r = Invoke-Api @("$BaseUrl/api/v1/components/search?name=express&match=exact&scope=all&pageSize=200&environments=$($script:envAId)&environments=$($script:envBId)", "-b", $readJar)

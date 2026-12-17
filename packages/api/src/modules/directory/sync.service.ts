@@ -132,6 +132,20 @@ async function writeSnapshot(tx: { execute: (q: ReturnType<typeof sql>) => Promi
  * - A plan that removes a lot - or the first sync - waits for an administrator.
  * - Applying is one transaction. The team-lead mark of people who stay is kept.
  */
+/**
+ * The part of a sync that only adds: people into their squads, and the directory id on accounts
+ * matched for the first time (which adding them needs). Removals, deactivations and address
+ * changes are left out; they wait for the safety limits and an administrator.
+ */
+function additionsOnly(work: Work): Work {
+  return {
+    ...work,
+    changes: work.changes.filter((c) => c.add.length > 0).map((c) => ({ squadId: c.squadId, add: c.add, remove: [] })),
+    deactivate: [],
+    plan: { ...work.plan, emailUpdates: [], deactivate: [] },
+  };
+}
+
 export class DirectorySyncService {
   private running = false;
   private timer: NodeJS.Timeout | null = null;
@@ -480,7 +494,14 @@ export class DirectorySyncService {
       const nothing =
         plan.totals.add + plan.totals.remove + plan.deactivate.length + plan.emailUpdates.length + work.setDirectoryId.length === 0;
       if (plan.holdReasons.length > 0 && !approve) {
-        result = { at, trigger, status: "held", plan, error: null };
+        // What is held back is what takes something away. Adding people to their squads goes ahead.
+        const adding = additionsOnly(work);
+        const addedWhileHeld = adding.changes.reduce((n, c) => n + c.add.length, 0);
+        if (addedWhileHeld > 0) {
+          if (work.snapshot.size > 0) await this.deps.db.transaction((tx) => writeSnapshot(tx, work.snapshot));
+          await this.apply(adding, actor);
+        }
+        result = { at, trigger, status: "held", plan, addedWhileHeld, error: null };
       } else if (nothing) {
         result = { at, trigger: approve ? "approval" : trigger, status: "nothing_to_do", plan, error: null };
         if (plan.holdReasons.length > 0) await this.markApplied(at);
@@ -514,7 +535,7 @@ export class DirectorySyncService {
       metadata: {
         trigger: result.trigger,
         status: result.status,
-        added: result.plan?.totals.add ?? 0,
+        added: result.status === "held" ? (result.addedWhileHeld ?? 0) : (result.plan?.totals.add ?? 0),
         removed: result.plan?.totals.remove ?? 0,
         deactivated: result.status === "applied" ? (result.plan?.deactivate.length ?? 0) : 0,
         waiting: result.plan?.discovery?.waiting ?? null,
@@ -532,14 +553,9 @@ export class DirectorySyncService {
    */
   async fillSquad(squadId: string, actor: Actor): Promise<number> {
     const work = await this.compute(squadId);
-    const change = work.changes.find((c) => c.squadId === squadId);
+    const only = additionsOnly(work);
+    const change = only.changes.find((c) => c.squadId === squadId);
     if (!change || change.add.length === 0) return 0;
-    const only: Work = {
-      ...work,
-      changes: [{ squadId, add: change.add, remove: [] }],
-      deactivate: [],
-      plan: { ...work.plan, emailUpdates: [], deactivate: [] },
-    };
     if (work.snapshot.size > 0) await this.deps.db.transaction((tx) => writeSnapshot(tx, work.snapshot));
     await this.apply(only, actor);
     return change.add.length;

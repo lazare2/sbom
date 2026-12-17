@@ -194,13 +194,13 @@ export class IngestTokenService {
   }
 
   /**
-   * Changes a token's environment (null: any environment) and/or its description; a field left
+   * Renames a token, changes its environment (null: any environment) and/or its description; a field left
    * undefined is kept. The environment is read again on every upload, so a change applies from
    * the next one; the token's secret stays the same. Returns what it was before.
    */
   async update(
     id: string,
-    patch: { environmentId?: string | null; description?: string | null },
+    patch: { name?: string; environmentId?: string | null; description?: string | null },
   ): Promise<{ name: string; environmentId: string | null; description: string | null } | null> {
     return this.deps.db.transaction(async (tx) => {
       const [before] = await tx
@@ -214,7 +214,9 @@ export class IngestTokenService {
         .for("update")
         .limit(1);
       if (!before) return null;
-      const set: { environmentId?: string | null; description?: string | null } = {};
+      const set: { name?: string; environmentId?: string | null; description?: string | null } = {};
+      // Builds keep the name they were uploaded under (scan.ingest_token_name), so history stays true.
+      if (patch.name !== undefined) set.name = patch.name;
       if (patch.environmentId !== undefined) set.environmentId = patch.environmentId;
       if (patch.description !== undefined) set.description = patch.description;
       if (Object.keys(set).length > 0) await tx.update(ingestToken).set(set).where(eq(ingestToken.id, id));

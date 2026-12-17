@@ -415,6 +415,31 @@ await page.waitForTimeout(400);
 await expectText("Upload SBOM", "the manual upload affordance");
 await shot("scan-history");
 
+// A row's popup: the image first, one Vulnerabilities tile with both sides, the SBOM size last.
+log("11a. a build's popup");
+{
+  await page.locator("tbody tr").first().locator("td").nth(-3).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor({ timeout: 5000 });
+  const labels = (await dialog.locator("dt").allInnerTexts()).map((t) => t.trim().toUpperCase());
+  const want = ["IMAGE", "VULNERABILITIES", "SBOM"];
+  if (JSON.stringify(labels) !== JSON.stringify(want)) problems.push(`the build popup shows ${labels.join(", ")}, not ${want.join(", ")}`);
+  else log("  OK   the popup shows Image, Vulnerabilities and SBOM, in that order");
+  const tile = await dialog.innerText();
+  for (const text of ["Application", "Runtime image", "Packages", "Total"]) {
+    if (!tile.includes(text)) problems.push(`the build popup's Vulnerabilities tile has no "${text}"`);
+  }
+  // The table's severity setting decides the rows: every heading in the table is in the popup.
+  const heads = await page.locator("thead tr").last().locator("th").allInnerTexts();
+  for (const sev of ["Critical", "High", "Medium", "Low"]) {
+    const inTable = heads.some((h) => h.trim().toLowerCase().startsWith(sev[0].toLowerCase()) && h.trim().length <= sev.length);
+    if (inTable && !tile.includes(sev)) problems.push(`the build popup leaves out ${sev}, which the table shows`);
+  }
+  await shot("scan-history-popup");
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await page.waitForTimeout(300);
+}
+
 // The modal is opened and screenshotted here but deliberately NOT submitted:
 // payments-api's current build is what steps 7-10 above asserted against, and a
 // real upload would replace it. The full upload flow runs later against the
@@ -1220,14 +1245,31 @@ await shot("admin-merge-dialog");
 await page.getByRole("button", { name: "Cancel" }).click();
 await page.waitForTimeout(400);
 
-// --- 21. admin: CI tokens ---------------------------------------------------
-log("21. admin panel, CI tokens");
-await adminPage("Integrations", "CI tokens", /\/admin\/tokens/);
-await expectText("CI ingest tokens");
+// --- 21. pipeline tokens, on the API Tokens page ------------------------------
+log("21. API Tokens: pipeline tokens");
+await page.getByRole("link", { name: "API Tokens" }).first().click();
+await page.waitForURL(/\/api-access/, { timeout: 10000 });
+await settled();
+await expectText("My Tokens");
+await expectText("Pipeline Tokens");
+await expectText("Use this when", "the line saying when to use each kind");
 // Env-configured tokens must be listed, or an operator is told "no tokens" on a
 // deployment where CI is authenticating perfectly well.
 await expectText("environment", "the env-sourced token badge");
+// The Edit window renames a token, beside its description and environment.
+{
+  const pipeline = page.locator("#pipeline-tokens");
+  await pipeline.getByRole("button", { name: "Edit" }).first().click();
+  await page.getByLabel("Name").first().waitFor({ timeout: 10000 });
+  await expectText("Builds already uploaded keep the name", "the rename hint");
+  await shot("pipeline-token-edit");
+  await page.getByRole("button", { name: "Cancel" }).click();
+}
 await shot("admin-tokens");
+// The old Admin address still opens it.
+await page.goto(`${BASE}/admin/tokens`, { waitUntil: "networkidle" });
+if (!/\/api-access/.test(page.url())) problems.push(`the old CI tokens address led to ${page.url()}, not the API Tokens page`);
+else console.log("  OK   the old CI tokens address opens the API Tokens page");
 
 // --- 21b. admin: platform settings ------------------------------------------
 /*
@@ -1464,6 +1506,10 @@ await page.waitForTimeout(600);
 // --- 22. admin: audit log ---------------------------------------------------
 log("22. admin panel, audit log");
 await adminPage("System", "Audit log", /\/admin\/audit/);
+// The address changes at once; the page itself shows once its code has loaded, which on a busy
+// development server can take a moment. Until then the previous page stays on screen.
+await page.getByRole("heading", { name: "Audit Log" }).waitFor({ timeout: 30000 });
+await page.getByText("Registered project").first().waitFor({ timeout: 15000 }).catch(() => {});
 await expectText("Audit log");
 await expectText("Registered project", "the create entry from step 15");
 await expectText("Created account", "the create entry from step 18");
@@ -2290,9 +2336,22 @@ await expectText("/api/v1", "the API base URL");
     log("  OK   it is listed and defaults to read-only");
   }
 
-  // Revoke, so the run leaves nothing behind.
+  // Renamed in place: same token, new name.
+  let current = row;
   if (await row.count()) {
-    await row.getByRole("button", { name: "Revoke" }).click();
+    const renamed = `${name}-renamed`;
+    await row.getByRole("button", { name: "Rename" }).click();
+    await page.locator("#token-rename").fill(renamed);
+    await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    await page.waitForTimeout(1200);
+    current = page.locator("tbody tr", { hasText: renamed }).first();
+    if ((await current.count()) === 0) problems.push("a personal token renamed in its window kept its old name in the list");
+    else log("  OK   a personal token is renamed");
+  }
+
+  // Revoke, so the run leaves nothing behind.
+  if (await current.count()) {
+    await current.getByRole("button", { name: "Revoke" }).click();
     await page.waitForTimeout(1200);
     log("  OK   revoked it again");
   }
@@ -2395,7 +2454,7 @@ await driveSort("/projects", "Last Scan");
 await driveSort("/projects", "Squad");
 await driveSort("/admin/access/users", "Identifier", { expectRowsChange: false });
 await driveSort("/admin/audit", "Action");
-await driveSort("/admin/tokens", "Name", { expectRowsChange: false });
+await driveSort("/api-access", "Name", { expectRowsChange: false, markerColumn: "Source" });
 await driveSort("/inventory", "Ecosystem", { markerColumn: "Share" });
 await driveSort("/inventory", "Distribution", { markerColumn: "Distribution" });
 await driveSort("/inventory", "Runtime", { markerColumn: "Runtime" });

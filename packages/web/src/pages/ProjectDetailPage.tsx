@@ -911,11 +911,60 @@ function BuildSideCells({ scan, side, severities }: { scan: ScanSummary; side: "
   const { packages, counts, title } = buildSide(scan, side);
   return (
     <>
-      <Td align="right" className="nums border-l text-text-muted">
+      <Td align="right" className="nums border-l text-text-muted" detail="skip">
         {packages === undefined ? "-" : formatNumber(packages)}
       </Td>
-      <SeverityCells severities={severities} counts={counts} title={title} />
+      <SeverityCells severities={severities} counts={counts} title={title} detail="skip" />
     </>
+  );
+}
+
+const POPUP_SEVERITY_NAME = { critical: "Critical", high: "High", medium: "Medium", low: "Low" } as const;
+
+/**
+ * The row popup's Vulnerabilities tile: the application and the runtime image side by side, each
+ * with its packages and the severities the tables show (the administrator's setting). A side
+ * with no figures shows "-" rather than zeros.
+ */
+function BuildVulnerabilities({ scan, severities }: { scan: ScanSummary; severities: ColumnSeverity[] }) {
+  const app = buildSide(scan, "app");
+  const os = buildSide(scan, "os");
+  const vulns = scan.vulnerabilities;
+  const when = !vulns
+    ? "Not checked against a vulnerability database yet."
+    : scan.isLatest
+      ? "Current build, against today's database."
+      : vulns.whenReplaced
+        ? `As saved when the next build replaced it${vulns.replacedAt ? `, ${formatDateTime(vulns.replacedAt)}` : ""}.`
+        : "Not saved when the next build replaced it.";
+  const n = (v: number | undefined | null, tone = "") => (
+    <span className={`nums text-right ${v ? tone || "text-text-base" : "text-text-faint"}`}>{v === undefined || v === null ? "-" : formatNumber(v)}</span>
+  );
+  const total = (c: SeverityCounts | null) => (c ? severities.reduce((sum, sev) => sum + c[sev], 0) : null);
+  return (
+    <span className="block">
+      <span className="grid grid-cols-[auto_auto_auto] items-baseline justify-start gap-x-6 gap-y-1">
+        <span />
+        <span className="text-right text-[11px] text-text-muted">Application</span>
+        <span className="text-right text-[11px] text-text-muted">Runtime image</span>
+        <span className="text-text-muted">Packages</span>
+        {n(app.packages)}
+        {n(os.packages)}
+        <span className="col-span-full my-0.5 border-t border-border-base" />
+        {severities.map((sev) => (
+          <span key={sev} className="contents">
+            <span className="text-text-muted">{POPUP_SEVERITY_NAME[sev]}</span>
+            {app.counts ? n(app.counts[sev], sev === "critical" || sev === "high" ? "font-semibold text-text-base" : "") : n(null)}
+            {os.counts ? n(os.counts[sev], sev === "critical" || sev === "high" ? "font-semibold text-text-base" : "") : n(null)}
+          </span>
+        ))}
+        <span className="col-span-full my-0.5 border-t border-border-base" />
+        <span className="text-text-muted">Total</span>
+        {n(total(app.counts), "font-semibold text-text-base")}
+        {n(total(os.counts), "font-semibold text-text-base")}
+      </span>
+      <span className="mt-2 block text-xs font-normal text-text-faint">{when}</span>
+    </span>
   );
 }
 
@@ -1060,6 +1109,23 @@ function HistoryTab({
                         >
                           {formatDateTime(scan.createdAt)}
                         </Link>
+                        {/* The row popup: the image, the vulnerabilities of both sides, the SBOM. */}
+                        <span data-detail-part="left" data-detail-label="Image" hidden>
+                          <Mono>{scan.imageRef ?? "-"}</Mono>
+                        </span>
+                        <span data-detail-part="left" data-detail-label="Vulnerabilities" hidden>
+                          <BuildVulnerabilities scan={scan} severities={severities} />
+                        </span>
+                        <span data-detail-part="left" data-detail-label="SBOM" hidden>
+                          <a
+                            href={`/api/v1/scans/${scan.id}/raw`}
+                            download
+                            className="text-accent hover:underline"
+                            title="Download the SBOM exactly as this build uploaded it."
+                          >
+                            {formatBytes(scan.sbomSizeBytes)}
+                          </a>
+                        </span>
                         {scan.source === "manual" ? (
                           <span className="mt-0.5 flex flex-wrap gap-1">
                             {/*
@@ -1078,7 +1144,7 @@ function HistoryTab({
                       </Td>
                       <BuildSideCells scan={scan} side="app" severities={severities} />
                       <BuildSideCells scan={scan} side="os" severities={severities} />
-                      <Td className="border-l" title={scan.imageRef ?? undefined}>
+                      <Td className="border-l" title={scan.imageRef ?? undefined} detail="skip">
                         <Mono>{scan.imageRef ?? "-"}</Mono>
                       </Td>
                       {/*
@@ -1096,7 +1162,7 @@ function HistoryTab({
                         Content-Disposition, so the browser has to handle the navigation
                         rather than the SPA intercepting it. Same reason as ScanDetailPage.
                       */}
-                      <Td align="right" className="nums">
+                      <Td align="right" className="nums" detail="skip">
                         <a
                           href={`/api/v1/scans/${scan.id}/raw`}
                           download

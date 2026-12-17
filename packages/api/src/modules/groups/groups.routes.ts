@@ -1,4 +1,4 @@
-import { readAccess, requireScope } from "../environments/scope.js";
+import { optionalScope, readAccess, requireScope } from "../environments/scope.js";
 import type { FastifyInstance } from "fastify";
 import { idParamSchema, listGroupAdvisoriesQuerySchema, listGroupsQuerySchema } from "@sbom/shared";
 import { parseOrThrow } from "../../lib/validate.js";
@@ -19,14 +19,18 @@ export async function groupRoutes(fastify: FastifyInstance): Promise<void> {
 
   fastify.get("/", async (request, reply) => {
     const query = parseOrThrow(listGroupsQuerySchema, request.query, "Query");
-    return reply.send(await groups.list(query, await requireScope(request)));
+    // Groups are platform-wide: the list needs no environment. Naming one adds its figures.
+    const scope = await optionalScope(request);
+    const access = await readAccess(request);
+    return reply.send(await groups.list(query, scope?.visibility ?? access.projects, scope?.id ?? null));
   });
 
   fastify.get("/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    // Members and figures are the group's instances in the selected estate.
-    const scope = await requireScope(request);
-    return reply.send({ group: await groups.getById(id, await readAccess(request), scope.id) });
+    // Members and figures are the group's instances in the named environment; without one,
+    // every instance, and no group-wide figures (they would add environments up).
+    const scope = await optionalScope(request);
+    return reply.send({ group: await groups.getById(id, await readAccess(request), scope?.id ?? null) });
   });
 
   /**

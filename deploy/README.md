@@ -175,7 +175,7 @@ In **PowerShell as Administrator**, from the unpacked bundle:
   must point at `http://192.168.250.10:8080` too.
 - More ports forwarded to the same port in the machine: `-ExtraPorts 443`.
 - Behind a proxy: `-Proxy http://proxy:3128`.
-- `-MigrateFrom` copies the database, the stored SBOMs and `.env` (so CI tokens, sign-ins and
+- `-MigrateFrom` copies the database, the stored SBOMs and `.env` (so pipeline tokens, sign-ins and
   the Xray connection keep working), and keeps the old `PUBLIC_URL`. It also brings what that
   installation added itself, so HTTPS keeps working:
   - its `docker-compose.override.yml`, with the host files it mounts (certificate, key, proxy
@@ -478,8 +478,8 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
 - **Members added by hand**: a linked squad can have extras who are not in the AD group, such as a
   contractor. They are marked *added by hand* and the sync never removes them. People the group
   brought are marked *from AD* and can only leave through AD. **Unlink** keeps everybody, as
-  added by hand. Linking an existing squad hands its present members to the group: the next sync
-  removes those who are not in it, within the safety limits.
+  added by hand. Linking an existing squad adds the group's people at once and hands its present
+  members to the group: the next sync removes those who are not in it, within the safety limits.
 - **Renamed squads**: a squad can have its own name. The AD group's name stays visible next to it,
   and the link follows the group's permanent id, so renaming either side never breaks it.
 - **Group gone, or no longer matching**: when a squad's group is deleted in AD (*Group gone*), or a
@@ -489,13 +489,14 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
 - **Disabled in AD**: removed from linked squads; an account that came from single sign-on is
   deactivated and signed out. Local accounts and administrators never are.
 - **Safety**: a sync waits for approval when it is the first one, would remove more than 10
-  people or more than 25 % of a squad, or would leave a squad empty (limits adjustable). A sync
-  that cannot read AD completely changes nothing.
+  people or more than 25 % of a squad, or would leave a squad empty (limits adjustable). Only what
+  takes something away waits: removals, deactivations and changed addresses. People joining their
+  squads are added straight away. A sync that cannot read AD completely changes nothing.
 - **Who is in the group but not on the squad**: a squad's **Members & access** lists them after its
   members, as *In AD only*: *never signed in* (they get an account at their first sign-in),
   *joins at next sync*, or *email taken* (an account here has their email but belongs to another AD
   person; the sync plan shows it). Members who have an account but never signed in are marked too.
-- **Search The Directory**, at the bottom of the Directory page, finds people (by name, email or
+- **The search field at the top of the Directory page** (once a connection is saved) finds people (by name, email or
   sign-in name) and groups in AD, at most 25 of each. A person shows whether they have an account
   here and when they last signed in, their AD groups (nested ones included) and their squads here.
   A group shows its squad or its place on the waiting list, and everybody in it. Administrators

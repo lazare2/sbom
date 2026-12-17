@@ -130,12 +130,14 @@ Write-Note "platform  $platform"
 
 # --- 1. build ---------------------------------------------------------------
 if (-not $SkipBuild) {
+    # --no-cache as well as --pull: a cached "apk upgrade" layer keeps the operating system
+    # packages of the last build, so a fix published since (busybox, before 0.9.2) never arrives.
     Write-Step "Building the API image"
-    Invoke-Docker @("build", "--pull", "--platform", $platform, "-f", "packages/api/Dockerfile", "-t", $apiImage, ".") `
+    Invoke-Docker @("build", "--pull", "--no-cache", "--platform", $platform, "-f", "packages/api/Dockerfile", "-t", $apiImage, ".") `
         "API image build failed."
 
     Write-Step "Building the web image"
-    Invoke-Docker @("build", "--pull", "--platform", $platform, "-f", "packages/web/Dockerfile", "-t", $webImage, ".") `
+    Invoke-Docker @("build", "--pull", "--no-cache", "--platform", $platform, "-f", "packages/web/Dockerfile", "-t", $webImage, ".") `
         "Web image build failed."
 
     Write-Step "Pulling PostgreSQL"

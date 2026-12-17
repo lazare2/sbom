@@ -120,12 +120,17 @@ export class DirectoryLinksService {
     if (!group) throw new NotFoundError("Directory group");
 
     await this.insertLink(squadId, group, "manual", actor, true);
+    // The group's people join at once, as when a waiting group is approved; removals wait for the sync.
+    const added = await this.deps.sync.fillSquad(squadId, actor).catch((error) => {
+      if (error instanceof DirectoryError) return 0;
+      throw error;
+    });
     await this.deps.audit.record({
       actor,
       action: "squad.directory_link",
       targetType: "squad",
       targetId: squadId,
-      metadata: { squad: squad.name, groupId: group.id, group: group.name, dn: group.dn },
+      metadata: { squad: squad.name, groupId: group.id, group: group.name, dn: group.dn, membersAdded: added },
     });
     return (await this.list()).find((l) => l.squadId === squadId)!;
   }
