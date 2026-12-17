@@ -36,6 +36,10 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - **A misspelled environment in an upload** now says *There is no environment named "prod".
   Environments: test, preprod, Production.* A token tied to one environment is told only its own.
 - **Directory page: the search is at the top**, a plain field instead of a section to unfold.
+- **Scan History popup** (click a row): the image at the top, one **Vulnerabilities** tile with
+  the application and the runtime image side by side, each with its packages and the severities
+  the tables show, and the SBOM size at the end. Before, it repeated the table's cells without
+  saying which side they belonged to. The build page is unchanged.
 
 ### Updated
 

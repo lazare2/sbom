@@ -402,6 +402,18 @@ export function useCreateApiToken() {
   });
 }
 
+/** Renames one of the caller's own tokens; the secret stays the same. */
+export function useRenameApiToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => api.patch<unknown>(`/auth/api-tokens/${id}`, { name }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["auth", "api-tokens"] });
+      void qc.invalidateQueries({ queryKey: ["admin", "api-tokens"] });
+    },
+  });
+}
+
 /** Revokes one of the caller's own tokens. */
 export function useRevokeApiToken() {
   const qc = useQueryClient();

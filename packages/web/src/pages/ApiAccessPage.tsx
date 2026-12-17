@@ -6,7 +6,7 @@ import { useAuth } from "../auth/AuthProvider.tsx";
 import { PipelineTokens } from "./admin/AdminTokensPage.tsx";
 
 import { ExportTableButton, exportDate, type ExportColumn } from "../components/ExportTable.tsx";
-import { useCreateApiToken, useDeleteApiToken, useRevokeApiToken } from "../lib/mutations.ts";
+import { useCreateApiToken, useDeleteApiToken, useRenameApiToken, useRevokeApiToken } from "../lib/mutations.ts";
 import { formatDate, formatRelative } from "../lib/format.ts";
 import {
   Badge,
@@ -17,6 +17,7 @@ import {
   FormError,
   FormRow,
   LoadingBlock,
+  Modal,
   Mono,
   PageHeader,
   SecretReveal,
@@ -200,6 +201,7 @@ function TokenCard({
   /** Shown once, immediately after minting. Never cached. */
   const [issued, setIssued] = useState<{ name: string; secret: string } | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [renaming, setRenaming] = useState<ApiTokenSummary | null>(null);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -336,6 +338,7 @@ function TokenCard({
                     key={token.id}
                     token={token}
                     busy={revoke.isPending || remove.isPending}
+                    onRename={() => setRenaming(token)}
                     onRevoke={() => {
                       setActionError(null);
                       revoke.mutate(token.id, { onError: (err) => setActionError(err) });
@@ -363,7 +366,38 @@ function TokenCard({
           </TableWrap>
         )}
       </div>
+      {renaming ? <RenameTokenModal token={renaming} onClose={() => setRenaming(null)} /> : null}
     </Card>
+  );
+}
+
+/** Renames one of your own tokens. The secret stays, so the scripts using it keep working. */
+function RenameTokenModal({ token, onClose }: { token: ApiTokenSummary; onClose: () => void }) {
+  const rename = useRenameApiToken();
+  const [name, setName] = useState(token.name);
+  const changed = name.trim() !== "" && name.trim() !== token.name;
+  const save = () => rename.mutate({ id: token.id, name: name.trim() }, { onSuccess: onClose });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Rename Token ${token.name}`}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!changed || rename.isPending} onClick={save}>
+            {rename.isPending ? "Saving…" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <FormRow label="Name" htmlFor="token-rename" hint="The token itself stays the same, so scripts using it keep working.">
+          <TextInput id="token-rename" value={name} onChange={setName} autoFocus />
+        </FormRow>
+        <FormError error={rename.error} />
+      </div>
+    </Modal>
   );
 }
 
@@ -376,11 +410,13 @@ const INACTIVE_REASON: Record<string, string> = {
 function TokenRow({
   token,
   busy,
+  onRename,
   onRevoke,
   onDelete,
 }: {
   token: ApiTokenSummary;
   busy: boolean;
+  onRename: () => void;
   onRevoke: () => void;
   onDelete: () => void;
 }) {
@@ -425,6 +461,9 @@ function TokenRow({
       </Td>
       <Td align="right">
         <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="ghost" disabled={busy} onClick={onRename}>
+            Rename
+          </Button>
           {token.revokedAt === null ? (
             <Button size="sm" variant="ghost" disabled={busy} onClick={onRevoke}>
               Revoke

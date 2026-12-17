@@ -8,6 +8,7 @@ import {
   changePasswordRequestSchema,
   confirmProjectRequestSchema,
   createApiTokenSchema,
+  renameApiTokenSchema,
   createProjectRequestSchema,
   createGroupRequestSchema,
   createIngestTokenRequestSchema,
@@ -206,6 +207,13 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     notes:
       "A token acts as its owner, resolved per request, so it can never exceed what the " +
       "account may already do. `scope: read` is the default and refuses every write.",
+  },
+  "PATCH /api/v1/auth/api-tokens/:id": {
+    summary: "Rename one of your own tokens. The secret, scope and expiry stay the same.",
+    tag: "API tokens",
+    auth: "user",
+    body: renameApiTokenSchema,
+    notes: "409 when you already have a token with that name (revoked ones count). Recorded in the audit log.",
   },
   "DELETE /api/v1/auth/api-tokens/:id": {
     summary: "Revoke one of your own tokens, or delete it. Takes effect on the next request.",

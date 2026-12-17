@@ -3092,6 +3092,23 @@ try {
         return $true
     }
 
+    Assert-That "a personal token is renamed by its owner, keeps working, and a taken name is refused" {
+        $p = New-JsonFile -Name "token-rename.json" -Data @{ name = "smoke-renamed-$suffix" }
+        $r = Invoke-Api @("-X", "PATCH", "$BaseUrl/api/v1/auth/api-tokens/$($script:readTokenId)", "-H", $jsonCt, "--data-binary", "@$p", "-b", $readJar)
+        if ($r.Status -ne 200 -or $r.Json.token.name -ne "smoke-renamed-$suffix") { Show-Body $r 200; return $false }
+        # The same secret still authenticates.
+        $g = Invoke-Api @("$BaseUrl/api/v1/environments/$($script:ingest.environmentId)/projects?pageSize=1", "-H", "Authorization: Bearer $($script:readTokenSecret)")
+        if ($g.Status -ne 200) { Show-Body $g 200; return $false }
+        # Another of the owner's tokens already has this name.
+        $mine = Invoke-Api @("$BaseUrl/api/v1/auth/api-tokens", "-b", $readJar)
+        $other = @($mine.Json.tokens | Where-Object { $_.id -ne $script:readTokenId })[0]
+        if (-not $other) { return $true }
+        $p2 = New-JsonFile -Name "token-rename2.json" -Data @{ name = $other.name }
+        $c = Invoke-Api @("-X", "PATCH", "$BaseUrl/api/v1/auth/api-tokens/$($script:readTokenId)", "-H", $jsonCt, "--data-binary", "@$p2", "-b", $readJar)
+        if ($c.Status -ne 409) { Show-Body $c 409; return $false }
+        return $true
+    }
+
     Assert-That "a revoked token stops working immediately" {
         # Revocation is in the lookup's predicate rather than swept, so there is no window in
         # which a revoked token still authenticates.
