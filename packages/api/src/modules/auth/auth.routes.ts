@@ -5,6 +5,7 @@ import {
   API_TOKEN_MAX_DAYS,
   changePasswordRequestSchema,
   createApiTokenSchema,
+  renameApiTokenSchema,
   idParamSchema,
   loginRequestSchema,
   OIDC_CALLBACK_PATH,
@@ -447,6 +448,24 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       return reply.status(201).send(created);
     },
   );
+
+  /** Renames one of your own tokens. The secret does not change, so scripts using it keep working. */
+  fastify.patch("/api-tokens/:id", { preHandler: fastify.requireAuth }, async (request, reply) => {
+    const user = getUser(request);
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const { name } = parseOrThrow(renameApiTokenSchema, request.body ?? {});
+    const renamed = await apiTokens.renameForUser(user.id, id, name);
+    if (renamed.from !== name) {
+      await audit.record({
+        actor: { id: user.id, email: user.email },
+        action: "api_token.rename",
+        targetType: "api_token",
+        targetId: id,
+        metadata: { own: true, from: renamed.from, to: name },
+      });
+    }
+    return reply.send({ token: renamed.token });
+  });
 
   fastify.delete("/api-tokens/:id", { preHandler: fastify.requireAuth }, async (request, reply) => {
     const user = getUser(request);

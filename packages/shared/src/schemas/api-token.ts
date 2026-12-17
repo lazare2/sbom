@@ -40,13 +40,20 @@ export type ApiTokenScope = (typeof apiTokenScopes)[number];
  */
 export const API_TOKEN_MAX_DAYS = 365;
 
+/** A personal token's name: anything readable, up to 100 characters. */
+export const apiTokenNameSchema = z
+  .string()
+  .trim()
+  .min(1, "name is required")
+  .max(100)
+  .regex(/^[^\p{C}]+$/u, "must not contain control characters");
+
+/** Renames one of your own tokens. The secret, scope and expiry stay as they are. */
+export const renameApiTokenSchema = z.object({ name: apiTokenNameSchema });
+export type RenameApiToken = z.infer<typeof renameApiTokenSchema>;
+
 export const createApiTokenSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, "name is required")
-    .max(100)
-    .regex(/^[^\p{C}]+$/u, "must not contain control characters"),
+  name: apiTokenNameSchema,
   scope: apiTokenScopeSchema.default("read"),
   /**
    * Days until it expires, or null for never.

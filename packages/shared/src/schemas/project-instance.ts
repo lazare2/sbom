@@ -47,12 +47,15 @@ export const updateProjectInstanceRequestSchema = z
 export type UpdateProjectInstanceRequest = z.infer<typeof updateProjectInstanceRequestSchema>;
 
 /**
- * What belongs to the project itself, and so applies in every environment at once. Status and
- * the other attributes are kept per environment; see `updateProjectInstanceRequestSchema`.
+ * A change to the project, which applies in every environment at once: `PATCH /admin/projects/:id`.
+ * No environment is named, since nothing here belongs to one.
  */
 export const updateProjectRequestSchema = z
   .object({
     name: projectNameSchema.optional(),
+    status: z.enum(["active", "inactive"]).optional(),
+    /** Merged into the existing attributes; an explicit `null` clears one key. */
+    attributes: attributesSchema.optional(),
     /** The complete set of squads it is assigned to, by name. Empty for none. */
     squads: z.array(z.string().trim().min(1).max(128)).max(100).optional(),
     /** The complete set of tribes it is assigned to directly, by name. Empty for none. */

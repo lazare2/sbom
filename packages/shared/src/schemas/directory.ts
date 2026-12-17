@@ -267,6 +267,11 @@ export interface DirectorySyncRun {
   trigger: "scheduled" | "nightly" | "manual" | "approval";
   status: DirectorySyncStatus;
   plan: DirectorySyncPlan | null;
+  /**
+   * People added to squads by a held run. Additions never wait for approval; only removals,
+   * deactivations and address changes do. Absent in runs recorded before 0.9.2.
+   */
+  addedWhileHeld?: number;
   /** Why it failed; nothing was changed. */
   error: string | null;
 }

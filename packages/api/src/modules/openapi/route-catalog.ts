@@ -8,6 +8,7 @@ import {
   changePasswordRequestSchema,
   confirmProjectRequestSchema,
   createApiTokenSchema,
+  renameApiTokenSchema,
   createProjectRequestSchema,
   createGroupRequestSchema,
   createIngestTokenRequestSchema,
@@ -206,6 +207,13 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     notes:
       "A token acts as its owner, resolved per request, so it can never exceed what the " +
       "account may already do. `scope: read` is the default and refuses every write.",
+  },
+  "PATCH /api/v1/auth/api-tokens/:id": {
+    summary: "Rename one of your own tokens. The secret, scope and expiry stay the same.",
+    tag: "API tokens",
+    auth: "user",
+    body: renameApiTokenSchema,
+    notes: "409 when you already have a token with that name (revoked ones count). Recorded in the audit log.",
   },
   "DELETE /api/v1/auth/api-tokens/:id": {
     summary: "Revoke one of your own tokens, or delete it. Takes effect on the next request.",
@@ -413,12 +421,13 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
 
   // --- groups ---------------------------------------------------------------
   "GET /api/v1/groups": {
-    summary: "Project groups in the current environment.",
+    summary: "Project groups. Platform-wide; `?environment=` adds that environment's figures.",
     tag: "Groups",
     auth: "user",
+    notes: "Without an environment the advisory figures are null: they belong to one environment each and are never added up.",
   },
   "GET /api/v1/groups/:id": {
-    summary: "One group and its member projects.",
+    summary: "One group and its member projects. `?environment=` adds that environment's figures.",
     tag: "Groups",
     auth: "user",
   },
@@ -694,15 +703,50 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
   },
 
   // --- admin: projects -------------------------------------------------------
+  "POST /api/v1/admin/projects": {
+    summary: "Register a project before any scan arrives. It is created in every environment.",
+    tag: "Admin: projects",
+    auth: "admin",
+    body: createProjectRequestSchema,
+    notes: "Names no environment: a project is platform-wide. Answers with what is the same everywhere.",
+  },
   "PATCH /api/v1/admin/projects/:id": {
-    summary: "Change a project's name, squads or tribes, in every environment.",
+    summary: "Change a project's name, status, attributes, squads or tribes, in every environment.",
     tag: "Admin: projects",
     auth: "admin",
     body: updateProjectRequestSchema,
     notes:
-      "`squads` and `tribes` are complete lists of names, not additions; a name that does not " +
-      "exist is refused (400) rather than created. Status and other attributes: see " +
-      "PATCH /api/v1/admin/projects/:id/environments/:environment, which also applies everywhere.",
+      "Names no environment. `squads` and `tribes` are complete lists of names, not additions; a name " +
+      "that does not exist is refused (400) rather than created. `attributes` are merged; an explicit " +
+      "null clears one. Clearing a required attribute is refused.",
+  },
+  "DELETE /api/v1/admin/projects/:id": {
+    summary: "Delete a project and its scan history, in every environment.",
+    tag: "Admin: projects",
+    auth: "admin",
+  },
+  "POST /api/v1/admin/projects/:id/confirm": {
+    summary: "Accept an auto-created project, in every environment, optionally renaming it.",
+    tag: "Admin: projects",
+    auth: "admin",
+    body: confirmProjectRequestSchema,
+  },
+  "POST /api/v1/admin/projects/:id/merge": {
+    summary: "Merge an auto-created project into another, moving its scans in every environment.",
+    tag: "Admin: projects",
+    auth: "admin",
+    body: mergeProjectRequestSchema,
+    notes: "`always: true` also records the source name as an alias, so later builds under it land on the target.",
+  },
+  "POST /api/v1/admin/projects/:id/aliases": {
+    summary: "Add an alias, so a differently-named CI job lands on this project. Applies in every environment.",
+    tag: "Admin: projects",
+    auth: "admin",
+  },
+  "DELETE /api/v1/admin/projects/:id/aliases/:aliasName": {
+    summary: "Remove an alias, in every environment.",
+    tag: "Admin: projects",
+    auth: "admin",
   },
   "GET /api/v1/admin/projects/scans": {
     summary: "Each project's last scan in every environment, for Admin -> Projects.",
@@ -713,7 +757,8 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "total: scans belong to their environment.",
   },
 
-  // --- admin: projects in an environment --------------------------------------------------
+  // --- admin: projects, older addresses that name an environment -------------------------
+  // Kept so existing scripts keep working; each applies in every environment all the same.
   "POST /api/v1/admin/environments/:environment/projects": {
     summary: "Register a project before any scan arrives. It is created in every environment.",
     tag: "Admin: projects",
@@ -1104,21 +1149,23 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "admin",
   },
   "POST /api/v1/admin/ingest-tokens": {
-    summary: "Mint a CI ingest token. The secret is returned once.",
+    summary: "Make a pipeline token. The secret is returned once.",
     tag: "Admin: platform",
     auth: "admin",
     body: createIngestTokenRequestSchema,
     notes:
-      "Bind it to an environment: a bound token cannot write into another estate, which makes " +
-      "the pipeline unable to put a test build into production's inventory.",
+      "Names no environment in the address. The body chooses the token's own: `environmentId` (its uploads " +
+      "always go there, and naming another is refused) or `unrestricted: true` (each upload must name one). " +
+      "Neither, or both, is refused (400). Names are unique (409).",
   },
   "PATCH /api/v1/admin/ingest-tokens/:id": {
-    summary: "Change a CI token's description, or which environment it uploads to.",
+    summary: "Rename a pipeline token, or change its description or which environment it uploads to.",
     tag: "Admin: platform",
     auth: "admin",
     body: updateIngestTokenRequestSchema,
     notes:
-      "Send `description`, `environmentId`, or both; what is left out is kept. " +
+      "Send `name`, `description`, `environmentId`, or any of them; what is left out is kept. A new name " +
+      "must be unique (409); builds already uploaded keep the name they came with. " +
       "`environmentId: null` unties it: every upload must then name its environment. The secret " +
       "stays the same and the change applies from the next upload. Tokens from INGEST_TOKENS have no " +
       "row and cannot be changed here.",

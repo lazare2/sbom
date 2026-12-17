@@ -39,7 +39,6 @@ export class GroupsAdminService {
   async create(
     input: CreateGroupRequest,
     actor: Actor,
-    _scope: ReadScope,
   ): Promise<ProjectGroupDetail> {
     const projectIds = input.projectIds ?? [];
     // Verified before the insert so a bad id fails the whole request rather than leaving a

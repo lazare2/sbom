@@ -117,13 +117,14 @@ export function AdminDirectoryPage() {
         <ErrorBanner error={settings.error} onRetry={() => void settings.refetch()} />
       ) : (
         <>
+          {/* First: looking someone up is what the page is opened for most, once it is set up. */}
+          {settings.data?.connection ? <SearchCard /> : null}
           <ConnectionCard />
           <SwitchCard />
           <PasswordSignInCard />
           {settings.data?.enabled ? <RuleCard /> : null}
           {settings.data?.enabled ? <WaitingCard /> : null}
           {settings.data?.enabled ? <SyncCard /> : null}
-          {settings.data?.connection ? <SearchCard /> : null}
         </>
       )}
     </div>
@@ -494,7 +495,10 @@ function PasswordSignInCard() {
   );
 }
 
-/** Searches AD live for people and groups, and shows what each is here. */
+/**
+ * Searches AD live for people and groups, and shows what each is here. Always open, at the top:
+ * a search field behind a section to unfold was one click too many for the page's commonest use.
+ */
 function SearchCard() {
   const [q, setQ] = useState("");
   const term = useDebounced(q, 300);
@@ -503,19 +507,15 @@ function SearchCard() {
   const people = found.data?.people ?? [];
   const groups = found.data?.groups ?? [];
   return (
-    <Section
-      title="Search The Directory"
-      subtitle={"Find people and groups in AD: a person's groups and squads here, or a group's members and squad."}
-      summary={"People and groups in AD"}
-    >
-      <div className="space-y-3 p-4 pt-0">
+    <Card>
+      <div className="space-y-3 p-4">
         <TextInput
           value={q}
           onChange={(v) => {
             setQ(v);
             setOpen(null);
           }}
-          placeholder="Name, email, sign-in name or group, at least two letters"
+          placeholder="Search the directory: name, email, sign-in name or group"
           ariaLabel="Search the directory"
         />
         {term.trim().length < 2 ? null : found.isLoading ? (
@@ -555,7 +555,7 @@ function SearchCard() {
         {open?.kind === "person" ? <PersonDetail id={open.id} onGroup={(id) => setOpen({ kind: "group", id })} /> : null}
         {open?.kind === "group" ? <GroupDetail id={open.id} onPerson={(id) => setOpen({ kind: "person", id })} /> : null}
       </div>
-    </Section>
+    </Card>
   );
 }
 
@@ -967,6 +967,7 @@ function SyncCard() {
               Last run {new Date(last.at).toLocaleString()} (
               {last.trigger === "scheduled" || last.trigger === "nightly" ? "scheduled" : last.trigger === "approval" ? "approved" : "by hand"})
               {last.plan && last.status === "applied" ? ` · ${last.plan.totals.add} added, ${last.plan.totals.remove} removed` : ""}
+              {last.status === "held" && last.addedWhileHeld ? ` · ${last.addedWhileHeld} added; removals wait for your approval` : ""}
             </span>
           </div>
         ) : (

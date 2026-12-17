@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation } from "react-router";
 import { API_TOKEN_SECRET_PREFIX, type ApiTokenSummary } from "@sbom/shared";
 import { useApiAccess, useApiTokens } from "../lib/queries.ts";
+import { useAuth } from "../auth/AuthProvider.tsx";
+import { PipelineTokens } from "./admin/AdminTokensPage.tsx";
 
 import { ExportTableButton, exportDate, type ExportColumn } from "../components/ExportTable.tsx";
-import { useCreateApiToken, useDeleteApiToken, useRevokeApiToken } from "../lib/mutations.ts";
+import { useCreateApiToken, useDeleteApiToken, useRenameApiToken, useRevokeApiToken } from "../lib/mutations.ts";
 import { formatDate, formatRelative } from "../lib/format.ts";
 import {
   Badge,
@@ -14,6 +17,7 @@ import {
   FormError,
   FormRow,
   LoadingBlock,
+  Modal,
   Mono,
   PageHeader,
   SecretReveal,
@@ -40,12 +44,20 @@ import {
 export function ApiAccessPage() {
   const access = useApiAccess();
   const tokens = useApiTokens();
+  const { isAdmin } = useAuth();
+  const { hash } = useLocation();
+  const ready = Boolean(access.data);
+
+  // The old Admin -> CI tokens address lands here with #pipeline-tokens; take the reader there.
+  useEffect(() => {
+    if (ready && hash === "#pipeline-tokens") document.getElementById("pipeline-tokens")?.scrollIntoView();
+  }, [ready, hash]);
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="API Access"
-        subtitle="Query the platform from a script with a personal token. The same endpoints this web app uses."
+        title="API Tokens"
+        subtitle="Two kinds of token: your own, for scripts, and pipeline tokens, for CI uploading builds."
       />
 
       {access.isLoading ? (
@@ -54,15 +66,44 @@ export function ApiAccessPage() {
         <ErrorBanner error={access.error} onRetry={() => void access.refetch()} />
       ) : access.data ? (
         <>
-          <EndpointCard
-            baseUrl={access.data.baseUrl}
-            specPath={access.data.specPath}
-            docsPath={access.data.docsPath}
-          />
-          <TokenCard tokens={tokens} maxDays={access.data.maxExpiryDays} />
+          <TokenSection
+            title="My Tokens"
+            use="a script of yours reads data, or changes it. A token acts as you: it reaches what your account reaches, and stops when your access does."
+          >
+            <EndpointCard
+              baseUrl={access.data.baseUrl}
+              specPath={access.data.specPath}
+              docsPath={access.data.docsPath}
+            />
+            <TokenCard tokens={tokens} maxDays={access.data.maxExpiryDays} />
+          </TokenSection>
+          <div id="pipeline-tokens">
+            {isAdmin ? (
+              <PipelineTokens baseUrl={access.data.baseUrl} />
+            ) : (
+              <p className="text-xs text-text-faint">
+                Pipelines upload builds with a pipeline token, which an administrator makes.
+              </p>
+            )}
+          </div>
         </>
       ) : null}
     </div>
+  );
+}
+
+/** A heading with the one line that says when this kind of token is the right one. */
+function TokenSection({ title, use, children }: { title: string; use: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <div>
+        <h2 className="text-base font-semibold text-text-base">{title}</h2>
+        <p className="text-sm text-text-muted">
+          <strong className="text-text-base">Use this when</strong> {use}
+        </p>
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -160,6 +201,7 @@ function TokenCard({
   /** Shown once, immediately after minting. Never cached. */
   const [issued, setIssued] = useState<{ name: string; secret: string } | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [renaming, setRenaming] = useState<ApiTokenSummary | null>(null);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -296,6 +338,7 @@ function TokenCard({
                     key={token.id}
                     token={token}
                     busy={revoke.isPending || remove.isPending}
+                    onRename={() => setRenaming(token)}
                     onRevoke={() => {
                       setActionError(null);
                       revoke.mutate(token.id, { onError: (err) => setActionError(err) });
@@ -323,7 +366,38 @@ function TokenCard({
           </TableWrap>
         )}
       </div>
+      {renaming ? <RenameTokenModal token={renaming} onClose={() => setRenaming(null)} /> : null}
     </Card>
+  );
+}
+
+/** Renames one of your own tokens. The secret stays, so the scripts using it keep working. */
+function RenameTokenModal({ token, onClose }: { token: ApiTokenSummary; onClose: () => void }) {
+  const rename = useRenameApiToken();
+  const [name, setName] = useState(token.name);
+  const changed = name.trim() !== "" && name.trim() !== token.name;
+  const save = () => rename.mutate({ id: token.id, name: name.trim() }, { onSuccess: onClose });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Rename Token ${token.name}`}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!changed || rename.isPending} onClick={save}>
+            {rename.isPending ? "Saving…" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <FormRow label="Name" htmlFor="token-rename" hint="The token itself stays the same, so scripts using it keep working.">
+          <TextInput id="token-rename" value={name} onChange={setName} autoFocus />
+        </FormRow>
+        <FormError error={rename.error} />
+      </div>
+    </Modal>
   );
 }
 
@@ -336,11 +410,13 @@ const INACTIVE_REASON: Record<string, string> = {
 function TokenRow({
   token,
   busy,
+  onRename,
   onRevoke,
   onDelete,
 }: {
   token: ApiTokenSummary;
   busy: boolean;
+  onRename: () => void;
   onRevoke: () => void;
   onDelete: () => void;
 }) {
@@ -385,6 +461,9 @@ function TokenRow({
       </Td>
       <Td align="right">
         <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="ghost" disabled={busy} onClick={onRename}>
+            Rename
+          </Button>
           {token.revokedAt === null ? (
             <Button size="sm" variant="ghost" disabled={busy} onClick={onRevoke}>
               Revoke

@@ -402,6 +402,18 @@ export function useCreateApiToken() {
   });
 }
 
+/** Renames one of the caller's own tokens; the secret stays the same. */
+export function useRenameApiToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => api.patch<unknown>(`/auth/api-tokens/${id}`, { name }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["auth", "api-tokens"] });
+      void qc.invalidateQueries({ queryKey: ["admin", "api-tokens"] });
+    },
+  });
+}
+
 /** Revokes one of the caller's own tokens. */
 export function useRevokeApiToken() {
   const qc = useQueryClient();
@@ -696,7 +708,7 @@ export function useCreateIngestToken() {
 }
 
 /**
- * Changes a CI token's description and/or environment (null: any environment). Fields left out
+ * Renames a pipeline token, or changes its description and/or environment (null: any environment). Fields left out
  * are kept. An environment change applies from the token's next upload.
  */
 export function useUpdateIngestToken() {
@@ -707,6 +719,7 @@ export function useUpdateIngestToken() {
       ...body
     }: {
       id: string;
+      name?: string;
       environmentId?: string | null;
       description?: string | null;
     }) => api.patch<{ token: IngestTokenSummary }>(`/admin/ingest-tokens/${id}`, body),

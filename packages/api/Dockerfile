@@ -23,11 +23,11 @@ FROM alpine:3.25 AS osv
 ARG TARGETARCH
 RUN set -eu; \
     case "${TARGETARCH:-amd64}" in \
-      amd64) sum=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8 ;; \
-      arm64) sum=983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81 ;; \
+      amd64) sum=8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494 ;; \
+      arm64) sum=ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63 ;; \
       *) echo "no pinned osv-scanner for ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    wget -qO /osv-scanner "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_${TARGETARCH:-amd64}"; \
+    wget -qO /osv-scanner "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_${TARGETARCH:-amd64}"; \
     echo "${sum}  /osv-scanner" | sha256sum -c -; \
     chmod 0755 /osv-scanner
 
