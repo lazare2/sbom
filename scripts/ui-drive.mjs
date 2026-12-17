@@ -1506,6 +1506,10 @@ await page.waitForTimeout(600);
 // --- 22. admin: audit log ---------------------------------------------------
 log("22. admin panel, audit log");
 await adminPage("System", "Audit log", /\/admin\/audit/);
+// The address changes at once; the page itself shows once its code has loaded, which on a busy
+// development server can take a moment. Until then the previous page stays on screen.
+await page.getByRole("heading", { name: "Audit Log" }).waitFor({ timeout: 30000 });
+await page.getByText("Registered project").first().waitFor({ timeout: 15000 }).catch(() => {});
 await expectText("Audit log");
 await expectText("Registered project", "the create entry from step 15");
 await expectText("Created account", "the create entry from step 18");
