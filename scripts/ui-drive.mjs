@@ -415,6 +415,31 @@ await page.waitForTimeout(400);
 await expectText("Upload SBOM", "the manual upload affordance");
 await shot("scan-history");
 
+// A row's popup: the image first, one Vulnerabilities tile with both sides, the SBOM size last.
+log("11a. a build's popup");
+{
+  await page.locator("tbody tr").first().locator("td").nth(-3).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor({ timeout: 5000 });
+  const labels = (await dialog.locator("dt").allInnerTexts()).map((t) => t.trim().toUpperCase());
+  const want = ["IMAGE", "VULNERABILITIES", "SBOM"];
+  if (JSON.stringify(labels) !== JSON.stringify(want)) problems.push(`the build popup shows ${labels.join(", ")}, not ${want.join(", ")}`);
+  else log("  OK   the popup shows Image, Vulnerabilities and SBOM, in that order");
+  const tile = await dialog.innerText();
+  for (const text of ["Application", "Runtime image", "Packages", "Total"]) {
+    if (!tile.includes(text)) problems.push(`the build popup's Vulnerabilities tile has no "${text}"`);
+  }
+  // The table's severity setting decides the rows: every heading in the table is in the popup.
+  const heads = await page.locator("thead tr").last().locator("th").allInnerTexts();
+  for (const sev of ["Critical", "High", "Medium", "Low"]) {
+    const inTable = heads.some((h) => h.trim().toLowerCase().startsWith(sev[0].toLowerCase()) && h.trim().length <= sev.length);
+    if (inTable && !tile.includes(sev)) problems.push(`the build popup leaves out ${sev}, which the table shows`);
+  }
+  await shot("scan-history-popup");
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await page.waitForTimeout(300);
+}
+
 // The modal is opened and screenshotted here but deliberately NOT submitted:
 // payments-api's current build is what steps 7-10 above asserted against, and a
 // real upload would replace it. The full upload flow runs later against the
@@ -2307,9 +2332,22 @@ await expectText("/api/v1", "the API base URL");
     log("  OK   it is listed and defaults to read-only");
   }
 
-  // Revoke, so the run leaves nothing behind.
+  // Renamed in place: same token, new name.
+  let current = row;
   if (await row.count()) {
-    await row.getByRole("button", { name: "Revoke" }).click();
+    const renamed = `${name}-renamed`;
+    await row.getByRole("button", { name: "Rename" }).click();
+    await page.locator("#token-rename").fill(renamed);
+    await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    await page.waitForTimeout(1200);
+    current = page.locator("tbody tr", { hasText: renamed }).first();
+    if ((await current.count()) === 0) problems.push("a personal token renamed in its window kept its old name in the list");
+    else log("  OK   a personal token is renamed");
+  }
+
+  // Revoke, so the run leaves nothing behind.
+  if (await current.count()) {
+    await current.getByRole("button", { name: "Revoke" }).click();
     await page.waitForTimeout(1200);
     log("  OK   revoked it again");
   }

@@ -137,3 +137,16 @@ describe("changing a project, with no environment", () => {
     expect(updateProjectRequestSchema.safeParse({ status: "pending_confirmation" }).success).toBe(false);
   });
 });
+
+describe("a personal token's rename", () => {
+  it("takes any readable name and trims it", async () => {
+    const { renameApiTokenSchema } = await import("@sbom/shared");
+    expect(renameApiTokenSchema.parse({ name: "  laptop script  " }).name).toBe("laptop script");
+  });
+
+  it("refuses an empty name or control characters", async () => {
+    const { renameApiTokenSchema } = await import("@sbom/shared");
+    expect(renameApiTokenSchema.safeParse({ name: "   " }).success).toBe(false);
+    expect(renameApiTokenSchema.safeParse({ name: "a\u0007b" }).success).toBe(false);
+  });
+});

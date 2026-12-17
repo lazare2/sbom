@@ -187,6 +187,34 @@ export class ApiTokenService {
   }
 
   /**
+   * Renames one of an account's own tokens; the secret, scope and expiry stay. Scoped to the
+   * owner in the predicate, like revoking. Names are unique per account (revoked tokens too).
+   */
+  async renameForUser(userId: string, tokenId: string, name: string): Promise<{ from: string; token: ApiTokenSummary }> {
+    const before = (
+      await this.deps.db
+        .select({ name: apiToken.name })
+        .from(apiToken)
+        .where(and(eq(apiToken.id, tokenId), eq(apiToken.userId, userId)))
+    )[0];
+    if (!before) throw new NotFoundError("API token");
+    let rows: ApiTokenRow[];
+    try {
+      rows = await this.deps.db
+        .update(apiToken)
+        .set({ name })
+        .where(and(eq(apiToken.id, tokenId), eq(apiToken.userId, userId)))
+        .returning();
+    } catch (error) {
+      if (isPgError(error, PG_UNIQUE_VIOLATION)) throw new ConflictError(`You already have a token named "${name}".`);
+      throw error;
+    }
+    const row = rows[0];
+    if (!row) throw new NotFoundError("API token");
+    return { from: before.name, token: toSummary(row, true) };
+  }
+
+  /**
    * Deletes one of an account's own tokens outright, which frees its name.
    *
    * Names are unique per account across revoked tokens too, so revoking alone left "laptop"

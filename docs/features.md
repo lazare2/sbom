@@ -138,7 +138,7 @@ several projects at a stroke.
 | Latest build changes | Removed / version-changed / added against the previous build |
 | Vulnerabilities | *Findings* (opens on all packages; narrow to application dependencies or base image) and *Recommendations* - one upgrade target per package, see [Fix recommendations](scanning.md#fix-recommendations). Shown only while scanning is on |
 | No longer used | Everything ever shipped that the current build does not contain, each with the build it was last seen in |
-| Scan history | Every build that submitted an SBOM, with its application and image vulnerabilities as Critical / High / Medium / Low (see below), plus **Upload SBOM** and, for admins, per-build **Delete** |
+| Scan history | Every build that submitted an SBOM, with its application and image vulnerabilities as Critical / High / Medium / Low (see below), plus **Upload SBOM** and, for admins, per-build **Delete**. Clicking a row opens its popup: the image, one **Vulnerabilities** tile with the application and the runtime image side by side (packages and the severities the tables show), and the SBOM size, which downloads it. The date opens the full build page |
 
 Any historical build opens its own page with that build's component list and
 provenance - commit, branch, image, Syft version, and the SBOM SHA-256, so a
