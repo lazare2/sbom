@@ -48,6 +48,14 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   Trivy, the base images and the other packages were already the newest. PostgreSQL stays on 16:
   a new major version needs a data migration of its own.
 
+### Known
+
+- **Findings inside the scanners.** Grype 0.122.1, Trivy 0.77.0 and osv-scanner 2.8.0, the newest
+  releases, are built with Go 1.27.3 and 1.27.4, and Go advisories published since (fixed in Go
+  1.27.5, 8 December) appear in an image scan of the API image: 22 critical or high, all in those
+  three programs, none in the platform's own code. They run only on the server, on package lists,
+  and take no connections. The next update takes the scanners' releases built with the fixed Go.
+
 ## 0.9.1 (2026-12-16)
 
 ### Fixed
