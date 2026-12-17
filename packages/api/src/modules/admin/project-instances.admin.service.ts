@@ -5,6 +5,7 @@ import type {
   ConfirmProjectRequest,
   CreateProjectRequest,
   MergeProjectResponse,
+  PlatformProject,
   ProjectRef,
   UpdateProjectInstanceRequest,
   UpdateProjectRequest,
@@ -70,7 +71,8 @@ export class AdminProjectInstancesService {
   async create(
     input: CreateProjectRequest,
     actor: Actor,
-    scope: ReadScope,
+    /** Which environment's instance to answer with; null for any (the platform-wide address). */
+    scope: ReadScope | null,
   ): Promise<ProjectInstanceDetail> {
     const { definitions, plain, assignments } = await this.prepare(input.attributes);
     assertRequiredPresent(definitions, finalView({}, plain, assignments));
@@ -93,7 +95,11 @@ export class AdminProjectInstancesService {
         const [row] = await tx
           .select()
           .from(projectInstance)
-          .where(and(eq(projectInstance.projectId, projectId), eq(projectInstance.environmentId, scope.id)))
+          .where(
+            scope
+              ? and(eq(projectInstance.projectId, projectId), eq(projectInstance.environmentId, scope.id))
+              : eq(projectInstance.projectId, projectId),
+          )
           .limit(1);
         if (!row) throw new Error("insert returned no row");
         await this.deps.teams.assign(row.id, assignments, tx);
@@ -194,6 +200,40 @@ export class AdminProjectInstancesService {
     });
 
     return this.deps.projects.getById(id, UNRESTRICTED_READ);
+  }
+
+  /**
+   * One of the project's instances, for the platform-wide addresses: every change they make
+   * applies to all instances alike, so which one carries it does not matter.
+   */
+  async anyInstanceId(projectId: string): Promise<string> {
+    const [row] = await this.deps.db
+      .select({ id: projectInstance.id })
+      .from(projectInstance)
+      .where(eq(projectInstance.projectId, projectId))
+      .orderBy(asc(projectInstance.id))
+      .limit(1);
+    if (!row) throw new NotFoundError("Project");
+    return row.id;
+  }
+
+  /** What is the same in every environment, as the platform-wide addresses answer. */
+  async platformView(projectId: string): Promise<PlatformProject> {
+    const rows = await this.deps.db.execute<Row<ProjectRefRow & { status: PlatformProject["status"]; attributes: PlatformProject["attributes"] | null; aliases: string[] | null }>>(sql`
+      SELECT p.id, p.name, ${projectEnvironmentNames("p")} AS environment_names,
+             i.status, i.attributes,
+             (SELECT array_agg(DISTINCT a.alias_name ORDER BY a.alias_name)
+                FROM project_alias a JOIN project_instance ai ON ai.id = a.instance_id
+               WHERE ai.project_id = p.id) AS aliases
+        FROM project p
+        JOIN LATERAL (
+          SELECT status, attributes FROM project_instance WHERE project_id = p.id ORDER BY id LIMIT 1
+        ) i ON TRUE
+       WHERE p.id = ${projectId}::uuid
+    `);
+    const row = rowsOf(rows)[0];
+    if (!row) throw new NotFoundError("Project");
+    return { ...toProjectRef(row), status: row.status, attributes: row.attributes ?? {}, aliases: row.aliases ?? [] };
   }
 
   /**

@@ -1,6 +1,8 @@
 import { listCap } from "../../lib/list-detail.js";
 import type { EnvironmentAccess } from "@sbom/shared";
-import { groupInScope, groupReadableBy, type ReadAccess, type ReadScope } from "../environments/environment.service.js";
+import { groupReadableBy, type ReadAccess } from "../environments/environment.service.js";
+import { visibleGroups } from "../access/project-access.service.js";
+import type { ProjectAccess } from "@sbom/shared";
 import { sql, type SQL } from "drizzle-orm";
 import type {
   ProjectGroupDetail,
@@ -74,9 +76,14 @@ export class GroupsService {
     `;
   }
 
+  /**
+   * `estateId` null: the platform-wide list, without figures - they belong to one environment
+   * each and are never added up across them.
+   */
   async list(
     query: ListGroupsQuery,
-    scope: ReadScope,
+    visibility: ProjectAccess,
+    estateId: string | null,
   ): Promise<Paginated<ProjectGroupSummary>> {
     const { db } = this.deps;
     const vulnEnabled = await this.deps.settings.vulnScanningEnabled();
@@ -86,7 +93,7 @@ export class GroupsService {
       Groups are platform-wide sets of projects. Every figure on this list is about the
       members' instances in the selected estate, so a group never blends two of them.
     */
-    const conditions: SQL[] = [groupInScope("g", scope)];
+    const conditions: SQL[] = [visibleGroups(visibility, "g")];
     if (query.search) {
       conditions.push(sql`g.name ILIKE ${"%" + escapeLike(query.search) + "%"}`);
     }
@@ -131,8 +138,8 @@ export class GroupsService {
       show hundreds of groups and each count is a live join over its members' components; the
       page bound is what keeps that from becoming a scan of the whole findings table.
     */
-    const counts = vulnEnabled
-      ? await this.advisoryCountsFor(pageRows.map((r) => r.id), scope.id)
+    const counts = vulnEnabled && estateId !== null
+      ? await this.advisoryCountsFor(pageRows.map((r) => r.id), estateId)
       : new Map<string, GroupVulnCounts>();
 
     const items = pageRows.map((row) => ({
@@ -323,7 +330,8 @@ export class GroupsService {
     if (!row) throw new NotFoundError("Group");
 
     const vulnEnabled = await this.deps.settings.vulnScanningEnabled();
-    const counts = vulnEnabled
+    // Group-wide figures only within one environment: across them they would be a sum.
+    const counts = vulnEnabled && estateId !== null
       ? (await this.advisoryCountsFor([id], estateId)).get(id) ?? null
       : null;
 

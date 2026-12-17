@@ -38,7 +38,7 @@ each sign-in. People can still be added to it by hand; those the group brought c
 through AD. Setting it up is described in
 [deploy/README.md](../deploy/README.md#connecting-active-directory).
 
-For scripts, every person can create a personal token on the **API Access** page. It can do what its
+For scripts, every person can create a personal token on the **API Tokens** page (**My Tokens**). It can do what its
 owner can, or only read.
 
 ## Accounts and passwords

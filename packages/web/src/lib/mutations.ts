@@ -696,7 +696,7 @@ export function useCreateIngestToken() {
 }
 
 /**
- * Changes a CI token's description and/or environment (null: any environment). Fields left out
+ * Renames a pipeline token, or changes its description and/or environment (null: any environment). Fields left out
  * are kept. An environment change applies from the token's next upload.
  */
 export function useUpdateIngestToken() {
@@ -707,6 +707,7 @@ export function useUpdateIngestToken() {
       ...body
     }: {
       id: string;
+      name?: string;
       environmentId?: string | null;
       description?: string | null;
     }) => api.patch<{ token: IngestTokenSummary }>(`/admin/ingest-tokens/${id}`, body),

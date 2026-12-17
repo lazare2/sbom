@@ -127,7 +127,7 @@ everything afresh ("assessed ..."): on switching it on, after a connection chang
 update interval. Up to 0.9.0 Xray reported no date at all and was left out of every match although
 its connection test passed.
 
-Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.7.1, SHA-256-checked) ship in the API
+Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.8.0, SHA-256-checked) ship in the API
 image beside Grype. On a native install, `npm run scanners:install` fetches both into
 `var/bin/`, checksum-verified. **Import from file** accepts Grype's `.tar.zst` or Trivy's
 `db.tar.gz`. OSV's databases can only be downloaded.

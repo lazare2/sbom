@@ -444,10 +444,77 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   // Projects: what applies in every environment
   // -------------------------------------------------------------------------
 
+  /*
+    Platform-wide addresses: a project, its status, attributes, squads, tribes, aliases,
+    confirmation, merging and deletion are the same in every environment, so none of these
+    names one. The older /projects/:id/environments/:environment/... forms below still work.
+  */
+
+  fastify.post("/projects", async (request, reply) => {
+    const body = parseOrThrow(createProjectRequestSchema, request.body);
+    const created = await adminProjects.create(body, actorOf(request), null);
+    return reply.status(201).send({ project: await adminProjects.platformView(created.projectId) });
+  });
+
   fastify.patch("/projects/:id", async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const body = parseOrThrow(updateProjectRequestSchema, request.body);
-    return reply.send({ project: await adminProjects.updateProject(id, body, actorOf(request)) });
+    const { name, squads, tribes, status, attributes } = parseOrThrow(updateProjectRequestSchema, request.body);
+    if (status !== undefined || attributes !== undefined) {
+      const instanceId = await adminProjects.anyInstanceId(id);
+      await adminProjects.update(
+        instanceId,
+        { ...(status !== undefined ? { status } : {}), ...(attributes !== undefined ? { attributes } : {}) },
+        actorOf(request),
+      );
+    }
+    if (name !== undefined || squads !== undefined || tribes !== undefined) {
+      await adminProjects.updateProject(
+        id,
+        { ...(name !== undefined ? { name } : {}), ...(squads !== undefined ? { squads } : {}), ...(tribes !== undefined ? { tribes } : {}) },
+        actorOf(request),
+      );
+    }
+    return reply.send({ project: await adminProjects.platformView(id) });
+  });
+
+  fastify.delete("/projects/:id", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    return reply.send(await adminProjects.remove(await adminProjects.anyInstanceId(id), actorOf(request)));
+  });
+
+  fastify.post("/projects/:id/confirm", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const body = parseOrThrow(confirmProjectRequestSchema, request.body ?? {});
+    await adminProjects.confirm(await adminProjects.anyInstanceId(id), body, actorOf(request));
+    return reply.send({ project: await adminProjects.platformView(id) });
+  });
+
+  fastify.post("/projects/:id/merge", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const { targetProjectId, always } = parseOrThrow(mergeProjectRequestSchema, request.body);
+    const { scansMoved, aliasCreated } = await adminProjects.merge(
+      await adminProjects.anyInstanceId(id),
+      { targetInstanceId: await adminProjects.anyInstanceId(targetProjectId), always },
+      actorOf(request),
+    );
+    return reply.send({ targetProjectId, scansMoved, aliasCreated });
+  });
+
+  fastify.post("/projects/:id/aliases", async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    const body = parseOrThrow(aliasBodySchema, request.body);
+    await adminProjects.addAlias(await adminProjects.anyInstanceId(id), body.aliasName, actorOf(request));
+    return reply.status(201).send({ aliasName: body.aliasName });
+  });
+
+  fastify.delete("/projects/:id/aliases/:aliasName", async (request, reply) => {
+    const params = parseOrThrow(
+      z.object({ id: z.guid(), aliasName: z.string().min(1).max(255) }),
+      request.params,
+      "Params",
+    );
+    await adminProjects.removeAlias(await adminProjects.anyInstanceId(params.id), params.aliasName, actorOf(request));
+    return reply.status(204).send();
   });
 
   // -------------------------------------------------------------------------
@@ -576,10 +643,8 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
 
   fastify.post("/groups", async (request, reply) => {
     const body = parseOrThrow(createGroupRequestSchema, request.body);
-    const scope = await requireScope(request);
-    return reply
-      .status(201)
-      .send({ group: await adminGroups.create(body, actorOf(request), scope) });
+    // Groups are platform-wide: creating one names no environment.
+    return reply.status(201).send({ group: await adminGroups.create(body, actorOf(request)) });
   });
 
   fastify.patch("/groups/:id", async (request, reply) => {
@@ -685,13 +750,14 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.post("/ingest-tokens", async (request, reply) => {
     const body = parseOrThrow(createIngestTokenRequestSchema, request.body);
     /*
-      A token reaches one estate unless somebody explicitly asked otherwise. Defaulting to
-      the administrator's current environment rather than to unrestricted means the easy
-      path is also the contained one.
+      The token's environment is its own setting, chosen in the body (the schema requires one
+      environment or "any"). Never taken from the request: creating a token is platform-wide.
     */
-    const environmentId = body.unrestricted
-      ? null
-      : (body.environmentId ?? (await requireScope(request)).id);
+    const environmentId = body.unrestricted ? null : body.environmentId!;
+    if (environmentId !== null) await fastify.ctx.environments.resolve(environmentId, UNRESTRICTED_READ);
+    if ((await ingestTokens.list()).some((t) => t.name.toLowerCase() === body.name.toLowerCase())) {
+      throw new ConflictError(`A token named "${body.name}" already exists.`);
+    }
     const created = await ingestTokens.create({
       name: body.name,
       environmentId,
@@ -723,8 +789,24 @@ export async function adminRoutes(fastify: FastifyInstance): Promise<void> {
     const body = parseOrThrow(updateIngestTokenRequestSchema, request.body);
     // Checked against the environments that exist, so a token is never tied to nothing.
     if (body.environmentId) await fastify.ctx.environments.resolve(body.environmentId, UNRESTRICTED_READ);
+    if (
+      body.name !== undefined &&
+      (await ingestTokens.list()).some((t) => t.id !== id && t.name.toLowerCase() === body.name!.toLowerCase())
+    ) {
+      throw new ConflictError(`A token named "${body.name}" already exists.`);
+    }
     const before = await ingestTokens.update(id, body);
     if (!before) throw new NotFoundError("Ingest token");
+
+    if (body.name !== undefined && body.name !== before.name) {
+      await audit.record({
+        actor: actorOf(request),
+        action: "ingest_token.rename",
+        targetType: "ingest_token",
+        targetId: id,
+        metadata: { name: body.name, from: before.name, to: body.name },
+      });
+    }
 
     if (body.environmentId !== undefined && body.environmentId !== before.environmentId) {
       await audit.record({

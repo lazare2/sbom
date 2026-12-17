@@ -58,7 +58,7 @@ const SECTIONS: AdminSection[] = [
   },
   {
     title: "Integrations",
-    links: [{ to: "/admin/tokens", label: "CI tokens" }, ...moduleLinks((p) => INTEGRATION_MODULES.has(p))],
+    links: [...moduleLinks((p) => INTEGRATION_MODULES.has(p))],
   },
   {
     title: "System",
@@ -112,7 +112,8 @@ export function AdminLayout() {
       <PageHeader title="Administration" />
       {/* Sections along the top; under them, the pages of the section you are in. */}
       <nav aria-label="Admin sections" className="mb-2 flex flex-wrap gap-1 border-b border-border-base">
-        {SECTIONS.map((section) => {
+        {/* A section with no pages (Integrations with its modules off) is not shown. */}
+        {SECTIONS.filter((section) => section.links.length > 0).map((section) => {
           const active = section === current;
           return (
             <Link

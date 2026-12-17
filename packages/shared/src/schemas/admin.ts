@@ -109,17 +109,19 @@ const ingestTokenDescriptionSchema = z
   .transform((v) => (v === "" ? null : v))
   .nullable();
 
+/** Identifies the CI system, e.g. `jenkins` or `gitlab-prod`. Recorded on every scan it submits. */
+const ingestTokenNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9._-]*$/i, "letters, digits, dot, dash and underscore only");
+
 export const createIngestTokenRequestSchema = z.object({
-  /** Identifies the CI system, e.g. `jenkins` or `gitlab-prod`. Recorded on every scan it submits. */
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(64)
-    .regex(/^[a-z0-9][a-z0-9._-]*$/i, "letters, digits, dot, dash and underscore only"),
+  name: ingestTokenNameSchema,
   /**
-   * Which estate this token may upload to. Omitted means the environment the administrator
-   * is currently in, which is what makes the common case a one-field form.
+   * The one environment this token uploads to. Either this or `unrestricted: true` must be sent:
+   * creating a token is platform-wide and never takes the environment from the request.
    */
   environmentId: uuidSchema.optional(),
   /**
@@ -132,21 +134,27 @@ export const createIngestTokenRequestSchema = z.object({
    */
   unrestricted: z.boolean().optional(),
   description: ingestTokenDescriptionSchema.optional(),
+}).refine((b) => (b.environmentId !== undefined) !== (b.unrestricted === true), {
+  // Neither: a forgotten field must not make the broader token. Both: contradictory.
+  message: "Choose the token's environment (environmentId), or any environment (unrestricted: true).",
+  path: ["environmentId"],
 });
 export type CreateIngestTokenRequest = z.infer<typeof createIngestTokenRequestSchema>;
 
 /**
- * Change which environment a token uploads to: one environment, or any (`environmentId: null`,
- * after which every upload must name its environment). The secret does not change, and the new
- * setting applies from the next upload.
+ * Rename a token, or change which environment it uploads to: one environment, or any
+ * (`environmentId: null`, after which every upload must name its environment). The secret does
+ * not change, and the new setting applies from the next upload.
  */
 export const updateIngestTokenRequestSchema = z
   .object({
+    /** A new name. The secret stays the same; builds already uploaded keep the name they were sent under. */
+    name: ingestTokenNameSchema.optional(),
     environmentId: uuidSchema.nullable().optional(),
     description: ingestTokenDescriptionSchema.optional(),
   })
-  .refine((b) => b.environmentId !== undefined || b.description !== undefined, {
-    message: "Send environmentId, description, or both.",
+  .refine((b) => b.name !== undefined || b.environmentId !== undefined || b.description !== undefined, {
+    message: "Send name, environmentId, description, or any of them together.",
   });
 export type UpdateIngestTokenRequest = z.infer<typeof updateIngestTokenRequestSchema>;
 
