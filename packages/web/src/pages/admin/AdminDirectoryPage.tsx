@@ -967,6 +967,7 @@ function SyncCard() {
               Last run {new Date(last.at).toLocaleString()} (
               {last.trigger === "scheduled" || last.trigger === "nightly" ? "scheduled" : last.trigger === "approval" ? "approved" : "by hand"})
               {last.plan && last.status === "applied" ? ` · ${last.plan.totals.add} added, ${last.plan.totals.remove} removed` : ""}
+              {last.status === "held" && last.addedWhileHeld ? ` · ${last.addedWhileHeld} added; removals wait for your approval` : ""}
             </span>
           </div>
         ) : (
