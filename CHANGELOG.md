@@ -48,7 +48,7 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   gitleaks 8.30.1, which comes with the server (and git, to read repositories). Off until an
   administrator switches it on in **Administration -> Security -> Secret Scanning** (or Modules).
   - **Secrets** has its own area: **SBOM | Secrets** at the top switches between the two. Its menu:
-    **My Teams' Secrets**, **Overview** (open findings, new and closed per month, scan coverage, and
+    **My Teams** (your teams' secrets), **Overview** (open findings, new and closed per month, scan coverage, and
     the projects ranked 10 per page), **Findings**, **Projects**, **Repositories**. The environment
     picker is hidden there: repositories are the same in every environment.
   - **Findings** can be filtered (state, current code or history only, kind, rule, allowed in code,
