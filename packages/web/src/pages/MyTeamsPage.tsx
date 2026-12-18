@@ -160,8 +160,8 @@ export function MyTeamsPage() {
             title={data.viewAs === "admin" ? "No squads yet" : "You lead no squad"}
             hint={
               data.viewAs === "admin"
-                ? "Create squads under Administration → People & access → Squads."
-                : `An administrator gives the ${roleName("squad_lead")} or ${roleName("tribe_manager")} role under Administration → People & access → Users.`
+                ? "Create squads under Admin → People → Squads."
+                : `An administrator gives the ${roleName("squad_lead")} or ${roleName("tribe_manager")} role under Admin → People → Users.`
             }
           />
         </Card>

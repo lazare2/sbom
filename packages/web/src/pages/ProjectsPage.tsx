@@ -144,7 +144,7 @@ export function ProjectsPage() {
   );
 
   const { data, isLoading, isFetching, error, refetch } = useProjects(queryParams);
-  // Critical and High, plus Medium and Low when an administrator shows them (Admin > Scanning > Vulnerabilities).
+  // Critical and High, plus Medium and Low when an administrator shows them (Admin > Security > Fix Rules).
   const vulnColumns = useShownSeverities();
   const { data: definitions } = useAttributeDefinitions();
   const tribes = useAttributeValues("tribe");

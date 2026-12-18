@@ -130,8 +130,8 @@ At roughly 1000 projects building a few times a day:
   be carried into a meeting and acted on as though it meant something.
 - **General alerting.** No webhooks, and no messages about ordinary vulnerabilities. The
   platform is a place to look, not a thing that interrupts you. The one exception is a
-  malicious package: an email goes to the recipient list set under **Admin → Scanning →
-  Malicious packages**, because that is the one finding that cannot wait for somebody to
+  malicious package: an email goes to the recipient list set under **Admin → Security →
+  Malicious Packages**, because that is the one finding that cannot wait for somebody to
   look.
 - **Elasticsearch or a search service.** Postgres with a trigram index is the
   right size for this.

@@ -174,7 +174,7 @@ export function GroupsPage() {
             hint={
               state.search
                 ? "Try a shorter search term."
-                : "An admin can create groups under Admin → People & access → Groups, then add projects to them."
+                : "An admin can create groups under Admin → People → Groups, then add projects to them."
             }
           />
         ) : (

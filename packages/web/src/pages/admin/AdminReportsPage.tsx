@@ -20,6 +20,7 @@ import {
   Tr,
 } from "../../components/ui.tsx";
 import { formatDateTime } from "../../lib/format.ts";
+import { ReportDeliveryCard } from "./AdminSettingsPages.tsx";
 
 /**
  * The monthly management report: produce one now, configure who receives it, and see what
@@ -35,6 +36,7 @@ export function AdminReportsPage() {
     <div className="space-y-4">
       <GenerateCard />
       <ScheduleCard />
+      <ReportDeliveryCard part="report" />
       <HistoryCard />
     </div>
   );
@@ -160,8 +162,8 @@ function ScheduleCard() {
             {String(settings.sendHour).padStart(2, "0")}:00 {settings.timeZone}, through{" "}
             <Mono>{settings.smtpHost}</Mono>. Weekends are skipped, and the same month cannot
             be sent twice.{" "}
-            <Link to="/admin/configuration" className="text-accent hover:underline">
-              Change delivery settings
+            <Link to="/admin/email" className="text-accent hover:underline">
+              Mail server
             </Link>
           </p>
         ) : (
@@ -181,9 +183,11 @@ function ScheduleCard() {
               .filter(Boolean)
               .join(", ")}
             .{" "}
-            <Link to="/admin/configuration" className="text-accent hover:underline">
-              Configure delivery
+            The mail server is set under{" "}
+            <Link to="/admin/email" className="text-accent hover:underline">
+              Email
             </Link>
+            , the recipients below.
           </p>
         )}
 

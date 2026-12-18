@@ -210,7 +210,7 @@ export function GroupDetailPage() {
         {group.members.length === 0 ? (
           <EmptyState
             title="No projects yet"
-            hint="An admin can add projects to this group under Admin → People & access → Groups."
+            hint="An admin can add projects to this group under Admin → People → Groups."
           />
         ) : (
           <TableWrap>

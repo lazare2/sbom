@@ -191,7 +191,7 @@ export function ScanningDisabledNotice({
         <p className="mt-3 text-xs text-text-muted">
           Enable it under{" "}
           <a href="/admin/scanners/vulnerabilities" className="text-accent hover:underline">
-            Admin → Scanning → Vulnerabilities
+            Admin → Security → Vulnerability Scanning
           </a>
           .
         </p>
@@ -212,7 +212,7 @@ export type ColumnSeverity = "critical" | "high" | "medium" | "low";
 
 /**
  * The severities tables show, highest first: Critical and High, plus Medium and Low when an
- * administrator has switched them on (Admin > Scanning > Vulnerabilities).
+ * administrator has switched them on (Admin > Security > Fix Rules).
  */
 export function useShownSeverities(): ColumnSeverity[] {
   const status = useVulnStatus();

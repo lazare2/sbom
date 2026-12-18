@@ -31,6 +31,7 @@ import {
 } from "../../lib/mutations.ts";
 import { ApiError } from "../../lib/api.ts";
 import { AttentionSettingsCard } from "./AttentionSettingsCard.tsx";
+import { SeverityDisplayCard } from "./AdminVulnerabilitiesPage.tsx";
 import { TargetDatesCard } from "./TargetDatesCard.tsx";
 import {
   Button,
@@ -47,32 +48,44 @@ import {
 import { formatNumber } from "../../lib/format.ts";
 
 /**
- * Every value an administrator sets once and forgets, in one place.
+ * Settings pages of the admin menu, and the cards other admin pages borrow from here.
  *
- * The line this page draws is between *configuration* and *operation*, not between
- * settings and everything else. A tuning knob - how many days is stale, how often to check
- * for a database, which relay to mail through - is set during setup and rarely touched
- * again, and gathering those makes "what is this deployment configured to do" answerable on
- * one screen.
- *
- * Master on/off switches deliberately stay where the evidence for flipping them is.
- * Enabling vulnerability scanning is a decision made while looking at whether the scanner
- * binary exists and whether a database is installed; moving that switch here would separate
- * it from the only information that makes it meaningful. Each of those tabs links here for
- * the knobs, and this page links back for the switches.
- *
- * Every section saves independently. One button spanning three endpoints would produce
- * partial failures - the relay saved, the threshold rejected - with no way to report which.
+ * What used to be one Configuration page is split by subject, so each setting sits where an
+ * administrator looks for it: Fix Rules (target dates, needs attention, severities shown),
+ * Email (the mail server), Maintenance (one-off repairs). The stale threshold sits on
+ * Projects, the database interval on Vulnerability Scanning, and the report's recipients and
+ * message on Monthly Report. Every card still saves on its own.
  */
-export function AdminConfigurationPage() {
+export function AdminFixRulesPage() {
   return (
     <div className="space-y-4">
-      <StaleThresholdCard />
       <TargetDatesCard />
       <AttentionSettingsCard />
-      <SbomBackfillCard />
-      <VulnIntervalCard />
-      <ReportDeliveryCard />
+      <SeverityDisplayCard />
+    </div>
+  );
+}
+
+export function AdminEmailPage() {
+  return (
+    <div className="space-y-4">
+      <ReportDeliveryCard part="email" />
+    </div>
+  );
+}
+
+export function AdminMaintenancePage() {
+  const status = useSbomBackfillStatus();
+  return (
+    <div className="space-y-4">
+      {status.data && status.data.pending === 0 ? (
+        <Card>
+          <CardHeader title="Package Provenance" subtitle="Every build already records where each package sits and what pulled it in." />
+          <p className="p-4 text-sm text-text-muted">Nothing to repair.</p>
+        </Card>
+      ) : (
+        <SbomBackfillCard />
+      )}
     </div>
   );
 }
@@ -99,7 +112,7 @@ export function AdminConfigurationPage() {
  * scans needs several presses, and telling the operator how many are left after each one is
  * more honest than a progress bar over work whose duration depends on blob-store latency.
  */
-function SbomBackfillCard() {
+export function SbomBackfillCard() {
   const status = useSbomBackfillStatus();
   const backfill = useBackfillSbom();
 
@@ -159,7 +172,7 @@ function SbomBackfillCard() {
   );
 }
 
-function StaleThresholdCard() {
+export function StaleThresholdCard() {
   const query = usePlatformSettings();
   const update = useUpdatePlatformSettings();
   const current = query.data?.settings.staleThresholdDays;
@@ -243,7 +256,7 @@ function formatDays(n: number): string {
 // vulnerability database
 // ---------------------------------------------------------------------------
 
-function VulnIntervalCard() {
+export function VulnIntervalCard() {
   const query = useVulnAdminStatus();
   const update = useUpdateVulnSettings();
   const status = query.data;
@@ -313,12 +326,7 @@ function VulnIntervalCard() {
               that will never fire is worth knowing about while editing it.
             */}
             {status && !status.enabled ? (
-              <span className="text-xs text-text-faint">
-                Scanning is off, so no checks are scheduled.{" "}
-                <Link to="/admin/scanners/vulnerabilities" className="text-accent hover:underline">
-                  Vulnerability scanning
-                </Link>
-              </span>
+              <span className="text-xs text-text-faint">Scanning is off, so no checks are scheduled.</span>
             ) : null}
           </div>
           {update.error ? <ErrorBanner error={update.error} /> : null}
@@ -346,7 +354,12 @@ function parseRecipients(text: string): string[] {
     .filter((line) => line.length > 0);
 }
 
-function ReportDeliveryCard() {
+/**
+ * The monthly report's delivery settings, in two parts that save one settings object: `email`
+ * is the mail server and its tests (Admin, Email), `report` is when it is sent, to whom and
+ * what it says (Admin, Monthly Report). Each part sends the other's saved values unchanged.
+ */
+export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
   const query = useReportSettings();
   const update = useUpdateReportSettings();
   const test = useTestReportEmail();
@@ -425,8 +438,12 @@ function ReportDeliveryCard() {
   return (
     <Card>
       <CardHeader
-        title="Monthly Report Delivery"
-        subtitle="Where the monthly report is sent from, to whom, and what the email says."
+        title={part === "email" ? "Mail Server" : "Delivery"}
+        subtitle={
+          part === "email"
+            ? "Sends the monthly report and malicious package alerts."
+            : "When the report is sent, to whom, and what the email says."
+        }
       />
       <div className="space-y-4 p-4">
         {/*
@@ -434,205 +451,226 @@ function ReportDeliveryCard() {
           shows whether delivery is working. It rides along in the saved object untouched,
           which is why the form is seeded from the server rather than field by field.
         */}
-        <p className="text-xs text-text-muted">
-          The report is sent on the first working day of each month, at the hour below,
-          covering the month that has just finished. Weekends are skipped. Turn scheduled
-          sending on or off under{" "}
-          <Link to="/admin/reports" className="text-accent hover:underline">
-            Monthly report
-          </Link>
-          .
-        </p>
+        {part === "report" ? (
+          <p className="text-xs text-text-muted">
+            The report is sent on the first working day of each month, at the hour below,
+            covering the month that has just finished. Weekends are skipped. The mail server is
+            set under{" "}
+            <Link to="/admin/email" className="text-accent hover:underline">
+              Email
+            </Link>
+            .
+          </p>
+        ) : null}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          {/*
-            Port and encryption are one decision wearing two controls, and getting the pair
-            wrong is the failure that looks least like a configuration mistake: the
-            connection simply hangs until it times out. Offering the three real-world
-            combinations as one click each is most of the fix.
+          {part === "email" ? (
+            <>
+              {/*
+                Port and encryption are one decision wearing two controls, and getting the pair
+                wrong is the failure that looks least like a configuration mistake: the
+                connection simply hangs until it times out. Offering the three real-world
+                combinations as one click each is most of the fix.
 
-            They set the fields rather than replacing them. A relay on 2525 is somebody's
-            actual network, and a preset that became the only way to choose would be this
-            page deciding it knows better.
-          */}
-          <div className="sm:col-span-2">
-            <span className="mb-1 block text-xs font-medium text-text-muted">Common setups</span>
-            <div className="flex flex-wrap gap-1.5">
-              {SMTP_PRESETS.map((preset) => {
-                const active = port === preset.port && form.smtpEncryption === preset.encryption;
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    aria-pressed={active}
-                    title={preset.hint}
-                    onClick={() => applyPreset(preset)}
-                    className={`rounded-md border px-2 py-1 text-xs transition-colors ${
-                      active
-                        ? "border-accent/40 bg-accent-subtle font-medium text-accent"
-                        : "border-border-base text-text-muted hover:bg-bg-subtle hover:text-text-base"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                They set the fields rather than replacing them. A relay on 2525 is somebody's
+                actual network, and a preset that became the only way to choose would be this
+                page deciding it knows better.
+              */}
+              <div className="sm:col-span-2">
+                <span className="mb-1 block text-xs font-medium text-text-muted">Common setups</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {SMTP_PRESETS.map((preset) => {
+                    const active = port === preset.port && form.smtpEncryption === preset.encryption;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        aria-pressed={active}
+                        title={preset.hint}
+                        onClick={() => applyPreset(preset)}
+                        className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+                          active
+                            ? "border-accent/40 bg-accent-subtle font-medium text-accent"
+                            : "border-border-base text-text-muted hover:bg-bg-subtle hover:text-text-base"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-          <FormRow
-            label="Mail server"
-            htmlFor="smtp-host"
-            hint="Host name or IP address on its own."
-            error={fieldError("smtpHost")}
-          >
-            <TextInput
-              id="smtp-host"
-              value={form.smtpHost}
-              onChange={(value) => set("smtpHost", value)}
-              placeholder="smtp.example.org"
-            />
-          </FormRow>
-          <FormRow
-            label="Port"
-            htmlFor="smtp-port"
-            hint="25 for a plain internal relay."
-            error={fieldError("smtpPort")}
-          >
-            <TextInput
-              id="smtp-port"
-              value={portText}
-              /*
-                Held as text while it is being edited. Coercing each keystroke to a number
-                meant clearing the field produced 0, and the save then failed complaining
-                about a value nobody had typed.
-              */
-              onChange={setPortText}
-              placeholder="25"
-            />
-          </FormRow>
-          <FormRow
-            label="Encryption"
-            htmlFor="smtp-encryption"
-            hint="Most internal relays accept plain SMTP from inside the network."
-            error={fieldError("smtpEncryption")}
-          >
-            <Select<SmtpEncryption>
-              id="smtp-encryption"
-              value={form.smtpEncryption}
-              onChange={(value) => set("smtpEncryption", value)}
-              options={smtpEncryptions.map((value) => ({
-                value,
-                label: ENCRYPTION_LABELS[value],
-              }))}
-            />
-          </FormRow>
+              <FormRow
+                label="Mail server"
+                htmlFor="smtp-host"
+                hint="Host name or IP address on its own."
+                error={fieldError("smtpHost")}
+              >
+                <TextInput
+                  id="smtp-host"
+                  value={form.smtpHost}
+                  onChange={(value) => set("smtpHost", value)}
+                  placeholder="smtp.example.org"
+                />
+              </FormRow>
+              <FormRow
+                label="Port"
+                htmlFor="smtp-port"
+                hint="25 for a plain internal relay."
+                error={fieldError("smtpPort")}
+              >
+                <TextInput
+                  id="smtp-port"
+                  value={portText}
+                  /*
+                    Held as text while it is being edited. Coercing each keystroke to a number
+                    meant clearing the field produced 0, and the save then failed complaining
+                    about a value nobody had typed.
+                  */
+                  onChange={setPortText}
+                  placeholder="25"
+                />
+              </FormRow>
+              <FormRow
+                label="Encryption"
+                htmlFor="smtp-encryption"
+                hint="Most internal relays accept plain SMTP from inside the network."
+                error={fieldError("smtpEncryption")}
+              >
+                <Select<SmtpEncryption>
+                  id="smtp-encryption"
+                  value={form.smtpEncryption}
+                  onChange={(value) => set("smtpEncryption", value)}
+                  options={smtpEncryptions.map((value) => ({
+                    value,
+                    label: ENCRYPTION_LABELS[value],
+                  }))}
+                />
+              </FormRow>
 
-          {/*
-            Advice, never a block. An unusual pairing is somebody's deliberate choice often
-            enough that refusing it would be this page being wrong about their network - but
-            it is a mistake often enough to be worth saying out loud, because the symptom is
-            a timeout that reads as "the relay is down".
-          */}
-          {pairing ? (
-            <p className="text-xs text-warn sm:col-span-2">{pairing}</p>
+              {/*
+                Advice, never a block. An unusual pairing is somebody's deliberate choice often
+                enough that refusing it would be this page being wrong about their network - but
+                it is a mistake often enough to be worth saying out loud, because the symptom is
+                a timeout that reads as "the relay is down".
+              */}
+              {pairing ? (
+                <p className="text-xs text-warn sm:col-span-2">{pairing}</p>
+              ) : null}
+              <FormRow
+                label="From address"
+                htmlFor="smtp-from"
+                hint="The address the report appears to come from."
+                error={fieldError("smtpFrom")}
+              >
+                <TextInput
+                  id="smtp-from"
+                  value={form.smtpFrom}
+                  onChange={(value) => set("smtpFrom", value)}
+                  placeholder="sbom-platform@example.org"
+                />
+              </FormRow>
+            </>
           ) : null}
-          <FormRow
-            label="From address"
-            htmlFor="smtp-from"
-            hint="The address the report appears to come from."
-            error={fieldError("smtpFrom")}
-          >
-            <TextInput
-              id="smtp-from"
-              value={form.smtpFrom}
-              onChange={(value) => set("smtpFrom", value)}
-              placeholder="sbom-platform@example.org"
-            />
-          </FormRow>
-          <FormRow
-            label="Time zone"
-            htmlFor="report-tz"
-            hint="Decides both the reporting month and the hour it is sent."
-          >
-            <TextInput
-              id="report-tz"
-              value={form.timeZone}
-              onChange={(value) => set("timeZone", value)}
-              placeholder="Asia/Tbilisi"
-            />
-          </FormRow>
-          <FormRow label="Send at (hour, 24h)" htmlFor="report-hour">
-            <TextInput
-              id="report-hour"
-              value={String(form.sendHour)}
-              onChange={(value) => set("sendHour", Number(value) || 0)}
-              placeholder="9"
-            />
-          </FormRow>
+          {part === "report" ? (
+            <>
+              <FormRow
+                label="Time zone"
+                htmlFor="report-tz"
+                hint="Decides both the reporting month and the hour it is sent."
+              >
+                <TextInput
+                  id="report-tz"
+                  value={form.timeZone}
+                  onChange={(value) => set("timeZone", value)}
+                  placeholder="Asia/Tbilisi"
+                />
+              </FormRow>
+              <FormRow label="Send at (hour, 24h)" htmlFor="report-hour">
+                <TextInput
+                  id="report-hour"
+                  value={String(form.sendHour)}
+                  onChange={(value) => set("sendHour", Number(value) || 0)}
+                  placeholder="9"
+                />
+              </FormRow>
+            </>
+          ) : null}
         </div>
 
-        <FormRow
-          label="Recipients"
-          htmlFor="report-recipients"
-          hint={`One address per line. ${recipients.length} of ${REPORT_RECIPIENT_LIMIT} used.`}
-          error={
-            tooMany ? `At most ${REPORT_RECIPIENT_LIMIT} recipients.` : fieldError("recipients")
-          }
-        >
-          <Textarea
-            id="report-recipients"
-            rows={4}
-            value={recipientText}
-            onChange={setRecipientText}
-            placeholder={"management@example.org\nsecurity@example.org"}
-          />
-        </FormRow>
+        {part === "report" ? (
+          <>
+            <FormRow
+              label="Recipients"
+              htmlFor="report-recipients"
+              hint={`One address per line. ${recipients.length} of ${REPORT_RECIPIENT_LIMIT} used.`}
+              error={
+                tooMany ? `At most ${REPORT_RECIPIENT_LIMIT} recipients.` : fieldError("recipients")
+              }
+            >
+              <Textarea
+                id="report-recipients"
+                rows={4}
+                value={recipientText}
+                onChange={setRecipientText}
+                placeholder={"management@example.org\nsecurity@example.org"}
+              />
+            </FormRow>
 
+          </>
+        ) : null}
         {/*
           No password field, and the absence is stated rather than left as a gap someone
           later "fixes". A secret held in this table would be readable by every administrator
           and written to the audit log the moment it changed.
         */}
-        <p className="text-xs text-text-faint">
-          There is no username or password: the report is sent through a relay that accepts
-          mail from this server without authenticating it. If your relay requires credentials,
-          they belong in the deployment environment rather than on this page.
-        </p>
+        {part === "email" ? (
+          <>
+            <p className="text-xs text-text-faint">
+              There is no username or password: the report is sent through a relay that accepts
+              mail from this server without authenticating it. If your relay requires credentials,
+              they belong in the deployment environment rather than on this page.
+            </p>
+          </>
+        ) : null}
+        {part === "report" ? (
+          <>
+            <div className="space-y-3 border-t border-border-base pt-4">
+              <FormRow label="Email subject" htmlFor="report-subject">
+                <TextInput
+                  id="report-subject"
+                  value={form.subjectTemplate}
+                  onChange={(value) => set("subjectTemplate", value)}
+                />
+              </FormRow>
+              <FormRow
+                label="Email body"
+                htmlFor="report-body"
+                hint="Plain text. The report itself is attached as a PDF."
+              >
+                <Textarea
+                  id="report-body"
+                  rows={10}
+                  value={form.bodyTemplate}
+                  onChange={(value) => set("bodyTemplate", value)}
+                />
+              </FormRow>
+              <div className="text-xs text-text-faint">
+                Available placeholders:{" "}
+                {REPORT_TEMPLATE_PLACEHOLDERS.map((placeholder, index) => (
+                  <span key={placeholder}>
+                    {index > 0 ? ", " : ""}
+                    <code className="rounded bg-bg-subtle px-1 py-0.5 text-[11px]">{placeholder}</code>
+                  </span>
+                ))}
+                . Anything else is left exactly as typed, so a misspelled placeholder shows up in
+                the email rather than disappearing.
+              </div>
+            </div>
 
-        <div className="space-y-3 border-t border-border-base pt-4">
-          <FormRow label="Email subject" htmlFor="report-subject">
-            <TextInput
-              id="report-subject"
-              value={form.subjectTemplate}
-              onChange={(value) => set("subjectTemplate", value)}
-            />
-          </FormRow>
-          <FormRow
-            label="Email body"
-            htmlFor="report-body"
-            hint="Plain text. The report itself is attached as a PDF."
-          >
-            <Textarea
-              id="report-body"
-              rows={10}
-              value={form.bodyTemplate}
-              onChange={(value) => set("bodyTemplate", value)}
-            />
-          </FormRow>
-          <div className="text-xs text-text-faint">
-            Available placeholders:{" "}
-            {REPORT_TEMPLATE_PLACEHOLDERS.map((placeholder, index) => (
-              <span key={placeholder}>
-                {index > 0 ? ", " : ""}
-                <code className="rounded bg-bg-subtle px-1 py-0.5 text-[11px]">{placeholder}</code>
-              </span>
-            ))}
-            . Anything else is left exactly as typed, so a misspelled placeholder shows up in
-            the email rather than disappearing.
-          </div>
-        </div>
-
+          </>
+        ) : null}
         {/*
           Two tests, and the order is the point. Checking the connection costs nobody an
           email, and it catches every failure except a refused recipient - so it is the one
@@ -647,52 +685,60 @@ function ReportDeliveryCard() {
             <Button
               variant="primary"
               size="sm"
-              disabled={update.isPending || tooMany}
+              disabled={update.isPending || (part === "report" && tooMany)}
               onClick={() => update.mutate({ ...form, smtpPort: port, recipients })}
             >
-              {update.isPending ? "Saving…" : "Save delivery settings"}
+              {update.isPending ? "Saving…" : part === "email" ? "Save mail server" : "Save delivery settings"}
             </Button>
 
-            <Button
-              size="sm"
-              disabled={!testable || testing}
-              onClick={() => {
-                test.reset();
-                verify.mutate(connection);
-              }}
-              title={
-                testable
-                  ? "Open the connection and stop before sending anything."
-                  : "Needs a mail server, a port and a sender address."
-              }
-            >
-              {verify.isPending ? "Checking…" : "Test connection"}
-            </Button>
+            {part === "email" ? (
+              <>
+                <Button
+                  size="sm"
+                  disabled={!testable || testing}
+                  onClick={() => {
+                    test.reset();
+                    verify.mutate(connection);
+                  }}
+                  title={
+                    testable
+                      ? "Open the connection and stop before sending anything."
+                      : "Needs a mail server, a port and a sender address."
+                  }
+                >
+                  {verify.isPending ? "Checking…" : "Test connection"}
+                </Button>
+              </>
+            ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs text-text-faint">Send a test message to:</span>
-            <div className="w-64">
-              <TextInput
-                value={testAddress}
-                onChange={setTestAddress}
-                ariaLabel="Test recipient"
-                placeholder="you@example.org"
-              />
-            </div>
-            <Button
-              size="sm"
-              disabled={!testable || testing || testAddress.trim() === ""}
-              onClick={() => {
-                verify.reset();
-                test.mutate({ recipient: testAddress.trim(), connection });
-              }}
-            >
-              {test.isPending ? "Sending…" : "Send test"}
-            </Button>
-          </div>
+          {part === "email" ? (
+            <>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs text-text-faint">Send a test message to:</span>
+                <div className="w-64">
+                  <TextInput
+                    value={testAddress}
+                    onChange={setTestAddress}
+                    ariaLabel="Test recipient"
+                    placeholder="you@example.org"
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  disabled={!testable || testing || testAddress.trim() === ""}
+                  onClick={() => {
+                    verify.reset();
+                    test.mutate({ recipient: testAddress.trim(), connection });
+                  }}
+                >
+                  {test.isPending ? "Sending…" : "Send test"}
+                </Button>
+              </div>
 
-          <SmtpResult diagnosis={diagnosis} />
+              <SmtpResult diagnosis={diagnosis} />
+            </>
+          ) : null}
         </div>
 
         {/*

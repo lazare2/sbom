@@ -33,7 +33,10 @@ const AdminAttributesPage = lazy(() => import("./pages/admin/AdminAttributesPage
 const AdminAuditPage = lazy(() => import("./pages/admin/AdminAuditPage.tsx").then((m) => ({ default: m.AdminAuditPage })));
 const AdminErrorsPage = lazy(() => import("./pages/admin/AdminErrorsPage.tsx").then((m) => ({ default: m.AdminErrorsPage })));
 const AdminPendingPage = lazy(() => import("./pages/admin/AdminPendingPage.tsx").then((m) => ({ default: m.AdminPendingPage })));
-const AdminConfigurationPage = lazy(() => import("./pages/admin/AdminConfigurationPage.tsx").then((m) => ({ default: m.AdminConfigurationPage })));
+const AdminFixRulesPage = lazy(() => import("./pages/admin/AdminSettingsPages.tsx").then((m) => ({ default: m.AdminFixRulesPage })));
+const AdminEmailPage = lazy(() => import("./pages/admin/AdminSettingsPages.tsx").then((m) => ({ default: m.AdminEmailPage })));
+const AdminMaintenancePage = lazy(() => import("./pages/admin/AdminSettingsPages.tsx").then((m) => ({ default: m.AdminMaintenancePage })));
+const AdminAcceptedRisksPage = lazy(() => import("./pages/admin/AdminVulnerabilitiesPage.tsx").then((m) => ({ default: m.AdminAcceptedRisksPage })));
 const AdminEnvironmentsPage = lazy(() => import("./pages/admin/AdminEnvironmentsPage.tsx").then((m) => ({ default: m.AdminEnvironmentsPage })));
 const AdminAuthenticationPage = lazy(() => import("./pages/admin/AdminAuthenticationPage.tsx").then((m) => ({ default: m.AdminAuthenticationPage })));
 const AdminUsersPage = lazy(() => import("./pages/admin/AdminUsersPage.tsx").then((m) => ({ default: m.AdminUsersPage })));
@@ -204,13 +207,17 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="attributes" element={<AdminAttributesPage />} />
                 {/* Pipeline tokens moved to the API Tokens page. Kept as a redirect: bookmarked. */}
                 <Route path="tokens" element={<Navigate to="/api-access#pipeline-tokens" replace />} />
-                <Route path="configuration" element={<AdminConfigurationPage />} />
+                <Route path="fix-rules" element={<AdminFixRulesPage />} />
+                <Route path="accepted-risks" element={<AdminAcceptedRisksPage />} />
+                <Route path="email" element={<AdminEmailPage />} />
+                <Route path="maintenance" element={<AdminMaintenancePage />} />
                 {/*
-                  The old single-field Settings page became the Configuration tab. Kept as a
-                  redirect rather than removed: this URL has been bookmarked and linked to,
-                  and a 404 on a path that worked yesterday reads as a broken deployment.
+                  Configuration (once Settings) was split by subject into Fix Rules, Email and
+                  Maintenance. Kept as redirects: these addresses have been bookmarked, and a
+                  404 on a path that worked yesterday reads as a broken deployment.
                 */}
-                <Route path="settings" element={<Navigate to="/admin/configuration" replace />} />
+                <Route path="configuration" element={<MovedTo to="/admin/fix-rules" />} />
+                <Route path="settings" element={<MovedTo to="/admin/fix-rules" />} />
                 <Route path="modules" element={<AdminModulesPage />} />
                 {/* Each module's settings: scanners grouped under one tab, others on their own. */}
                 <Route path="scanners" element={<AdminScannersLayout />}>

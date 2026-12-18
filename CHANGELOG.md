@@ -6,6 +6,21 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Changed
 
+- **Admin has its own menu on the left**, and the main menu folds to icons while you are in Admin
+  (open it again there if you like; that choice is kept apart from the rest of the platform). The
+  admin menu groups the pages (Projects, People, Sign-in & Directory, Security, Reports & Email,
+  Integrations, System); a group folds with a click and, folded, shows the sum of its counts in the
+  color of the most urgent one. **Needs You** at the top shows the total. **Find a setting** finds a
+  setting by name ("smtp", "target dates") and opens its page. Admin pages no longer show a title or
+  the row of tabs: the highlighted menu entry says where you are.
+- **The Configuration page is split by subject**: **Fix Rules** (target dates, needs attention,
+  severities shown in tables), **Email** (the mail server and its tests), **Maintenance** (package
+  provenance). The stale-project setting is on admin Projects, the database update interval on
+  Vulnerability Scanning, and the report's recipients, hour and message on Monthly Report.
+  **Accepted Risks** has its own page. Directory is now **Active Directory**, Repositories **GitLab**,
+  Sign-in **Sign-in Methods**. Old addresses still work (`/admin/configuration` opens Fix Rules).
+- **Needs You also lists** AD groups waiting for approval, accepted risks past their review date and
+  GitLab repository problems.
 - **Last scan dates are exact**, as dd-mm-yyyy (the time on hover), instead of "3d ago": the Last
   Scan column on Projects and My Teams, the project page, the Overview, Envs Overview, a group's
   projects, builds and comparisons, Awaiting Confirmation, admin Projects and Environments. Other

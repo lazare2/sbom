@@ -251,7 +251,7 @@ export function AdminMaliciousPage() {
       <Card>
         <CardHeader
           title="Email Alerts"
-          subtitle="Sent once per package per project, as soon as a finding appears. Uses the SMTP relay configured on the Monthly report tab."
+          subtitle="Sent once per package per project, as soon as a finding appears. Uses the mail server set under Admin → Reports & Email → Email."
         />
         <div className="space-y-3 p-4">
           <Checkbox

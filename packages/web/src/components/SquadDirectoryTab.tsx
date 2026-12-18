@@ -70,7 +70,7 @@ export function SquadDirectoryTab({ squad, enabled }: { squad: SquadDetail; enab
         </p>
       )}
       {!enabled ? (
-        <p className="text-xs text-text-faint">Switch the directory on under Administration → Directory to link groups.</p>
+        <p className="text-xs text-text-faint">Switch the directory on under Admin → Sign-in & Directory → Active Directory to link groups.</p>
       ) : picking ? (
         <GroupPicker squadId={squad.id} initial={link ? "" : squad.name} onDone={() => setPicking(false)} />
       ) : null}

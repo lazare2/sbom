@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import { useEnvironment } from "../environments/EnvironmentProvider.tsx";
 import { ALL_ENVIRONMENTS_PATH, EnvironmentSwitcher } from "../environments/EnvironmentSwitcher.tsx";
@@ -41,32 +41,48 @@ function moduleNav(enabled: Set<string>, user: { role: string; isTeamLead?: bool
   );
 }
 
-/** Where the menu's collapsed state is remembered: per person, per browser. */
+/**
+ * Where the menu's collapsed state is remembered: per person, per browser. Admin has its own
+ * setting, folded unless opened there, so its own menu beside it keeps the room for the page.
+ */
 const COLLAPSED_KEY = "sbom.menu.collapsed";
+const ADMIN_COLLAPSED_KEY = "sbom.menu.collapsedInAdmin";
 
-function readCollapsed(): boolean {
+function readFlag(key: string, fallback: boolean): boolean {
   try {
-    return window.localStorage.getItem(COLLAPSED_KEY) === "1";
+    const value = window.localStorage.getItem(key);
+    return value === null ? fallback : value === "1";
   } catch {
-    // Private windows and blocked storage: open expanded, as the default.
-    return false;
+    // Private windows and blocked storage: the default.
+    return fallback;
   }
 }
 
-/** The menu's open/closed state, remembered, and toggled by Ctrl+\ as well as the button. */
-function useCollapsedMenu() {
-  const [collapsed, setCollapsed] = useState(readCollapsed);
+function useRememberedFlag(key: string, fallback: boolean) {
+  const [value, setValue] = useState(() => readFlag(key, fallback));
   const toggle = useCallback(() => {
-    setCollapsed((was) => {
+    setValue((was) => {
       const next = !was;
       try {
-        window.localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0");
+        window.localStorage.setItem(key, next ? "1" : "0");
       } catch {
         // Not remembered, still toggled.
       }
       return next;
     });
-  }, []);
+  }, [key]);
+  return [value, toggle] as const;
+}
+
+/**
+ * The menu's open/closed state, remembered, and toggled by Ctrl+\ as well as the button. In
+ * Admin it starts folded to icons, and opening it there does not open it elsewhere.
+ */
+function useCollapsedMenu(inAdmin: boolean) {
+  const [collapsedHere, toggleHere] = useRememberedFlag(COLLAPSED_KEY, false);
+  const [collapsedInAdmin, toggleInAdmin] = useRememberedFlag(ADMIN_COLLAPSED_KEY, true);
+  const collapsed = inAdmin ? collapsedInAdmin : collapsedHere;
+  const toggle = inAdmin ? toggleInAdmin : toggleHere;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "\\") {
@@ -128,7 +144,8 @@ function SectionTitle({ collapsed, first, children }: { collapsed: boolean; firs
 }
 
 export function Layout() {
-  const [collapsed, toggleCollapsed] = useCollapsedMenu();
+  const inAdmin = useLocation().pathname.startsWith("/admin");
+  const [collapsed, toggleCollapsed] = useCollapsedMenu(inAdmin);
   const { user, logout, isAdmin } = useAuth();
   const navigate = useNavigate();
   // Cached for a minute by the query, so this does not add a request per navigation.
@@ -231,7 +248,7 @@ export function Layout() {
         */}
         <nav
           aria-label="Main"
-          className={`sticky top-[57px] z-[15] hidden min-h-[calc(100vh-57px)] shrink-0 self-start border-r border-border-base py-6 md:flex md:flex-col ${collapsed ? "w-14 items-center pr-1" : "w-40 pr-1.5"}`}
+          className={`sticky top-[57px] z-[15] hidden min-h-[calc(100vh-57px)] shrink-0 self-start border-r py-6 md:flex md:flex-col ${inAdmin ? "border-border-strong" : "border-border-base"} ${collapsed ? "w-14 items-center pr-1" : "w-40 pr-1.5"}`}
         >
           {sections.map((g, i) => (
             <div key={g.section} className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>

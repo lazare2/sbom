@@ -32,6 +32,7 @@ import {
 } from "../../components/ui.tsx";
 import { ProjectFormModal } from "./ProjectFormModal.tsx";
 import { RepositoryLine, withRepositoryLine } from "../../components/ProjectSidesTable.tsx";
+import { StaleThresholdCard } from "./AdminSettingsPages.tsx";
 
 const STATUSES = ["", "active", "inactive", "pending_confirmation"] as const;
 
@@ -343,6 +344,10 @@ export function AdminProjectsPage() {
           </>
         )}
       </Card>
+
+      <div className="mt-4">
+        <StaleThresholdCard />
+      </div>
 
       <ProjectFormModal open={creating} onClose={() => setCreating(false)} />
       <ProjectFormModal
