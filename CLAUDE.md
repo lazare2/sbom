@@ -9,15 +9,26 @@ which files to touch for common changes. Other documents, when needed:
 - [docs/development.md](docs/development.md): running, the demo, testing, known traps
 - [docs/features.md](docs/features.md): every page. [docs/access.md](docs/access.md): roles and access
 - [docs/scanning.md](docs/scanning.md): scanners, merging, accepted risks, malicious packages
-- [docs/api.md](docs/api.md), [docs/design-decisions.md](docs/design-decisions.md)
-- [CHANGELOG.md](CHANGELOG.md): what is new and not released yet
-- [deploy/README.md](deploy/README.md): servers. [RELEASING.md](RELEASING.md): releases
+- [docs/api.md](docs/api.md): addresses, tokens, upload rules. [docs/design-decisions.md](docs/design-decisions.md)
+- [CHANGELOG.md](CHANGELOG.md): every release since 0.8.0, newest first
+- [deploy/README.md](deploy/README.md): servers, Active Directory. [RELEASING.md](RELEASING.md): releases
+
+## Where things stand
+
+- Latest release **0.9.2** (2026-12-17), on `main`, tag `v0.9.2`, GitHub `lazare2/sbom`.
+- The owner runs it on a **Windows Server with Hyper-V** (a Debian VM, installed from the offline
+  bundle). Its Group Policy allows only signed scripts, so the bundle carries `windows\*-paste.txt`
+  versions to paste into PowerShell. It signs in through Active Directory over LDAPS (the domain's CA
+  chain is pasted in Directory, CA certificate).
+- Open work and decisions live in the session memory's to-do list, not here.
 
 ## Where code lives
 
 - `packages/shared`: Zod schemas and types both sides use. **Build it after changing it.**
 - `packages/api/src/modules/<subject>`: routes, services and SQL. `context.ts` connects services.
 - `packages/api/src/services/scanner`: Grype, Trivy, OSV, Xray, and merging their answers.
+- `packages/api/src/modules/directory`: Active Directory (`ldap-connector.ts`, `sync.service.ts`,
+  `links.service.ts`).
 - `packages/web/src/pages`, `components/ui.tsx`, `lib/queries.ts`: the web app.
 
 ## Words
@@ -25,9 +36,27 @@ which files to touch for common changes. Other documents, when needed:
 A **project** exists once and, since 0.9.0, in every **environment**. A **project instance** is that
 project in one environment, and owns builds, scan history and findings. Everything else belongs to the
 project and is the same in every environment: name, status, attributes, aliases, access, groups,
-accepted risks. There is no default environment: uploads and API reads name one. Up to 0.7.6 an
-instance was called an *application*; that word survives only in old migrations and in what CI uploads
-send and receive (`app_name`, `applicationId`), which must not change.
+accepted risks. Up to 0.7.6 an instance was called an *application*; that word survives only in old
+migrations and in what CI uploads send and receive (`app_name`, `applicationId`), which must not change.
+
+**Environment or not.** Reads of project data and uploads name an environment (`?environment=`, or
+`/projects/:id/environments/:environment`). Platform-wide actions never ask for one: creating,
+changing, confirming, merging and deleting projects (`/admin/projects/...`), aliases, groups. Group
+figures appear only when an environment is named.
+
+**Tokens** (one **API Tokens** page under Your Work):
+- *Personal tokens* (My Tokens): act as their owner, read or read + write, expire. For scripts.
+- *Pipeline tokens* (administrators): upload builds only, no person behind them. Tied to one
+  environment, or "any environment". A tied token uploads to its own environment without
+  `environment=`, and is refused with a clear message when told another; an "any" token must be
+  told `environment=`. A new `app_name` creates the project platform-wide, waiting for an
+  administrator's confirmation.
+- Both can be renamed; the secret stays.
+
+**Squads from Active Directory.** A regex rule names the AD groups that are squads; matching groups
+wait for approval, then feed a squad. Members are matched to existing accounts by email (or UPN);
+people without an account join at their first sign-in. A sync adds people at once and holds only
+removals, deactivations and address changes for approval past the safety limits.
 
 ## Rules
 
@@ -45,7 +74,8 @@ send and receive (`app_name`, `applicationId`), which must not change.
 - American spelling in visible text ("organization"). Stored ids keep their old spelling (`organisation`).
 - Tables size their own columns (content width up to 200px, `MAX_COLUMN_PX`; spare room shared evenly). Do not give a `<Th>`
   a large `width`; mark a name column `wide` instead, and a row-number column `fit`. A column with no
-  heading holds the row buttons and is never cut.
+  heading holds the row buttons and is never cut. Clicking a row opens its popup (`ui.tsx`); a table
+  shapes it with `detail="skip"` on cells and `data-detail-part` tiles.
 
 ## Commands
 
@@ -53,12 +83,23 @@ send and receive (`app_name`, `applicationId`), which must not change.
 npm run build --workspace=@sbom/shared   # after changing packages/shared
 npm run typecheck
 npm test
+docker start sbom-envdev-db              # demo database
 bash scripts/demo-api.sh --build         # demo API from this checkout, http://127.0.0.1:3310
 cd packages/web && npx vite --config vite.envdemo.config.ts   # demo web, http://localhost:5190
+bash scripts/demo-stop.sh                # stop the demo (and only the demo) when done
 ```
 
 Demo login: `admin@demo.local` / `Demo-Password-2026!`. Before calling a screen change done, look at it
-in the demo. `scripts/smoke-test.ps1` (API) and `scripts/ui-drive.mjs` (browser) cover the rest.
+in the demo. `scripts/smoke-test.ps1` (API, run from PowerShell) and `scripts/ui-drive.mjs` (browser)
+cover the rest; [docs/development.md](docs/development.md) says how, and which of their results are
+known noise.
+
+## Working with the owner
+
+- **Show a new or changed screen first**: a screenshot of it in the demo, and wait for an OK before
+  calling it done.
+- Answer in plain words, with a table when comparing. Put a question needing a decision last, alone.
+- The owner does not use the demo; start it to test, stop it after (`scripts/demo-stop.sh`).
 
 ## Be careful
 
@@ -69,8 +110,9 @@ in the demo. `scripts/smoke-test.ps1` (API) and `scripts/ui-drive.mjs` (browser)
 - Never put passwords or tokens in files that are in git. `var/` and `.env` are ignored.
 - Database changes must keep existing data: servers upgrade in place.
 - No backticks in comments inside `` sql`...` ``. `.ps1` files with non-ASCII text need a UTF-8 BOM.
+- The working copy has Windows line endings: edit with tools that keep them.
 
 ## Keep this current
 
 When a change affects how something works, update the matching document and `CHANGELOG.md` in the same
-commit.
+commit. After a release, update "Where things stand" above.

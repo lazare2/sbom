@@ -82,3 +82,16 @@ On the GitHub release `vX.Y.Z`:
 - for Windows Server: `upgrade-windows.cmd`, or `windows\upgrade-windows-paste.txt` where
   scripts must be signed;
 - anything the administrator has to do by hand, or "nothing".
+
+## 6. In practice on this PC
+
+- Stop the demo before building the bundle or rehearsing (`bash scripts/demo-stop.sh`); Docker has
+  too little memory for all three.
+- The Windows Server upgrade guide `dist-offline/upgrade-to-X.Y.Z-windows-server.txt` is written by
+  hand from the previous one: what you need, what changes, the six steps, the way back. Its
+  checksum comes from the `.sha256` file. Attach it to the release with the zip and `.sha256`
+  (`gh release create vX.Y.Z --notes-file ... <zip> <zip>.sha256 <guide>`).
+- A finding inside a scanner program (Grype, Trivy, osv-scanner) that only a newer vendor build
+  fixes cannot be fixed by us: the owner decides whether to release, and the release notes and
+  CHANGELOG say so under **Known** (0.9.2 did).
+- Delete the rehearsal's leftover volumes once it passes; it names them at the end.

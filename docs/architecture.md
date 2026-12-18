@@ -158,6 +158,16 @@ person installing the platform decides: secrets, addresses, file paths.
 **A new module**: a `PlatformModule` in its own folder, listed in `modules/platform/index.ts`, and a
 `WebModule` with the same id in `packages/web/src/modules/index.tsx`.
 
+**Tokens**: personal tokens in `modules/auth` (`api-token.service.ts`, routes under `/auth/api-tokens`);
+pipeline tokens in `modules/ingestion/ingest-token.service.ts` and under `/admin/ingest-tokens`. Which
+environment an upload goes to is decided in one place, `resolveIngestScope` in `ingestion.routes.ts`.
+Both kinds are shown on `ApiAccessPage.tsx` (pipeline tokens through `AdminTokensPage.tsx`).
+
+**Active Directory**: `modules/directory`. `ldap-connector.ts` is every LDAP call (members are read by
+following member lists, never with AD's in-chain rule over all accounts); `sync.service.ts` plans and
+applies a sync; `links.service.ts` links squads to groups. Test against a real domain controller with
+`scripts/test-directory-ad.ps1`.
+
 **Another scanner**: an adapter in `services/scanner`, added to the list in
 `modules/vulnerabilities/services.ts`.
 `merge.ts` combines the answers.

@@ -28,7 +28,9 @@ cd packages/web && npx vite --config vite.envdemo.config.ts     # the web app, u
 ```
 
 Sign in as `admin@demo.local` with `Demo-Password-2026!`. Without `--build` the script only restarts
-the last image. After changing the API, run it with `--build`.
+the last image. After changing the API, run it with `--build`; wait until a sign-in answers before
+running tests, or the first ones fail. Start the database first with `docker start sbom-envdev-db`,
+and stop everything with `bash scripts/demo-stop.sh`, which touches nothing but the demo.
 
 | Piece | Where |
 |---|---|
@@ -50,6 +52,7 @@ database `sbom`, then run `npm run db:migrate`, `npm run db:seed` and
 | `npm run smoke` | a running API | About 300 checks of the whole API; cleans up after itself |
 | `npm run ui:drive` | API and web running | Opens every page in a real browser and fails on any error; pictures go to `var/ui-shots` |
 | `scripts/upgrade-rehearsal.ps1` | Docker, an earlier bundle | Upgrades a throwaway installation and proves no data is lost |
+| `scripts/test-directory-ad.ps1` | Docker | Starts a throwaway Samba AD domain controller and tests the Active Directory connector against it |
 
 Run the first two after every change, and the next two before a release. Point them elsewhere with:
 
@@ -65,6 +68,28 @@ go to the first environment listed, or to `-Environment <name>`.
 administrator's login from `.env` unless told otherwise; neither contains a password.
 
 The smoke test creates and changes data, so never run it against an installation people use.
+
+On this PC, against the demo:
+
+```powershell
+$env:NO_PROXY='*'; .\scripts\smoke-test.ps1 -BaseUrl http://127.0.0.1:3310 -EnvFile var\smoke-demo.env
+```
+
+```bash
+UI_DRIVE_BASE=http://localhost:5190 UI_DRIVE_EMAIL=admin@demo.local UI_DRIVE_PASSWORD='Demo-Password-2026!' NO_PROXY='*' node scripts/ui-drive.mjs
+```
+
+Run the smoke test from PowerShell itself: started through `powershell -Command` from Git Bash,
+script policy refuses it. Run the two one after the other, never together, and do not edit files
+while `ui-drive` runs: the web server reloads and the run reports errors that are not there.
+
+**Known noise in the results** (each seen at 0.9.1 and 0.9.2, none a fault):
+- `ui-drive`: missing "2.14.1" and "3.2.2" (the demo data has moved on since the checks were
+  written), and "High" on the Overview has no sort button (the narrow severity headings).
+- `ui-drive`, now and then: a sort on Projects or Vulnerabilities "did not reverse", and
+  `net::ERR_ABORTED` requests in the dark-scheme pass. They come and go between runs.
+- Smoke test: "sweeps the component set" fails when a new vulnerability database arrived during the
+  run: rechecking all 2,464 demo packages takes about 8 minutes on this PC and the test waits 6.
 
 GitHub runs the types, unit tests, build and a package audit on every push
 (`.github/workflows/ci.yml`).
@@ -179,6 +204,15 @@ There is no mail configuration, and none is needed. See
 - **Scanner programs may be blocked on a managed Windows PC.** The local API then freezes for up to a
   minute at a time. Use the demo API in Docker for anything that scans.
 - **The PC going to sleep breaks long test runs** with network errors that look like bugs.
+- **Docker runs out of memory** when the demo, a bundle build and a rehearsal run together; the
+  bundle dies preparing the VM disk (`qemu-img ... Cannot allocate memory`). Stop the demo first and
+  free the cache: `wsl -d docker-desktop sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"`.
+- **The development server is slow to load a page's code**, and React Router keeps the previous page
+  on screen until it arrives. A browser check right after a click can read the old page: wait for
+  the new page's heading.
+- **Large Active Directory domains**: AD's in-chain rule (1.2.840.113556.1.4.1941) over every
+  account under the base timed out the sync on the owner's domain. Group members are read from the
+  group's member list instead; keep it that way.
 
 ## Seeing the drift tracking work
 
