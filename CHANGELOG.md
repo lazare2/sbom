@@ -9,6 +9,13 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - **A narrower side menu** (160 px instead of 192 px), with a line between it and the page and
   slightly taller entries, so pages get more room. Two entries have shorter names so that each
   fits on one line: **Envs Overview** and **Malicious Pkgs**. The pages keep their full titles.
+- **Directory page: list on the left, part on the right.** Search, Connection, Use The Directory,
+  Sign In With AD Password, Squad Groups, Waiting For Approval and Sync are listed with their
+  status; clicking one opens it on the right instead of unfolding it. Parts that need the
+  directory on stay listed, greyed. The address remembers the open part (`?part=`).
+- **Directory search shows every match, 20 per page**, instead of stopping at 25. People and
+  groups page on their own; up to 5,000 matches are listed. `GET /admin/directory/search` takes
+  `peoplePage` and `groupsPage`, and each list now comes as `{ items, page, pageSize, total, more }`.
 
 ## 0.9.2 (2026-12-17)
 

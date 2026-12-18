@@ -13,6 +13,7 @@ import type {
   DirectorySearchResult,
   SquadDirectoryLink,
 } from "@sbom/shared";
+import { DIRECTORY_SEARCH_MAX, DIRECTORY_SEARCH_PAGE_SIZE } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { AppError, ConflictError, NotFoundError, isPgError, PG_UNIQUE_VIOLATION } from "../../lib/errors.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
@@ -29,6 +30,20 @@ export interface SquadLinkRow extends SquadDirectoryLink {
 
 /** How many matching groups a rule preview lists. The count is always complete. */
 const PREVIEW_LIMIT = 500;
+
+/** How long a search's matches are kept for turning pages, and how many searches at most. */
+const SEARCH_KEPT_MS = 5 * 60_000;
+const SEARCHES_KEPT = 50;
+
+/** One page of matches. A page past the end shows the last page. */
+function pageOf<T>(all: T[], requested: number): { items: T[]; page: number; pageSize: number; total: number; more: boolean } {
+  const more = all.length > DIRECTORY_SEARCH_MAX;
+  const total = Math.min(all.length, DIRECTORY_SEARCH_MAX);
+  const last = Math.max(1, Math.ceil(total / DIRECTORY_SEARCH_PAGE_SIZE));
+  const page = Math.min(Math.max(1, requested), last);
+  const start = (page - 1) * DIRECTORY_SEARCH_PAGE_SIZE;
+  return { items: all.slice(start, Math.min(start + DIRECTORY_SEARCH_PAGE_SIZE, total)), page, pageSize: DIRECTORY_SEARCH_PAGE_SIZE, total, more };
+}
 
 /** A directory problem as an HTTP answer: 502 with the step that failed. */
 function asHttp(error: unknown): never {
@@ -356,14 +371,41 @@ export class DirectoryLinksService {
 
   // ---- searching the directory -----------------------------------------------------------------
 
-  /** People and groups whose names contain `q`, each with what they are here. */
-  async search(q: string): Promise<DirectorySearchResult> {
+  /**
+   * Matches read from the directory, kept a short while: turning pages asks the directory once,
+   * not once per page. Only what the directory says is kept; accounts and squads here are looked
+   * up for each page as it is shown, so they are never stale.
+   */
+  private readonly found = new Map<string, { at: number; list: Promise<unknown[]> }>();
+
+  private matches<T extends DirectoryPerson | DirectoryGroup>(kind: "people" | "groups", q: string, read: () => Promise<T[]>): Promise<T[]> {
+    const now = Date.now();
+    for (const [key, entry] of this.found) if (now - entry.at > SEARCH_KEPT_MS) this.found.delete(key);
+    const key = `${kind}:${q.trim().toLowerCase()}`;
+    const kept = this.found.get(key);
+    if (kept) return kept.list as Promise<T[]>;
+    const list = read();
+    // A failed search is not kept: the next page or a retry asks again.
+    list.catch(() => this.found.delete(key));
+    this.found.set(key, { at: now, list });
+    while (this.found.size > SEARCHES_KEPT) this.found.delete(this.found.keys().next().value!);
+    return list;
+  }
+
+  /** People and groups whose names contain `q`, a page of each, each with what they are here. */
+  async search(q: string, pages: { peoplePage?: number; groupsPage?: number } = {}): Promise<DirectorySearchResult> {
     const connector = await this.connector();
+    // One more than the most listed, to know whether there were more.
     const [people, groups] = await Promise.all([
-      connector.findPeople(q, 25).catch(asHttp),
-      connector.findGroups(q, 25).catch(asHttp),
+      this.matches("people", q, () => connector.findPeople(q, DIRECTORY_SEARCH_MAX + 1)).catch(asHttp),
+      this.matches("groups", q, () => connector.findGroups(q, DIRECTORY_SEARCH_MAX + 1)).catch(asHttp),
     ]);
-    return { people: await this.withAccounts(people), groups: await this.withSquads(groups) };
+    const peoplePage = pageOf(people, pages.peoplePage ?? 1);
+    const groupsPage = pageOf(groups, pages.groupsPage ?? 1);
+    return {
+      people: { ...peoplePage, items: await this.withAccounts(peoplePage.items) },
+      groups: { ...groupsPage, items: await this.withSquads(groupsPage.items) },
+    };
   }
 
   async personDetail(id: string): Promise<DirectoryPersonDetail> {

@@ -74,10 +74,10 @@ export async function directoryAdminRoutes(fastify: FastifyInstance): Promise<vo
     }
   });
 
-  /** People and groups whose names contain q, each with its account or squad here. */
+  /** People and groups whose names contain q, a page of each, each with its account or squad here. */
   fastify.get("/search", async (request, reply) => {
-    const { q } = parseOrThrow(directorySearchSchema, request.query, "Query");
-    return reply.send(await directoryLinks.search(q));
+    const { q, peoplePage, groupsPage } = parseOrThrow(directorySearchSchema, request.query, "Query");
+    return reply.send(await directoryLinks.search(q, { peoplePage, groupsPage }));
   });
 
   /** One person: their groups in the directory and their squads here. */
