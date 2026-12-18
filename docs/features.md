@@ -91,9 +91,10 @@ badge; inactive ones are hidden until asked for. The table is laid out like the 
 **Vulnerable Projects**: squad and tribe, then **App** (the project's own dependencies) and **Runtime
 image** apart, each with packages, the severity columns (**C, H**, plus **M, L** when an
 administrator shows Medium and Low) and exploited findings, and the last scan at the end. The two
-halves are never added together. Every column sorts; "–" means not checked. A **Repository** column
-shows each project's GitLab repository (more on hover; the row popup lists every one by its full address), with a warning when it is archived, being
-deleted or gone; **More filters → Repository** shows linked, not linked, or those with a problem.
+halves are never added together. Every column sorts; "–" means not checked. Under each project's
+name, in grey, is its GitLab repository: the address without the server (`storefront/checkout-web`),
+linking to the full address and ending in "…" at the column's edge, "+N" for more, with a warning
+when it is archived, being deleted or gone. The row popup lists every one by its full address; **More filters → Repository** shows linked, not linked, or those with a problem.
 
 A project's page opens with two cards. **Attributes** shows its attributes, squad and tribe
 included, with **Last updated** in the corner: when they last changed. It is the same in every
@@ -399,7 +400,8 @@ Every table sizes its columns the same way (`measureLayout` in `components/ui.ts
 - A heading given a `width` starts at it (up to 200px) and then grows and shrinks like the rest.
   A column of numbers (right-aligned) or of dates (dd-mm-yyyy) is never narrower than its content,
   whatever `width` says.
-- A heading marked `fit` (a row-number column) keeps its `width` exactly and takes no spare room.
+- A heading marked `fit` (a row-number column) is exactly as wide as its widest number and its
+  heading need, never more, and takes no spare room.
 - A heading marked `wide` (a project name) may grow to **360px** (`WIDE_COLUMN_PX`) to show its
   longest name.
 - Spare room is shared evenly by the text columns: first up to 200px each, then, on a wide screen

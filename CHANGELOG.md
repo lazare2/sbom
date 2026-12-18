@@ -11,6 +11,8 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   projects, builds and comparisons, Awaiting Confirmation, admin Projects and Environments. Other
   times (database and feed updates, sign-ins, "last seen") stay relative. Tables keep a column of
   dates whole, like numbers.
+- **Row-number columns ("#") are as narrow as their numbers**, right-aligned and close to the name after them, no wider (Projects, My Teams, the
+  Overview's vulnerable projects, Package Search lists).
 - **The Vulnerabilities page searches everything by default**: application libraries and runtime
   image libraries together, instead of application libraries only. "Everything" is listed first
   under Packages. Links that name a scope (`?scope=app`, `?scope=os`) still open with it.
@@ -38,7 +40,7 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - **Projects linked to GitLab repositories.** Administrators link a project to one or more
   repositories (and a repository to several projects) from the project page or from the GitLab
   search; the link is the project's, the same in every environment. The project page, the page
-  across environments and a new **Repository** column on Projects show it (the row popup lists every repository by its full address, and its Vulnerabilities tile now also has the Exploited and Packages rows for the app and the base image, instead of four unlabeled tiles; My Teams gets the same tile), with a warning when the
+  across environments and Projects and My Teams show it, in grey under each project's name (the address without the server, linking to the full address; the row popup lists every repository by its full address, and its Vulnerabilities tile now also has the Exploited and Packages rows for the app and the base image, instead of four unlabeled tiles; My Teams gets the same tile), with a warning when the
   repository is archived, being deleted or gone, and a filter for linked, not linked and problems.
   The search shows which projects a repository (or a pasted address) is linked to. Links are
   audited (`project_repository.link`, `.unlink`).
