@@ -6,6 +6,9 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Changed
 
+- **The Vulnerabilities page searches everything by default**: application libraries and runtime
+  image libraries together, instead of application libraries only. "Everything" is listed first
+  under Packages. Links that name a scope (`?scope=app`, `?scope=os`) still open with it.
 - **A narrower side menu** (160 px instead of 192 px), with a line between it and the page and
   slightly taller entries, so pages get more room. Two entries have shorter names so that each
   fits on one line: **Envs Overview** and **Malicious Pkgs**. The pages keep their full titles.

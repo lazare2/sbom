@@ -56,12 +56,13 @@ import {
   Tr,
 } from "../components/ui.tsx";
 
-const SCOPES = ["app", "os", "all"] as const;
+const SCOPES = ["all", "app", "os"] as const;
 
 
 const DEFAULTS = {
   q: "",
-  scope: "app" as (typeof SCOPES)[number],
+  // Every advisory by default: application libraries and the runtime image alike.
+  scope: "all" as (typeof SCOPES)[number],
   severity: [] as VulnSeverity[],
   fixState: [] as Array<"fixed" | "not-fixed" | "unknown" | "wont-fix">,
   knownExploited: false,
@@ -93,7 +94,7 @@ const urlSpec = {
   defaults: DEFAULTS,
   parse: (params: URLSearchParams) => ({
     q: readString(params, "q"),
-    scope: readEnum(params, "scope", SCOPES, "app"),
+    scope: readEnum(params, "scope", SCOPES, "all"),
     severity: readEnumList(params, "severity", SEVERITY_ORDER, []),
     // `fixable=true` is how links made before the fix filter said "fix available".
     fixState: readBool(params, "fixable")
@@ -884,7 +885,7 @@ type FilterState = ReturnType<typeof urlSpec.parse>;
 function activeFilterCount(s: FilterState): number {
   return [
     s.q !== "",
-    s.scope !== "app",
+    s.scope !== "all",
     s.severity.length > 0,
     s.fixState.length > 0,
     s.knownExploited,
@@ -1047,7 +1048,7 @@ function AdvisoryFilters({
   const clearAll = () => setState({ ...DEFAULTS, sortBy: state.sortBy, sortDir: state.sortDir });
 
   // On the bar, so not counted on the "More filters" button.
-  const onBar = [state.q !== "", state.scope !== "app", state.severity.length > 0, state.fixState.length > 0, state.squad.length > 0, state.attackVector.length > 0].filter(Boolean).length;
+  const onBar = [state.q !== "", state.scope !== "all", state.severity.length > 0, state.fixState.length > 0, state.squad.length > 0, state.attackVector.length > 0].filter(Boolean).length;
   const inPanel = activeFilterCount(state) - onBar;
 
   const list = (label: string, id: keyof FilterState, values: readonly string[], show: (v: string) => string = (v) => v): FilterChip[] =>
@@ -1056,7 +1057,7 @@ function AdvisoryFilters({
     on ? [{ id, label, value, onRemove: () => set(reset) }] : [];
   const chips: FilterChip[] = [
     ...one(state.q !== "", "q", "Search", state.q, { q: "" }),
-    ...one(state.scope !== "app", "scope", "Packages", SCOPE_LABELS[state.scope], { scope: "app" }),
+    ...one(state.scope !== "all", "scope", "Packages", SCOPE_LABELS[state.scope], { scope: "all" }),
     ...one(!state.currentOnly, "currentOnly", "Builds", "Also older builds", { currentOnly: true }),
     ...list("Severity", "severity", state.severity, SEVERITY_LABEL),
     ...list("Fix", "fixState", state.fixState, (v) => FIX_STATE_LABELS[v as (typeof FIX_STATES)[number]] ?? v),
