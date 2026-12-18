@@ -1,5 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   defaultDirectoryPort,
@@ -53,76 +52,15 @@ import {
   Textarea,
   TextInput,
 } from "../../components/ui.tsx";
-
-/**
- * The page's two columns: the list of parts on the left and the chosen part on the right. Each
- * part (a Section) puts its entry into the list and, when chosen, its body into the pane. The parts
- * stay mounted while another is shown, so a half-filled form keeps what was typed.
- */
-interface Panes {
-  selected: string;
-  select: (id: string) => void;
-  list: HTMLElement | null;
-  pane: HTMLElement | null;
-}
-const PanesContext = createContext<Panes | null>(null);
+import { Part as PartView, PartsLayout } from "../../components/PartsLayout.tsx";
 
 /** The parts in list order: the address remembers the chosen one as ?part=. */
 const PARTS = ["search", "connection", "switch", "password", "rule", "waiting", "sync"] as const;
 type Part = (typeof PARTS)[number];
 
-/** One part of the Directory page: an entry in the list on the left, its body on the right when chosen. */
-function Section(props: {
-  id: Part;
-  title: string;
-  subtitle: React.ReactNode;
-  summary?: React.ReactNode;
-  /** Greyed in the list: what has to happen before this part can be used. */
-  unavailable?: string;
-  children?: React.ReactNode;
-}) {
-  const panes = useContext(PanesContext);
-  if (!panes?.list || !panes.pane) return null;
-  const active = panes.selected === props.id;
-  return (
-    <>
-      {createPortal(
-        <button
-          type="button"
-          aria-current={active ? "true" : undefined}
-          onClick={() => panes.select(props.id)}
-          style={{ order: PARTS.indexOf(props.id) }}
-          className={`flex w-full min-w-0 flex-col items-start gap-0.5 rounded-md px-3 py-2.5 text-left transition-colors ${
-            active ? "bg-accent-subtle" : "hover:bg-bg-subtle"
-          }`}
-        >
-          <span
-            className={`text-sm font-medium ${active ? "text-accent" : props.unavailable ? "text-text-faint" : "text-text-base"}`}
-          >
-            {props.title}
-          </span>
-          <span className="flex max-w-full min-w-0 items-center gap-1 truncate text-xs text-text-muted">
-            {props.unavailable ? <span className="text-text-faint">{props.unavailable}</span> : props.summary}
-          </span>
-        </button>,
-        panes.list,
-      )}
-      {active
-        ? createPortal(
-            <Card>
-              <div className="flex items-center gap-2 border-b border-border-base px-4 py-3">
-                <h2 className="min-w-0 flex-1 text-sm font-semibold text-text-base">{props.title}</h2>
-                <InfoTip>{props.subtitle}</InfoTip>
-              </div>
-              <div className="pt-3">
-                {props.unavailable ? <p className="p-4 pt-0 text-sm text-text-muted">{props.unavailable}.</p> : props.children}
-              </div>
-            </Card>,
-            panes.pane,
-          )
-        : null}
-    </>
-  );
+/** One part of the Directory page, placed in the list by its id. */
+function Section(props: Omit<React.ComponentProps<typeof PartView>, "order"> & { id: Part }) {
+  return <PartView {...props} order={PARTS.indexOf(props.id)} />;
 }
 
 const SECURITY_LABEL: Record<DirectorySecurity, string> = { ldaps: "LDAPS", starttls: "StartTLS", plain: "plain LDAP, not encrypted" };
@@ -150,8 +88,6 @@ function connectionSummary(
 export function AdminDirectoryPage() {
   const settings = useDirectorySettings();
   const [params, setParams] = useSearchParams();
-  const [list, setList] = useState<HTMLElement | null>(null);
-  const [pane, setPane] = useState<HTMLElement | null>(null);
   const connected = !!settings.data?.connection;
   const enabled = settings.data?.enabled ?? false;
   const asked = params.get("part");
@@ -178,13 +114,7 @@ export function AdminDirectoryPage() {
       ) : settings.error ? (
         <ErrorBanner error={settings.error} onRetry={() => void settings.refetch()} />
       ) : (
-        <PanesContext.Provider value={{ selected, select, list, pane }}>
-          <div className="grid items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-            <Card>
-              <nav ref={setList} aria-label="Directory" className="flex flex-col gap-0.5 p-1.5" />
-            </Card>
-            <div ref={setPane} className="min-w-0" />
-          </div>
+        <PartsLayout selected={selected} onSelect={select} label="Directory">
           {connected ? (
             <SearchCard />
           ) : (
@@ -200,7 +130,7 @@ export function AdminDirectoryPage() {
             <Section id="waiting" title="Waiting For Approval" subtitle="AD groups that match the rule and have no squad yet." unavailable={needsOn} />
           )}
           {enabled ? <SyncCard /> : <Section id="sync" title="Sync" subtitle="Linked squads get their AD groups' members." unavailable={needsOn} />}
-        </PanesContext.Provider>
+        </PartsLayout>
       )}
     </div>
   );

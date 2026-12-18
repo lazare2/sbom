@@ -82,6 +82,7 @@ Switching one off hides it and pauses its jobs. Its data stays.
 | `reports` | Inventory, Analytics, the monthly report, the nightly history | yes |
 | `organisation` | Groups (shown as "Organization"; the id keeps the old spelling because servers store it) | yes |
 | `directory` | Squad members from Active Directory | yes, off at first |
+| `repositories` | GitLab servers and searching their repositories | no: nothing reaches a server until one is added |
 
 The server's list is `modules/platform/index.ts`; the web app's list, with the same ids, is
 `packages/web/src/modules/index.tsx`. Menus, routes and admin pages are built from them.
@@ -167,6 +168,11 @@ Both kinds are shown on `ApiAccessPage.tsx` (pipeline tokens through `AdminToken
 following member lists, never with AD's in-chain rule over all accounts); `sync.service.ts` plans and
 applies a sync; `links.service.ts` links squads to groups. Test against a real domain controller with
 `scripts/test-directory-ad.ps1`.
+
+**Repositories (GitLab)**: `modules/repositories`. `gitlab-client.ts` is every call to GitLab and keeps
+the load low (one page at a time, at most 4 requests per server at once, a pause after 429);
+`repositories.service.ts` stores servers (tokens sealed with SECRETS_KEY), tests them and searches.
+The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `components/PartsLayout.tsx`.
 
 **Another scanner**: an adapter in `services/scanner`, added to the list in
 `modules/vulnerabilities/services.ts`.

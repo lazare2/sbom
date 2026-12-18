@@ -31,6 +31,9 @@ const GroupsPage = lazy(() => import("../pages/GroupsPage.tsx").then((m) => ({ d
 const AdminDirectoryPage = lazy(() =>
   import("../pages/admin/AdminDirectoryPage.tsx").then((m) => ({ default: m.AdminDirectoryPage })),
 );
+const AdminRepositoriesPage = lazy(() =>
+  import("../pages/admin/AdminRepositoriesPage.tsx").then((m) => ({ default: m.AdminRepositoriesPage })),
+);
 const GroupDetailPage = lazy(() => import("../pages/GroupDetailPage.tsx").then((m) => ({ default: m.GroupDetailPage })));
 
 /**
@@ -103,6 +106,10 @@ export const WEB_MODULES: readonly WebModule[] = [
     id: "directory",
     // Set up and tested while the module is off, so its page is always reachable.
     adminPages: [{ path: "directory", label: "Directory", element: <AdminDirectoryPage /> }],
+  },
+  {
+    id: "repositories",
+    adminPages: [{ path: "repositories", label: "Repositories", element: <AdminRepositoriesPage /> }],
   },
 ];
 

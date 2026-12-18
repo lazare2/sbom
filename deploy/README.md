@@ -384,7 +384,8 @@ everything else:
 Your own systems, if you connect them: single sign-on (for Microsoft Entra ID,
 `login.microsoftonline.com` and `graph.microsoft.com`), the mail relay, JFrog Xray, and your
 Active Directory domain controllers (**TCP 636** for LDAPS, or **TCP 389** for StartTLS and plain
-LDAP; Admin → People & access → Directory). LDAP is not web traffic: it does not go through
+LDAP; Admin → People & access → Directory), and GitLab (its HTTPS port, usually 443; Admin →
+Integrations → Repositories). LDAP is not web traffic: it does not go through
 `HTTPS_PROXY`, so the firewall must let the platform reach the domain controllers directly. On Windows Server that is the platform's virtual machine.
 
 Nothing else. No package registries, no Docker Hub, no telemetry. With none of these
@@ -525,6 +526,34 @@ With one colleague who agrees to help:
 3. IT moves them to another team's AD group (one that is linked too); they sign in again and
    now see the new team's projects.
 4. IT moves them back.
+
+---
+
+## Connecting GitLab
+
+**Admin → Integrations → Repositories** connects one or more GitLab servers, so their repositories
+can be found by name. The platform only reads; it never changes anything in GitLab.
+
+What you need:
+
+- **A token with the `read_api` scope.** A personal access token of a service account, or a group
+  access token for the groups to be searched. The platform sees exactly the repositories this token
+  sees. Give it a long expiry date: searches stop when it expires. The test warns when a token
+  could also write (`api` scope); a read-only one is safer.
+- **The address** you open GitLab at in the browser, such as `https://gitlab.example.com`.
+- **The VM may reach GitLab** on its HTTPS port. Behind a proxy, put an internal GitLab's host in
+  `NO_PROXY`.
+- **The certificate.** If GitLab's certificate is signed by your organization's own authority, put
+  that CA in the installation's `ca` folder or paste it in the server's CA certificate box.
+
+**Test connection** says what is wrong in plain words: not reachable, certificate not trusted,
+not a GitLab address, token refused, expired or without read rights. Saving tests the server once
+more, so the list shows whether it works.
+
+Searching is kept light for GitLab: it starts at three letters and after a pause in typing, asks
+for one page of 20 at a time, keeps each page two minutes, sends at most 4 requests to a server at
+once and at most 60 searches a minute, and pauses when GitLab answers "too many requests". A pasted
+repository address is looked up directly.
 
 ---
 

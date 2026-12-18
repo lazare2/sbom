@@ -17,6 +17,17 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   groups page on their own; up to 5,000 matches are listed. `GET /admin/directory/search` takes
   `peoplePage` and `groupsPage`, and each list now comes as `{ items, page, pageSize, total, more }`.
 
+### Added
+
+- **GitLab: Admin → Integrations → Repositories.** Connect one or more GitLab servers with a
+  read-only token (`read_api`), stored encrypted with SECRETS_KEY and never shown again. **Test
+  connection** reports the version, the account, the token's scopes and expiry and how many
+  repositories it can read, or names what is wrong. **Search** finds repositories by name, 20 per
+  page, or one by its pasted address. Kept light for GitLab: three letters and a pause in typing
+  before asking, pages kept two minutes, at most 4 requests to a server at once, a pause after
+  "too many requests". Goes through `HTTPS_PROXY` unless the host is in `NO_PROXY`. A new table,
+  `repository_server`; nothing that exists changes.
+
 ## 0.9.2 (2026-12-17)
 
 ### Fixed
