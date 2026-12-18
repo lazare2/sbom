@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { teamFilterSchema, type TeamFilter } from "./inventory.js";
 import type { SeverityCounts, VulnFilterState } from "./vulnerability.js";
+import type { ProjectRepositoryRef } from "./repositories.js";
 
 /**
  * Estate analytics: the numbers behind the `/analytics` page and the PDF report.
@@ -231,6 +232,8 @@ export interface TopVulnerableProject {
   squads: string[];
   /** Tribes granted the project's project, by name. */
   tribes: string[];
+  /** The project's repositories (GitLab), the same in every environment. */
+  repositories: ProjectRepositoryRef[];
   /**
    * Application-dependency findings matching the active filter, or null when the scope
    * filter excludes application dependencies. Null rather than 0, so a scope that was

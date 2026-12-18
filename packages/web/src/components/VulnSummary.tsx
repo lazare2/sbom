@@ -40,6 +40,7 @@ import {
   Th,
   Tr,
 } from "./ui.tsx";
+import { RepositoryLine, withRepositoryLine } from "./ProjectSidesTable.tsx";
 
 /**
  * Vulnerability summary blocks shared by the overview page and the analytics page.
@@ -567,13 +568,14 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
                 {paged.pageRows.map((row, i) => (
                   <Tr key={row.instanceId}>
                     <Td align="right" className="nums !pl-3 !pr-0 text-xs text-text-faint">{paged.offset + i + 1}</Td>
-                    <Td className="!pl-2.5">
+                    <Td className={`!pl-2.5 ${withRepositoryLine(row.repositories)}`}>
                       <Link
                         to={projectHref(row, "?tab=vulnerabilities")}
-                        className="font-medium text-accent hover:underline"
+                        className="font-medium leading-[18px] text-accent hover:underline"
                       >
                         {row.name}
                       </Link>
+                      <RepositoryLine repositories={row.repositories} />
                     </Td>
                     <TeamCell names={row.squads} />
                     <TeamCell names={row.tribes} />

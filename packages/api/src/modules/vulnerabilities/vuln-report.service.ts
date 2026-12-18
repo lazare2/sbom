@@ -14,8 +14,9 @@ import {
   type VulnScopeTotals,
   type VulnSeverity,
 } from "@sbom/shared";
+import type { ProjectRepositoryRef } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { REPOSITORIES, rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import {
   instanceScopePredicate,
   NOT_SUPPRESSED,
@@ -443,6 +444,7 @@ export class VulnReportService {
       status: row.status,
       squads: teams.get(row.instance_id)?.squads ?? [],
       tribes: teams.get(row.instance_id)?.tribes ?? [],
+      repositories: teams.get(row.instance_id)?.repositories ?? [],
       /*
        * Null, not zero, for a half the filter excluded. The merged "app / base image"
        * column renders null as an em dash: "not counted" and "counted, found none" are
@@ -490,20 +492,23 @@ export class VulnReportService {
     }));
   }
 
-  /** Squads and tribes granted each project's project, for the ranking's team columns. */
-  private async teamsOf(ids: string[]): Promise<Map<string, { squads: string[]; tribes: string[] }>> {
-    const out = new Map<string, { squads: string[]; tribes: string[] }>();
+  /** Squads, tribes and repositories of each project, for the ranking's name and team columns. */
+  private async teamsOf(ids: string[]): Promise<Map<string, TeamsAndRepositories>> {
+    const out = new Map<string, TeamsAndRepositories>();
     if (ids.length === 0) return out;
-    const rows = await this.deps.db.execute<Row<{ id: string; squads: string[] | null; tribes: string[] | null }>>(sql`
+    const rows = await this.deps.db.execute<
+      Row<{ id: string; squads: string[] | null; tribes: string[] | null; repositories: ProjectRepositoryRef[] | null }>
+    >(sql`
       SELECT a.id,
              (SELECT array_agg(s.name ORDER BY s.name) FROM squad_project sp JOIN squad s ON s.id = sp.squad_id
                WHERE sp.project_id = a.project_id) AS squads,
              (SELECT array_agg(t.name ORDER BY t.name) FROM tribe_project tp JOIN tribe t ON t.id = tp.tribe_id
-               WHERE tp.project_id = a.project_id) AS tribes
+               WHERE tp.project_id = a.project_id) AS tribes,
+             ${REPOSITORIES}
       FROM project_instance a
       WHERE a.id = ANY(${sql.param([...new Set(ids)])}::uuid[])
     `);
-    for (const r of rowsOf(rows)) out.set(r.id, { squads: r.squads ?? [], tribes: r.tribes ?? [] });
+    for (const r of rowsOf(rows)) out.set(r.id, { squads: r.squads ?? [], tribes: r.tribes ?? [], repositories: r.repositories ?? [] });
     return out;
   }
 
@@ -771,4 +776,10 @@ export class VulnReportService {
       high: Number(row.high),
     }));
   }
+}
+
+interface TeamsAndRepositories {
+  squads: string[];
+  tribes: string[];
+  repositories: ProjectRepositoryRef[];
 }

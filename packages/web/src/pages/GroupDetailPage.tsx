@@ -39,6 +39,7 @@ import {
   Th,
   Tr,
 } from "../components/ui.tsx";
+import { RepositoryLine, withRepositoryLine } from "../components/ProjectSidesTable.tsx";
 
 const DEFAULTS = {
   severity: "",
@@ -229,13 +230,14 @@ export function GroupDetailPage() {
               <tbody>
                 {group.members.map((member) => (
                   <Tr key={member.id}>
-                    <Td>
+                    <Td className={withRepositoryLine(member.repositories)}>
                       <Link
                         to={projectPath(member.projectId, member.environmentId)}
-                        className="font-medium text-accent hover:underline"
+                        className="font-medium leading-[18px] text-accent hover:underline"
                       >
                         {member.name}
                       </Link>
+                      <RepositoryLine repositories={member.repositories} />
                     </Td>
                     <Td>
                       <StatusBadge status={member.status} />

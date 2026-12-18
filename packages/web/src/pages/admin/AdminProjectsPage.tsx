@@ -31,6 +31,7 @@ import {
   Tr,
 } from "../../components/ui.tsx";
 import { ProjectFormModal } from "./ProjectFormModal.tsx";
+import { RepositoryLine, withRepositoryLine } from "../../components/ProjectSidesTable.tsx";
 
 const STATUSES = ["", "active", "inactive", "pending_confirmation"] as const;
 
@@ -252,13 +253,14 @@ export function AdminProjectsPage() {
                 <tbody>
                   {projects.data.items.map((app) => (
                     <Tr key={app.id}>
-                      <Td>
+                      <Td className={withRepositoryLine(app.repositories)}>
                         <Link
                           to={projectPath(app.id, app.environment.id)}
-                          className="font-medium text-accent hover:underline"
+                          className="font-medium leading-[18px] text-accent hover:underline"
                         >
                           {app.name}
                         </Link>
+                        <RepositoryLine repositories={app.repositories} />
                       </Td>
                       <Td>
                         <StatusBadge status={app.status} />

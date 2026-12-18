@@ -2,7 +2,7 @@ import { listCap } from "../../lib/list-detail.js";
 import type { EnvironmentAccess } from "@sbom/shared";
 import { groupReadableBy, type ReadAccess } from "../environments/environment.service.js";
 import { visibleGroups } from "../access/project-access.service.js";
-import type { ProjectAccess } from "@sbom/shared";
+import type { ProjectAccess, ProjectRepositoryRef } from "@sbom/shared";
 import { sql, type SQL } from "drizzle-orm";
 import type {
   ProjectGroupDetail,
@@ -21,7 +21,7 @@ import type { Database } from "../../db/client.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
-import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { REPOSITORIES, rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, SCOPE_GROUP_EXPR, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import { projectEnvironmentNames, toProjectRef, type ProjectRefRow } from "../projects/project-sql.js";
@@ -382,6 +382,7 @@ export class GroupsService {
     const rows = await this.deps.db.execute<Row<MemberRow>>(sql`
       SELECT
         a.id, a.project_id, a.environment_id, a.name, a.status, a.last_scan_at, a.latest_scan_id,
+        ${REPOSITORIES},
         /*
           Gated on the summary row, not on the count: a matched-and-clean build is a genuine
           zero, while a build the sweep has not reached has no number at all. COALESCE here
@@ -404,6 +405,7 @@ export class GroupsService {
       status: r.status,
       lastScanAt: toIso(r.last_scan_at),
       latestScanId: r.latest_scan_id,
+      repositories: r.repositories ?? [],
       advisories: r.advisories === null || r.advisories === undefined ? null : Number(r.advisories),
     }));
   }
@@ -579,6 +581,7 @@ interface MemberRow {
   status: "active" | "inactive" | "pending_confirmation";
   last_scan_at: Date | string | null;
   latest_scan_id: string | null;
+  repositories: ProjectRepositoryRef[] | null;
   advisories: number | string | null;
 }
 
