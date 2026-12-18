@@ -5,6 +5,8 @@ The platform answers three questions about everything the company builds:
 - **What is inside our software?** Every package in every build, now and in the past.
 - **Which of it is vulnerable or malicious, and what should we upgrade?**
 - **Who owns it, and is it getting better?** By squad, by tribe, and over time.
+- **Has anyone committed a password, key or token?** Secret scanning of the GitLab repositories
+  linked to projects, with gitleaks.
 
 It works like this: a CI pipeline scans the image it just built with
 [Syft](https://github.com/anchore/syft) and uploads the result, a CycloneDX JSON file called
@@ -15,13 +17,14 @@ packages against vulnerability databases as those change.
 CI pipeline ── SBOM ──► API ──► PostgreSQL + stored SBOM files
                          │
                          ├─ background jobs: scanners (Grype, Trivy, OSV), malicious-package
-                         │  feed, nightly history, monthly report, Active Directory sync
+                         │  feed, nightly history, monthly report, Active Directory sync,
+                         │  GitLab repository checks, secret scanning (git + gitleaks)
                          ▼
                       Web app (dashboards, search, reports, admin)
 ```
 
-Vulnerability scanning and malicious-package checks are built in and **off by default**. Without
-them the platform is a dependency inventory.
+Vulnerability scanning, malicious-package checks and secret scanning are built in and **off by
+default**. Without them the platform is a dependency inventory.
 
 ## Where to read what
 
@@ -31,7 +34,7 @@ them the platform is a dependency inventory.
 | Run it on your PC, test it, use the demo | [docs/development.md](docs/development.md) |
 | Know what every page does | [docs/features.md](docs/features.md) |
 | Know who can see and do what | [docs/access.md](docs/access.md) |
-| Understand vulnerability and malicious-package checks | [docs/scanning.md](docs/scanning.md) |
+| Understand vulnerability, malicious-package and secret checks | [docs/scanning.md](docs/scanning.md) |
 | Send SBOMs from CI, or use the API | [docs/api.md](docs/api.md) |
 | Know why something was built the way it is | [docs/design-decisions.md](docs/design-decisions.md) |
 | Install, upgrade or back up a server | [deploy/README.md](deploy/README.md) |

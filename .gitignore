@@ -60,3 +60,5 @@ deploy/ca/*
 # Python bytecode from scripts/
 __pycache__/
 *.pyc
+scripts/fake-gitlab/repos/
+scripts/fake-gitlab/work/

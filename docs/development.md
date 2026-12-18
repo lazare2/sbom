@@ -212,9 +212,48 @@ There is no mail configuration, and none is needed. See
 - **The development server is slow to load a page's code**, and React Router keeps the previous page
   on screen until it arrives. A browser check right after a click can read the old page: wait for
   the new page's heading.
+- **Token-shaped text in the code is refused by GitHub.** Push protection blocked 0.10.0 over a
+  made-up `glpat-` token in a unit test. Tests build fake tokens at run time
+  (`["glpat", "..."].join("-")`), and `scripts/fake-gitlab/make-repos.sh` writes placeholders that it
+  fills in only in the generated repositories. Never ask GitHub to let a "secret" through.
+- **gitleaks reads a repository's own `.gitleaksignore` even with `--config` and an empty
+  `--gitleaks-ignore-path`.** Only deleting the file from the download stops it (`git-scan.ts` does).
+  A repository's `.gitleaks.toml` is overridden by `--config`.
+- **Rewriting a migration that never shipped**: delete the old SQL, its snapshot and its journal entry,
+  run `npx drizzle-kit generate --name ...` in `packages/api`, put the header comment back and keep
+  Windows line endings. The demo database then still holds the old tables and the old migration
+  record: drop the tables and delete that row from `drizzle.__drizzle_migrations` (its `created_at`
+  is the old `when`) before restarting the demo API.
+- **Playwright's own browser may be missing after an update** ("Executable doesn't exist ...
+  chrome-headless-shell"). Use the installed Edge instead: `chromium.launch({ channel: "msedge" })`.
 - **Large Active Directory domains**: AD's in-chain rule (1.2.840.113556.1.4.1941) over every
   account under the base timed out the sync on the owner's domain. Group members are read from the
   group's member list instead; keep it that way.
+
+## Trying secret scanning
+
+The demo has no real GitLab, so `scripts/fake-gitlab` plays one: a GitLab API (search, projects,
+token test) and git downloads, on port 18929.
+
+```bash
+bash scripts/fake-gitlab/make-repos.sh       # builds the test repositories (repos/, not in git)
+node scripts/fake-gitlab/server.mjs          # runs the fake GitLab; leave it running
+```
+
+In the demo, Admin → Integrations → GitLab needs a server at `http://host.docker.internal:18929`
+with the token `glpat-demo-readonly` (the demo database already has it, named "GitLab", and seven
+projects linked to the test repositories). Then Admin → Security → Secret Scanning → Switch on, and
+Scan all now: the seven repositories scan in under half a minute.
+
+What the repositories hold, all made up: an AWS key only in history, a key silenced with
+`gitleaks:allow` by a later commit, the same GitLab token in two repositories, a private key, a test
+JWT, a Slack webhook, an npm token, and in `identity/orders-db` a token listed in the repository's own
+`.gitleaksignore` next to a `.gitleaks.toml` that tries to turn every rule off, a key in a test folder,
+one in `node_modules` and a "dummy" placeholder. Expect 14 findings with the starter rules. To try an
+incremental scan, clone a repository from `repos/`, commit and push back to it, and scan again.
+
+The fake GitLab needs Git for Windows' `git-http-backend` (the path is at the top of `server.mjs`).
+Stop it when done; it is not part of `demo-stop.sh`.
 
 ## Seeing the drift tracking work
 

@@ -536,8 +536,9 @@ can be found by name. The platform only reads; it never changes anything in GitL
 
 What you need:
 
-- **A token with the `read_api` scope.** A personal access token of a service account, or a group
-  access token for the groups to be searched. The platform sees exactly the repositories this token
+- **A token with the `read_api` scope**, plus `read_repository` for secret scanning, and at least
+  the Reporter role. A group access token for the groups to be searched is best (it belongs to no
+  person); a personal access token of a service account also works. The platform sees exactly the repositories this token
   sees. Give it a long expiry date: searches stop when it expires. The test warns when a token
   could also write (`api` scope); a read-only one is safer.
 - **The address** you open GitLab at in the browser, such as `https://gitlab.example.com`.
@@ -566,6 +567,32 @@ about each linked repository, one request each, one at a time. A moved repositor
 archived, deleted or missing one is listed under **Repository Problems** and flagged on the project.
 If the token loses access, GitLab answers as if the repositories were gone: when that happens to half
 or more of a server's repositories, the check marks nothing and says to test the connection.
+
+## Secret scanning
+
+Finds passwords, keys and tokens committed to GitLab repositories, with gitleaks (it and git come in
+the API image). **Off after install and after an upgrade.** To switch it on:
+
+1. Connect GitLab (above) with a token that has `read_repository` as well as `read_api`, and the
+   Reporter role. **Test connection** says when `read_repository` is missing.
+2. Link repositories to projects. By default only linked repositories are scanned; a setting scans
+   every repository the token can read.
+3. **Admin → Security → Secret Scanning**: choose who sees findings, the schedule (optionally only in
+   a time window, for the long first round), then **Switch on**. **Scan all now** starts at once.
+
+What the server needs:
+
+- **The VM reaches GitLab over HTTPS**, the same way as for searching: the same proxy settings and the
+  same CA certificate. git downloads use GitLab's normal address (`https://gitlab.../group/repo.git`).
+- **Temporary disk space inside the machine** while a repository is scanned: about its size, times
+  the number scanned at once (2 by default). Repositories over the size limit (2,000 MB by default)
+  are skipped and listed as too large. Nothing stays on disk after a scan.
+- **Time**: the first scan of a repository reads its whole history (seconds to minutes); later ones
+  read only new commits, and a repository with no new commit is not downloaded.
+
+The secret itself is never stored, only a hash and a masked hint. Findings, decisions and settings are
+in the database and in the normal backup. Switching off stops scanning and hides the Secrets area;
+findings are kept. How it works: [docs/scanning.md](../docs/scanning.md#secret-scanning).
 
 ---
 
