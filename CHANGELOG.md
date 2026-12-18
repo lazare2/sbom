@@ -76,6 +76,10 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Fixed
 
+- **Xray no longer times out on large batches** ("The scan did not finish within 5 minutes"). It
+  was sent up to 5,000 packages in one scan; it now gets at most 1,000 per scan, and a scan that
+  runs out of time is split in half and retried before Xray is made to sit out. The error now says
+  how many packages were asked, how long it waited and Xray's last status.
 - **Table columns that cut numbers and short names.** On a busy table (Projects at 1440 px, say)
   counts like "1,047" ended in "…" and squads read "Paymen…" while the project column kept its full
   width: hidden group buttons in the name cells made it count as a buttons column that never

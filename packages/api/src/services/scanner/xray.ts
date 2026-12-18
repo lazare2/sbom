@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { XrayCoverage } from "@sbom/shared";
 import { toFindings, type XrayMapping } from "./xray-findings.js";
 import { toXrayCoordinate, XRAY_CANARIES } from "./xray-coordinates.js";
-import { XrayClient, XrayError, type XrayCredentials } from "./xray-client.js";
+import { XrayClient, XrayError, type XrayCredentials, type XrayVulnerability } from "./xray-client.js";
 import type {
   DbUpdateResult,
   MatchResult,
@@ -12,6 +12,14 @@ import type {
   ScannerDbStatus,
   VulnerabilityScanner,
 } from "./types.js";
+
+/**
+ * Most packages sent in one graph scan. A probe of a real Xray took 22 seconds for 5,000 with
+ * few findings; real batches report far more, so scans stay well inside the client's wait.
+ */
+export const XRAY_CHUNK = 1_000;
+/** A scan that times out is halved and retried down to this size before Xray is suspended. */
+export const XRAY_MIN_CHUNK = 125;
 
 /**
  * The `VulnerabilityScanner` port, backed by an organization's own JFrog Xray.
@@ -225,12 +233,9 @@ export class XrayScanner implements VulnerabilityScanner {
       };
     }
 
-    const result = await this.client.scanGraph([...byCoordinate.keys()]);
+    const vulnerabilities = await this.scanInChunks([...byCoordinate.keys()]);
     const mapping: XrayMapping = { byCoordinate };
-    const { findings, unmatchedReferences, unidentified } = toFindings(
-      result.vulnerabilities,
-      mapping,
-    );
+    const { findings, unmatchedReferences, unidentified } = toFindings(vulnerabilities, mapping);
 
     if (unidentified > 0) {
       this.deps.logger.warn(
@@ -247,6 +252,43 @@ export class XrayScanner implements VulnerabilityScanner {
       unmappedFindings: unmatchedReferences,
       submittedComponentIds,
     };
+  }
+
+  /**
+   * Sends the coordinates as several graph scans of at most `XRAY_CHUNK` each, one after
+   * another, and gathers what they report.
+   *
+   * The sweep hands over thousands of packages at once (its batch is sized for Grype). One
+   * graph scan of all of them can outlast the client's wait on a busy Xray, or one returning
+   * many findings, and a single timeout then abandons the whole batch and suspends Xray. A
+   * scan that times out is split in half and retried, down to `XRAY_MIN_CHUNK`; only below
+   * that does the error stand. Each coordinate is in exactly one scan, so the reports can be
+   * joined without double counting.
+   */
+  private async scanInChunks(coordinates: readonly string[]): Promise<XrayVulnerability[]> {
+    const out: XrayVulnerability[] = [];
+    for (let i = 0; i < coordinates.length; i += XRAY_CHUNK) {
+      out.push(...(await this.scanOrSplit(coordinates.slice(i, i + XRAY_CHUNK))));
+    }
+    return out;
+  }
+
+  private async scanOrSplit(coordinates: readonly string[]): Promise<XrayVulnerability[]> {
+    try {
+      return (await this.client.scanGraph(coordinates)).vulnerabilities;
+    } catch (err) {
+      const timedOut = err instanceof XrayError && err.code === "scan_timeout";
+      if (!timedOut || coordinates.length <= XRAY_MIN_CHUNK) throw err;
+      const half = Math.ceil(coordinates.length / 2);
+      this.deps.logger.warn(
+        { packages: coordinates.length },
+        "Xray did not finish a graph scan in time; retrying it in two halves",
+      );
+      return [
+        ...(await this.scanOrSplit(coordinates.slice(0, half))),
+        ...(await this.scanOrSplit(coordinates.slice(half))),
+      ];
+    }
   }
 
   /**

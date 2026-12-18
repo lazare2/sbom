@@ -91,8 +91,11 @@ matches Debian by source package too.
 
 ### What JFrog Xray can check
 
-Xray is asked with its dependency scan (`POST /xray/api/v1/scan/graph`), up to
-`GRYPE_BATCH_SIZE` packages per request (5,000 took 22 seconds on Xray 3.150). Each package is
+Xray is asked with its dependency scan (`POST /xray/api/v1/scan/graph`), at most 1,000 packages
+per request, one request after another (5,000 took 22 seconds on Xray 3.150 in a probe, but real
+batches report far more findings). Each request may take 5 minutes; one that does not finish is split
+in half and retried, down to 125 packages, before Xray sits out (30 minutes, doubling up to a day).
+The error then names the number of packages, the wait and Xray's last status. Each package is
 sent under Xray's own name for it, and a name Xray does not know comes back with nothing found,
 so only forms proven against a live Xray (3.150, December 2026) are sent. Packages that cannot be
 named stay **not checked** by Xray.
