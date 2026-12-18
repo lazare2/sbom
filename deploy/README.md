@@ -561,6 +561,12 @@ hundred projects take a few minutes. Pipelines built from the 0.10 templates als
 repository (`repository_id`, `repository_url`), which gives the surest suggestions; older pipelines
 keep working unchanged and are matched by name and commit instead.
 
+**The scheduled check.** Every night (or as set under **Scheduled Check**) the platform asks GitLab
+about each linked repository, one request each, one at a time. A moved repository is followed; an
+archived, deleted or missing one is listed under **Repository Problems** and flagged on the project.
+If the token loses access, GitLab answers as if the repositories were gone: when that happens to half
+or more of a server's repositories, the check marks nothing and says to test the connection.
+
 ---
 
 ## Backups

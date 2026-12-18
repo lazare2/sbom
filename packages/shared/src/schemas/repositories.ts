@@ -226,3 +226,55 @@ export interface RepositorySuggestionScan {
 /** Filter for the Projects list. */
 export const projectRepositoryFilters = ["linked", "unlinked", "problem"] as const;
 export type ProjectRepositoryFilter = (typeof projectRepositoryFilters)[number];
+
+// ---------------------------------------------------------------------------------------------
+// The scheduled check of linked repositories
+// ---------------------------------------------------------------------------------------------
+
+export const repositoryCheckIntervals = [6, 12, 24, 48, 168] as const;
+
+export const repositoryCheckSettingsSchema = z.object({
+  /** Off: nothing is asked of GitLab on a schedule. "Check now" still works. */
+  enabled: z.boolean().default(true),
+  /** Hours between checks: 6, 12, 24 (nightly), 48 or 168 (weekly). */
+  everyHours: z
+    .number()
+    .int()
+    .refine((v) => (repositoryCheckIntervals as readonly number[]).includes(v), "Choose 6, 12, 24, 48 or 168 hours.")
+    .default(24),
+  /** Also look for link suggestions for projects without a repository, after the check. */
+  lookForSuggestions: z.boolean().default(true),
+});
+export type RepositoryCheckSettings = z.infer<typeof repositoryCheckSettingsSchema>;
+
+/** What one check did. */
+export interface RepositoryCheckRun {
+  trigger: "scheduled" | "manual";
+  startedAt: string;
+  finishedAt: string | null;
+  /** Distinct repositories asked about. */
+  checked: number;
+  /** Moved or renamed in GitLab: the stored path was updated. */
+  moved: number;
+  /** Repositories whose state changed (became archived, being deleted, gone, or fine again). */
+  changed: number;
+  /** Links with a problem after the check. */
+  problems: number;
+  /** New suggestions, when the look ran too. */
+  suggested: number | null;
+  /** A server that could not be checked, or a check held back; nothing was changed for it. */
+  errors: Array<{ server: string; message: string }>;
+}
+
+export interface RepositoryCheckStatus {
+  settings: RepositoryCheckSettings;
+  running: boolean;
+  lastRun: RepositoryCheckRun | null;
+  /** Null while the check is off. */
+  nextRunAt: string | null;
+}
+
+/** A link whose repository is archived, being deleted or gone. */
+export interface RepositoryProblem extends ProjectRepositoryLink {
+  checkedAt: string | null;
+}

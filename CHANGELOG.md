@@ -38,6 +38,12 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   time, for the repository each unlinked project is built from: the one its pipeline sends, a
   same-name repository holding the last built commit, or the only repository with that name.
   Link or Dismiss; a dismissed suggestion is not made again.
+- **Scheduled check of linked repositories.** Every night by default (6, 12, 48 hours or weekly, or
+  off; **Check Now** at any time), one GitLab request per repository: a moved or renamed repository
+  is followed (`project_repository.moved` in the audit log), an archived, deleted or missing one is
+  marked (`project_repository.state`) and listed under **Repository Problems**. Then it looks for
+  suggestions, unless switched off. When GitLab no longer finds half or more of a server's
+  repositories, nothing is marked and the run says the token has probably lost access.
 - **Uploads accept `repository_id` and `repository_url`** (optional). The GitLab template sends
   `CI_PROJECT_ID` and `CI_PROJECT_URL`, the Jenkins step `GIT_URL` without any user name or token in
   it. Pipelines that do not send them work as before. Migration 0044 adds two tables and two empty

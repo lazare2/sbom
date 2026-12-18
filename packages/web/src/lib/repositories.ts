@@ -2,7 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   REPOSITORY_SEARCH_MIN_CHARS,
   type ProjectRepositoryLink,
+  type RepositoryCheckSettings,
+  type RepositoryCheckStatus,
   type RepositoryDiagnosis,
+  type RepositoryProblem,
   type RepositoryLinkSuggestion,
   type RepositorySuggestionScan,
   type RepositorySearchResult,
@@ -165,5 +168,37 @@ export function useDismissSuggestion() {
   return useMutation({
     mutationFn: async (id: string) => api.post<void>(`/admin/repositories/suggestions/${id}/dismiss`, {}),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin", "repositories", "suggestions"] }),
+  });
+}
+
+
+// ---- the scheduled check ------------------------------------------------------------------------
+
+/** The check's settings, last run and the links with a problem; polled while a check runs. */
+export function useRepositoryCheck() {
+  return useQuery({
+    queryKey: ["admin", "repositories", "check"],
+    queryFn: async () => api.get<RepositoryCheckStatus & { problems: RepositoryProblem[] }>("/admin/repositories/check"),
+    refetchInterval: (query) => (query.state.data?.running ? 2000 : false),
+  });
+}
+
+export function useSaveRepositoryCheckSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: RepositoryCheckSettings) => api.put<RepositoryCheckStatus>("/admin/repositories/check/settings", body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin", "repositories", "check"] }),
+  });
+}
+
+/** Starts a check now. When it ends, the links it changed show everywhere. */
+export function useRunRepositoryCheck() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => api.post<RepositoryCheckStatus>("/admin/repositories/check/run", {}),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "repositories"] });
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+    },
   });
 }
