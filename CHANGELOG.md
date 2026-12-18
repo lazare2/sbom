@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Unreleased
+## 0.10.0 (2026-12-18)
 
 ### Changed
 
@@ -130,7 +130,7 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 ### Updated
 
 - Grype 0.124.0 (same database format; fixes a high-severity flaw in Grype itself), TypeScript
-  7.1.2, Playwright 1.66.1, TanStack Query 5.108.8. Trivy, osv-scanner, Docker, Compose, the base
+  7.1.2, Playwright 1.66.1, TanStack Query 5.108.9. Trivy, osv-scanner, Docker, Compose, the base
   images and the other packages were already the newest. PostgreSQL stays on 16.
 
 ### Database
