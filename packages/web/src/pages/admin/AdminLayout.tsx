@@ -76,6 +76,7 @@ const GROUPS: AdminGroup[] = [
     links: [
       { to: "/admin/scanners/vulnerabilities", label: "Vulnerability Scanning" },
       { to: "/admin/scanners/malicious", label: "Malicious Packages" },
+      { to: "/admin/scanners/secrets", label: "Secret Scanning" },
       { to: "/admin/accepted-risks", label: "Accepted Risks", count: "risksPastReview" },
       { to: "/admin/fix-rules", label: "Fix Rules" },
     ],
@@ -121,6 +122,7 @@ const SETTINGS: Array<[label: string, to: string]> = [
   ["Accepted risks and review dates", "/admin/accepted-risks"],
   ["Malicious feed refresh", "/admin/scanners/malicious"],
   ["Malicious package email alerts", "/admin/scanners/malicious"],
+  ["Switch secret scanning (gitleaks) on or off", "/admin/scanners/secrets"],
   ["Single sign-on (OpenID Connect)", "/admin/authentication"],
   ["Single sign-on redirect URI", "/admin/authentication"],
   ["Local passwords", "/admin/authentication"],

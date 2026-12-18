@@ -23,6 +23,7 @@ export * from "./schemas/project-access.js";
 export * from "./schemas/oidc.js";
 export * from "./schemas/directory.js";
 export * from "./schemas/repositories.js";
+export * from "./schemas/secrets.js";
 export * from "./schemas/access-request.js";
 export * from "./schemas/api-token.js";
 export * from "./schemas/squad.js";

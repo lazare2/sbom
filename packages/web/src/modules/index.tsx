@@ -34,6 +34,9 @@ const AdminDirectoryPage = lazy(() =>
 const AdminRepositoriesPage = lazy(() =>
   import("../pages/admin/AdminRepositoriesPage.tsx").then((m) => ({ default: m.AdminRepositoriesPage })),
 );
+const AdminSecretScanningPage = lazy(() =>
+  import("../pages/admin/AdminSecretScanningPage.tsx").then((m) => ({ default: m.AdminSecretScanningPage })),
+);
 const GroupDetailPage = lazy(() => import("../pages/GroupDetailPage.tsx").then((m) => ({ default: m.GroupDetailPage })));
 
 /**
@@ -110,6 +113,13 @@ export const WEB_MODULES: readonly WebModule[] = [
   {
     id: "repositories",
     adminPages: [{ path: "repositories", label: "GitLab", element: <AdminRepositoriesPage /> }],
+  },
+  {
+    id: "secrets",
+    // The switch lives on this page, so it is reachable while the module is off.
+    adminPages: [
+      { path: "secrets", label: "Secret Scanning", element: <AdminSecretScanningPage />, section: "scanners" },
+    ],
   },
 ];
 

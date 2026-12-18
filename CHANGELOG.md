@@ -44,6 +44,13 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Added
 
+- **gitleaks 8.30.1 comes with the server**, for secret scanning (finding passwords, keys and
+  tokens committed to GitLab repositories). **Administration -> Security -> Secret Scanning**
+  switches it on or off (off by default, also under Modules) and shows the gitleaks version the
+  server has. This release brings only the program and the switch: scanning repositories comes in
+  a later version, and the choice made now is kept for it.
+
+
 - **GitLab: Admin → Integrations → Repositories.** Connect one or more GitLab servers with a
   read-only token (`read_api`), stored encrypted with SECRETS_KEY and never shown again. **Test
   connection** reports the version, the account, the token's scopes and expiry and how many

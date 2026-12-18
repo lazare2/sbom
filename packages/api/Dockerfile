@@ -31,6 +31,22 @@ RUN set -eu; \
     echo "${sum}  /osv-scanner" | sha256sum -c -; \
     chmod 0755 /osv-scanner
 
+# gitleaks, for secret scanning: the release archive, checked against the SHA-256 the project
+# publishes in gitleaks_<version>_checksums.txt, as osv-scanner is. Upgrading is an edit here
+# and of GITLEAKS_PINNED_VERSION in packages/shared/src/schemas/secrets.ts.
+FROM alpine:3.25 AS gitleaks
+ARG TARGETARCH
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) arch=x64; sum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;; \
+      arm64) arch=arm64; sum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;; \
+      *) echo "no pinned gitleaks for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    wget -qO /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_${arch}.tar.gz"; \
+    echo "${sum}  /tmp/gitleaks.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/gitleaks.tar.gz -C / gitleaks; \
+    chmod 0755 /gitleaks
+
 FROM node:26-alpine AS base
 WORKDIR /app
 # argon2 is a native module and needs a toolchain to compile.
@@ -86,6 +102,7 @@ COPY --from=build /app/packages/api/drizzle ./packages/api/drizzle
 COPY --from=grype /grype /usr/local/bin/grype
 COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
 COPY --from=osv /osv-scanner /usr/local/bin/osv-scanner
+COPY --from=gitleaks /gitleaks /usr/local/bin/gitleaks
 
 # Raw SBOM blobs and the vulnerability database both live on mounted volumes, not in
 # image layers. The database directory is created here so a first start with the volume

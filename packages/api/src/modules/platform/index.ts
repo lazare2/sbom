@@ -4,6 +4,7 @@ import { maliciousModule } from "../malicious/module.js";
 import { organisationModule } from "../organisation/module.js";
 import { reportingModule } from "../reporting/module.js";
 import { repositoriesModule } from "../repositories/module.js";
+import { secretsModule } from "../secrets/module.js";
 import { vulnerabilitiesModule } from "../vulnerabilities/module.js";
 import type { PlatformModule } from "./module.js";
 
@@ -21,4 +22,5 @@ export const PLATFORM_MODULES: readonly PlatformModule[] = [
   organisationModule,
   directoryModule,
   repositoriesModule,
+  secretsModule,
 ];

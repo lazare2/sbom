@@ -229,6 +229,12 @@ const envSchema = z
     OSV_SCANNER_PATH: z.string().trim().optional().or(z.literal("").transform(() => undefined)),
 
     /**
+     * gitleaks, for secret scanning. Same resolution rules as grype: this path, then `var/bin`,
+     * then PATH. The server image carries the pinned build at /usr/local/bin/gitleaks.
+     */
+    GITLEAKS_PATH: z.string().trim().optional().or(z.literal("").transform(() => undefined)),
+
+    /**
      * Where the per-ecosystem OSV database archives are kept. A mounted volume in a container.
      *
      * osv-scanner downloads them itself, from `osv-vulnerabilities.storage.googleapis.com` -
