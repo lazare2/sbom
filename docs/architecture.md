@@ -172,6 +172,10 @@ applies a sync; `links.service.ts` links squads to groups. Test against a real d
 **Repositories (GitLab)**: `modules/repositories`. `gitlab-client.ts` is every call to GitLab and keeps
 the load low (one page at a time, at most 4 requests per server at once, a pause after 429);
 `repositories.service.ts` stores servers (tokens sealed with SECRETS_KEY), tests them and searches.
+`links.service.ts` links projects to repositories (`project_repository`, by GitLab's numeric id, which
+survives moves) and makes suggestions (`repository_link_suggestion`). Project answers carry
+`repositories` from the same table; the search finder and the project's window are
+`components/RepositoryFinder.tsx` and `components/ProjectRepositoriesModal.tsx`.
 The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `components/PartsLayout.tsx`.
 
 **Another scanner**: an adapter in `services/scanner`, added to the list in

@@ -1,11 +1,17 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { REPOSITORY_SEARCH_MIN_CHARS, type RepositoryDiagnosis, type RepositoryServer } from "@sbom/shared";
+import { Link } from "react-router";
+import type { RepositoryDiagnosis, RepositoryHitWithLinks, RepositoryServer } from "@sbom/shared";
 import {
   useAddRepositoryServer,
+  useAcceptSuggestion,
+  useDismissSuggestion,
+  useLinkableProjects,
+  useLinkRepository,
   useRemoveRepositoryServer,
-  useRepositorySearch,
   useRepositoryServers,
+  useRepositorySuggestions,
+  useStartSuggestionScan,
   useTestRepositoryServer,
   useUpdateRepositoryServer,
 } from "../../lib/repositories.ts";
@@ -18,6 +24,7 @@ import {
   FormError,
   FormRow,
   LoadingBlock,
+  Modal,
   Mono,
   PageHeader,
   Select,
@@ -30,6 +37,8 @@ import {
   Tr,
 } from "../../components/ui.tsx";
 import { Part, PartsLayout } from "../../components/PartsLayout.tsx";
+import { RepositoryFinder } from "../../components/RepositoryFinder.tsx";
+import { SuggestionReasonBadge } from "../../components/ProjectRepositoriesModal.tsx";
 
 /**
  * Administration > Integrations > Repositories: GitLab servers the platform reads repositories
@@ -42,7 +51,7 @@ export function AdminRepositoriesPage() {
   const [params, setParams] = useSearchParams();
   const list = servers.data ?? [];
   const asked = params.get("part");
-  const known = asked === "search" || asked === "add" || list.some((s) => `server:${s.id}` === asked);
+  const known = asked === "search" || asked === "suggestions" || asked === "add" || list.some((s) => `server:${s.id}` === asked);
   const selected = known ? asked! : list.length > 0 ? "search" : "add";
   const select = (id: string) =>
     setParams(
@@ -66,6 +75,11 @@ export function AdminRepositoriesPage() {
             <SearchPart servers={list} />
           ) : (
             <Part id="search" order={0} title="Search" subtitle="Find repositories by name." unavailable="Add a GitLab server first" />
+          )}
+          {list.length > 0 ? (
+            <SuggestionsPart />
+          ) : (
+            <Part id="suggestions" order={1} title="Suggestions" subtitle="Repositories projects are probably built from." unavailable="Add a GitLab server first" />
           )}
           {list.map((server, i) => (
             <Part
@@ -291,106 +305,155 @@ function Verdict({ verdict, unsaved }: { verdict: RepositoryDiagnosis; unsaved: 
  * address or path is looked up directly. Typing waits for a pause before asking.
  */
 function SearchPart({ servers }: { servers: RepositoryServer[] }) {
-  const [serverId, setServerId] = useState(servers[0]!.id);
-  const server = servers.find((s) => s.id === serverId) ?? servers[0]!;
-  const [q, setQ] = useState("");
-  const term = useDebounced(q, 400);
-  const [page, setPage] = useState(1);
-  const found = useRepositorySearch(server.id, term, page);
-  const short = term.trim().length < REPOSITORY_SEARCH_MIN_CHARS;
-  const data = found.data;
+  const [linking, setLinking] = useState<{ hit: RepositoryHitWithLinks; serverId: string } | null>(null);
   return (
-    <Part id="search" order={0} title="Search" subtitle="Finds repositories by name, or by a pasted address." summary="Repositories by name">
-      <div className="space-y-3 p-4 pt-0">
-        <div className="flex flex-wrap items-center gap-2">
-          {servers.length > 1 ? (
-            <Select
-              ariaLabel="Server"
-              value={server.id}
-              onChange={(v) => {
-                setServerId(v);
-                setPage(1);
-              }}
-              options={servers.map((s) => ({ value: s.id, label: s.name }))}
-            />
-          ) : null}
-          <div className="min-w-0 flex-1">
-            <TextInput
-              value={q}
-              onChange={(v) => {
-                setQ(v);
-                setPage(1);
-              }}
-              placeholder={`Search ${server.name}: a repository name, or paste its address`}
-              ariaLabel="Search repositories"
-            />
-          </div>
-        </div>
-        {short ? (
-          <p className="text-sm text-text-muted">Type at least {REPOSITORY_SEARCH_MIN_CHARS} letters.</p>
-        ) : found.isLoading ? (
+    <Part id="search" order={0} title="Search" subtitle="Finds repositories by name, or by a pasted address, and shows which projects use them." summary="Repositories by name">
+      <div className="p-4 pt-0">
+        <RepositoryFinder
+          servers={servers}
+          action={(hit, serverId) => (
+            <Button size="sm" onClick={() => setLinking({ hit, serverId })}>
+              Link…
+            </Button>
+          )}
+        />
+      </div>
+      {linking ? <LinkToProjectModal hit={linking.hit} serverId={linking.serverId} onClose={() => setLinking(null)} /> : null}
+    </Part>
+  );
+}
+
+/** Choosing the project a repository is linked to: projects by name, platform-wide. */
+function LinkToProjectModal({ hit, serverId, onClose }: { hit: RepositoryHitWithLinks; serverId: string; onClose: () => void }) {
+  const [q, setQ] = useState(hit.name);
+  const term = useDebounced(q, 250);
+  const projects = useLinkableProjects(term);
+  const link = useLinkRepository();
+  const [done, setDone] = useState<string[]>(hit.linkedTo.map((l) => l.projectId));
+  return (
+    <Modal open onClose={onClose} title={`Link ${hit.path}`} wide footer={<Button onClick={onClose}>Close</Button>}>
+      <div className="space-y-3">
+        <p className="text-xs text-text-muted">Choose the project built from this repository. The link is the same in every environment.</p>
+        <TextInput value={q} onChange={setQ} placeholder="Project name" ariaLabel="Project name" />
+        {link.error ? <FormError error={link.error} /> : null}
+        {projects.isLoading ? (
           <LoadingBlock />
-        ) : found.error ? (
-          <ErrorBanner error={found.error} onRetry={() => void found.refetch()} />
-        ) : !data || data.items.length === 0 ? (
-          <p className="text-sm text-text-muted">
-            {data?.exact ? `No repository at “${term.trim()}”, or the token cannot see it.` : `No repository name contains “${term.trim()}”.`}
-          </p>
+        ) : (projects.data ?? []).length === 0 ? (
+          <p className="text-sm text-text-muted">{term.trim() ? `No project name contains “${term.trim()}”.` : "Type a project name."}</p>
         ) : (
-          <div>
-            <TableWrap>
-              <Table rowPopup={false}>
-                <thead>
-                  <tr>
-                    <Th wide>Repository</Th>
-                    <Th wide>Description</Th>
-                    <Th>Default branch</Th>
-                    <Th>Last activity</Th>
-                    <Th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((r) => (
-                    <Tr key={r.id}>
-                      <Td>
-                        <span className="block font-medium text-text-base">{r.name}</span>
-                        <span className="block text-[11px] text-text-faint">{r.path}</span>
-                      </Td>
-                      <Td title={r.description ?? undefined}>{r.description ?? <span className="text-text-faint">-</span>}</Td>
-                      <Td>{r.defaultBranch ? <Mono>{r.defaultBranch}</Mono> : <span className="text-text-faint">-</span>}</Td>
-                      <Td title={r.lastActivityAt ?? undefined}>{r.lastActivityAt ? formatRelative(r.lastActivityAt) : "-"}</Td>
-                      <Td>
-                        <a href={r.webUrl} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline">
-                          Open in GitLab ↗
-                        </a>
-                      </Td>
-                    </Tr>
-                  ))}
-                </tbody>
-              </Table>
-            </TableWrap>
-            {data.exact ? null : (
-              <div className="flex flex-wrap items-center justify-between gap-3 px-1 pt-2.5">
-                <p className="nums text-xs text-text-muted">
-                  {(data.page - 1) * data.pageSize + 1}-{(data.page - 1) * data.pageSize + data.items.length}
-                  {data.total !== null ? ` of ${data.total.toLocaleString()}` : " of more than 10,000"}
-                  {found.isFetching ? <span className="ml-2 text-text-faint">updating…</span> : null}
-                </p>
-                <div className="flex items-center gap-1.5">
-                  <Button size="sm" onClick={() => setPage(page - 1)} disabled={page <= 1}>
-                    ← Prev
+          <ul className="divide-y divide-border-base rounded-md border border-border-base">
+            {projects.data!.map((p) => (
+              <li key={p.id} className="flex items-center gap-3 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate font-medium text-text-base">{p.name}</span>
+                {done.includes(p.id) ? (
+                  <span className="text-xs text-text-faint">Linked</span>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={link.isPending}
+                    onClick={() => link.mutate({ projectId: p.id, serverId, repoId: hit.id }, { onSuccess: () => setDone((d) => [...d, p.id]) })}
+                  >
+                    Link
                   </Button>
-                  <span className="nums px-1 text-xs text-text-muted">
-                    {data.page}
-                    {data.total !== null ? ` / ${Math.max(1, Math.ceil(data.total / data.pageSize))}` : ""}
-                  </span>
-                  <Button size="sm" onClick={() => setPage(page + 1)} disabled={!data.hasNext}>
-                    Next →
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** What the platform proposes to link: from what pipelines send, or a same-name repository with the last built commit. */
+function SuggestionsPart() {
+  const suggestions = useRepositorySuggestions();
+  const start = useStartSuggestionScan();
+  const accept = useAcceptSuggestion();
+  const dismiss = useDismissSuggestion();
+  const list = suggestions.data?.suggestions ?? [];
+  const scan = suggestions.data?.scan;
+  const error = start.error ?? accept.error ?? dismiss.error;
+  return (
+    <Part
+      id="suggestions"
+      order={1}
+      title="Suggestions"
+      subtitle="Projects and the repository they are probably built from. Nothing is linked until you say so."
+      summary={list.length > 0 ? <Badge tone="info">{list.length} waiting</Badge> : "None waiting"}
+      actions={
+        <Button size="sm" variant="primary" disabled={start.isPending || scan?.running} onClick={() => start.mutate()}>
+          {scan?.running ? "Looking…" : "Look for Suggestions"}
+        </Button>
+      }
+    >
+      <div className="space-y-3 p-4 pt-0">
+        <p className="text-xs text-text-muted">
+          Looks at every project without a repository, one request to GitLab at a time: first the repository its pipeline
+          sends (repository_id or repository_url), then a repository with the project&apos;s name that holds the
+          project&apos;s last built commit. A name alone is proposed only when one repository has it. Point at a
+          reason to read it in full.
+        </p>
+        {scan?.running ? (
+          <p className="nums text-sm text-text-muted">
+            Looking: {scan.done.toLocaleString()} of {scan.total.toLocaleString()} projects, {scan.found} found.
+          </p>
+        ) : scan?.finishedAt ? (
+          <p className="nums text-xs text-text-faint">
+            Last look {formatRelative(scan.finishedAt)}: {scan.done.toLocaleString()} of {scan.total.toLocaleString()} projects, {scan.found} new.
+          </p>
+        ) : null}
+        {scan?.error ? <p className="text-sm text-danger">Stopped early: {scan.error}</p> : null}
+        {error ? <FormError error={error} /> : null}
+        {suggestions.isLoading ? (
+          <LoadingBlock />
+        ) : list.length === 0 ? (
+          <p className="text-sm text-text-muted">Nothing waiting.</p>
+        ) : (
+          <TableWrap>
+            <Table rowPopup={false}>
+              <thead>
+                <tr>
+                  <Th wide>Project</Th>
+                  <Th wide>Repository</Th>
+                  <Th>Why</Th>
+                  <Th />
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((s) => (
+                  <Tr key={s.id}>
+                    <Td>
+                      <Link to={`/projects/${s.projectId}`} className="font-medium text-accent hover:underline">
+                        {s.projectName}
+                      </Link>
+                    </Td>
+                    <Td>
+                      <a href={s.webUrl} target="_blank" rel="noreferrer" className="text-text-base hover:text-accent hover:underline">
+                        {s.path} ↗
+                      </a>
+                      {list.length > 0 && new Set(list.map((x) => x.serverId)).size > 1 ? (
+                        <span className="block text-[11px] text-text-faint">{s.serverName}</span>
+                      ) : null}
+                    </Td>
+                    <Td>
+                      <SuggestionReasonBadge s={s} />
+                    </Td>
+                    <Td>
+                      <span className="flex gap-1.5">
+                        <Button size="sm" variant="primary" disabled={accept.isPending} onClick={() => accept.mutate(s.id)}>
+                          Link
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={dismiss.isPending} onClick={() => dismiss.mutate(s.id)}>
+                          Dismiss
+                        </Button>
+                      </span>
+                    </Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </Table>
+          </TableWrap>
         )}
       </div>
     </Part>

@@ -30,6 +30,7 @@ import {
   Pagination,
   PageHeader,
   StatusBadge,
+  Select,
   TextInput,
 
 } from "../components/ui.tsx";
@@ -66,6 +67,8 @@ const DEFAULTS = {
   os: [] as string[],
   runtime: [] as string[],
   staleOnly: false,
+  /** linked, unlinked or problem (a repository archived, being deleted or gone); empty for any. */
+  repository: "" as "" | "linked" | "unlinked" | "problem",
   sortBy: projectSort.defaultField,
   sortDir: projectSort.defaultDirection,
   /** Which attribute `sortBy=attribute` refers to. */
@@ -89,6 +92,7 @@ const urlSpec = {
     os: withVersion(readStringList(params, "os"), params.get("osVersion")),
     runtime: withVersion(readStringList(params, "runtime"), params.get("runtimeVersion")),
     staleOnly: readBool(params, "staleOnly"),
+    repository: readEnum(params, "repository", ["", "linked", "unlinked", "problem"] as const, ""),
     sortBy: readEnum(params, "sortBy", SORT_FIELDS, projectSort.defaultField),
     sortDir: readEnum(params, "sortDir", DIRECTIONS, projectSort.defaultDirection),
     sortAttribute: readString(params, "sortAttribute"),
@@ -130,6 +134,7 @@ export function ProjectsPage() {
       os: state.os,
       runtime: state.runtime,
       staleOnly: state.staleOnly || undefined,
+      repository: state.repository || undefined,
       sortBy: state.sortBy,
       sortDir: state.sortDir,
       page: state.page,
@@ -178,6 +183,7 @@ export function ProjectsPage() {
       (l) => l.length > 0,
     ) ||
     state.staleOnly ||
+    state.repository !== "" ||
     statusChanged;
 
   /*
@@ -220,6 +226,9 @@ export function ProjectsPage() {
     ...(statusChanged
       ? [{ id: "status", label: "Show", value: state.status.map(statusLabel).join(", "), onRemove: () => set({ status: DEFAULTS.status }) }]
       : []),
+    ...(state.repository
+      ? [{ id: "repository", label: "Repository", value: REPOSITORY_FILTER[state.repository], onRemove: () => set({ repository: "" }) }]
+      : []),
     ...(state.staleOnly ? [{ id: "stale", label: "Builds", value: "No recent build only", onRemove: () => set({ staleOnly: false }) }] : []),
   ];
   // Search, tribe, squad and hosting are on the bar; everything else counts on the button.
@@ -248,6 +257,7 @@ export function ProjectsPage() {
               { header: "Groups", value: (a) => exportList(a.groups.map((g) => g.name)), width: 24 },
               { header: "Stale", value: (a) => (a.isStale ? "yes" : "no"), width: 8 },
               { header: "Runs On", value: (a) => a.platform?.summary ?? null, width: 32 },
+              { header: "Repositories", value: (a) => exportList(a.repositories.map((r) => r.webUrl)), width: 40 },
               ...sidesExportColumns(vulnColumns).slice(1),
             ]}
           />
@@ -336,6 +346,17 @@ export function ProjectsPage() {
               </FilterField>
             </PanelSection>
 
+            <PanelSection title="Repository">
+              <FilterField label="GitLab repository">
+                <Select
+                  ariaLabel="GitLab repository"
+                  value={state.repository}
+                  onChange={(repository) => set({ repository })}
+                  options={(["", "linked", "unlinked", "problem"] as const).map((value) => ({ value, label: value ? REPOSITORY_FILTER[value] : "Any" }))}
+                />
+              </FilterField>
+            </PanelSection>
+
             <PanelSection title="Show">
               <div className="flex flex-col gap-2">
                 {ALL_STATUSES.map((status) => (
@@ -369,6 +390,7 @@ export function ProjectsPage() {
               severities={vulnColumns}
               offset={(data.page - 1) * data.pageSize}
               sort={sort}
+              repositories
               extra={(app) => (
                 <>
                   {/* Active is the norm and goes unsaid; anything else is flagged beside the name. */}
@@ -520,6 +542,12 @@ function runtimeFilterOptions(
   }
   return options;
 }
+
+const REPOSITORY_FILTER = {
+  linked: "Linked",
+  unlinked: "Not linked",
+  problem: "Archived, being deleted or gone",
+} as const;
 
 /** Every severity, for the row popup: it shows all four whatever the columns show. */
 const CHML: ColumnSeverity[] = ["critical", "high", "medium", "low"];

@@ -91,12 +91,17 @@ badge; inactive ones are hidden until asked for. The table is laid out like the 
 **Vulnerable Projects**: squad and tribe, then **App** (the project's own dependencies) and **Runtime
 image** apart, each with packages, the severity columns (**C, H**, plus **M, L** when an
 administrator shows Medium and Low) and exploited findings, and the last scan at the end. The two
-halves are never added together. Every column sorts; "–" means not checked.
+halves are never added together. Every column sorts; "–" means not checked. A **Repository** column
+shows each project's GitLab repository (more on hover), with a warning when it is archived, being
+deleted or gone; **More filters → Repository** shows linked, not linked, or those with a problem.
 
 A project's page opens with two cards. **Attributes** shows its attributes, squad and tribe
 included, with **Last updated** in the corner: when they last changed. It is the same in every
 environment, and builds and other edits do not move it. **Record** shows what it runs on, when and
-by whom it was created, and its CI aliases.
+by whom it was created, its CI aliases, and its **Repositories** in GitLab. Administrators link and
+unlink them there (**Link** or **Manage**), see suggestions, and search GitLab. A link belongs to the
+project, so it is the same in every environment; the page across environments shows it under the
+title. A project can have several repositories, and a repository several projects.
 
 **Package search** has two modes behind one toggle. *One package* answers who
 ships X - one row per package, opening into where it is used - now or at any point
@@ -237,7 +242,7 @@ administrator, most urgent first.
 | **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings), accepted risks. See [scanning](scanning.md) |
 | | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory). Their data is kept |
 | **Integrations** | Monthly Report (when on), Repositories | Pipeline tokens moved to **API Tokens** (Your Work) in 0.9.2 |
-| | Repositories | GitLab servers, each with its address, a read-only token (stored encrypted, never shown again) and an optional CA certificate; **Test connection** names what is wrong. **Search** finds a server's repositories by name from three letters, 20 per page, or one repository by its pasted address. Laid out like Directory. See [Connecting GitLab](../deploy/README.md#connecting-gitlab) |
+| | Repositories | GitLab servers, each with its address, a read-only token (stored encrypted, never shown again) and an optional CA certificate; **Test connection** names what is wrong. **Search** finds a server's repositories by name from three letters, 20 per page, or one repository by its pasted address. Each result shows the projects it is linked to and a **Link…** button. **Suggestions** proposes links for projects without one, strongest first: the repository the pipeline sends (`repository_url`), a same-name repository holding the last built commit, or the only repository with the name. Nothing is linked until an administrator says so; a dismissed suggestion is not made again. Laid out like Directory. See [Connecting GitLab](../deploy/README.md#connecting-gitlab) |
 | | Monthly Report | Generate, switch sending on or off, see what was sent. See [the monthly report](#the-monthly-management-report) |
 | **System** | Configuration | Values set once: see below |
 | | Audit log | Every administrative change, kept forever. It explains, for example, why a project has another one's builds after a merge |

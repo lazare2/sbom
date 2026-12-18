@@ -28,6 +28,9 @@ def call(Map config = [:]) {
     // A failed SBOM upload should not normally break a release build. Set
     // `required: true` for applications where the inventory is a gate.
     boolean required     = config.get('required', false)
+    // The repository, so the platform can suggest linking the project to it. A user name or token
+    // in the clone address is dropped: it must never leave the build.
+    String repositoryUrl = (config.repositoryUrl ?: env.GIT_URL ?: '').replaceAll('://[^@/]+@', '://')
 
     String sbomFile = "sbom-${UUID.randomUUID().toString().take(8)}.json"
 
@@ -75,6 +78,7 @@ def call(Map config = [:]) {
                       -F "build_number=${env.BUILD_NUMBER ?: ''}" \
                       -F "image_ref=${image}" \
                       -F "branch=${env.BRANCH_NAME ?: env.GIT_BRANCH ?: ''}" \
+                      -F "repository_url=${repositoryUrl}" \
                       "${endpoint}/api/v1/scans"
                 """
             }

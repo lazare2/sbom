@@ -69,6 +69,8 @@
         -F "pipeline_id=${CI_PIPELINE_ID}" \
         -F "image_ref=${SBOM_IMAGE}" \
         -F "branch=${CI_COMMIT_REF_NAME}" \
+        -F "repository_id=${CI_PROJECT_ID}" \
+        -F "repository_url=${CI_PROJECT_URL}" \
         "${SBOM_PLATFORM_URL}/api/v1/scans"
       UPLOAD_STATUS=$?
       set -e

@@ -154,3 +154,30 @@ describe("searching repositories", () => {
     expect(requests).toHaveLength(1);
   });
 });
+
+describe("linking projects to repositories", () => {
+  it("compares names loosely: case, dashes, underscores and dots do not count", async () => {
+    const { sameName } = await import("../../src/modules/repositories/links.service.js");
+    expect(sameName("Billing-Service", "billing_service")).toBe(true);
+    expect(sameName("billing.service", "BillingService")).toBe(true);
+    expect(sameName("billing-service", "billing-services")).toBe(false);
+  });
+
+  it("reads a repository's state: archived, being deleted, or fine", async () => {
+    const { stateOf } = await import("../../src/modules/repositories/links.service.js");
+    const hit = { id: 1, name: "a", path: "g/a", webUrl: "u", description: null, defaultBranch: null, lastActivityAt: null };
+    expect(stateOf({ ...hit, archived: false, pendingDeletionOn: null })).toBe("ok");
+    expect(stateOf({ ...hit, archived: true, pendingDeletionOn: null })).toBe("archived");
+    expect(stateOf({ ...hit, archived: true, pendingDeletionOn: "2027-01-07" })).toBe("pending_deletion");
+  });
+});
+
+describe("repository address from an upload", () => {
+  it("drops a user name and token from the address", async () => {
+    const { withoutCredentials } = await import("../../src/modules/ingestion/ingestion.service.js");
+    expect(withoutCredentials("https://jenkins:glpat-secret@gitlab.example.com/pay/api.git")).toBe("https://gitlab.example.com/pay/api.git");
+    expect(withoutCredentials("https://gitlab.example.com/pay/api")).toBe("https://gitlab.example.com/pay/api");
+    expect(withoutCredentials("git@gitlab.example.com:pay/api.git")).toBe("git@gitlab.example.com:pay/api.git");
+    expect(withoutCredentials(undefined)).toBeNull();
+  });
+});

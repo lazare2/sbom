@@ -27,6 +27,21 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   before asking, pages kept two minutes, at most 4 requests to a server at once, a pause after
   "too many requests". Goes through `HTTPS_PROXY` unless the host is in `NO_PROXY`. A new table,
   `repository_server`; nothing that exists changes.
+- **Projects linked to GitLab repositories.** Administrators link a project to one or more
+  repositories (and a repository to several projects) from the project page or from the GitLab
+  search; the link is the project's, the same in every environment. The project page, the page
+  across environments and a new **Repository** column on Projects show it, with a warning when the
+  repository is archived, being deleted or gone, and a filter for linked, not linked and problems.
+  The search shows which projects a repository (or a pasted address) is linked to. Links are
+  audited (`project_repository.link`, `.unlink`).
+- **Link suggestions.** Admin → Integrations → Repositories → Suggestions looks, one request at a
+  time, for the repository each unlinked project is built from: the one its pipeline sends, a
+  same-name repository holding the last built commit, or the only repository with that name.
+  Link or Dismiss; a dismissed suggestion is not made again.
+- **Uploads accept `repository_id` and `repository_url`** (optional). The GitLab template sends
+  `CI_PROJECT_ID` and `CI_PROJECT_URL`, the Jenkins step `GIT_URL` without any user name or token in
+  it. Pipelines that do not send them work as before. Migration 0044 adds two tables and two empty
+  columns on `scan`; nothing that exists changes.
 
 ## 0.9.2 (2026-12-17)
 

@@ -868,6 +868,12 @@ export const scan = pgTable(
     pipelineId: text("pipeline_id"),
     imageRef: text("image_ref"),
     branch: text("branch"),
+    /**
+     * The repository the build came from, when the pipeline says (GitLab's CI_PROJECT_ID and
+     * CI_PROJECT_URL; Jenkins' GIT_URL). Optional: used to suggest linking the project to it.
+     */
+    repositoryId: text("repository_id"),
+    repositoryUrl: text("repository_url"),
     /** Which named ingest token submitted this, for traceability. Null for manual uploads. */
     ingestTokenName: text("ingest_token_name"),
 
@@ -1383,6 +1389,71 @@ export const repositoryServer = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("repository_server_name_uniq").on(sql`lower(${t.name})`)],
+);
+
+/**
+ * A project's repositories. Belongs to the project, so it is the same in every environment. A
+ * project may have several repositories and a repository several projects (a monorepo).
+ *
+ * `repoId` is the server's own id for the repository, which survives moves and renames; path,
+ * name and address are copies for the screen, refreshed by the nightly check. Removing a server
+ * removes its links.
+ */
+export const projectRepository = pgTable(
+  "project_repository",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    path: text("path").notNull(),
+    name: text("name").notNull(),
+    webUrl: text("web_url").notNull(),
+    /** ok, archived, pending_deletion or not_found: what the server last said. */
+    state: text("state").notNull().default("ok"),
+    /** manual (searched and linked), suggestion (accepted) or ci (the pipeline named it). */
+    origin: text("origin").notNull().default("manual"),
+    linkedByUserId: uuid("linked_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("project_repository_uniq").on(t.projectId, t.serverId, t.repoId),
+    index("project_repository_repo_idx").on(t.serverId, t.repoId),
+  ],
+);
+
+/**
+ * Links the platform proposes and an administrator accepts or dismisses: from a build whose
+ * pipeline named its repository, or from a repository with the project's name that holds the
+ * project's last built commit. A dismissed one is kept, so it is not proposed again.
+ */
+export const repositoryLinkSuggestion = pgTable(
+  "repository_link_suggestion",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    path: text("path").notNull(),
+    name: text("name").notNull(),
+    webUrl: text("web_url").notNull(),
+    /** ci, name_and_commit or name: why it is proposed, strongest first. */
+    reason: text("reason").notNull(),
+    commitSha: text("commit_sha"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+    dismissedByUserId: uuid("dismissed_by_user_id").references(() => user.id, { onDelete: "set null" }),
+  },
+  (t) => [uniqueIndex("repository_link_suggestion_uniq").on(t.projectId, t.serverId, t.repoId)],
 );
 
 // ---------------------------------------------------------------------------

@@ -36,6 +36,12 @@ export const ingestScanFieldsSchema = z.object({
   pipeline_id: optionalFormString(255),
   image_ref: optionalFormString(1024),
   branch: optionalFormString(255),
+  /**
+   * The repository the build came from. Optional, added in 0.10: GitLab's CI_PROJECT_ID and
+   * CI_PROJECT_URL, or Jenkins' GIT_URL. Used only to suggest linking the project to it.
+   */
+  repository_id: optionalFormString(64),
+  repository_url: optionalFormString(1024),
 });
 export type IngestScanFields = z.infer<typeof ingestScanFieldsSchema>;
 

@@ -1,10 +1,12 @@
-import { repositoryServerInputSchema, repositoryServerTestSchema, repositoryServerUpdateSchema } from "@sbom/shared";
+import { linkRepositorySchema, repositoryServerInputSchema, repositoryServerTestSchema, repositoryServerUpdateSchema } from "@sbom/shared";
 import type { AppContext } from "../../context.js";
 import type { PlatformModule } from "../platform/module.js";
 import { repositoryAdminRoutes } from "./repositories.routes.js";
+import { RepositoryLinksService } from "./links.service.js";
 import { RepositoryServersService } from "./repositories.service.js";
 
 let built: RepositoryServersService | null = null;
+let linksBuilt: RepositoryLinksService | null = null;
 
 /**
  * Repositories: code hosts (GitLab first) the platform reads repositories from, read only, with
@@ -17,6 +19,7 @@ export const repositoriesModule: PlatformModule = {
 
   services: (ctx: AppContext) => {
     built = new RepositoryServersService({ db: ctx.db, config: ctx.config, audit: ctx.audit });
+    linksBuilt = new RepositoryLinksService({ db: ctx.db, audit: ctx.audit, servers: built });
     return built;
   },
 
@@ -24,10 +27,16 @@ export const repositoriesModule: PlatformModule = {
     {
       prefix: "/admin/repositories",
       access: "admin",
-      plugin: repositoryAdminRoutes(() => {
-        if (!built) throw new Error("repositories services are not built yet");
-        return built;
-      }),
+      plugin: repositoryAdminRoutes(
+        () => {
+          if (!built) throw new Error("repositories services are not built yet");
+          return built;
+        },
+        () => {
+          if (!linksBuilt) throw new Error("repositories services are not built yet");
+          return linksBuilt;
+        },
+      ),
     },
   ],
 
@@ -68,6 +77,53 @@ export const repositoriesModule: PlatformModule = {
         "token_rejected, token_expired, token_no_read ...) with a hint. With { id }, tests the saved server and keeps " +
         "the result. With { connection }, tests the form as typed without saving (an omitted token means the saved one " +
         "when id is given too). Each request gives up after 10 seconds.",
+    },
+    "GET /api/v1/admin/repositories/projects": {
+      summary: "Projects whose names contain q, platform-wide, to choose one to link (20 at most).",
+      tag: "Repositories",
+      auth: "admin",
+    },
+    "GET /api/v1/admin/repositories/links/:projectId": {
+      summary: "A project's repositories in full: server, GitLab id, path, state, who linked it and when.",
+      tag: "Repositories",
+      auth: "admin",
+      notes: "Everyone who can read a project sees its repositories (server, path, address, state) in the project's own answer.",
+    },
+    "POST /api/v1/admin/repositories/links": {
+      summary: "Links a project to a repository: { projectId, serverId, repoId }. Platform-wide, not per environment.",
+      tag: "Repositories",
+      auth: "admin",
+      body: linkRepositorySchema,
+      notes: "The repository is read from GitLab first. 409 when already linked. Audited as project_repository.link.",
+    },
+    "DELETE /api/v1/admin/repositories/links/:id": {
+      summary: "Removes a link. Audited as project_repository.unlink.",
+      tag: "Repositories",
+      auth: "admin",
+    },
+    "GET /api/v1/admin/repositories/suggestions": {
+      summary: "Links the platform proposes, strongest first, and the state of the look for them. ?project= for one project.",
+      tag: "Repositories",
+      auth: "admin",
+      notes:
+        "reason: ci (the pipeline sent repository_id or repository_url), name_and_commit (same name, and the " +
+        "repository holds the project's last built commit), name (same name; no commit known).",
+    },
+    "POST /api/v1/admin/repositories/suggestions/scan": {
+      summary: "Starts looking for suggestions in the background, one GitLab request at a time.",
+      tag: "Repositories",
+      auth: "admin",
+      notes: "202 with the state; does nothing while a look is running. Stops at once when GitLab asks to slow down.",
+    },
+    "POST /api/v1/admin/repositories/suggestions/:id/accept": {
+      summary: "Accepts a suggestion: the link is made as with POST /links.",
+      tag: "Repositories",
+      auth: "admin",
+    },
+    "POST /api/v1/admin/repositories/suggestions/:id/dismiss": {
+      summary: "Dismisses a suggestion. It is kept, so the same repository is not proposed for the project again.",
+      tag: "Repositories",
+      auth: "admin",
     },
     "GET /api/v1/admin/repositories/search": {
       summary: "One page (20) of a server's repositories whose names contain q, as GitLab ranks them.",

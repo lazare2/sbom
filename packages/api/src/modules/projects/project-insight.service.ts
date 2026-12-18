@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type {
+  ProjectRepositoryRef,
   OverviewEnvironment,
   ProjectDetail,
   ProjectFinding,
@@ -50,7 +51,15 @@ export class ProjectInsightService {
   async detail(projectId: string, access: ReadAccess, staleInterval: SQL, scanning: boolean): Promise<ProjectDetail> {
     const row = await this.row(projectId, access, staleInterval, scanning);
     const findings = scanning ? await this.findingsAcross(row.project, row.environments) : null;
-    return { project: row.project, environments: row.environments, findings };
+    const repositories = rowsOf(
+      await this.deps.db.execute<Row<ProjectRepositoryRef>>(sql`
+        SELECT pr.id, rs.name AS "serverName", pr.path, pr.web_url AS "webUrl", pr.state
+          FROM project_repository pr JOIN repository_server rs ON rs.id = pr.server_id
+         WHERE pr.project_id = ${row.project.projectId}::uuid
+         ORDER BY lower(pr.path)
+      `),
+    );
+    return { project: row.project, environments: row.environments, findings, repositories };
   }
 
   async promotion(

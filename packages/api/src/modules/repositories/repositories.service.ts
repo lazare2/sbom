@@ -2,6 +2,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import {
   REPOSITORY_SEARCH_PAGE_SIZE,
   type RepositoryDiagnosis,
+  type RepositoryHit,
   type RepositoryServer,
   type RepositorySearchResult,
   type RepositoryServerKind,
@@ -20,6 +21,16 @@ const SEARCH_KEPT_MS = 2 * 60_000;
 const SEARCHES_KEPT = 200;
 
 type ServerRow = typeof repositoryServer.$inferSelect;
+
+/** A page as GitLab gave it, before links here are added. */
+export type RepositorySearchPage = Omit<RepositorySearchResult, "items"> & { items: RepositoryHit[] };
+
+/** One repository as GitLab describes it in full: with whether it is archived or being deleted. */
+export interface RepositoryDetail extends RepositoryHit {
+  archived: boolean;
+  /** The day GitLab will delete it, when it is marked for deletion. */
+  pendingDeletionOn: string | null;
+}
 
 /** What to do about each failed step, in plain words. */
 const HINTS: Partial<Record<RepositoryDiagnosis["code"], string>> = {
@@ -45,7 +56,7 @@ function diagnosis(code: RepositoryDiagnosis["code"], summary: string, detail: s
  * repositories by name. Read only: the platform never writes to a server.
  */
 export class RepositoryServersService {
-  private readonly found = new Map<string, { at: number; result: Promise<RepositorySearchResult> }>();
+  private readonly found = new Map<string, { at: number; result: Promise<RepositorySearchPage> }>();
 
   constructor(private readonly deps: { db: Database; config: Config; audit: AuditService }) {}
 
@@ -223,7 +234,7 @@ export class RepositoryServersService {
    *
    * A page is kept two minutes, and the same search asked twice at once is sent to GitLab once.
    */
-  async search(serverId: string, q: string, page: number): Promise<RepositorySearchResult> {
+  async search(serverId: string, q: string, page: number): Promise<RepositorySearchPage> {
     const server = await this.row(serverId);
     const now = Date.now();
     for (const [key, entry] of this.found) if (now - entry.at > SEARCH_KEPT_MS) this.found.delete(key);
@@ -237,7 +248,7 @@ export class RepositoryServersService {
     return result;
   }
 
-  private async ask(server: ServerRow, q: string, page: number): Promise<RepositorySearchResult> {
+  private async ask(server: ServerRow, q: string, page: number): Promise<RepositorySearchPage> {
     const target = this.target(server);
     const path = pathIn(q, server.url);
     if (path) {
@@ -269,13 +280,48 @@ export class RepositoryServersService {
     };
   }
 
+  /**
+   * One repository by its id, in full (archived, marked for deletion). Null when GitLab says it
+   * does not exist, which also covers one the token can no longer see: GitLab answers both alike.
+   */
+  async repository(serverId: string, idOrPath: number | string): Promise<RepositoryDetail | null> {
+    const ref = typeof idOrPath === "number" ? String(idOrPath) : encodeURIComponent(idOrPath);
+    const answer = await gitlabGet(this.target(await this.row(serverId)), `/projects/${ref}`);
+    if (answer.status === 404) return null;
+    const refused = refusal(answer);
+    if (refused) throw refused;
+    if (!isProject(answer.body)) return null;
+    const body = answer.body as { archived?: boolean; marked_for_deletion_on?: string | null; marked_for_deletion_at?: string | null };
+    return {
+      ...toHit(answer.body),
+      archived: body.archived === true,
+      pendingDeletionOn: body.marked_for_deletion_on ?? body.marked_for_deletion_at ?? null,
+    };
+  }
+
+  /** Whether a repository holds a commit: one light request. */
+  async hasCommit(serverId: string, repoId: number, sha: string): Promise<boolean> {
+    const answer = await gitlabGet(this.target(await this.row(serverId)), `/projects/${repoId}/repository/commits/${encodeURIComponent(sha)}`, {
+      stats: false,
+    });
+    if (answer.status === 404) return false;
+    const refused = refusal(answer);
+    if (refused) throw refused;
+    return true;
+  }
+
+  /** The saved servers, for jobs that go through each. */
+  async rows(): Promise<ServerRow[]> {
+    return this.deps.db.select().from(repositoryServer).orderBy(asc(repositoryServer.createdAt));
+  }
+
   private forgetSearches(serverId: string): void {
     for (const key of this.found.keys()) if (key.startsWith(`${serverId}|`)) this.found.delete(key);
   }
 
   // ---- helpers ---------------------------------------------------------------------------------
 
-  private async row(id: string): Promise<ServerRow> {
+  async row(id: string): Promise<ServerRow> {
     const [row] = await this.deps.db.select().from(repositoryServer).where(eq(repositoryServer.id, id));
     if (!row) throw new NotFoundError("Repository server");
     return row;

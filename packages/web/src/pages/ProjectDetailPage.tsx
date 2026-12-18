@@ -30,6 +30,8 @@ import { ComponentLocationCell } from "../components/ComponentLocationCell.tsx";
 import { ExportMenu } from "../components/ExportMenu.tsx";
 import { PlatformChips } from "../components/Platform.tsx";
 import { ProjectFormModal } from "./admin/ProjectFormModal.tsx";
+import { ProjectRepositoriesModal } from "../components/ProjectRepositoriesModal.tsx";
+import { RepositoryStateBadge } from "../components/RepositoryFinder.tsx";
 import { UploadSbomModal } from "./UploadSbomModal.tsx";
 import { useDeleteScan } from "../lib/mutations.ts";
 import { DeleteScanModal } from "../components/DeleteScanModal.tsx";
@@ -121,6 +123,7 @@ export function ProjectDetailPage() {
   const { state, setState } = useUrlState(urlSpec);
   const { isAdmin } = useAuth();
   const [editing, setEditing] = useState(false);
+  const [repositoriesOpen, setRepositoriesOpen] = useState(false);
 
   const { data: app, isLoading, error, refetch } = useProject(id);
   const { data: definitions } = useAttributeDefinitions();
@@ -287,6 +290,27 @@ export function ProjectDetailPage() {
                 )}
               </Field>
             </div>
+            <div className="col-span-2">
+              {/* The project's, so the same in every environment. Only administrators change them. */}
+              <Field label="Repositories" wrap>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {app.repositories.length === 0 ? <span className="text-text-faint">None</span> : null}
+                  {app.repositories.map((r) => (
+                    <span key={r.id} className="inline-flex items-center">
+                      <a href={r.webUrl} target="_blank" rel="noreferrer" title={r.serverName} className="text-accent hover:underline">
+                        {r.path} ↗
+                      </a>
+                      <RepositoryStateBadge state={r.state} />
+                    </span>
+                  ))}
+                  {isAdmin ? (
+                    <button type="button" onClick={() => setRepositoriesOpen(true)} className="text-xs text-text-muted underline hover:text-accent">
+                      {app.repositories.length === 0 ? "Link" : "Manage"}
+                    </button>
+                  ) : null}
+                </span>
+              </Field>
+            </div>
           </dl>
         </Card>
       </div>
@@ -358,6 +382,9 @@ export function ProjectDetailPage() {
       )}
 
       <ProjectFormModal open={editing} existing={app} onClose={() => setEditing(false)} />
+      {isAdmin ? (
+        <ProjectRepositoriesModal open={repositoriesOpen} onClose={() => setRepositoriesOpen(false)} projectId={app.id} projectName={app.name} />
+      ) : null}
     </>
   );
 }
