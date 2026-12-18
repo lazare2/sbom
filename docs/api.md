@@ -299,6 +299,12 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /malicious-status` | Feature state. Readable in every condition, including disabled |
 | `GET /dashboard/malicious` | Estate summary. `null` when off or no feed installed |
 | `GET /dashboard/vulnerabilities` | Estate posture for the overview. `null` when disabled. `?scope=app\|os\|all&severity=critical,high,…` |
+| `GET /secrets-access` | Whether secret scanning is on and whether this person may see the Secrets area. Readable when off |
+| `GET /secrets/overview[?mine=1]` | Open findings, new and closed per month, scan coverage. 403 when the person's role may not see secrets; 409 when off |
+| `GET /secrets/findings` | Findings, `{ items, page, pageSize, total, totalPages, rules }`. Filters: `status` (open, closed, all, or one), `q`, `rule`, `kind`, `where` (current, history), `allowed` (yes, no), `project`, `repository`, `mine=1`. A masked hint, never the secret |
+| `GET /secrets/findings/:id`, `PUT /secrets/findings/:id/decision` | One finding in full; mark it `{ status, reason, everywhere }` (reason needed except for open). Administrators and leads of the project's squads; `everywhere: true` (every copy of the value, and later ones) administrators only. `status=hidden` on the list gives what the detection rules hide |
+| `GET /secrets/projects`, `GET /secrets/projects/:id`, `POST /secrets/projects/:id/scan` | Projects with scanned repositories, ranked; one project's repositories; scan them now (202) |
+| `GET /secrets/repositories`, `POST /secrets/repositories/:id/scan` | Repositories in scope and their last scans; scan one now (202) |
 
 ### Admin
 
@@ -316,6 +322,8 @@ Access is given by project and covers every environment it runs in: see [access]
 | `POST /admin/malicious/update` | Fetch the feed now. 200 with `unreachable` when offline |
 | `GET /admin/malicious/history` | Feed refresh attempts, successful or not |
 | `POST/DELETE /admin/malicious/acknowledgements[/:id]` | Record or withdraw a decision |
+| `GET/PUT /admin/secrets/rules`, `POST /admin/secrets/rules/preview` | Detection rules (`disabledRules`, `skipPaths`, `placeholderWords`, `skipTestFolders`); the preview counts what they would hide and changes nothing. A bad pattern is a 400 naming it |
+| `GET /admin/secrets`, `PUT /admin/secrets/enabled`, `PUT /admin/secrets/config`, `POST /admin/secrets/scan-all` | Secret scanning: switch, settings (visibility, roles, scope, schedule, window, parallel, limits), gitleaks and git, coverage, queue; scan everything in scope now (202) |
 | `GET/POST /admin/repositories/servers`, `PATCH/DELETE /admin/repositories/servers/:id` | GitLab servers. The token is write-only: never returned, an omitted one is kept |
 | `POST /admin/repositories/servers/test` | Test a saved server (`{ id }`, result kept) or a form as typed (`{ connection }`). Always 200; `code` names the failed step |
 | `GET /admin/repositories/search?server=&q=&page=` | One page (20) of repositories whose names contain `q` (3+ characters), or one by its address, each with `linkedTo` (the projects it is linked to). 502 when GitLab cannot answer, 429 when it asked to slow down |

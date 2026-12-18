@@ -1456,6 +1456,119 @@ export const repositoryLinkSuggestion = pgTable(
   (t) => [uniqueIndex("repository_link_suggestion_uniq").on(t.projectId, t.serverId, t.repoId)],
 );
 
+/**
+ * A repository secret scanning knows: one row per GitLab repository in scope (linked to a project,
+ * or every repository when an administrator chose so). Holds where the last scan got to, so the
+ * next one downloads and reads only newer commits. Never a copy of the code.
+ */
+export const secretRepository = pgTable(
+  "secret_repository",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    path: text("path").notNull(),
+    webUrl: text("web_url").notNull(),
+    defaultBranch: text("default_branch"),
+    /** The newest commit of the default branch the last good scan read. */
+    lastCommit: text("last_commit"),
+    lastCommitAt: timestamp("last_commit_at", { withTimezone: true }),
+    lastScanAt: timestamp("last_scan_at", { withTimezone: true }),
+    /** ok, failed or too_large; null before the first scan. */
+    lastStatus: text("last_status"),
+    lastError: text("last_error"),
+    /** Still in scope: false once unlinked (its findings are kept). */
+    inScope: boolean("in_scope").notNull().default(true),
+    /** Its own .gitleaks.toml / .gitleaksignore at the last scan, comma-separated. Never used to scan. */
+    ignoreFiles: text("ignore_files"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("secret_repository_uniq").on(t.serverId, t.repoId)],
+);
+
+/** One scan of one repository: waiting, running, done or failed. The queue is the waiting rows. */
+export const secretScanRun = pgTable(
+  "secret_scan_run",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => secretRepository.id, { onDelete: "cascade" }),
+    /** scheduled or manual. Manual ones go first. */
+    trigger: text("trigger").notNull(),
+    /** waiting, running, done, unchanged, failed or too_large. */
+    status: text("status").notNull().default("waiting"),
+    requestedByUserId: uuid("requested_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    queuedAt: timestamp("queued_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    headCommit: text("head_commit"),
+    newFindings: integer("new_findings"),
+    error: text("error"),
+  },
+  (t) => [index("secret_scan_run_repo_idx").on(t.repositoryId, t.queuedAt), index("secret_scan_run_status_idx").on(t.status)],
+);
+
+/**
+ * A secret gitleaks found. The secret itself is never stored: a SHA-256 of it (to recognize the
+ * same secret elsewhere) and a masked hint. One row per rule, file and secret in a repository,
+ * however many commits touch it; the commit is the one that added it.
+ */
+export const secretFinding = pgTable(
+  "secret_finding",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => secretRepository.id, { onDelete: "cascade" }),
+    ruleId: text("rule_id").notNull(),
+    description: text("description").notNull().default(""),
+    file: text("file").notNull(),
+    startLine: integer("start_line").notNull(),
+    endLine: integer("end_line").notNull(),
+    startColumn: integer("start_column").notNull(),
+    endColumn: integer("end_column").notNull(),
+    commit: text("commit"),
+    commitMessage: text("commit_message"),
+    committedAt: timestamp("committed_at", { withTimezone: true }),
+    authorName: text("author_name"),
+    authorEmail: text("author_email"),
+    committerName: text("committer_name"),
+    committerEmail: text("committer_email"),
+    secretHash: text("secret_hash").notNull(),
+    hint: text("hint").notNull(),
+    entropy: doublePrecision("entropy"),
+    /** Still in the default branch's current code at the last scan; null before one checked. */
+    inCurrent: boolean("in_current"),
+    allowedInCode: boolean("allowed_in_code").notNull().default(false),
+    allowedCommit: text("allowed_commit"),
+    allowedAuthorName: text("allowed_author_name"),
+    allowedAt: timestamp("allowed_at", { withTimezone: true }),
+    allowedMessage: text("allowed_message"),
+    /** comment (gitleaks:allow on the line) or ignore_file (listed in the repository's .gitleaksignore). */
+    allowedHow: text("allowed_how"),
+    /** Hidden by the platform's detection rules: rule, path or test_folder. Recomputed when they change. */
+    hiddenBy: text("hidden_by"),
+    /** open, revoked, false_positive or test_data. */
+    status: text("status").notNull().default("open"),
+    statusReason: text("status_reason"),
+    statusByUserId: uuid("status_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    statusByEmail: text("status_by_email"),
+    statusAt: timestamp("status_at", { withTimezone: true }),
+    /** Decided for every repository with this value: later copies found get the same decision. */
+    statusEverywhere: boolean("status_everywhere").notNull().default(false),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("secret_finding_uniq").on(t.repositoryId, t.ruleId, t.file, t.secretHash),
+    index("secret_finding_hash_idx").on(t.secretHash),
+    index("secret_finding_status_idx").on(t.status),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // Audit trail
 // ---------------------------------------------------------------------------

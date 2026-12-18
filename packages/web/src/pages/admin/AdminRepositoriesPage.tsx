@@ -223,7 +223,7 @@ function ServerForm({
         hint={
           server?.tokenConfigured
             ? "A token is stored. Leave this blank to keep it; it is never shown again."
-            : "A personal, group or project access token with the read_api scope. Stored encrypted. Pick a long expiry date: searches stop when it expires."
+            : "A group (best), project or personal access token with read_api, plus read_repository for secret scanning, and the Reporter role. Stored encrypted. Pick a long expiry date: searches stop when it expires."
         }
       >
         <TextInput
@@ -292,6 +292,9 @@ function Verdict({ verdict, unsaved }: { verdict: RepositoryDiagnosis; unsaved: 
           Token scopes: <Mono>{verdict.tokenScopes.join(", ")}</Mono>
           {verdict.tokenExpiresAt ? <> · expires {new Date(verdict.tokenExpiresAt).toLocaleDateString()}</> : " · does not expire"}
         </p>
+      ) : null}
+      {verdict.ok && verdict.tokenScopes && !verdict.tokenScopes.some((s) => s === "read_repository" || s === "api") ? (
+        <p className="text-xs text-text-muted">Secret scanning also needs read_repository, to download repositories. Without it, everything else works.</p>
       ) : null}
       {verdict.tokenCanWrite ? (
         <p className="text-xs text-warn">This token may also change things in GitLab. A token with only read_api is enough and safer.</p>

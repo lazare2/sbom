@@ -2,7 +2,17 @@ import { useQueries, useQuery, type UseQueryOptions } from "@tanstack/react-quer
 import { DEFAULT_ROLE_LABELS } from "@sbom/shared";
 import type {
   RoleKey,
+  SecretRulesState,
   SecretScanningSettings,
+  SecretFindingDetail,
+  SecretFindingsPage,
+  SecretFindingsQuery,
+  SecretListQuery,
+  SecretProjectDetail,
+  SecretProjectsPage,
+  SecretRepositoriesPage,
+  SecretsAccess,
+  SecretsOverview,
   RoleLabelsResponse,
   RolesOverviewResponse,
   UserRoles,
@@ -1039,6 +1049,76 @@ export function useSecretScanning() {
   return useQuery({
     queryKey: ["admin", "secrets"],
     queryFn: () => api.get<SecretScanningSettings>("/admin/secrets"),
+    refetchInterval: (q) => ((q.state.data?.queue.running ?? 0) + (q.state.data?.queue.waiting ?? 0) > 0 ? SECRETS_REFRESH_MS : false),
+  });
+}
+
+/** Secret scanning's detection rules, for Administration. */
+export function useSecretRules() {
+  return useQuery({
+    queryKey: ["admin", "secrets", "rules"],
+    queryFn: () => api.get<SecretRulesState>("/admin/secrets/rules"),
+  });
+}
+
+/** Whether the Secrets area is there for this person: the module is on and their role may see it. */
+export function useSecretsAccess() {
+  return useQuery({
+    queryKey: ["secrets", "access"],
+    queryFn: () => api.get<SecretsAccess>("/secrets-access"),
+    staleTime: 60_000,
+  });
+}
+
+/** Scans in progress refresh the Secrets pages every few seconds until they finish. */
+const SECRETS_REFRESH_MS = 5_000;
+
+export function useSecretsOverview(mine: boolean) {
+  return useQuery({
+    queryKey: ["secrets", "overview", mine],
+    queryFn: () => api.get<SecretsOverview>(`/secrets/overview${toQueryString({ mine: mine ? "1" : undefined })}`),
+  });
+}
+
+export function useSecretFindings(query: Partial<SecretFindingsQuery>) {
+  return useQuery({
+    queryKey: ["secrets", "findings", query],
+    queryFn: () => api.get<SecretFindingsPage>(`/secrets/findings${toQueryString(query)}`),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useSecretFinding(id: string | null) {
+  return useQuery({
+    queryKey: ["secrets", "finding", id],
+    queryFn: () => api.get<SecretFindingDetail>(`/secrets/findings/${id}`),
+    enabled: !!id,
+  });
+}
+
+export function useSecretProjects(query: Partial<SecretListQuery>) {
+  return useQuery({
+    queryKey: ["secrets", "projects", query],
+    queryFn: () => api.get<SecretProjectsPage>(`/secrets/projects${toQueryString(query)}`),
+    placeholderData: (previous) => previous,
+    refetchInterval: (q) => (q.state.data?.items.some((r) => r.scanState === "running") ? SECRETS_REFRESH_MS : false),
+  });
+}
+
+export function useSecretProject(id: string) {
+  return useQuery({
+    queryKey: ["secrets", "project", id],
+    queryFn: () => api.get<SecretProjectDetail>(`/secrets/projects/${id}`),
+    refetchInterval: (q) => (q.state.data?.repositories.some((r) => r.scanState === "running") ? SECRETS_REFRESH_MS : false),
+  });
+}
+
+export function useSecretRepositories(query: Partial<SecretListQuery>) {
+  return useQuery({
+    queryKey: ["secrets", "repositories", query],
+    queryFn: () => api.get<SecretRepositoriesPage>(`/secrets/repositories${toQueryString(query)}`),
+    placeholderData: (previous) => previous,
+    refetchInterval: (q) => (q.state.data?.items.some((r) => r.scanState === "running") ? SECRETS_REFRESH_MS : false),
   });
 }
 

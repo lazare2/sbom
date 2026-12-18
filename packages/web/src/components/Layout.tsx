@@ -5,6 +5,7 @@ import { useEnvironment } from "../environments/EnvironmentProvider.tsx";
 import { ALL_ENVIRONMENTS_PATH, EnvironmentSwitcher } from "../environments/EnvironmentSwitcher.tsx";
 import { WEB_MODULES } from "../modules/index.tsx";
 import { useEnabledModuleIds } from "../modules/ModuleGate.tsx";
+import { useSecretsAccess } from "../lib/queries.ts";
 import { Badge, Button } from "./ui.tsx";
 import { CollapseIcon, Logo, NavIcon } from "./icons.tsx";
 import type { NavSection } from "../modules/types.ts";
@@ -24,6 +25,34 @@ const SECTION_TITLES: Record<NavSection, string> = {
   estate: "Estate",
   reports: "Reports",
 };
+
+/**
+ * The Secrets area's menu. Secrets belong to repositories, which are the same in every
+ * environment, so the environment picker is hidden there.
+ */
+const SECRETS_NAV: NavItem[] = [
+  { to: "/secrets/my-teams", label: "My Teams", end: true, section: "you" },
+  { to: "/secrets", label: "Overview", end: true, section: "estate" },
+  { to: "/secrets/findings", label: "Findings", end: false, section: "estate" },
+  { to: "/secrets/projects", label: "Projects", end: false, section: "estate" },
+  { to: "/secrets/repositories", label: "Repositories", end: false, section: "estate" },
+];
+
+/** SBOM | Secrets: which half of the platform the menu and pages are about. */
+function AreaSwitch({ inSecrets }: { inSecrets: boolean }) {
+  const item = (active: boolean) =>
+    `px-2.5 py-1 text-xs font-medium transition-colors ${active ? "bg-accent text-white" : "text-text-muted hover:bg-bg-subtle hover:text-text-base"}`;
+  return (
+    <nav aria-label="Area" className="flex overflow-hidden rounded-md border border-border-strong">
+      <NavLink to="/" className={item(!inSecrets)} aria-current={!inSecrets ? "page" : undefined}>
+        SBOM
+      </NavLink>
+      <NavLink to="/secrets" className={`${item(inSecrets)} border-l border-border-strong`} aria-current={inSecrets ? "page" : undefined}>
+        Secrets
+      </NavLink>
+    </nav>
+  );
+}
 
 /**
  * Each module's menu entries, shown only while the module is on and to the people they are for
@@ -144,7 +173,11 @@ function SectionTitle({ collapsed, first, children }: { collapsed: boolean; firs
 }
 
 export function Layout() {
-  const inAdmin = useLocation().pathname.startsWith("/admin");
+  const pathname = useLocation().pathname;
+  const inAdmin = pathname.startsWith("/admin");
+  const inSecrets = pathname === "/secrets" || pathname.startsWith("/secrets/");
+  const secretsAccess = useSecretsAccess();
+  const showAreaSwitch = secretsAccess.data?.canSee === true;
   const [collapsed, toggleCollapsed] = useCollapsedMenu(inAdmin);
   const { user, logout, isAdmin } = useAuth();
   const navigate = useNavigate();
@@ -155,7 +188,7 @@ export function Layout() {
   const acrossNav: NavItem[] = environments.length >= 2
     ? [{ to: ALL_ENVIRONMENTS_PATH, label: "Envs Overview", end: true, section: "estate" }]
     : [];
-  const items = [CORE_NAV[0]!, ...acrossNav, ...CORE_NAV.slice(1), ...moduleNav(enabledModules, user)];
+  const items = inSecrets ? SECRETS_NAV : [CORE_NAV[0]!, ...acrossNav, ...CORE_NAV.slice(1), ...moduleNav(enabledModules, user)];
   // Your work first, then the estate, then reports: the order a person's day goes in.
   const sections = (["you", "estate", "reports"] as const)
     .map((section) => ({ section, items: items.filter((i) => i.section === section) }))
@@ -181,6 +214,7 @@ export function Layout() {
             <Logo />
             SBOM Platform
           </NavLink>
+          {showAreaSwitch ? <AreaSwitch inSecrets={inSecrets} /> : null}
 
           {/* Narrow screens: the same entries in one scrolling row, since there is no room for the side menu. */}
           <nav aria-label="Main (compact)" className="flex w-full items-center gap-1 overflow-x-auto md:hidden">
@@ -219,7 +253,7 @@ export function Layout() {
               Beside the account rather than in the navigation, because it is not a place to
               go -- it changes what every other item in the navigation means.
             */}
-            <EnvironmentSwitcher />
+            {inSecrets ? null : <EnvironmentSwitcher />}
             {user ? (
               <>
                 <span className="hidden items-center gap-2 sm:flex">
@@ -253,7 +287,7 @@ export function Layout() {
           {sections.map((g, i) => (
             <div key={g.section} className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
               <SectionTitle collapsed={collapsed} first={i === 0}>
-                {SECTION_TITLES[g.section]}
+                {inSecrets && g.section === "estate" ? "Secrets" : SECTION_TITLES[g.section]}
               </SectionTitle>
               <div className={`flex flex-col gap-0.5 ${collapsed ? "items-center" : ""}`}>
                 {g.items.map((item) => (
