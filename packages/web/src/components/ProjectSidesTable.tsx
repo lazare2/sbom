@@ -9,6 +9,7 @@ import { projectPath } from "../lib/projectPaths.ts";
 import { SeverityCells, SeverityHeads, type ColumnSeverity } from "./Severity.tsx";
 import { Table, TableWrap, Td, Th, Tr } from "./ui.tsx";
 import { exportDate, type ExportColumn } from "./ExportTable.tsx";
+import { RepositoryStateBadge } from "./RepositoryFinder.tsx";
 
 /** The sortable fields this table offers; the same names as the projects list's sort keys. */
 export type SidesSortField =
@@ -39,6 +40,7 @@ export function ProjectSidesTable({
   offset = 0,
   sort,
   extra,
+  repositories = false,
 }: {
   rows: SidesRow[];
   severities: ColumnSeverity[];
@@ -47,6 +49,8 @@ export function ProjectSidesTable({
   sort?: SidesSort;
   /** More for the project cell: badges, the row popup's parts. */
   extra?: (row: SidesRow) => ReactNode;
+  /** A column with each project's GitLab repositories. */
+  repositories?: boolean;
 }) {
   const sortable = (field: SidesSortField) =>
     sort ? { onSort: () => sort.toggle(field), sorted: sort.stateOf(field) } : {};
@@ -71,7 +75,7 @@ export function ProjectSidesTable({
       <Table>
         <thead>
           <tr>
-            <th colSpan={4} className="border-b border-border-base bg-bg-subtle" />
+            <th colSpan={repositories ? 5 : 4} className="border-b border-border-base bg-bg-subtle" />
             <th colSpan={2 + severities.length} className={GROUP_HEAD} title="The application's own dependencies">
               App
             </th>
@@ -85,6 +89,7 @@ export function ProjectSidesTable({
             <Th wide {...sortable("name")}>Project</Th>
             <Th width="120px" {...sortable("squad")}>Squad</Th>
             <Th width="110px" {...sortable("tribe")}>Tribe</Th>
+            {repositories ? <Th>Repository</Th> : null}
             {half("app")}
             {half("os")}
             <Th width="110px" className="border-l" {...sortable("lastScanAt")}>Last Scan</Th>
@@ -102,6 +107,7 @@ export function ProjectSidesTable({
               </Td>
               <Names names={row.squads} />
               <Names names={row.tribes} />
+              {repositories ? <Repositories row={row} /> : null}
               <HalfCells row={row} half="app" severities={severities} />
               <HalfCells row={row} half="os" severities={severities} />
               <Td className="border-l text-text-muted" title={formatDateTime(row.lastScanAt)}>
@@ -121,6 +127,24 @@ function Names({ names }: { names: string[] }) {
   ) : (
     <Td className="truncate text-text-muted" title={names.join(", ")}>
       {names.join(", ")}
+    </Td>
+  );
+}
+
+/** The first repository with a link to GitLab, and how many more; a dash when none is linked. */
+function Repositories({ row }: { row: SidesRow }) {
+  const repos = row.repositories ?? [];
+  if (repos.length === 0) return <Td className="text-text-faint">–</Td>;
+  const first = repos[0]!;
+  const problem = repos.find((r) => r.state !== "ok");
+  return (
+    <Td title={repos.map((r) => r.path).join("\n")}>
+      {/* The name only: the group is in the tooltip and on the project page. */}
+      <a href={first.webUrl} target="_blank" rel="noreferrer" className="text-text-muted hover:text-accent hover:underline">
+        {first.path.split("/").pop()}
+      </a>
+      {repos.length > 1 ? <span className="ml-1 text-[11px] text-text-faint">+{repos.length - 1}</span> : null}
+      {problem ? <RepositoryStateBadge state={problem.state} short /> : null}
     </Td>
   );
 }

@@ -139,7 +139,7 @@ export interface RepositoryHit {
 }
 
 export interface RepositorySearchResult {
-  items: RepositoryHit[];
+  items: RepositoryHitWithLinks[];
   page: number;
   pageSize: number;
   /** All matches; null when the server does not count them (GitLab stops counting past 10,000). */
@@ -149,3 +149,80 @@ export interface RepositorySearchResult {
   /** The search was an address or a path, looked up directly instead of searched. */
   exact: boolean;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Projects linked to repositories
+// ---------------------------------------------------------------------------------------------
+
+/** What the server last said about a linked repository. */
+export const repositoryStates = ["ok", "archived", "pending_deletion", "not_found"] as const;
+export type RepositoryState = (typeof repositoryStates)[number];
+
+/** A project's repository, as lists and the project page show it. */
+export interface ProjectRepositoryRef {
+  id: string;
+  serverName: string;
+  path: string;
+  webUrl: string;
+  state: RepositoryState;
+}
+
+/** A link in full, for the screens that change links. */
+export interface ProjectRepositoryLink extends ProjectRepositoryRef {
+  projectId: string;
+  projectName: string;
+  serverId: string;
+  repoId: number;
+  name: string;
+  origin: "manual" | "suggestion" | "ci";
+  linkedAt: string;
+  linkedBy: string | null;
+}
+
+export const linkRepositorySchema = z.object({
+  projectId: z.string().uuid(),
+  serverId: z.string().uuid(),
+  repoId: z.coerce.number().int().positive(),
+});
+
+/** A search hit with the projects it is already linked to. */
+export interface RepositoryHitWithLinks extends RepositoryHit {
+  linkedTo: Array<{ linkId: string; projectId: string; projectName: string }>;
+}
+
+export const repositorySuggestionReasons = ["ci", "name_and_commit", "name"] as const;
+export type RepositorySuggestionReason = (typeof repositorySuggestionReasons)[number];
+
+export interface RepositoryLinkSuggestion {
+  id: string;
+  projectId: string;
+  projectName: string;
+  serverId: string;
+  serverName: string;
+  repoId: number;
+  path: string;
+  name: string;
+  webUrl: string;
+  /** ci: the pipeline named it. name_and_commit: same name, and it holds the last built commit. name: same name only. */
+  reason: RepositorySuggestionReason;
+  commitSha: string | null;
+  createdAt: string;
+}
+
+/** The background look for suggestions: one at a time, paced so GitLab hardly notices. */
+export interface RepositorySuggestionScan {
+  running: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** Projects looked at, of how many. */
+  done: number;
+  total: number;
+  /** New suggestions this run. */
+  found: number;
+  /** Why it stopped early, when it did. */
+  error: string | null;
+}
+
+/** Filter for the Projects list. */
+export const projectRepositoryFilters = ["linked", "unlinked", "problem"] as const;
+export type ProjectRepositoryFilter = (typeof projectRepositoryFilters)[number];

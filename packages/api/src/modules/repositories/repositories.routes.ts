@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   idParamSchema,
+  linkRepositorySchema,
   repositorySearchSchema,
   repositoryServerInputSchema,
   repositoryServerTestSchema,
@@ -11,7 +12,13 @@ import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "../admin/audit.service.js";
 import { GitlabError } from "./gitlab-client.js";
+import type { RepositoryLinksService } from "./links.service.js";
 import type { RepositoryServersService } from "./repositories.service.js";
+import { z } from "zod";
+
+const projectQuerySchema = z.object({ q: z.string().trim().min(1).max(255) });
+const suggestionQuerySchema = z.object({ project: z.string().uuid().optional() });
+const projectParamSchema = z.object({ projectId: z.string().uuid() });
 
 function actorOf(request: FastifyRequest): Actor {
   const user = getUser(request);
@@ -31,7 +38,7 @@ function asHttp(error: unknown): never {
 }
 
 /** Administration > Integrations > Repositories: GitLab servers and searching their repositories. */
-export function repositoryAdminRoutes(service: () => RepositoryServersService) {
+export function repositoryAdminRoutes(service: () => RepositoryServersService, links: () => RepositoryLinksService) {
   return async (fastify: FastifyInstance): Promise<void> => {
     fastify.get("/servers", async (_request, reply) => reply.send({ servers: await service().list() }));
 
@@ -63,8 +70,50 @@ export function repositoryAdminRoutes(service: () => RepositoryServersService) {
       { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
       async (request, reply) => {
         const { server, q, page } = parseOrThrow(repositorySearchSchema, request.query, "Query");
-        return reply.send(await service().search(server, q, page).catch(asHttp));
+        const found = await service().search(server, q, page).catch(asHttp);
+        return reply.send({ ...found, items: await links().withLinks(server, found.items) });
       },
     );
+
+    // ---- links between projects and repositories ----------------------------------------------
+
+    fastify.get("/projects", async (request, reply) => {
+      const { q } = parseOrThrow(projectQuerySchema, request.query, "Query");
+      return reply.send({ projects: await links().findProjects(q) });
+    });
+
+    fastify.get("/links/:projectId", async (request, reply) => {
+      const { projectId } = parseOrThrow(projectParamSchema, request.params, "Params");
+      return reply.send({ links: await links().forProject(projectId) });
+    });
+
+    fastify.post("/links", async (request, reply) => {
+      const body = parseOrThrow(linkRepositorySchema, request.body);
+      return reply.code(201).send({ link: await links().link(body, actorOf(request)).catch(asHttp) });
+    });
+
+    fastify.delete("/links/:id", async (request, reply) => {
+      const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+      await links().unlink(id, actorOf(request));
+      return reply.code(204).send();
+    });
+
+    fastify.get("/suggestions", async (request, reply) => {
+      const { project } = parseOrThrow(suggestionQuerySchema, request.query, "Query");
+      return reply.send({ suggestions: await links().suggestions(project), scan: links().scanStatus() });
+    });
+
+    fastify.post("/suggestions/scan", async (_request, reply) => reply.code(202).send({ scan: links().startScan() }));
+
+    fastify.post("/suggestions/:id/accept", async (request, reply) => {
+      const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+      return reply.send({ link: await links().accept(id, actorOf(request)).catch(asHttp) });
+    });
+
+    fastify.post("/suggestions/:id/dismiss", async (request, reply) => {
+      const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+      await links().dismiss(id, actorOf(request));
+      return reply.code(204).send();
+    });
   };
 }

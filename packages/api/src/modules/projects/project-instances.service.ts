@@ -1,6 +1,7 @@
 import { rowsOf, type Row } from "../../lib/rows.js";
 import { sql, type SQL } from "drizzle-orm";
 import type {
+  ProjectRepositoryRef,
   ProjectInstanceDetail,
   ProjectInstanceStatus,
   ProjectInstanceSummary,
@@ -201,6 +202,13 @@ export class ProjectInstancesService {
     if (ids) {
       conditions.push(ids.length === 0 ? sql`FALSE` : sql`a.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`);
     }
+    if (query.repository === "linked") {
+      conditions.push(sql`EXISTS (SELECT 1 FROM project_repository pr WHERE pr.project_id = a.project_id)`);
+    } else if (query.repository === "unlinked") {
+      conditions.push(sql`NOT EXISTS (SELECT 1 FROM project_repository pr WHERE pr.project_id = a.project_id)`);
+    } else if (query.repository === "problem") {
+      conditions.push(sql`EXISTS (SELECT 1 FROM project_repository pr WHERE pr.project_id = a.project_id AND pr.state <> 'ok')`);
+    }
     if (query.staleOnly) {
       conditions.push(sql`a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}`);
     }
@@ -244,6 +252,7 @@ export class ProjectInstancesService {
         vs.app_high, vs.os_high, vs.counts AS vuln_counts,
         vs.app_known_exploited, vs.os_known_exploited,
         ${TEAM_NAMES},
+        ${REPOSITORIES},
         (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}) AS is_stale,
         count(*) OVER () AS total
       FROM project_instance a
@@ -456,6 +465,7 @@ export class ProjectInstancesService {
         vs.app_high, vs.os_high, vs.counts AS vuln_counts,
         vs.app_known_exploited, vs.os_known_exploited,
         ${TEAM_NAMES},
+        ${REPOSITORIES},
         (a.last_scan_at IS NOT NULL AND a.last_scan_at < now() - ${staleInterval}) AS is_stale,
         COALESCE(
           (SELECT array_agg(al.alias_name ORDER BY al.alias_name)
@@ -712,6 +722,7 @@ interface ProjectListRow extends PlatformRow {
   os_known_exploited?: number | string | null;
   squads?: string[] | null;
   tribes?: string[] | null;
+  repositories?: ProjectRepositoryRef[] | null;
   is_stale: boolean;
   total?: number | string;
 }
@@ -722,6 +733,16 @@ const TEAM_NAMES = sql`
              WHERE tsp.project_id = a.project_id), ARRAY[]::text[]) AS squads,
   COALESCE((SELECT array_agg(tt.name ORDER BY lower(tt.name)) FROM tribe_project ttp JOIN tribe tt ON tt.id = ttp.tribe_id
              WHERE ttp.project_id = a.project_id), ARRAY[]::text[]) AS tribes`;
+
+/**
+ * The project's repositories, path order. Project-level (the same in every environment), so keyed
+ * on the project; a correlated aggregate like the group chips, so rows are not multiplied.
+ */
+const REPOSITORIES = sql`
+  COALESCE((SELECT json_agg(json_build_object('id', pr.id, 'serverName', rs.name, 'path', pr.path, 'webUrl', pr.web_url, 'state', pr.state)
+                            ORDER BY lower(pr.path))
+              FROM project_repository pr JOIN repository_server rs ON rs.id = pr.server_id
+             WHERE pr.project_id = a.project_id), '[]'::json) AS repositories`;
 
 /** The first squad or tribe name, for sorting on those columns. */
 function FIRST_TEAM(kind: "squad" | "tribe"): SQL {
@@ -841,6 +862,7 @@ function toProjectInstanceSummary(row: ProjectListRow, vulnEnabled: boolean): Pr
     groups: row.groups ?? [],
     squads: row.squads ?? [],
     tribes: row.tribes ?? [],
+    repositories: row.repositories ?? [],
     isStale: row.is_stale === true,
     createdAt: toIso(row.created_at)!,
     createdBy: row.created_by_label ?? null,

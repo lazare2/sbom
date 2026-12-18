@@ -25,6 +25,8 @@ over the tables below.
 | `pipeline_id` | no | |
 | `image_ref` | no | Falls back to the SBOM's `metadata.component` name |
 | `branch` | no | |
+| `repository_id` | no | Since 0.10. GitLab's `CI_PROJECT_ID`. Only used to suggest a repository link |
+| `repository_url` | no | Since 0.10. GitLab's `CI_PROJECT_URL` or Jenkins' `GIT_URL`. A user name or token in it is dropped before storing |
 | `environment` | depends | Name of the environment; see below |
 
 **Which environment a build goes to.** A token made for one environment always uploads there, and
@@ -316,7 +318,10 @@ Access is given by project and covers every environment it runs in: see [access]
 | `POST/DELETE /admin/malicious/acknowledgements[/:id]` | Record or withdraw a decision |
 | `GET/POST /admin/repositories/servers`, `PATCH/DELETE /admin/repositories/servers/:id` | GitLab servers. The token is write-only: never returned, an omitted one is kept |
 | `POST /admin/repositories/servers/test` | Test a saved server (`{ id }`, result kept) or a form as typed (`{ connection }`). Always 200; `code` names the failed step |
-| `GET /admin/repositories/search?server=&q=&page=` | One page (20) of repositories whose names contain `q` (3+ characters), or one by its address. 502 when GitLab cannot answer, 429 when it asked to slow down |
+| `GET /admin/repositories/search?server=&q=&page=` | One page (20) of repositories whose names contain `q` (3+ characters), or one by its address, each with `linkedTo` (the projects it is linked to). 502 when GitLab cannot answer, 429 when it asked to slow down |
+| `GET /admin/repositories/links/:projectId`, `POST /admin/repositories/links`, `DELETE /admin/repositories/links/:id` | A project's repository links. `POST { projectId, serverId, repoId }` reads the repository from GitLab first; 409 when already linked |
+| `GET /admin/repositories/projects?q=` | Projects by name, platform-wide, to choose one to link |
+| `GET /admin/repositories/suggestions[?project=]`, `POST .../suggestions/scan`, `POST .../suggestions/:id/accept`, `POST .../suggestions/:id/dismiss` | Suggested links and the background look for them (one GitLab request at a time). A dismissed suggestion is not made again |
 | `GET/POST/PATCH/DELETE /admin/users[/:id]` | Account management |
 | `POST /admin/users/:id/reset-password` | Issue a new password, returned once |
 | `POST/PATCH/DELETE /admin/attribute-definitions[/:id]` | Attribute schema |

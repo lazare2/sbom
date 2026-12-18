@@ -24,6 +24,7 @@ import { useEnvironment } from "../environments/EnvironmentProvider.tsx";
 import { ALL_ENVIRONMENTS_PATH } from "../environments/EnvironmentSwitcher.tsx";
 import { formatNumber } from "../lib/format.ts";
 import { useProjectDetail } from "../lib/queries.ts";
+import { RepositoryStateBadge } from "../components/RepositoryFinder.tsx";
 
 type StateFilter = "all" | ProjectFindingState;
 
@@ -84,6 +85,19 @@ export function ProjectPage() {
             {project.squads.length > 0 ? `${project.squads.join(", ")} · ` : ""}
             Deployed to {formatNumber(deployed.length)} of {formatNumber(environments.length)} environments. Each column is
             that environment's current build.
+            {data.repositories.length > 0 ? (
+              <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-text-faint">{data.repositories.length === 1 ? "Repository" : "Repositories"}</span>
+                {data.repositories.map((r) => (
+                  <span key={r.id} className="inline-flex items-center">
+                    <a href={r.webUrl} target="_blank" rel="noreferrer" title={r.serverName} className="text-accent hover:underline">
+                      {r.path} ↗
+                    </a>
+                    <RepositoryStateBadge state={r.state} />
+                  </span>
+                ))}
+              </span>
+            ) : null}
           </>
         }
       />

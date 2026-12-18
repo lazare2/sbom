@@ -555,6 +555,12 @@ for one page of 20 at a time, keeps each page two minutes, sends at most 4 reque
 once and at most 60 searches a minute, and pauses when GitLab answers "too many requests". A pasted
 repository address is looked up directly.
 
+**Linking projects.** Once a server works, **Suggestions → Look for Suggestions** proposes a
+repository for each project that has none. It sends one request at a time with a pause, so a few
+hundred projects take a few minutes. Pipelines built from the 0.10 templates also send their
+repository (`repository_id`, `repository_url`), which gives the surest suggestions; older pipelines
+keep working unchanged and are matched by name and commit instead.
+
 ---
 
 ## Backups

@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   REPOSITORY_SEARCH_MIN_CHARS,
+  type ProjectRepositoryLink,
   type RepositoryDiagnosis,
+  type RepositoryLinkSuggestion,
+  type RepositorySuggestionScan,
   type RepositorySearchResult,
   type RepositoryServer,
   type RepositoryServerInput,
@@ -80,5 +83,87 @@ export function useRepositorySearch(server: string | null, q: string, page: numb
     // Turning a page keeps the rows on screen until the next page arrives; a new search does not.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[3] === server && previousQuery?.queryKey[4] === term.toLowerCase() ? previous : undefined,
+  });
+}
+
+
+// ---- links between projects and repositories --------------------------------------------------
+
+/** A link changes the project's answers, the Projects list and the search's "Linked to". */
+function afterLinkChange(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: ["admin", "repositories"] });
+  void qc.invalidateQueries({ queryKey: ["projects"] });
+}
+
+export function useProjectRepositoryLinks(projectId: string | null) {
+  return useQuery({
+    queryKey: ["admin", "repositories", "links", projectId],
+    queryFn: async () => (await api.get<{ links: ProjectRepositoryLink[] }>(`/admin/repositories/links/${projectId}`)).links,
+    enabled: !!projectId,
+  });
+}
+
+export function useLinkRepository() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { projectId: string; serverId: string; repoId: number }) =>
+      (await api.post<{ link: ProjectRepositoryLink }>("/admin/repositories/links", body)).link,
+    onSuccess: () => afterLinkChange(qc),
+  });
+}
+
+export function useUnlinkRepository() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (linkId: string) => api.delete<void>(`/admin/repositories/links/${linkId}`),
+    onSuccess: () => afterLinkChange(qc),
+  });
+}
+
+/** Projects by name, platform-wide, for choosing one to link. */
+export function useLinkableProjects(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ["admin", "repositories", "projects", term.toLowerCase()],
+    queryFn: async () =>
+      (await api.get<{ projects: Array<{ id: string; name: string }> }>(`/admin/repositories/projects?q=${encodeURIComponent(term)}`)).projects,
+    enabled: term.length > 0,
+    staleTime: 30_000,
+  });
+}
+
+/** Suggestions, all or one project's, with the state of the look for them; polled while it runs. */
+export function useRepositorySuggestions(projectId?: string) {
+  return useQuery({
+    queryKey: ["admin", "repositories", "suggestions", projectId ?? "all"],
+    queryFn: async () =>
+      api.get<{ suggestions: RepositoryLinkSuggestion[]; scan: RepositorySuggestionScan }>(
+        `/admin/repositories/suggestions${projectId ? `?project=${projectId}` : ""}`,
+      ),
+    refetchInterval: (query) => (query.state.data?.scan.running ? 2000 : false),
+  });
+}
+
+export function useStartSuggestionScan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => (await api.post<{ scan: RepositorySuggestionScan }>("/admin/repositories/suggestions/scan", {})).scan,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin", "repositories", "suggestions"] }),
+  });
+}
+
+export function useAcceptSuggestion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => (await api.post<{ link: ProjectRepositoryLink }>(`/admin/repositories/suggestions/${id}/accept`, {})).link,
+    onSuccess: () => afterLinkChange(qc),
+  });
+}
+
+export function useDismissSuggestion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => api.post<void>(`/admin/repositories/suggestions/${id}/dismiss`, {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin", "repositories", "suggestions"] }),
   });
 }

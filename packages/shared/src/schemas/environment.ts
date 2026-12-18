@@ -1,3 +1,4 @@
+import type { ProjectRepositoryRef } from "./repositories.js";
 import { z } from "zod";
 import type { ComponentRef, ScanDiff } from "./scan.js";
 import type { VulnSeverity } from "./vulnerability.js";
@@ -315,6 +316,8 @@ export interface ProjectDetail {
   environments: OverviewEnvironment[];
   /** Null when vulnerability scanning is off. */
   findings: ProjectFinding[] | null;
+  /** The project's repositories (GitLab), the same in every environment. */
+  repositories: ProjectRepositoryRef[];
 }
 
 export const promotionDiffQuerySchema = z.object({

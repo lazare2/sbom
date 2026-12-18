@@ -120,6 +120,9 @@ interface ScanMetadata {
   pipelineId: string | null;
   imageRef: string | null;
   branch: string | null;
+  /** Only pipelines send these; a manual upload leaves them out. */
+  repositoryId?: string | null;
+  repositoryUrl?: string | null;
 }
 
 interface Provenance {
@@ -176,6 +179,8 @@ export class IngestionService {
         pipelineId: fields.pipeline_id ?? null,
         imageRef: fields.image_ref ?? null,
         branch: fields.branch ?? null,
+        repositoryId: fields.repository_id ?? null,
+        repositoryUrl: withoutCredentials(fields.repository_url),
       },
       provenance: {
         source: "ci",
@@ -317,6 +322,8 @@ export class IngestionService {
           // did not pass one explicitly - Syft records it in metadata.component.
           imageRef: metadata.imageRef ?? parsed.subjectName ?? null,
           branch: metadata.branch,
+          repositoryId: metadata.repositoryId ?? null,
+          repositoryUrl: metadata.repositoryUrl ?? null,
           ingestTokenName: provenance.ingestTokenName,
           source: provenance.source,
           uploadedByUserId: provenance.uploadedBy?.id ?? null,
@@ -702,4 +709,13 @@ export class IngestionService {
     }
     return becameLatest;
   }
+}
+
+/**
+ * A repository address without a user name or password (https://user:token@host/... from a
+ * Jenkins clone address). A secret in it would otherwise be stored and shown.
+ */
+export function withoutCredentials(url: string | undefined | null): string | null {
+  if (!url) return null;
+  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]+@/i, "$1");
 }

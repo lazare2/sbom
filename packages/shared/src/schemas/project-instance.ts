@@ -4,6 +4,7 @@ import { paginationQuerySchema, uuidSchema } from "./common.js";
 import { defineSortTable } from "./sort.js";
 import type { GroupRef } from "./group.js";
 import type { ScanPlatform } from "./scan.js";
+import type { ProjectRepositoryRef } from "./repositories.js";
 
 /**
  * Project names mirror GitLab project names / Jenkins job names, so the
@@ -183,6 +184,8 @@ export const listProjectInstancesQuerySchema = paginationQuerySchema.extend({
   attr: stringListSchema(2100),
   /** Only projects whose latest scan is older than the stale threshold. */
   staleOnly: z.coerce.boolean().optional(),
+  /** linked: with a repository. unlinked: with none. problem: one is archived, being deleted or gone. */
+  repository: z.enum(["linked", "unlinked", "problem"]).optional(),
   /** Which attribute `sortBy=attribute` means. Ignored for every other sort field. */
   sortAttribute: z.string().trim().max(64).optional(),
 }).merge(projectSort.querySchema);
@@ -262,6 +265,8 @@ export interface ProjectInstanceSummary {
   groups: GroupRef[];
   /** Squads and tribes the project is given to, by name: the ones the squad and tribe filters match. */
   squads: string[];
+  /** The project's repositories (GitLab), the same in every environment. */
+  repositories: ProjectRepositoryRef[];
   tribes: string[];
   scanCount: number;
   isStale: boolean;
