@@ -4,7 +4,7 @@ import type { ProjectInEnvironment } from "@sbom/shared";
 
 /** A list row: from an environment's project list (id is the project), or from a report that also names the project. */
 export type SidesRow = ProjectInEnvironment & { projectId?: string };
-import { formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
+import { formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
 import { projectPath } from "../lib/projectPaths.ts";
 import { SeverityCells, SeverityHeads, type ColumnSeverity } from "./Severity.tsx";
 import { Table, TableWrap, Td, Th, Tr } from "./ui.tsx";
@@ -115,7 +115,7 @@ export function ProjectSidesTable({
               <HalfCells row={row} half="app" severities={severities} />
               <HalfCells row={row} half="os" severities={severities} />
               <Td className="border-l text-text-muted" title={formatDateTime(row.lastScanAt)}>
-                {row.lastScanAt ? formatRelative(row.lastScanAt) : <span className="text-text-faint">never</span>}
+                {row.lastScanAt ? formatDayMonthYear(row.lastScanAt) : <span className="text-text-faint">never</span>}
               </Td>
             </Tr>
           ))}

@@ -20,7 +20,7 @@ import {
   readString,
   useUrlState,
 } from "../lib/useUrlState.ts";
-import { formatNumber, formatRelative } from "../lib/format.ts";
+import { formatDayMonthYear, formatNumber } from "../lib/format.ts";
 import {
   Badge,
   Card,
@@ -256,7 +256,7 @@ export function GroupDetailPage() {
                     ) : null}
                     <Td className="text-text-muted">
                       {member.lastScanAt ? (
-                        formatRelative(member.lastScanAt)
+                        formatDayMonthYear(member.lastScanAt)
                       ) : (
                         <span className="text-text-faint">never</span>
                       )}

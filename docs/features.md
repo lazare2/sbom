@@ -397,7 +397,8 @@ Every table sizes its columns the same way (`measureLayout` in `components/ui.ts
 - A column with no heading holds the row's buttons (Edit, Delete). It always gets its full
   width, so buttons are never cut or pushed off the table.
 - A heading given a `width` starts at it (up to 200px) and then grows and shrinks like the rest.
-  A column of numbers (right-aligned) is never narrower than its numbers, whatever `width` says.
+  A column of numbers (right-aligned) or of dates (dd-mm-yyyy) is never narrower than its content,
+  whatever `width` says.
 - A heading marked `fit` (a row-number column) keeps its `width` exactly and takes no spare room.
 - A heading marked `wide` (a project name) may grow to **360px** (`WIDE_COLUMN_PX`) to show its
   longest name.

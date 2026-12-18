@@ -15,7 +15,7 @@ import {
   useAttributeDefinitions,
   useRemovedComponents,
 } from "../lib/queries.ts";
-import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber, formatRelative } from "../lib/format.ts";
+import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
 import { readBool, readEnum, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
 import {
   ExportTableButton,
@@ -176,7 +176,7 @@ export function ProjectDetailPage() {
             <span>
               Last scan{" "}
               <span title={formatDateTime(app.lastScanAt)}>
-                {app.lastScanAt ? formatRelative(app.lastScanAt) : "never"}
+                {app.lastScanAt ? formatDayMonthYear(app.lastScanAt) : "never"}
               </span>
             </span>
             {/* Singular matters now that a freshly registered project reaches
