@@ -52,6 +52,14 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   it. Pipelines that do not send them work as before. Migration 0044 adds two tables and two empty
   columns on `scan`; nothing that exists changes.
 
+### Fixed
+
+- **Table columns that cut numbers and short names.** On a busy table (Projects at 1440 px, say)
+  counts like "1,047" ended in "…" and squads read "Paymen…" while the project column kept its full
+  width: hidden group buttons in the name cells made it count as a buttons column that never
+  shrinks. Now text columns give way first, the widest first; numbers and headings stay whole; and
+  only a column of nothing but buttons is kept at full width. This applies to every table.
+
 ## 0.9.2 (2026-12-17)
 
 ### Fixed
