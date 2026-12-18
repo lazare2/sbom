@@ -132,7 +132,7 @@ export function MaliciousPage() {
             title="Detection is switched off"
             hint={
               isAdmin
-                ? "Nothing has been checked, so this page cannot tell you whether the estate is affected. Enable it in Admin → Scanning → Malicious packages."
+                ? "Nothing has been checked, so this page cannot tell you whether the estate is affected. Enable it in Admin → Security → Malicious Packages."
                 : "Nothing has been checked, so this page cannot tell you whether the estate is affected. An administrator can enable it."
             }
           />

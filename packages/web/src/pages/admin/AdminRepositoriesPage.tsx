@@ -69,13 +69,13 @@ export function AdminRepositoriesPage() {
     );
   return (
     <div className="space-y-4">
-      <PageHeader title="Repositories" subtitle="Connect GitLab with a read-only token to find repositories by name." />
+      <PageHeader title="GitLab" subtitle="Connect GitLab with a read-only token to find repositories by name." />
       {servers.isLoading ? (
         <LoadingBlock />
       ) : servers.error ? (
         <ErrorBanner error={servers.error} onRetry={() => void servers.refetch()} />
       ) : (
-        <PartsLayout selected={selected} onSelect={select} label="Repositories">
+        <PartsLayout selected={selected} onSelect={select} label="GitLab">
           {list.length > 0 ? (
             <SearchPart servers={list} />
           ) : (

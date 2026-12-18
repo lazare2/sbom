@@ -1,13 +1,13 @@
 # Vulnerability and malicious-package checks
 
-Two separate features, each with its own switch under **Admin → Scanning**, both off at first.
+Two separate features, each with its own switch under **Admin → Security**, both off at first.
 
 ## Vulnerability scanning
 
 Built in, using [Grype](https://github.com/anchore/grype), Trivy and OSV.dev together, and
 **off by default**.
-Enable it under **Admin → Scanning → Vulnerabilities**; the update interval is under
-**Admin → System → Configuration**.
+Enable it under **Admin → Security → Vulnerability Scanning**; the update interval is on the
+same page.
 
 Grype ships inside the container image (`COPY --from=anchore/grype:v0.122.1`), pinned so
 findings are reproducible - results shift between releases, and the database schema is
@@ -24,7 +24,7 @@ administrator asks for it. A fresh `docker compose up` downloads nothing.
 
 Every package is matched against **Grype, Trivy and OSV.dev**, and their findings are
 merged. **JFrog Xray** can be added from the same screen, and is off until an administrator
-ticks it. The switches are under **Admin → Scanning → Vulnerabilities**.
+ticks it. The switches are under **Admin → Security → Vulnerability Scanning**.
 
 No single database is complete. CVE-2026-47892 against spring-webflux 6.2.0 shows why:
 
@@ -256,7 +256,7 @@ SBOM has no locations in it" distinct from "nobody has extracted this SBOM's loc
 without it both would render as the same blank cell.
 
 Older builds are recovered from the raw SBOMs already in the blob store, on the
-**Configuration** tab under *Package Provenance*. It runs in batches and reports what is
+**Admin → System → Maintenance** page under *Package Provenance*. It runs in batches and reports what is
 left; each batch commits as it goes, so an interrupted run loses nothing. The card is not
 shown at all once nothing is pending. A build whose raw SBOM has since been pruned is
 reported as unreadable and left unmarked rather than being stamped as looked-at.
@@ -387,7 +387,7 @@ next tick. See `packages/api/test/unit/vuln-db-exclusion.test.ts`.
 
 Installing by hand, for a host with no route to the listing at all: fetch
 `latest.json`, take its **`path`** field - a filename, not a link - prepend the base URL,
-and upload the `.tar.zst` under **Admin → Scanning → Vulnerabilities**. The upload ceiling is
+and upload the `.tar.zst` under **Admin → Security → Vulnerability Scanning**. The upload ceiling is
 `GRYPE_DB_MAX_UPLOAD_BYTES` (1 GiB), deliberately separate from `INGEST_MAX_SBOM_BYTES`:
 they differ by more than an order of magnitude, and sharing one limit meant tightening the
 ingest limit silently broke the only install path an air-gapped deployment has.

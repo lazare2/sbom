@@ -7,7 +7,7 @@
 - Everyone else sees the projects they were given: directly, through a group, through a squad they
   are on, or through a tribe above one of their squads.
 - An account an administrator creates **sees only what is granted**, like one made at first
-  sign-in. To change that, open **Admin → People & access → Users**, press **Manage** on the person,
+  sign-in. To change that, open **Admin → People → Users**, press **Manage** on the person,
   and under **Access** switch *Sees* to **All projects**. (Up to 0.8.0, new accounts
   saw every project; existing accounts keep what they have.)
 - An account created by single sign-on sees **nothing** until it is given a project or a squad.
@@ -22,18 +22,18 @@
 | Squad lead | The projects of the squads they lead | Use My Teams for those squads; accept risks on those projects |
 | Member | The projects of the squads they are on | Use Projects and each project's action plan |
 
-**Admin → People & access → Roles** can rename a role and change its description. What a role may
+**Admin → People → Roles** can rename a role and change its description. What a role may
 do is fixed. In the database the account is only `admin` or `user`; *squad lead* is a mark on a
 squad membership and *tribe manager* a mark on a tribe.
 
 Signing in works with a password, or with single sign-on (OpenID Connect, such as Microsoft Entra),
-set up under **Admin → People & access → Sign-in**. When switched on under **Directory → Sign In With
+set up under **Admin → Sign-in & Directory → Sign-in Methods**. When switched on under **Directory → Sign In With
 AD Password**, the password form also takes an AD user name and AD password; see
 [AD passwords](#ad-passwords).
 
 Squad members can also come from **Active Directory**. A rule (a pattern on group names, such as
 `^adm`) finds the team groups, and an administrator approves each into a squad under
-**Admin → People & access → Directory**. A linked squad is updated every hour (adjustable) and at
+**Admin → Sign-in & Directory → Active Directory**. A linked squad is updated every hour (adjustable) and at
 each sign-in. People can still be added to it by hand; those the group brought can only leave
 through AD. Setting it up is described in
 [deploy/README.md](../deploy/README.md#connecting-active-directory).
@@ -69,7 +69,7 @@ account immediately - which is why sessions are Postgres-backed rather than JWTs
 ## Accounts created by single sign-on
 
 With **Create an account the first time somebody signs in** ticked on the
-**Admin → People & access → Sign-in** page (the default), a person your identity provider authenticates who
+**Admin → Sign-in & Directory → Sign-in Methods** page (the default), a person your identity provider authenticates who
 has no account here gets one on the spot: a read-only `user` that
 reaches no project. They can sign in and are told they have no access yet; nothing is
 visible until an admin grants projects or adds them to a squad. First and last
@@ -86,7 +86,7 @@ account that sees nothing, or a place on the waiting list under Users.
 
 ## AD passwords
 
-Off by default; switched on under **Admin → People & access → Directory → Sign In With AD Password**.
+Off by default; switched on under **Admin → Sign-in & Directory → Active Directory → Sign In With AD Password**.
 
 - **User name**: the Windows sign-in name (`alice`), `CORP\alice`, the user principal name or the
   email. All reach the same person.
@@ -106,7 +106,7 @@ Off by default; switched on under **Admin → People & access → Directory → 
 
 ## Sign-ins
 
-**Admin → People & access → Users → Sign-ins** lists every sign-in attempt of the last 90 days,
+**Admin → People → Users → Sign-ins** lists every sign-in attempt of the last 90 days,
 newest first: when, the user name, how (password, single sign-on, AD password), the result,
 whether it created the account, the squads it added, and the IP address. Filter by user name,
 method or result (signed in, refused, account created). On a refused attempt the user name is
@@ -128,7 +128,7 @@ Adding or removing a member is the whole change; no project has to be
 re-ticked. Group grants follow the group, so a project added to it later is
 visible to every member.
 
-Squads are managed under **Admin → People & access → Squads**, or from the person's side in
+Squads are managed under **Admin → People → Squads**, or from the person's side in
 their **Manage** window. The team email is stored for reporting about the squad's
 projects; nothing is sent to it yet.
 
@@ -161,7 +161,7 @@ squads under it, and projects assigned to it directly. It has no members of its 
 its people are the members of its squads, and the tribe managers set on it. Every member of every squad in a tribe sees
 the tribe's projects, in every environment they run in, on top of what their own squads
 reach. Managed under
-**Admin → People & access → Tribes**.
+**Admin → People → Tribes**.
 
 ## Squad and tribe attributes
 

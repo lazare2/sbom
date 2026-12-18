@@ -24,7 +24,7 @@ export function ModuleGate({ id, children }: { id: string; children: ReactNode }
         hint={
           isAdmin ? (
             <>
-              Switch it on under <Link to="/admin/modules" className="text-accent hover:underline">Administration → Modules</Link>.
+              Switch it on under <Link to="/admin/modules" className="text-accent hover:underline">Admin → System → Modules</Link>.
               Its data was kept.
             </>
           ) : (

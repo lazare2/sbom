@@ -71,7 +71,7 @@ The full schema is `packages/api/src/db/schema.ts`; migrations are in `packages/
 
 ### Modules
 
-Optional parts are modules an administrator can switch off under **Admin → Scanning → Modules**.
+Optional parts are modules an administrator can switch off under **Admin → System → Modules**.
 Switching one off hides it and pauses its jobs. Its data stays.
 
 | Id | Adds | Can be switched off |
@@ -153,7 +153,7 @@ Administrators see everything. Routes under `/admin` are protected as a whole.
 3. Run `npm run db:migrate`.
 
 **A setting an administrator can change**: `modules/settings/settings.service.ts`, a route under
-`/admin`, and a card in `AdminConfigurationPage.tsx`. Use an environment variable only for what the
+`/admin`, and a card in `AdminSettingsPages.tsx` (or the page the setting belongs on). Use an environment variable only for what the
 person installing the platform decides: secrets, addresses, file paths.
 
 **A new module**: a `PlatformModule` in its own folder, listed in `modules/platform/index.ts`, and a

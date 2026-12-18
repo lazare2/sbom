@@ -211,7 +211,7 @@ export function EnvironmentProvider({ children }: { children: ReactNode }) {
           */}
           <EmptyState
             title="You're signed in, but have no access yet"
-            hint="Your account exists, but it has not been given access to any projects. An administrator grants access from Admin → People & access → Users, or by adding you to your team's squad. Once they have, reload this page."
+            hint="Your account exists, but it has not been given access to any projects. An administrator grants access from Admin → People → Users, or by adding you to your team's squad. Once they have, reload this page."
           />
         </Card>
       </div>

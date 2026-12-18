@@ -227,6 +227,13 @@ export function InfoIcon() {
   );
 }
 
+/**
+ * True inside Admin, where the highlighted menu entry already says where you are: page headers
+ * there keep their one-line description and buttons, and leave the title to the admin layout
+ * (one heading for screen readers).
+ */
+export const PageTitleInMenu = createContext(false);
+
 export function PageHeader({
   title,
   subtitle,
@@ -236,11 +243,13 @@ export function PageHeader({
   subtitle?: ReactNode;
   actions?: ReactNode;
 }) {
+  const titleInMenu = useContext(PageTitleInMenu);
+  if (titleInMenu && !subtitle && !actions) return null;
   return (
     <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold tracking-tight text-text-base">{title}</h1>
-        {subtitle ? <div className="mt-1 text-sm text-text-muted">{subtitle}</div> : null}
+        {titleInMenu ? null : <h1 className="text-xl font-semibold tracking-tight text-text-base">{title}</h1>}
+        {subtitle ? <div className={`${titleInMenu ? "" : "mt-1 "}text-sm text-text-muted`}>{subtitle}</div> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>

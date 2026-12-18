@@ -5,7 +5,10 @@ import {
   useDashboardStats,
   useMaliciousStatus,
   useVulnStatus,
+  useVulnSuppressions,
 } from "../../lib/queries.ts";
+import { useCandidates } from "../../lib/directory.ts";
+import { useRepositoryCheck } from "../../lib/repositories.ts";
 import { Card, CardHeader } from "../../components/ui.tsx";
 import { formatNumber, formatRelative } from "../../lib/format.ts";
 
@@ -34,6 +37,9 @@ export function AdminHomePage() {
   const errors = useApiErrorSummary();
   const vuln = useVulnStatus();
   const malicious = useMaliciousStatus();
+  const adWaiting = useCandidates(false);
+  const gitlab = useRepositoryCheck();
+  const risks = useVulnSuppressions();
 
   const items: Item[] = [];
   const apps = stats.data?.projects;
@@ -72,6 +78,41 @@ export function AdminHomePage() {
       detail: "Signed in through the directory but have no account yet.",
       tone: n > 0 ? "act" : "ok",
       to: "/admin/access/users",
+    });
+  }
+  if (adWaiting.data && adWaiting.data.length > 0) {
+    const n = adWaiting.data.length;
+    items.push({
+      key: "ad",
+      label: "AD groups waiting for approval",
+      value: formatNumber(n),
+      detail: "Match the squad rule and have no squad yet: approve or dismiss them.",
+      tone: "act",
+      to: "/admin/directory?part=waiting",
+    });
+  }
+  if (risks.data) {
+    const n = risks.data.filter((r) => r.expired).length;
+    if (n > 0) {
+      items.push({
+        key: "risks",
+        label: "Accepted risks past their review date",
+        value: formatNumber(n),
+        detail: "No longer applied: review each one, renew it or let it go.",
+        tone: "warn",
+        to: "/admin/accepted-risks",
+      });
+    }
+  }
+  if (gitlab.data && gitlab.data.problems.length > 0) {
+    const n = gitlab.data.problems.length;
+    items.push({
+      key: "gitlab",
+      label: "Repository problems",
+      value: formatNumber(n),
+      detail: "Linked GitLab repositories that are archived, being deleted or gone.",
+      tone: "warn",
+      to: "/admin/repositories?part=check",
     });
   }
   if (errors.data) {
@@ -123,7 +164,7 @@ export function AdminHomePage() {
   return (
     <Card>
       <CardHeader
-        title={open > 0 ? `Needs you · ${open}` : "Nothing needs you"}
+        title={open > 0 ? "Needs You" : "Nothing Needs You"}
         subtitle="What is waiting on an administrator, most urgent first. Each line opens the page that handles it."
       />
       <ul className="divide-y divide-border-base">

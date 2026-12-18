@@ -265,7 +265,7 @@ are designed around. Only `sbom` and `app_name` are required.
 
 An `app_name` the platform has never seen is **not** an error: it creates the
 project as *awaiting confirmation* and stores the scan. An admin resolves it
-later under **Admin → Projects → Awaiting confirmation**. Losing a build's SBOM because
+later under **Admin → Projects → Awaiting Confirmation**. Losing a build's SBOM because
 nobody pre-registered the repo would be the worse outcome.
 
 ---
@@ -276,7 +276,7 @@ nobody pre-registered the repo would be the worse outcome.
 
 Grype itself is inside the bundle, so nothing needs installing. Its **database is not**:
 1.9 GB expanded, rebuilt daily, so shipping it would multiply this folder's size and hand
-you something already stale. Install it once, under **Admin → Scanners → Vulnerabilities**:
+you something already stale. Install it once, under **Admin → Security → Vulnerability Scanning**:
 
 | Machine | How |
 |---|---|
@@ -384,13 +384,13 @@ everything else:
 Your own systems, if you connect them: single sign-on (for Microsoft Entra ID,
 `login.microsoftonline.com` and `graph.microsoft.com`), the mail relay, JFrog Xray, and your
 Active Directory domain controllers (**TCP 636** for LDAPS, or **TCP 389** for StartTLS and plain
-LDAP; Admin → People & access → Directory), and GitLab (its HTTPS port, usually 443; Admin →
-Integrations → Repositories). LDAP is not web traffic: it does not go through
+LDAP; Admin → Sign-in & Directory → Active Directory), and GitLab (its HTTPS port, usually 443; Admin →
+Integrations → GitLab). LDAP is not web traffic: it does not go through
 `HTTPS_PROXY`, so the firewall must let the platform reach the domain controllers directly. On Windows Server that is the platform's virtual machine.
 
 Nothing else. No package registries, no Docker Hub, no telemetry. With none of these
 addresses open the platform still works fully; the databases are then installed by
-uploading them under **Admin → Scanning** (see [Vulnerability scanning](#vulnerability-scanning)).
+uploading them under **Admin → Security** (see [Vulnerability scanning](#vulnerability-scanning)).
 
 Inbound, people need only the web port (`SBOM_PORT`, 8080 by default) and CI servers the
 same port for `POST /api/v1/scans`.
@@ -411,7 +411,7 @@ the new team's, and someone who leaves or is disabled loses them. People still s
 single sign-on; AD only decides which squads they are in. The platform only reads AD, and
 changes nothing there.
 
-It is the **Directory** module, off until you switch it on (Admin → People & access → Directory).
+It is the **Directory** module, off until you switch it on (Admin → Sign-in & Directory → Active Directory).
 
 ### What to ask IT for
 
@@ -447,7 +447,7 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
 
 ### Setting it up
 
-1. **Admin → People & access → Directory**: choose how to connect, fill in the connection and
+1. **Admin → Sign-in & Directory → Active Directory**: choose how to connect, fill in the connection and
    **Test connection**. The test runs on what is on the form, saved or not, and a failure names
    the step: server unreachable, certificate not trusted, StartTLS refused, encryption required,
    wrong password, wrong base DN. Then **Save connection**.
@@ -531,7 +531,7 @@ With one colleague who agrees to help:
 
 ## Connecting GitLab
 
-**Admin → Integrations → Repositories** connects one or more GitLab servers, so their repositories
+**Admin → Integrations → GitLab** connects one or more GitLab servers, so their repositories
 can be found by name. The platform only reads; it never changes anything in GitLab.
 
 What you need:
@@ -659,7 +659,7 @@ this by default).
 
 **Forgotten admin password** - there is no self-service reset; user emails are
 login identifiers, not mailboxes. Another admin can reset it under
-**Admin → People & access → Users**. If no admin is reachable at all, the account can be given a
+**Admin → People → Users**. If no admin is reachable at all, the account can be given a
 fresh password directly:
 
 ```sh

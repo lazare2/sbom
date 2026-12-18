@@ -106,7 +106,7 @@ export function AdminDirectoryPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Directory"
+        title="Active Directory"
         subtitle="Connect your Active Directory so squads follow its groups."
       />
       {settings.isLoading ? (

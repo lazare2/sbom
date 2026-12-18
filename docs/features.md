@@ -58,8 +58,8 @@ squad's projects. Below are accepted risks (those ending soon first) and the
 last four weeks. Leads see the squads they lead; administrators see every squad, the ones they lead
 first. Each squad is a section that loads when opened, so the page stays quick with many squads.
 It downloads as a PDF with the same cards and table (without the squad and tribe columns, for
-room; with Medium and Low shown, App and Runtime image are two tables). Target dates are set under **Admin → System →
-Configuration**.
+room; with Medium and Low shown, App and Runtime image are two tables). Target dates are set under **Admin → Security →
+Fix Rules**.
 
 ## Environments
 
@@ -232,37 +232,48 @@ into a ticket and opens the same way for the next person.
 
 ## Admin
 
-Visible only to administrators, at `/admin`. The home page lists what is waiting for an
-administrator, most urgent first.
+Visible only to administrators, at `/admin`. Opening Admin folds the main menu to icons (it can be
+opened again there; that choice is remembered apart from the rest of the platform), with a darker line
+before the admin menu. The admin menu lists the pages by group; a group folds with a click, and a
+folded group shows the sum of its pages' counts in the color of the most urgent one (red broken,
+amber waiting on a decision, blue information). The group holding the page on screen stays open.
+**Find a setting** at the top searches settings by name ("smtp", "target dates") and opens the page
+that has them. Admin pages show no title: the highlighted menu entry says where you are.
 
-| Section | Page | What it is for |
+**Needs You** (the first entry, `/admin`) lists what is waiting on an administrator, most urgent
+first, each line opening the page that handles it. Its count is the sum of the counts in the menu:
+projects never scanned, projects awaiting confirmation, people waiting for an account, AD groups
+waiting for approval, accepted risks past their review date, GitLab repository problems and server
+errors. Stale projects and the state of the vulnerability database and malicious feed are listed on
+the page but not counted, as they are handled outside Admin or are not a queue.
+
+| Group | Page | What it is for |
 |---|---|---|
-| **Projects** | Projects | Register, edit, delete. A project is in every environment: registering, editing, status, aliases, merging and deleting apply to all of them. Deleting destroys the scan history; set a project to *inactive* when it is only no longer built. An **Environments** picker next to the search chooses which environments' last scans are shown, one column each under **Last Scan** ("never" where nothing was uploaded, as on the Projects page); scan counts are never added up across environments |
-| | Awaiting confirmation | Projects a build created because its name matched nothing, created in every environment. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete; each applies in every environment |
+| **Projects** | Projects | Register, edit, delete. A project is in every environment: registering, editing, status, aliases, merging and deleting apply to all of them. Deleting destroys the scan history; set a project to *inactive* when it is only no longer built. An **Environments** picker next to the search chooses which environments' last scans are shown, one column each under **Last Scan** ("never" where nothing was uploaded, as on the Projects page); scan counts are never added up across environments. Below the table, **No Recent Build (Stale Projects)** sets after how many days without a scan a project is stale |
+| | Awaiting Confirmation | Projects a build created because its name matched nothing, created in every environment. Confirm, merge once, merge always (records an alias, so future builds land in the right place) or delete; each applies in every environment |
 | | Attributes | The fields a project has, and which are required. See [Squad and tribe attributes](access.md#squad-and-tribe-attributes) |
 | | Environments | Create, order, mark as production. Under the table, Side By Side compares the environments |
-| **People & access** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Directory, Roles, Sign-in | Users, squads and tribes each open a **Manage** window; their rows do not open a popup. Directory connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA); its parts are listed on the left with their status and the chosen one opens on the right; once a connection is saved, **Search** finds people and groups in AD, 20 per page. See [Accounts, roles and access](access.md#the-manage-window) |
-| **Scanning** | Vulnerabilities, Malicious Packages | Switch on, update databases, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings), accepted risks. See [scanning](scanning.md) |
-| | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory). Their data is kept |
-| **Integrations** | Monthly Report (when on), Repositories | Pipeline tokens moved to **API Tokens** (Your Work) in 0.9.2 |
-| | Repositories | GitLab servers, each with its address, a read-only token (stored encrypted, never shown again) and an optional CA certificate; **Test connection** names what is wrong. **Search** finds a server's repositories by name from three letters, 20 per page, or one repository by its pasted address. Each result shows the projects it is linked to and a **Link…** button. **Suggestions** proposes links for projects without one, strongest first: the repository the pipeline sends (`repository_url`), a same-name repository holding the last built commit, or the only repository with the name. Nothing is linked until an administrator says so; a dismissed suggestion is not made again. **Scheduled Check** asks GitLab about every linked repository (every night unless set to 6, 12, 48 hours or weekly; **Check Now** at any time): a moved or renamed repository is followed, and an archived, deleted or missing one is marked and listed under **Repository Problems**. When GitLab suddenly no longer finds half or more of a server's repositories, none is marked: the token has more likely lost access. Laid out like Directory. See [Connecting GitLab](../deploy/README.md#connecting-gitlab) |
-| | Monthly Report | Generate, switch sending on or off, see what was sent. See [the monthly report](#the-monthly-management-report) |
-| **System** | Configuration | Values set once: see below |
-| | Audit log | Every administrative change, kept forever. It explains, for example, why a project has another one's builds after a merge |
-| | Error log | Requests that failed |
+| **People** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Roles | Users, squads and tribes each open a **Manage** window; their rows do not open a popup. See [Accounts, roles and access](access.md#the-manage-window) |
+| **Sign-in & Directory** | Sign-in Methods | Local passwords and single sign-on (OpenID Connect) |
+| | Active Directory | Connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA); its parts are listed on the left with their status and the chosen one opens on the right; once a connection is saved, **Search** finds people and groups in AD, 20 per page |
+| **Security** | Vulnerability Scanning | Switch on, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings), update the databases and set how often they are checked. See [scanning](scanning.md) |
+| | Malicious Packages | The feed, its refresh, and email alerts |
+| | Accepted Risks | Findings assessed and excluded from every count, with their review dates |
+| | Fix Rules | Target dates (days to fix), the "needs attention" rules, and which severities tables show |
+| **Reports & Email** | Monthly Report | Generate, switch sending on or off, see what was sent, and set when it is sent, to whom and what the email says. See [the monthly report](#the-monthly-management-report) |
+| | Email | The mail server used for the monthly report and malicious package alerts, with **Test connection** and **Send test** |
+| **Integrations** | GitLab | GitLab servers, each with its address, a read-only token (stored encrypted, never shown again) and an optional CA certificate; **Test connection** names what is wrong. **Search** finds a server's repositories by name from three letters, 20 per page, or one repository by its pasted address. Each result shows the projects it is linked to and a **Link…** button. **Suggestions** proposes links for projects without one, strongest first: the repository the pipeline sends (`repository_url`), a same-name repository holding the last built commit, or the only repository with the name. Nothing is linked until an administrator says so; a dismissed suggestion is not made again. **Scheduled Check** asks GitLab about every linked repository (every night unless set to 6, 12, 48 hours or weekly; **Check Now** at any time): a moved or renamed repository is followed, and an archived, deleted or missing one is marked and listed under **Repository Problems**. When GitLab suddenly no longer finds half or more of a server's repositories, none is marked: the token has more likely lost access. Laid out like Active Directory. See [Connecting GitLab](../deploy/README.md#connecting-gitlab). Pipeline tokens are on **API Tokens** (Your Work) |
+| **System** | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory). Their data is kept |
+| | Maintenance | One-off repairs: package provenance for builds uploaded before 0.8 ("Nothing to repair" once done) |
+| | Audit Log | Every administrative change, kept forever. It explains, for example, why a project has another one's builds after a merge |
+| | Error Log | Requests that failed |
 
 The last active administrator cannot be demoted, deactivated or deleted, and nobody can do that to
-their own account. Old admin addresses redirect to the new ones.
+their own account. Old admin addresses redirect to the new ones (`/admin/configuration` opens Fix
+Rules).
 
-## The Configuration tab
-
-**Admin → System → Configuration** holds the values set during setup and rarely touched again: when
-a project counts as stale, target dates, the "needs attention" rules, how often to check for a newer
-vulnerability database, and the monthly report's mail server, recipients, schedule and text. Each
-card saves on its own.
-
-On/off switches are not here. They stay beside the information needed to decide: scanning on its own
-page, report sending beside its history.
+On/off switches stay beside the information needed to decide: scanning on its own page, report
+sending beside its history. Each settings card saves on its own.
 
 ## Runtime platform
 
@@ -642,7 +653,7 @@ Three rules decide what the vulnerability figures mean:
 Accepted risks are excluded everywhere. With scanning switched off the page shows build
 activity only, never zeros.
 
-The flag thresholds live under **Admin → System → Configuration → Needs Attention**. Build
+The flag thresholds live under **Admin → Security → Fix Rules → Needs Attention**. Build
 overdue has two modes: a **fixed** number of days for every project, or each project's
 **average** days between builds over a recent window (90 days by default), with an optional
 multiplier for slack (1.5× by default) and a floor (7 days) so a project that builds several
@@ -655,8 +666,8 @@ both, so what you print is what you were looking at.
 
 ## The monthly management report
 
-**Admin → Integrations → Monthly Report**, with its delivery settings under
-**Admin → System → Configuration**. The monthly report *is* the management report: the
+**Admin → Reports & Email → Monthly Report**, with its mail server under
+**Admin → Reports & Email → Email**. The monthly report *is* the management report: the
 same payload and the same four-page PDF as **Analytics → Report → Download PDF**, generated
 for one environment over the month that just finished, with four months of history, and
 emailed with the headline figures in the body. One document, so what management is sent

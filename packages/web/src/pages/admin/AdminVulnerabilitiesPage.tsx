@@ -70,6 +70,7 @@ import {
 } from "../../components/ui.tsx";
 import { SeverityBadge, SEVERITY_ORDER } from "../../components/Severity.tsx";
 import { useClientSort } from "../../lib/useSort.ts";
+import { VulnIntervalCard } from "./AdminSettingsPages.tsx";
 
 /**
  * Admin control panel for vulnerability scanning.
@@ -96,10 +97,20 @@ export function AdminVulnerabilitiesPage() {
     <div className="space-y-4">
       <ProviderCard status={status} />
       <EnableCard status={status} />
-      <SeverityDisplayCard />
       <DatabaseCard status={status} />
+      <div id="update-interval" className="scroll-mt-20">
+        <VulnIntervalCard />
+      </div>
       <CoverageCard status={status} />
       <HistoryCard />
+    </div>
+  );
+}
+
+/** Admin, Security, Accepted Risks: findings assessed and excluded from every count. */
+export function AdminAcceptedRisksPage() {
+  return (
+    <div className="space-y-4">
       <SuppressionsCard />
     </div>
   );
@@ -497,9 +508,9 @@ function EnableCard({ status }: { status: VulnScanStatus }) {
             /* Honest about the schedule not running, rather than showing a time that will not happen. */
             <span>No scheduled checks while scanning is disabled.</span>
           )}
-          <Link to="/admin/configuration" className="text-accent hover:underline">
+          <a href="#update-interval" className="text-accent hover:underline">
             Change interval
-          </Link>
+          </a>
         </div>
 
         <FormError error={update.error} />
@@ -529,7 +540,7 @@ const SEVERITY_DISPLAY_OPTIONS: Array<{ value: SeverityDisplay; label: string; h
  * Which severities every table shows as columns. One choice for everybody, so two people
  * looking at the same page see the same columns.
  */
-function SeverityDisplayCard() {
+export function SeverityDisplayCard() {
   const status = useVulnStatus();
   const update = useUpdateSeverityDisplay();
   const current = update.isPending ? update.variables : (status.data?.severities ?? DEFAULT_SEVERITY_DISPLAY);

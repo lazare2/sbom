@@ -32,7 +32,7 @@ export function AdminAuthenticationPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Authentication"
+        title="Sign-in Methods"
         subtitle="Let people sign in with their organization account, alongside local passwords."
       />
       <SingleSignOnCard />

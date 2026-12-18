@@ -75,7 +75,7 @@ export const WEB_MODULES: readonly WebModule[] = [
     // Each page renders its own "not assessed" state, which says more than a generic one.
     pagesExplainDisabled: true,
     adminPages: [
-      { path: "vulnerabilities", label: "Vulnerabilities", element: <AdminVulnerabilitiesPage />, section: "scanners" },
+      { path: "vulnerabilities", label: "Vulnerability Scanning", element: <AdminVulnerabilitiesPage />, section: "scanners" },
     ],
     adminRedirects: [{ from: "vulnerabilities", to: "/admin/scanners/vulnerabilities" }],
   },
@@ -105,11 +105,11 @@ export const WEB_MODULES: readonly WebModule[] = [
   {
     id: "directory",
     // Set up and tested while the module is off, so its page is always reachable.
-    adminPages: [{ path: "directory", label: "Directory", element: <AdminDirectoryPage /> }],
+    adminPages: [{ path: "directory", label: "Active Directory", element: <AdminDirectoryPage /> }],
   },
   {
     id: "repositories",
-    adminPages: [{ path: "repositories", label: "Repositories", element: <AdminRepositoriesPage /> }],
+    adminPages: [{ path: "repositories", label: "GitLab", element: <AdminRepositoriesPage /> }],
   },
 ];
 
