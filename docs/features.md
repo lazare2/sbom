@@ -92,7 +92,7 @@ badge; inactive ones are hidden until asked for. The table is laid out like the 
 image** apart, each with packages, the severity columns (**C, H**, plus **M, L** when an
 administrator shows Medium and Low) and exploited findings, and the last scan at the end. The two
 halves are never added together. Every column sorts; "–" means not checked. A **Repository** column
-shows each project's GitLab repository (more on hover), with a warning when it is archived, being
+shows each project's GitLab repository (more on hover; the row popup lists every one by its full address), with a warning when it is archived, being
 deleted or gone; **More filters → Repository** shows linked, not linked, or those with a problem.
 
 A project's page opens with two cards. **Attributes** shows its attributes, squad and tribe

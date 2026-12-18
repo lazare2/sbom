@@ -104,6 +104,10 @@ export function ProjectSidesTable({
                   {row.name}
                 </Link>
                 {extra?.(row)}
+                {/* Popup only: every severity of the current build, both halves together and apart. */}
+                <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
+                  <VulnBreakdown counts={row.vulnerabilities} />
+                </span>
               </Td>
               <Names names={row.squads} />
               <Names names={row.tribes} />
@@ -145,6 +149,17 @@ function Repositories({ row }: { row: SidesRow }) {
       </a>
       {repos.length > 1 ? <span className="ml-1 text-[11px] text-text-faint">+{repos.length - 1}</span> : null}
       {problem ? <RepositoryStateBadge state={problem.state} short /> : null}
+      {/* The row popup lists every repository by its full address. */}
+      <span hidden data-detail-list>
+        {repos.map((r) => (
+          <span key={r.webUrl} className="block">
+            <a href={r.webUrl} target="_blank" rel="noreferrer" className="break-all text-accent hover:underline">
+              {r.webUrl}
+            </a>
+            {r.state !== "ok" ? <RepositoryStateBadge state={r.state} short /> : null}
+          </span>
+        ))}
+      </span>
     </Td>
   );
 }
@@ -156,9 +171,9 @@ function HalfCells({ row, half, severities }: { row: SidesRow; half: "app" | "os
     const why = row.latestScanId ? "Not checked yet" : "No build yet";
     return (
       <>
-        <Td align="right" className="border-l text-text-faint" title={why}>–</Td>
+        <Td align="right" className="border-l text-text-faint" title={why} detail="skip">–</Td>
         <SeverityCells severities={severities} counts={null} title={why} detail="skip" />
-        <Td align="right" className="text-text-faint" title={why}>–</Td>
+        <Td align="right" className="text-text-faint" title={why} detail="skip">–</Td>
       </>
     );
   }
@@ -168,13 +183,14 @@ function HalfCells({ row, half, severities }: { row: SidesRow; half: "app" | "os
   const exploited = v.exploited[half];
   return (
     <>
-      <Td align="right" className="nums border-l text-text-muted">
+      <Td align="right" className="nums border-l text-text-muted" detail="skip">
         {packages === undefined ? "–" : formatNumber(packages)}
       </Td>
       <SeverityCells severities={severities} counts={counts} detail="skip" />
       <Td
         align="right"
         title="Findings known to be exploited in real attacks"
+        detail="skip"
         className={`nums ${exploited > 0 ? "font-semibold text-danger" : "text-text-faint"}`}
       >
         {formatNumber(exploited)}
@@ -202,4 +218,54 @@ export function sidesExportColumns(severities: ColumnSeverity[]): ExportColumn<S
     ...half("os", "Runtime Image"),
     { header: "Last Scan", value: (r) => exportDate(r.lastScanAt), width: 20 },
   ];
+}
+
+/** Every severity, for the row popup: it shows all four whatever the columns show. */
+const CHML: ColumnSeverity[] = ["critical", "high", "medium", "low"];
+
+const SEVERITY_NAME: Record<ColumnSeverity, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
+
+/**
+ * The row popup's Vulnerabilities tile: each severity of the current build, both halves together
+ * (what the columns show) and apart (application dependencies, base image), plus the totals,
+ * the exploited findings and the packages of each half.
+ */
+function VulnBreakdown({ counts }: { counts: ProjectInEnvironment["vulnerabilities"] }) {
+  if (!counts) return <span className="text-text-faint">Not checked: no vulnerability scan of the current build yet.</span>;
+  const n = (v: number | null | undefined, strong = false) => (
+    <span className={`nums text-right ${v ? (strong ? "font-semibold text-text-base" : "text-text-base") : "text-text-faint"}`}>
+      {v === null || v === undefined ? "-" : v.toLocaleString()}
+    </span>
+  );
+  const side = counts.bySide;
+  return (
+    <span className="grid grid-cols-[auto_auto_auto_auto] items-baseline justify-start gap-x-4 gap-y-1">
+      <span />
+      <span className="text-right text-[11px] text-text-muted">All</span>
+      <span className="text-right text-[11px] text-text-muted">App</span>
+      <span className="text-right text-[11px] text-text-muted">Base image</span>
+      {CHML.map((sev) => (
+        <span key={sev} className="contents">
+          <span className="text-text-muted">{SEVERITY_NAME[sev]}</span>
+          {n(counts[sev], sev === "critical" || sev === "high")}
+          {n(side?.app[sev])}
+          {n(side?.os[sev])}
+        </span>
+      ))}
+      <span className="col-span-full my-0.5 border-t border-border-base" />
+      <span className="text-text-muted">Findings</span>
+      {n(counts.total, true)}
+      {n(counts.app)}
+      {n(counts.os)}
+      <span className="text-text-muted" title="Findings known to be exploited in real attacks">Exploited</span>
+      {n(counts.exploited.app + counts.exploited.os, true)}
+      {n(counts.exploited.app)}
+      {n(counts.exploited.os)}
+      <span className="col-span-full my-0.5 border-t border-border-base" />
+      <span className="text-text-muted">Packages</span>
+      {n(counts.packages ? counts.packages.app + counts.packages.os : null)}
+      {n(counts.packages?.app)}
+      {n(counts.packages?.os)}
+    </span>
+  );
 }
