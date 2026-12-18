@@ -1,0 +1,88 @@
+// A fake GitLab for testing GitLab links and secret scanning in the demo: node scripts/fake-gitlab/server.mjs
+// (port 18929; the demo API reaches it as http://host.docker.internal:18929). Token "glpat-demo-readonly".
+// Git downloads are served from repos/ (made by make-repos.sh, not in git) through Git for Windows'
+// git-http-backend. Each name lives in one team group;
+// "sandbox" holds copies of a few. One repository is archived, one marked for deletion.
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+const REPOS = path.join(path.dirname(fileURLToPath(import.meta.url)), "repos");
+const GIT_CORE = "C:/Program Files/Git/ucrt64/libexec/git-core";
+const GIT_BIN = "C:/Program Files/Git/ucrt64/bin";
+// Git over HTTP (smart protocol) for repositories that exist under repos/, through git-http-backend.
+function gitHttp(req, res, pathname, search) {
+  const auth = String(req.headers.authorization ?? "");
+  const pass = auth.startsWith("Basic ") ? Buffer.from(auth.slice(6), "base64").toString().split(":").slice(1).join(":") : "";
+  if (pass !== "glpat-demo-readonly") { res.writeHead(401, { "www-authenticate": 'Basic realm="GitLab"' }); return res.end("HTTP Basic: Access denied"); }
+  const child = spawn(path.join(GIT_CORE, "git-http-backend.exe"), [], { env: {
+    ...process.env, PATH: `${GIT_BIN};${GIT_CORE};${process.env.PATH}`, GIT_PROJECT_ROOT: REPOS, GIT_HTTP_EXPORT_ALL: "1",
+    PATH_INFO: pathname, REQUEST_METHOD: req.method, QUERY_STRING: search.replace(/^\?/, ""),
+    CONTENT_TYPE: req.headers["content-type"] ?? "", HTTP_CONTENT_ENCODING: req.headers["content-encoding"] ?? "",
+    GIT_PROTOCOL: req.headers["git-protocol"] ?? "", REMOTE_USER: "svc-sbom-reader", REMOTE_ADDR: "127.0.0.1",
+    ...(req.headers["content-length"] ? { CONTENT_LENGTH: req.headers["content-length"] } : {}) } });
+  req.pipe(child.stdin);
+  let head = Buffer.alloc(0), sent = false;
+  child.stdout.on("data", (chunk) => {
+    if (sent) return res.write(chunk);
+    head = Buffer.concat([head, chunk]);
+    const end = head.indexOf("\r\n\r\n");
+    if (end < 0) return;
+    const headers = {}; let status = 200;
+    for (const line of head.subarray(0, end).toString().split("\r\n")) {
+      const i = line.indexOf(":"); const k = line.slice(0, i).trim(); const v = line.slice(i + 1).trim();
+      if (k.toLowerCase() === "status") status = Number(v.split(" ")[0]); else headers[k] = v;
+    }
+    res.writeHead(status, headers); sent = true; res.write(head.subarray(end + 4));
+  });
+  child.stderr.on("data", (d) => console.log("backend:", String(d).trim()));
+  child.on("close", () => res.end());
+}
+const groups = ["payments", "storefront", "platform", "data", "identity", "mobile"];
+const names = ["billing-service", "ingress-router", "ops-dashboards", "analytics-store", "session-cache", "reporting-worker", "auth-gateway", "orders-api", "search-indexer", "customer-portal", "fraud-rules-engine", "notification-relay", "identity-provider", "static-assets", "legacy-billing-portal", "event-bus", "marketing-site", "partner-portal", "ledger-db", "checkout-web", "catalogue-service", "pricing-engine", "invoice-renderer", "billing-reconciler", "billing-exports", "billing-ui", "cart-service", "shipping-api", "payments-api", "payments-worker", "risk-scoring-svc", "legacy-reporting", "metrics-collector", "edge-proxy", "orders-db", "webhooks-dispatcher", "ml-feature-store"];
+const projects = [];
+let id = 4100;
+const add = (g, n, extra = {}) => {
+  const day = 1 + (id % 17);
+  projects.push({ id, name: n, path_with_namespace: `${g}/${n}`, web_url: `https://gitlab.corp.example/${g}/${n}`,
+    description: id % 3 === 0 ? null : `${n.replace(/-/g, " ")} for the ${g} team`, default_branch: id % 5 === 0 ? "master" : "main",
+    last_activity_at: `2026-${id % 2 ? "11" : "12"}-${String(day).padStart(2, "0")}T09:00:00Z`, archived: false, ...extra });
+  id++;
+};
+names.forEach((n, i) => add(groups[i % groups.length], n,
+  n === "legacy-reporting" ? { archived: true } : n === "orders-db" ? { marked_for_deletion_on: "2027-01-07" } : {}));
+for (const n of ["billing-service", "checkout-web", "identity-provider", "payments-worker", "event-bus"]) add("sandbox", n, { description: "Experiments" });
+for (let i = 0; i < 120; i++) add(groups[i % 6], `tool-${String(i).padStart(3, "0")}`);
+let count = 0;
+http.createServer((req, res) => {
+  count++;
+  const url = new URL(req.url, "http://x");
+  console.log(`#${count} ${req.method} ${url.pathname}${url.search}`);
+  if (/\.git\/(info\/refs|git-upload-pack)$/.test(url.pathname)) return gitHttp(req, res, url.pathname, url.search);
+  const json = (s, b, h = {}) => { res.writeHead(s, { "content-type": "application/json", ...h }); res.end(JSON.stringify(b)); };
+  if (req.headers["private-token"] !== "glpat-demo-readonly") return json(401, { message: "401 Unauthorized" });
+  const p = url.pathname.replace(/^\/api\/v4/, "");
+  if (p === "/version") return json(200, { version: "17.6.1-ee" });
+  if (p === "/personal_access_tokens/self") return json(200, { scopes: ["read_api", "read_repository"], expires_at: "2027-12-31" });
+  if (p === "/user") return json(200, { username: "svc-sbom-reader" });
+  if (p === "/projects") {
+    const q = (url.searchParams.get("search") ?? "").toLowerCase();
+    const per = Number(url.searchParams.get("per_page") ?? 20), page = Number(url.searchParams.get("page") ?? 1);
+    const hits = projects.filter((x) => x.name.includes(q));
+    const slice = hits.slice((page - 1) * per, page * per);
+    return json(200, slice, { "x-total": String(hits.length), "x-next-page": page * per < hits.length ? String(page + 1) : "" });
+  }
+  const commit = p.match(/^\/projects\/(\d+)\/repository\/commits\/([0-9a-f]+)$/);
+  if (commit) {
+    const repo = projects.find((x) => x.id === Number(commit[1]));
+    // Built commits live in the team repository, never in the sandbox copy.
+    return repo && !repo.path_with_namespace.startsWith("sandbox/") ? json(200, { id: commit[2] }) : json(404, { message: "404 Commit Not Found" });
+  }
+  const m = p.match(/^\/projects\/([^/]+)$/);
+  const key = m ? decodeURIComponent(m[1]) : null;
+  const one = projects.find((x) => String(x.id) === key || x.path_with_namespace === key);
+  if (!one) return json(404, { message: "404 Project Not Found" });
+  const stats = url.searchParams.get("statistics") === "true" ? { statistics: { repository_size: existsSync(path.join(REPOS, one.path_with_namespace + ".git")) ? 48_000 + one.id : 0 } } : {};
+  return json(200, { ...one, ...stats });
+}).listen(18929, "0.0.0.0", () => console.log(`fake GitLab on 18929 with ${projects.length} repositories`));

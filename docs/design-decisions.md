@@ -107,6 +107,48 @@ orphaned blob is just garbage for the retention sweep to collect.
 
 ---
 
+## Secret scanning
+
+**No copy of any code is kept.** A scan asks `git ls-remote` for the newest commit and downloads
+nothing when it has not moved; otherwise it clones into a temporary folder (only the commits since
+the last scan, after the first time), runs gitleaks and deletes the folder. Keeping mirrors would make
+scans faster but would turn the platform into a second store of every repository's code, with
+everything that implies for access and backups. With thousands of repositories, most have no new
+commit on a given night, so the check costs one small request each.
+
+**The secret is never stored.** A SHA-256 of it recognizes the same value in other repositories (and
+lets one decision cover them all); a masked hint (a prefix such as `glpa`, then dots, then two
+characters) lets a person recognize which key it is. The Excel export carries the same, never the
+value.
+
+**Nothing in a repository can hide a secret.** gitleaks honors `gitleaks:allow` comments, a
+`.gitleaksignore` and a `.gitleaks.toml` in the repository. All three are under the control of
+whoever committed the secret, so the platform reports such findings anyway, marked, with who added
+the allow and in which commit, and never lets the repository's files change the rules. The rules are
+set in one place, by administrators.
+
+**False positives are hidden, not dropped.** Rules turned off, skipped paths and test folders set
+`hidden_by` on findings that are kept: loosening the rules brings them back at once, without a scan,
+and the Overview says how many are hidden. Only placeholder words go to gitleaks itself (it is the
+only one that sees the secret), so they affect later scans only. Skipping test folders is offered but
+off by default: real keys end up in tests too, and marking them Test data with a reason keeps a
+record.
+
+**One finding per repository, rule, file and secret**, however many commits touch it, with the
+oldest commit as "introduced by". A secret moved to another file is a new finding; the same value is
+linked by its hash.
+
+**Who sees findings is a setting**, because secrets are more sensitive than vulnerabilities: by
+default administrators and the chosen roles on the projects they can open; or administrators only.
+A repository linked to no project is for administrators. Decisions are for administrators and the
+leads of the project's squads; deciding "for every repository with this value" is for
+administrators only, because it reaches projects a lead cannot see.
+
+**Scans run inside the API process**, a few at a time from a queue in the database (survives a
+restart), rather than in a container of their own as first planned: git and gitleaks are separate
+processes already, the limits (size, time, how many at once) keep the load bounded, and one fewer
+container keeps the offline install simple. Worth revisiting if scanning ever slows the pages.
+
 ## Capacity notes
 
 At roughly 1000 projects building a few times a day:
@@ -141,6 +183,10 @@ At roughly 1000 projects building a few times a day:
   outbound mail is the monthly report and the malicious-package alert, each to a
   recipient list configured on purpose, and a deployment that leaves mail
   unconfigured never connects to a relay.
+- **Secret scanning extras, for now**: a Trends page, a one-off scan of any repository address,
+  limiting scans to chosen GitLab groups, checking whether a found key still works, and revoking
+  keys automatically. Verifying a key means using it against its service, which this platform
+  should not do on its own.
 - **Self-service signup with access.** Password accounts are created by an admin
   only. Single sign-on can create an account on first sign-in, but that account
   reaches nothing until an admin grants it something or adds it to a squad.

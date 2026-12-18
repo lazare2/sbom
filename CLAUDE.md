@@ -8,7 +8,7 @@ which files to touch for common changes. Other documents, when needed:
 
 - [docs/development.md](docs/development.md): running, the demo, testing, known traps
 - [docs/features.md](docs/features.md): every page. [docs/access.md](docs/access.md): roles and access
-- [docs/scanning.md](docs/scanning.md): scanners, merging, accepted risks, malicious packages
+- [docs/scanning.md](docs/scanning.md): scanners, merging, accepted risks, malicious packages, secret scanning
 - [docs/api.md](docs/api.md): addresses, tokens, upload rules. [docs/design-decisions.md](docs/design-decisions.md)
 - [CHANGELOG.md](CHANGELOG.md): every release since 0.8.0, newest first
 - [deploy/README.md](deploy/README.md): servers, Active Directory. [RELEASING.md](RELEASING.md): releases
@@ -30,6 +30,11 @@ which files to touch for common changes. Other documents, when needed:
 - `packages/api/src/services/scanner`: Grype, Trivy, OSV, Xray, and merging their answers.
 - `packages/api/src/modules/directory`: Active Directory (`ldap-connector.ts`, `sync.service.ts`,
   `links.service.ts`).
+- `packages/api/src/modules/repositories`: GitLab servers, project links, the nightly check
+  (`gitlab-client.ts` is every GitLab call).
+- `packages/api/src/modules/secrets`: secret scanning (`git-scan.ts` one scan, `secrets.service.ts`
+  settings, rules, queue, storing; `secrets-read.service.ts` what the pages read). Web:
+  `pages/SecretsPages.tsx`, `pages/admin/AdminSecretScanningPage.tsx`.
 - `packages/web/src/pages`, `components/ui.tsx`, `lib/queries.ts`: the web app.
 
 ## Words
@@ -53,6 +58,13 @@ figures appear only when an environment is named.
   told `environment=`. A new `app_name` creates the project platform-wide, waiting for an
   administrator's confirmation.
 - Both can be renamed; the secret stays.
+
+**Secrets.** Since 0.10.0 a second area, switched with **SBOM | Secrets** at the top: findings of
+gitleaks in GitLab repositories linked to projects. Not tied to an environment (the picker is hidden
+there). The secret is never stored, only a hash and a masked hint, and no code is kept. Nothing in a
+repository can hide a finding (`gitleaks:allow`, its `.gitleaksignore` and `.gitleaks.toml` are
+reported or ignored). Detection rules hide false positives reversibly (`hidden_by`); hidden findings
+count nowhere.
 
 **Squads from Active Directory.** A regex rule names the AD groups that are squads; matching groups
 wait for approval, then feed a squad. Members are matched to existing accounts by email (or UPN);
@@ -88,6 +100,7 @@ docker start sbom-envdev-db              # demo database
 bash scripts/demo-api.sh --build         # demo API from this checkout, http://127.0.0.1:3310
 cd packages/web && npx vite --config vite.envdemo.config.ts   # demo web, http://localhost:5190
 bash scripts/demo-stop.sh                # stop the demo (and only the demo) when done
+bash scripts/fake-gitlab/make-repos.sh && node scripts/fake-gitlab/server.mjs   # fake GitLab for secret scanning (port 18929)
 ```
 
 Demo login: `admin@demo.local` / `Demo-Password-2026!`. Before calling a screen change done, look at it
@@ -108,7 +121,9 @@ known noise.
   owner's **real local installation**. Do not change, restart or test on it. Use the demo.
 - Do not stop other Docker containers on this PC; they belong to other work.
 - Commit, push and release only when asked. Work on a branch, not on `main`.
-- Never put passwords or tokens in files that are in git. `var/` and `.env` are ignored.
+- Never put passwords or tokens in files that are in git. `var/` and `.env` are ignored. Not even
+  made-up ones in tests: GitHub's push protection refuses token-shaped text. Build fake tokens at run
+  time (`["glpat", "..."].join("-")`).
 - Database changes must keep existing data: servers upgrade in place.
 - No backticks in comments inside `` sql`...` ``. `.ps1` files with non-ASCII text need a UTF-8 BOM.
 - The working copy has Windows line endings: edit with tools that keep them.

@@ -51,6 +51,8 @@ project ──< project_instance >── environment
 | `vuln_snapshot_day`, `vuln_finding_span` | Nightly history behind the Analytics report. |
 | `user`, `squad`, `tribe`, `project_group` and their link tables | People and what they can reach. |
 | `setting` | Everything an administrator can change at runtime. |
+| `repository_server`, `project_repository`, `repository_link_suggestion` | GitLab servers (token sealed), project-to-repository links by GitLab's numeric id, suggested links. |
+| `secret_repository`, `secret_scan_run`, `secret_finding` | Secret scanning: repositories in scope and their last scan, the scan queue, and findings (a hash and a masked hint, never the secret). Not tied to an environment. |
 
 The full schema is `packages/api/src/db/schema.ts`; migrations are in `packages/api/drizzle`.
 
@@ -83,6 +85,7 @@ Switching one off hides it and pauses its jobs. Its data stays.
 | `organisation` | Groups (shown as "Organization"; the id keeps the old spelling because servers store it) | yes |
 | `directory` | Squad members from Active Directory | yes, off at first |
 | `repositories` | GitLab servers and searching their repositories | no: nothing reaches a server until one is added |
+| `secrets` | Secret scanning of GitLab repositories with gitleaks, and the Secrets area | yes, off at first |
 
 The server's list is `modules/platform/index.ts`; the web app's list, with the same ids, is
 `packages/web/src/modules/index.tsx`. Menus, routes and admin pages are built from them.
@@ -179,6 +182,28 @@ survives moves) and makes suggestions (`repository_link_suggestion`). Project an
 the scheduled check (the module's job, a timer that looks once a minute whether it is due; settings and
 last run in the `setting` row `repositories.check`).
 The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `components/PartsLayout.tsx`.
+
+**Secret scanning**: `modules/secrets`.
+- `git-scan.ts` is one scan of one repository, start to finish: `ls-remote`, a clone into a temporary
+  folder (only new commits after the first time), the repository's own `.gitleaks.toml` and
+  `.gitleaksignore` set aside, gitleaks over history and current files with the platform's rules
+  file, `gitleaks:allow` and ignore-list entries traced to who added them, the folder deleted. Secrets
+  become `secretHash` and `maskSecret` here and go no further.
+- `secrets.service.ts` (`SecretScanningService`): the switch, settings (`secrets.config`), detection
+  rules (`secrets.rules`, applied as `secret_finding.hidden_by`), who may see (`access`), which
+  repositories are in scope (`syncScope`), the queue (`secret_scan_run`, a 15-second tick, a few at a
+  time) and storing findings (`store`, one upsert keyed on repository, rule, file and hash).
+- `secrets-read.service.ts` (`SecretsReadService`): everything the pages read, each query limited by
+  `visibleRepo` (administrators everything, others repositories linked to projects they can open),
+  and decisions (`decide`, including "everywhere").
+- `secrets.routes.ts`: `/admin/secrets` (settings, rules, preview, scan all), `/secrets-access` (may
+  this person see the area), `/secrets/...` (the pages). `module.ts` wires them and the job.
+- Schemas in `packages/shared/src/schemas/secrets.ts`. Web: `pages/SecretsPages.tsx` (every Secrets
+  page and the finding popup), `pages/admin/AdminSecretScanningPage.tsx` (settings and Detection
+  Rules), the SBOM | Secrets switch and menu in `components/Layout.tsx`.
+- gitleaks and git are found like the scanners (`GITLEAKS_TOOL`, `GIT_TOOL` in
+  `services/scanner/grype-binary.ts`); the Dockerfile installs both. Test with the fake GitLab, see
+  [development.md](development.md#trying-secret-scanning).
 
 **Another scanner**: an adapter in `services/scanner`, added to the list in
 `modules/vulnerabilities/services.ts`.
