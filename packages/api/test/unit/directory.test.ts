@@ -479,7 +479,7 @@ describe("searching the directory", () => {
       // This address's account belongs to a different directory person: not Bob's.
       { id: "u-other", email: "bob@corp.example", directory_id: "ad-someone-else" },
     ]);
-    const { people } = await svc.search("corp");
+    const { items: people } = (await svc.search("corp")).people;
     expect(people.map((p) => [p.login, p.account?.id ?? null])).toEqual([
       ["alice", "u-alice"],
       ["bob", null],
@@ -490,11 +490,44 @@ describe("searching the directory", () => {
 
   it("gives each group its squad, or its place on the waiting list", async () => {
     const svc = await searching([]);
-    const { groups } = await svc.search("adm");
+    const { items: groups } = (await svc.search("adm")).groups;
     expect(groups.map((g) => [g.name, g.squad?.name ?? null, g.waiting])).toEqual([
       ["adm-payments", "Payments", null],
       ["adm-ledger", null, "waiting"],
     ]);
+  });
+
+  it("pages the matches 20 at a time and asks the directory once per search", async () => {
+    const { DirectoryLinksService } = await import("../../src/modules/directory/links.service.js");
+    let reads = 0;
+    const people = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ id: `ad-${i}`, email: null, name: `P${String(i).padStart(4, "0")}`, enabled: true, login: `p${i}` }));
+    let size = 60;
+    const connector = {
+      findPeople: async () => {
+        reads++;
+        return people(size);
+      },
+      findGroups: async () => [],
+    };
+    const svc = new DirectoryLinksService({
+      db: { execute: async () => ({ rows: [] }) } as never,
+      audit: {} as never,
+      directory: { enabled: async () => true, connector: async () => connector } as never,
+      sync: {} as never,
+    });
+    const first = (await svc.search("p")).people;
+    expect([first.items.length, first.page, first.total, first.more]).toEqual([20, 1, 60, false]);
+    const third = (await svc.search("P", { peoplePage: 3 })).people;
+    expect([third.items.length, third.items[0]!.login, third.page]).toEqual([20, "p40", 3]);
+    // Past the end: the last page.
+    expect((await svc.search("p", { peoplePage: 99 })).people.page).toBe(3);
+    expect(reads).toBe(1);
+
+    size = 5001;
+    const many = (await svc.search("big")).people;
+    expect([many.total, many.more]).toEqual([5000, true]);
+    expect((await svc.search("big", { peoplePage: 250 })).people.items.length).toBe(20);
   });
 });
 

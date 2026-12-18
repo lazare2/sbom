@@ -496,8 +496,12 @@ It is the **Directory** module, off until you switch it on (Admin → People & a
   members, as *In AD only*: *never signed in* (they get an account at their first sign-in),
   *joins at next sync*, or *email taken* (an account here has their email but belongs to another AD
   person; the sync plan shows it). Members who have an account but never signed in are marked too.
-- **The search field at the top of the Directory page** (once a connection is saved) finds people (by name, email or
-  sign-in name) and groups in AD, at most 25 of each. A person shows whether they have an account
+- **The Directory page** lists its parts on the left (Search, Connection, Use The Directory, Sign In
+  With AD Password, Squad Groups, Waiting For Approval, Sync), each with its status, and shows the
+  chosen one on the right. The address remembers it (`?part=sync`).
+- **Search** (once a connection is saved) finds people (by name, email or sign-in name) and groups
+  in AD. Each list shows 20 at a time with pages; up to 5,000 matches are listed, past that the
+  screen asks for a narrower search. Turning pages does not ask AD again. A person shows whether they have an account
   here and when they last signed in, their AD groups (nested ones included) and their squads here.
   A group shows its squad or its place on the waiting list, and everybody in it. Administrators
   only.

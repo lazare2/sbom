@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { useSearchParams } from "react-router";
 import {
   defaultDirectoryPort,
   type DirectoryConnectionInput,
@@ -6,6 +8,7 @@ import {
   type DirectoryEmailAttribute,
   type DirectoryGroupCandidate,
   type DirectoryGroupHit,
+  type DirectoryHitPage,
   type DirectoryPersonHit,
   type DirectorySecurity,
   type DirectorySyncPerson,
@@ -45,39 +48,80 @@ import {
   LoadingBlock,
   Mono,
   PageHeader,
+  Pagination,
   Select,
   Textarea,
   TextInput,
 } from "../../components/ui.tsx";
 
-/** A part of the Directory page: collapsed until opened, with a one-line status in its header. */
+/**
+ * The page's two columns: the list of parts on the left and the chosen part on the right. Each
+ * part (a Section) puts its entry into the list and, when chosen, its body into the pane. The parts
+ * stay mounted while another is shown, so a half-filled form keeps what was typed.
+ */
+interface Panes {
+  selected: string;
+  select: (id: string) => void;
+  list: HTMLElement | null;
+  pane: HTMLElement | null;
+}
+const PanesContext = createContext<Panes | null>(null);
+
+/** The parts in list order: the address remembers the chosen one as ?part=. */
+const PARTS = ["search", "connection", "switch", "password", "rule", "waiting", "sync"] as const;
+type Part = (typeof PARTS)[number];
+
+/** One part of the Directory page: an entry in the list on the left, its body on the right when chosen. */
 function Section(props: {
+  id: Part;
   title: string;
   subtitle: React.ReactNode;
   summary?: React.ReactNode;
-  defaultOpen?: boolean;
-  children: React.ReactNode;
+  /** Greyed in the list: what has to happen before this part can be used. */
+  unavailable?: string;
+  children?: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(props.defaultOpen ?? false);
+  const panes = useContext(PanesContext);
+  if (!panes?.list || !panes.pane) return null;
+  const active = panes.selected === props.id;
   return (
-    <Card>
-      <div className={`flex items-center gap-2 px-4 py-3 ${open ? "border-b border-border-base" : ""}`}>
+    <>
+      {createPortal(
         <button
           type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          aria-current={active ? "true" : undefined}
+          onClick={() => panes.select(props.id)}
+          style={{ order: PARTS.indexOf(props.id) }}
+          className={`flex w-full min-w-0 flex-col items-start gap-0.5 rounded-md px-3 py-2.5 text-left transition-colors ${
+            active ? "bg-accent-subtle" : "hover:bg-bg-subtle"
+          }`}
         >
-          <span aria-hidden className={`inline-block w-3 text-xs text-text-muted transition-transform ${open ? "rotate-90" : ""}`}>
-            ▶
+          <span
+            className={`text-sm font-medium ${active ? "text-accent" : props.unavailable ? "text-text-faint" : "text-text-base"}`}
+          >
+            {props.title}
           </span>
-          <h2 className="shrink-0 text-sm font-semibold text-text-base">{props.title}</h2>
-          {props.summary ? <span className="min-w-0 truncate text-xs text-text-muted">{props.summary}</span> : null}
-        </button>
-        <InfoTip>{props.subtitle}</InfoTip>
-      </div>
-      {open ? <div className="pt-3">{props.children}</div> : null}
-    </Card>
+          <span className="flex max-w-full min-w-0 items-center gap-1 truncate text-xs text-text-muted">
+            {props.unavailable ? <span className="text-text-faint">{props.unavailable}</span> : props.summary}
+          </span>
+        </button>,
+        panes.list,
+      )}
+      {active
+        ? createPortal(
+            <Card>
+              <div className="flex items-center gap-2 border-b border-border-base px-4 py-3">
+                <h2 className="min-w-0 flex-1 text-sm font-semibold text-text-base">{props.title}</h2>
+                <InfoTip>{props.subtitle}</InfoTip>
+              </div>
+              <div className="pt-3">
+                {props.unavailable ? <p className="p-4 pt-0 text-sm text-text-muted">{props.unavailable}.</p> : props.children}
+              </div>
+            </Card>,
+            panes.pane,
+          )
+        : null}
+    </>
   );
 }
 
@@ -105,6 +149,24 @@ function connectionSummary(
  */
 export function AdminDirectoryPage() {
   const settings = useDirectorySettings();
+  const [params, setParams] = useSearchParams();
+  const [list, setList] = useState<HTMLElement | null>(null);
+  const [pane, setPane] = useState<HTMLElement | null>(null);
+  const connected = !!settings.data?.connection;
+  const enabled = settings.data?.enabled ?? false;
+  const asked = params.get("part");
+  // Searching is what the page is opened for most, once there is a connection to search.
+  const selected: Part = PARTS.includes(asked as Part) ? (asked as Part) : connected ? "search" : "connection";
+  const select = (id: string) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.set("part", id);
+        return next;
+      },
+      { replace: true },
+    );
+  const needsOn = "Switch the directory on first";
   return (
     <div className="space-y-4">
       <PageHeader
@@ -116,16 +178,29 @@ export function AdminDirectoryPage() {
       ) : settings.error ? (
         <ErrorBanner error={settings.error} onRetry={() => void settings.refetch()} />
       ) : (
-        <>
-          {/* First: looking someone up is what the page is opened for most, once it is set up. */}
-          {settings.data?.connection ? <SearchCard /> : null}
+        <PanesContext.Provider value={{ selected, select, list, pane }}>
+          <div className="grid items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+            <Card>
+              <nav ref={setList} aria-label="Directory" className="flex flex-col gap-0.5 p-1.5" />
+            </Card>
+            <div ref={setPane} className="min-w-0" />
+          </div>
+          {connected ? (
+            <SearchCard />
+          ) : (
+            <Section id="search" title="Search" subtitle="Find people and groups in AD." unavailable="Save a connection first" />
+          )}
           <ConnectionCard />
           <SwitchCard />
           <PasswordSignInCard />
-          {settings.data?.enabled ? <RuleCard /> : null}
-          {settings.data?.enabled ? <WaitingCard /> : null}
-          {settings.data?.enabled ? <SyncCard /> : null}
-        </>
+          {enabled ? <RuleCard /> : <Section id="rule" title="Squad Groups" subtitle="Which AD groups are squads." unavailable={needsOn} />}
+          {enabled ? (
+            <WaitingCard />
+          ) : (
+            <Section id="waiting" title="Waiting For Approval" subtitle="AD groups that match the rule and have no squad yet." unavailable={needsOn} />
+          )}
+          {enabled ? <SyncCard /> : <Section id="sync" title="Sync" subtitle="Linked squads get their AD groups' members." unavailable={needsOn} />}
+        </PanesContext.Provider>
       )}
     </div>
   );
@@ -218,10 +293,10 @@ function ConnectionCard() {
 
   return (
     <Section
+      id="connection"
       title="Active Directory Connection"
       subtitle={"A read-only service account is enough: the platform never changes anything in the directory."}
       summary={connectionSummary(stored, settings.data?.lastTest ?? null)}
-      defaultOpen={!stored}
     >
       <div className="space-y-4 p-4 pt-0">
         <FormRow
@@ -409,6 +484,7 @@ function SwitchCard() {
   const configured = settings.data?.connection !== null && settings.data?.connection !== undefined;
   return (
     <Section
+      id="switch"
       title="Use The Directory"
       subtitle={"Off until you switch it on. Off, nothing reads the directory and squads stay exactly as they are."}
       summary={enabled ? <Badge tone="ok">On</Badge> : <Badge tone="neutral">Off</Badge>}
@@ -451,6 +527,7 @@ function PasswordSignInCard() {
   );
   return (
     <Section
+      id="password"
       title="Sign In With AD Password"
       subtitle={
         "People sign in on the login form with their Windows user name (alice, CORP\\alice or their email) and AD password. " +
@@ -496,38 +573,45 @@ function PasswordSignInCard() {
 }
 
 /**
- * Searches AD live for people and groups, and shows what each is here. Always open, at the top:
- * a search field behind a section to unfold was one click too many for the page's commonest use.
+ * Searches AD live for people and groups, and shows what each is here. People and groups each
+ * page on their own, 20 at a time; the server reads the matches once and keeps them while pages
+ * are turned.
  */
 function SearchCard() {
   const [q, setQ] = useState("");
   const term = useDebounced(q, 300);
-  const found = useDirectorySearch(term);
+  const [peoplePage, setPeoplePage] = useState(1);
+  const [groupsPage, setGroupsPage] = useState(1);
+  const found = useDirectorySearch(term, peoplePage, groupsPage);
   const [open, setOpen] = useState<{ kind: "person" | "group"; id: string } | null>(null);
-  const people = found.data?.people ?? [];
-  const groups = found.data?.groups ?? [];
+  const people = found.data?.people;
+  const groups = found.data?.groups;
   return (
-    <Card>
-      <div className="space-y-3 p-4">
+    <Section id="search" title="Search" subtitle="Finds people and groups in AD as you type, and shows what each is here." summary="People and groups in AD">
+      <div className="space-y-3 p-4 pt-0">
         <TextInput
           value={q}
           onChange={(v) => {
             setQ(v);
+            setPeoplePage(1);
+            setGroupsPage(1);
             setOpen(null);
           }}
           placeholder="Search the directory: name, email, sign-in name or group"
           ariaLabel="Search the directory"
         />
-        {term.trim().length < 2 ? null : found.isLoading ? (
+        {term.trim().length < 2 ? (
+          <p className="text-sm text-text-muted">Type at least two letters.</p>
+        ) : found.isLoading ? (
           <LoadingBlock />
         ) : found.error ? (
           <ErrorBanner error={found.error} onRetry={() => void found.refetch()} />
-        ) : people.length + groups.length === 0 ? (
+        ) : !people || !groups || people.total + groups.total === 0 ? (
           <p className="text-sm text-text-muted">Nobody and no group matches “{term.trim()}”.</p>
         ) : (
-          <div className="grid gap-4 lg:grid-cols-2">
-            <HitList title={`People (${people.length}${people.length === 25 ? "+" : ""})`}>
-              {people.map((p) => (
+          <div className="grid items-start gap-4 xl:grid-cols-2">
+            <HitList title="People" hits={people} onPage={setPeoplePage} fetching={found.isFetching}>
+              {people.items.map((p) => (
                 <HitRow
                   key={p.id}
                   active={open?.id === p.id}
@@ -538,8 +622,8 @@ function SearchCard() {
                 />
               ))}
             </HitList>
-            <HitList title={`Groups (${groups.length}${groups.length === 25 ? "+" : ""})`}>
-              {groups.map((g) => (
+            <HitList title="Groups" hits={groups} onPage={setGroupsPage} fetching={found.isFetching}>
+              {groups.items.map((g) => (
                 <HitRow
                   key={g.id}
                   active={open?.id === g.id}
@@ -555,20 +639,45 @@ function SearchCard() {
         {open?.kind === "person" ? <PersonDetail id={open.id} onGroup={(id) => setOpen({ kind: "group", id })} /> : null}
         {open?.kind === "group" ? <GroupDetail id={open.id} onPerson={(id) => setOpen({ kind: "person", id })} /> : null}
       </div>
-    </Card>
+    </Section>
   );
 }
 
-function HitList({ title, children }: { title: string; children: React.ReactNode }) {
-  const items = Array.isArray(children) ? children : [children];
+/** One list of matches with its count, its page of rows, and the pages under it. */
+function HitList(props: {
+  title: string;
+  hits: DirectoryHitPage<unknown>;
+  onPage: (page: number) => void;
+  fetching: boolean;
+  children: React.ReactNode;
+}) {
+  const { hits } = props;
+  const pages = Math.max(1, Math.ceil(hits.total / hits.pageSize));
   return (
-    <div>
-      <div className="mb-1 text-xs font-semibold tracking-wide text-text-muted uppercase">{title}</div>
-      {items.length === 0 ? (
+    <div className="min-w-0">
+      <div className="mb-1 text-xs font-semibold tracking-wide text-text-muted uppercase">
+        {props.title} ({hits.more ? `more than ${hits.total.toLocaleString()}` : hits.total.toLocaleString()})
+      </div>
+      {hits.total === 0 ? (
         <p className="text-xs text-text-faint">None.</p>
       ) : (
-        <ul className="max-h-80 divide-y divide-border-base overflow-auto rounded-md border border-border-base">{children}</ul>
+        <div className="rounded-md border border-border-base">
+          <ul className="divide-y divide-border-base">{props.children}</ul>
+          <Pagination
+            page={hits.page}
+            pageSize={hits.pageSize}
+            total={hits.total}
+            totalPages={pages}
+            onPageChange={props.onPage}
+            isFetching={props.fetching}
+          />
+        </div>
       )}
+      {hits.more ? (
+        <p className="mt-1 text-xs text-warn">
+          Only the first {hits.total.toLocaleString()} are listed. Type more of the name to narrow the search.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -741,6 +850,7 @@ function RuleCard() {
 
   return (
     <Section
+      id="rule"
       title="Squad Groups"
       subtitle={"Which AD groups are squads. Groups that match wait below for your approval; none becomes a squad on its own."}
       summary={stored.groupPattern ? <>Rule <Mono>{stored.groupPattern}</Mono></> : "No rule: squads are linked by hand only"}
@@ -816,6 +926,7 @@ function WaitingCard() {
   const hidden = dismissed.data ?? [];
   return (
     <Section
+      id="waiting"
       title="Waiting For Approval"
       subtitle={"AD groups that match the rule and have no squad yet. A squad made here starts in no tribe; add it to one under Squads."}
       summary={list.length ? <Badge tone="warn">{list.length} waiting</Badge> : "Nothing waiting"}
@@ -955,6 +1066,7 @@ function SyncCard() {
     : "";
   return (
     <Section
+      id="sync"
       title="Sync"
       subtitle={`Linked squads get their AD groups' members${every ? `, ${every}` : ""}, and each person's squads are updated when they sign in.`}
       summary={last ? `Last run ${new Date(last.at).toLocaleString()} · ${last.status.replace(/_/g, " ")}` : "Not run yet"}

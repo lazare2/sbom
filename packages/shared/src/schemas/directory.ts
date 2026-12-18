@@ -381,8 +381,16 @@ export type ApproveDirectoryGroup = z.infer<typeof approveDirectoryGroupSchema>;
 // Searching the directory
 // ---------------------------------------------------------------------------------------------
 
+/** Rows on one page of directory search results. */
+export const DIRECTORY_SEARCH_PAGE_SIZE = 20;
+/** The most matches one search reads from the directory; past it the screen asks for a narrower search. */
+export const DIRECTORY_SEARCH_MAX = 5000;
+
 export const directorySearchSchema = z.object({
   q: z.string().trim().min(2, "at least two characters").max(100),
+  /** Which page of people, and of groups, counted from 1. Each list pages on its own. */
+  peoplePage: z.coerce.number().int().min(1).max(1000).default(1),
+  groupsPage: z.coerce.number().int().min(1).max(1000).default(1),
 });
 
 /** The account here a directory person is matched to, if any. */
@@ -408,9 +416,21 @@ export interface DirectoryGroupHit extends DirectoryGroup {
   waiting: "waiting" | "dismissed" | null;
 }
 
+/** One page of a search's matches. */
+export interface DirectoryHitPage<T> {
+  items: T[];
+  /** The page shown, counted from 1. Past the last page, the last page is shown. */
+  page: number;
+  pageSize: number;
+  /** Matches found, at most DIRECTORY_SEARCH_MAX. */
+  total: number;
+  /** More matched than DIRECTORY_SEARCH_MAX: only the first ones are listed. */
+  more: boolean;
+}
+
 export interface DirectorySearchResult {
-  people: DirectoryPersonHit[];
-  groups: DirectoryGroupHit[];
+  people: DirectoryHitPage<DirectoryPersonHit>;
+  groups: DirectoryHitPage<DirectoryGroupHit>;
 }
 
 /** One person: their groups in the directory, and their squads here. */

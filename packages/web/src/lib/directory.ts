@@ -186,11 +186,16 @@ export function useDismissCandidate() {
 }
 
 /** People and groups in the directory whose names contain `q` (two characters or more). */
-export function useDirectorySearch(q: string) {
+export function useDirectorySearch(q: string, peoplePage = 1, groupsPage = 1) {
   const term = q.trim();
   return useQuery({
-    queryKey: ["admin", "directory", "search", term],
-    queryFn: async () => api.get<DirectorySearchResult>(`/admin/directory/search?q=${encodeURIComponent(term)}`),
+    queryKey: ["admin", "directory", "search", term, peoplePage, groupsPage],
+    queryFn: async () =>
+      api.get<DirectorySearchResult>(
+        `/admin/directory/search?q=${encodeURIComponent(term)}&peoplePage=${peoplePage}&groupsPage=${groupsPage}`,
+      ),
+    // Turning a page keeps the rows on screen until the next page arrives; a new search does not.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[3] === term ? previous : undefined),
     enabled: term.length >= 2,
     retry: false,
   });
