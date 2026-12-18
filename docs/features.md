@@ -239,7 +239,7 @@ How scans work: [scanning.md](scanning.md#secret-scanning).
 
 | Page | What it shows |
 |---|---|
-| My Teams' Secrets | The Overview for the projects of your own squads and tribes |
+| My Teams | The Overview for the projects of your own squads and tribes |
 | Overview | Open findings, in current code, known formats, projects affected, allowed in code (each opens the findings behind it); New and Closed per month and in the last 30 days; Scan Coverage (in scope, scanned, waiting, failed, too large: not scanned is never counted as clean); the projects ranked by open findings in the current code, numbered, 10 per page, with Last Scan. A project opens its own page |
 | Findings | One row per secret, file and rule: rule (known format or generic match, allowed in code), project and repository, folder and file with the masked hint, line, current code or history only, who introduced it and when, state. Filters, search, and **Export N rows** (Excel, every row matching the filters, with the full file path and a link to the line in GitLab; never the secret). The filters live in the address |
 | Projects | Every project with scanned repositories, searchable, 25 per page, exportable |
