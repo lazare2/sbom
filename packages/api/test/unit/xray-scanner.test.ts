@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FastifyBaseLogger } from "fastify";
-import { XrayScanner } from "../../src/services/scanner/xray.js";
-import type { XrayClient, XrayScanResult } from "../../src/services/scanner/xray-client.js";
+import { XRAY_CHUNK, XRAY_MIN_CHUNK, XrayScanner } from "../../src/services/scanner/xray.js";
+import { XrayError, type XrayClient, type XrayScanResult } from "../../src/services/scanner/xray-client.js";
 import type { ScannablePackage } from "../../src/services/scanner/grype-output.js";
 
 /**
@@ -218,5 +218,62 @@ describe("probing what this Xray actually covers", () => {
     const coverage = await scannerWith(EMPTY).probeCoverage();
     expect(coverage.covered).toEqual([]);
     expect(coverage.uncovered.length).toBeGreaterThan(5);
+  });
+});
+
+describe("large batches", () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => pkg({ componentId: i + 1, name: `pkg-${i}`, version: "1.0.0", purl: `pkg:npm/pkg-${i}@1.0.0` }));
+
+  function scannerWithClient(scanGraph: (coords: readonly string[]) => Promise<XrayScanResult>) {
+    return new XrayScanner(
+      { baseUrl: "https://xray.example.org", username: "u", token: "t", allowSelfSigned: false },
+      { logger, client: { version: async () => "3", scanGraph } as unknown as XrayClient, assessmentEpoch: EPOCH },
+    );
+  }
+
+  it("sends a big batch as several scans of at most XRAY_CHUNK packages", async () => {
+    const sizes: number[] = [];
+    const scanner = scannerWithClient(async (coords) => {
+      sizes.push(coords.length);
+      return EMPTY;
+    });
+    const result = await scanner.match(many(2 * XRAY_CHUNK + 500));
+    expect(sizes).toEqual([XRAY_CHUNK, XRAY_CHUNK, 500]);
+    expect(result.submittedComponentIds).toHaveLength(2 * XRAY_CHUNK + 500);
+  });
+
+  it("splits a scan that times out and keeps every finding", async () => {
+    const sizes: number[] = [];
+    const scanner = scannerWithClient(async (coords) => {
+      sizes.push(coords.length);
+      if (coords.length > 250) throw new XrayError("too slow", "scan_timeout");
+      return {
+        status: "completed",
+        vulnerabilities: coords.includes("npm://pkg-7:1.0.0")
+          ? [{ cves: [{ cve: "CVE-2026-0007" }], severity: "High", components: { "npm://pkg-7:1.0.0": { fixed_versions: ["1.0.1"] } } }]
+          : [],
+      } as XrayScanResult;
+    });
+    const result = await scanner.match(many(XRAY_CHUNK));
+    expect(sizes.filter((n) => n <= 250).reduce((a, b) => a + b, 0)).toBe(XRAY_CHUNK);
+    expect(result.findings.map((f) => f.vulnerabilityId)).toEqual(["CVE-2026-0007"]);
+  });
+
+  it("gives up once a scan of XRAY_MIN_CHUNK packages still times out", async () => {
+    const scanner = scannerWithClient(async () => {
+      throw new XrayError("too slow", "scan_timeout");
+    });
+    await expect(scanner.match(many(XRAY_MIN_CHUNK * 2))).rejects.toThrow("too slow");
+  });
+
+  it("does not retry errors other than a timeout", async () => {
+    let calls = 0;
+    const scanner = scannerWithClient(async () => {
+      calls += 1;
+      throw new XrayError("denied", "auth", 403);
+    });
+    await expect(scanner.match(many(XRAY_CHUNK))).rejects.toThrow("denied");
+    expect(calls).toBe(1);
   });
 });

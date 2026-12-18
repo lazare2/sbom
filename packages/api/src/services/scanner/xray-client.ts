@@ -282,7 +282,9 @@ export class XrayClient {
       );
     }
 
-    const deadline = Date.now() + SCAN_TIMEOUT_MS;
+    const startedAt = Date.now();
+    const deadline = startedAt + SCAN_TIMEOUT_MS;
+    let lastStatus = "none yet";
     for (;;) {
       if (signal?.aborted) throw new XrayError("Scan cancelled.", "cancelled");
 
@@ -298,6 +300,7 @@ export class XrayClient {
         that already failed.
       */
       const status = (result.status ?? "").toLowerCase();
+      lastStatus = status || "none";
       if (status === "completed" || status === "done" || status === "") {
         return { status: "completed", vulnerabilities: result.vulnerabilities ?? [] };
       }
@@ -306,9 +309,13 @@ export class XrayClient {
       }
 
       if (Date.now() > deadline) {
+        // Says what was asked and what Xray last said, so the next failure can be diagnosed.
         throw new XrayError(
-          `The scan did not finish within ${SCAN_TIMEOUT_MS / 60_000} minutes.`,
+          `The scan of ${coordinates.length} packages did not finish within ${SCAN_TIMEOUT_MS / 60_000} minutes ` +
+            `(Xray's last status: ${lastStatus}, after ${Math.round((Date.now() - startedAt) / 1000)} s).`,
           "scan_timeout",
+          null,
+          `scan id ${scanId}`,
         );
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
