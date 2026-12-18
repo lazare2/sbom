@@ -2,6 +2,14 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Unreleased
+
+### Changed
+
+- **A narrower side menu** (160 px instead of 192 px), with a line between it and the page and
+  slightly taller entries, so pages get more room. Two entries have shorter names so that each
+  fits on one line: **Envs Overview** and **Malicious Pkgs**. The pages keep their full titles.
+
 ## 0.9.2 (2026-12-17)
 
 ### Fixed

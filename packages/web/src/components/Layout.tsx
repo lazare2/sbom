@@ -93,7 +93,7 @@ function MenuLink({ to, end, label, collapsed }: { to: string; end: boolean; lab
       className={({ isActive }) =>
         `group relative flex items-center rounded-md text-sm transition-colors ${
           collapsed ? "w-10 justify-center" : "gap-2.5 px-2.5"
-        } h-8 ${
+        } h-9 ${
           isActive
             ? "bg-accent-subtle font-medium text-accent"
             : "text-text-muted hover:bg-bg-subtle hover:text-text-base"
@@ -136,7 +136,7 @@ export function Layout() {
   const { environments } = useEnvironment();
   // The cross-environment page exists only once there is something to compare.
   const acrossNav: NavItem[] = environments.length >= 2
-    ? [{ to: ALL_ENVIRONMENTS_PATH, label: "Environments Overview", end: true, section: "estate" }]
+    ? [{ to: ALL_ENVIRONMENTS_PATH, label: "Envs Overview", end: true, section: "estate" }]
     : [];
   const items = [CORE_NAV[0]!, ...acrossNav, ...CORE_NAV.slice(1), ...moduleNav(enabledModules, user)];
   // Your work first, then the estate, then reports: the order a person's day goes in.
@@ -224,14 +224,14 @@ export function Layout() {
         </div>
       </header>
 
-      <div className="flex gap-6 px-5">
+      <div className="flex gap-3 px-5">
         {/*
           The side menu, by role: your own work first (My Teams for team leads), then
           the estate, then reports, then Administration for administrators.
         */}
         <nav
           aria-label="Main"
-          className={`sticky top-[57px] z-[15] hidden shrink-0 self-start py-6 md:flex md:flex-col ${collapsed ? "w-12 items-center" : "w-48"}`}
+          className={`sticky top-[57px] z-[15] hidden min-h-[calc(100vh-57px)] shrink-0 self-start border-r border-border-base py-6 md:flex md:flex-col ${collapsed ? "w-14 items-center pr-1" : "w-40 pr-1.5"}`}
         >
           {sections.map((g, i) => (
             <div key={g.section} className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>

@@ -78,7 +78,7 @@ export const WEB_MODULES: readonly WebModule[] = [
   },
   {
     id: "malicious",
-    nav: [{ to: "/malicious", label: "Malicious Packages", section: "estate" }],
+    nav: [{ to: "/malicious", label: "Malicious Pkgs", section: "estate" }],
     routes: [{ path: "/malicious", element: <MaliciousPage /> }],
     pagesExplainDisabled: true,
     adminPages: [
