@@ -397,13 +397,19 @@ Every table sizes its columns the same way (`measureLayout` in `components/ui.ts
 - A column with no heading holds the row's buttons (Edit, Delete). It always gets its full
   width, so buttons are never cut or pushed off the table.
 - A heading given a `width` starts at it (up to 200px) and then grows and shrinks like the rest.
+  A column of numbers (right-aligned) is never narrower than its numbers, whatever `width` says.
 - A heading marked `fit` (a row-number column) keeps its `width` exactly and takes no spare room.
 - A heading marked `wide` (a project name) may grow to **360px** (`WIDE_COLUMN_PX`) to show its
   longest name.
 - Spare room is shared evenly by the text columns: first up to 200px each, then, on a wide screen
   where every column is already at 200px, evenly past it. No single column (the last one, say)
   becomes one wide empty strip. The buttons column keeps the width its buttons need, at the right edge.
-- When the table does not fit, text columns shrink: first to 90px, then to 48px. Only then does it scroll.
+- When the table does not fit, text columns give way first, the widest first (a `wide` name column
+  keeps half as much again as the others): down to 90px, then to their heading's width, then to 48px.
+  Columns of numbers only give back room beyond what their numbers need: a number is never cut. Only
+  then does the table scroll.
+- A column counts as a buttons column only when its cells hold nothing but buttons or a dropdown. A
+  name with small filter buttons beside it (group chips) is a text column and can be cut like one.
 
 Drag the right edge of a heading to resize a column, to any width down to 5px. The edge follows the
 pointer; the room comes from the columns to its right that have more than they need, so the table

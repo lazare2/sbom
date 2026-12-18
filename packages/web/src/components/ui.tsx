@@ -392,7 +392,9 @@ interface Layout {
  * - Every other column gets what its content needs, up to `MAX_COLUMN_PX`.
  * - Room left over is shared evenly by the content columns: first up to the cap, then past it,
  *   so no one column becomes a wide empty strip.
- * - Room missing comes out of the text columns, down to `SQUEEZE_FLOOR_PX`, before the table scrolls.
+ * - Room missing comes out of the text columns first, the widest first (see `lowerToFit`): down to
+ *   `SQUEEZE_FLOOR_PX`, then to their heading's width, then to `MIN_AUTO_COLUMN_PX`. Columns of
+ *   numbers give back only what they hold beyond their numbers. Only then does the table scroll.
  */
 function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): Layout | null {
   const row = columnRow(table);
@@ -421,6 +423,30 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
     Array.from(more.parentElement?.children ?? []).forEach((k) => k !== more && setStyle(k as HTMLElement, "display", ""));
   });
   const natural = cells.map((c) => Math.ceil(c.getBoundingClientRect().width));
+  // What each heading needs to be read whole: its text and sort arrow, plus the cell's padding.
+  const heading = cells.map((c) => {
+    const range = document.createRange();
+    range.selectNodeContents(c);
+    const style = getComputedStyle(c);
+    return Math.ceil(range.getBoundingClientRect().width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight));
+  });
+  /*
+    What a column needs for its controls: the full width of a cell that holds nothing but buttons
+    or a dropdown (row actions, a role picker). A cell with text beside a button (a name with
+    filter chips) needs nothing extra: its text can be cut like any other.
+  */
+  const controlNeed = cells.map(() => 0);
+  for (const r of Array.from(table.tBodies[0]?.rows ?? [])) {
+    if (Array.from(r.cells).some((c) => c.colSpan > 1)) continue;
+    Array.from(r.cells).forEach((c, i) => {
+      if (i >= controlNeed.length) return;
+      const controls = Array.from(c.querySelectorAll<HTMLElement>("button, select, input"));
+      if (controls.length === 0) return;
+      const inside = controls.reduce((sum, el) => sum + (el.textContent ?? "").replace(/\s/g, "").length, 0);
+      if ((c.textContent ?? "").replace(/\s/g, "").length > inside) return;
+      controlNeed[i] = Math.max(controlNeed[i]!, Math.ceil(c.getBoundingClientRect().width));
+    });
+  }
   table.removeAttribute("data-measuring");
   restore.reverse().forEach((undo) => undo());
 
@@ -430,20 +456,19 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
   const fit = cells.map((c) => c.hasAttribute("data-fit"));
   // `wide`: a name column that may grow past the usual cap to show its longest name.
   const capOf = (i: number) => (cells[i]!.hasAttribute("data-wide") ? WIDE_COLUMN_PX : MAX_COLUMN_PX);
-  // Columns holding a button or a dropdown (a role picker, say) never shrink below what that needs.
-  const controls = cells.map(() => false);
-  for (const r of Array.from(table.tBodies[0]?.rows ?? [])) {
-    if (Array.from(r.cells).some((c) => c.colSpan > 1)) continue;
-    Array.from(r.cells).forEach((c, i) => {
-      if (i < controls.length && c.querySelector("button, select, input")) controls[i] = true;
-    });
-  }
+  // Right-aligned or centred: a column of numbers. A number is never cut while text can give way.
+  const numeric = cells.map((c) => c.classList.contains("text-right") || c.classList.contains("text-center"));
   const base = cells.map((_, i) =>
     fit[i] && fixed[i] !== null
       ? fixed[i]!
       : Math.max(
           MIN_AUTO_COLUMN_PX,
-          buttons[i] && fixed[i] === null ? natural[i]! : Math.min(fixed[i] ?? natural[i]!, capOf(i)),
+          controlNeed[i]!,
+          buttons[i] && fixed[i] === null
+            ? natural[i]!
+            : numeric[i]
+              ? Math.min(Math.max(fixed[i] ?? 0, natural[i]!), capOf(i))
+              : Math.min(fixed[i] ?? natural[i]!, capOf(i)),
         ),
   );
   // A column sized by hand keeps that width whatever happens; the others lay out around it.
@@ -482,20 +507,54 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
     // Every column sized by hand: the table is as wide as they add up to, narrower than its box.
     if (slack >= 0) widths[slack]! += container - widths.reduce((sum, w) => sum + w, 0);
   } else if (total > container) {
-    // First down to a readable width, then (pages never scroll sideways if it can be helped) further.
-    for (const floor of [SQUEEZE_FLOOR_PX, MIN_AUTO_COLUMN_PX]) {
-      const over = widths.reduce((sum, w) => sum + w, 0) - container;
-      if (over <= 0) break;
-      const squeezable = widths.map((w, i) => (free(i) && !buttons[i] && !controls[i] ? Math.max(0, w - floor) : 0));
-      const room = squeezable.reduce((sum, w) => sum + w, 0);
-      const share = room > 0 ? Math.min(1, over / room) : 0;
-      widths.forEach((w, i) => (widths[i] = Math.floor(w - squeezable[i]! * share)));
-    }
+    /*
+      Text columns give way first, the widest first, down to a readable width and then further;
+      a name column (`wide`) keeps half as much again as the others. Columns of numbers give way
+      only after that. Buttons never do. Only then does the table scroll.
+    */
+    const over = () => widths.reduce((sum, w) => sum + w, 0) - container;
+    const text = cells.map((_, i) => i).filter((i) => free(i) && !buttons[i] && !numeric[i]);
+    const numbers = cells.map((_, i) => i).filter((i) => free(i) && !buttons[i] && numeric[i]);
+    const weight = (i: number) => (cells[i]!.hasAttribute("data-wide") ? 1.5 : 1);
+    // Down to a readable width, then to the heading's own width, and only then further.
+    const readable = (i: number) => Math.min(SQUEEZE_FLOOR_PX, heading[i]!);
+    lowerToFit(widths, text, weight, (i) => Math.max(SQUEEZE_FLOOR_PX * weight(i), controlNeed[i]!), over());
+    lowerToFit(widths, text, weight, (i) => Math.max(readable(i), MIN_AUTO_COLUMN_PX, controlNeed[i]!), over());
+    // Numbers give back only the room they were given beyond what they need: a cut number misleads.
+    lowerToFit(widths, numbers, () => 1, (i) => Math.max(natural[i]!, MIN_AUTO_COLUMN_PX, controlNeed[i]!), over());
+    // Still too wide: text down to the narrowest readable column; past that the table scrolls.
+    lowerToFit(widths, text, weight, (i) => Math.max(MIN_AUTO_COLUMN_PX, controlNeed[i]!), over());
     // Rounding down can leave the table a few pixels short of its box.
     const short = container - widths.reduce((sum, w) => sum + w, 0);
     if (short > 0 && slack >= 0) widths[slack]! += short;
   }
   return { widths, base, slack, manual: manual ?? cells.map(() => null) };
+}
+
+/**
+ * Takes `over` pixels out of the `columns`, the widest first: every column is lowered to one
+ * level (times its weight) and none below its floor. Columns already under the level keep their width.
+ */
+function lowerToFit(
+  widths: number[],
+  columns: number[],
+  weight: (i: number) => number,
+  floor: (i: number) => number,
+  over: number,
+) {
+  if (over <= 0 || columns.length === 0) return;
+  const at = (level: number) => columns.map((i) => Math.min(widths[i]!, Math.max(floor(i), level * weight(i))));
+  const removed = (level: number) => at(level).reduce((sum, w, k) => sum + widths[columns[k]!]! - w, 0);
+  let lo = 0;
+  if (removed(0) > over) {
+    let hi = Math.max(...columns.map((i) => widths[i]! / weight(i)));
+    for (let n = 0; n < 30; n++) {
+      const mid = (lo + hi) / 2;
+      if (removed(mid) >= over) lo = mid;
+      else hi = mid;
+    }
+  }
+  at(lo).forEach((w, k) => (widths[columns[k]!] = Math.floor(w)));
 }
 
 /**
