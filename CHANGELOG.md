@@ -6,6 +6,11 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Changed
 
+- **Last scan dates are exact**, as dd-mm-yyyy (the time on hover), instead of "3d ago": the Last
+  Scan column on Projects and My Teams, the project page, the Overview, Envs Overview, a group's
+  projects, builds and comparisons, Awaiting Confirmation, admin Projects and Environments. Other
+  times (database and feed updates, sign-ins, "last seen") stay relative. Tables keep a column of
+  dates whole, like numbers.
 - **The Vulnerabilities page searches everything by default**: application libraries and runtime
   image libraries together, instead of application libraries only. "Everything" is listed first
   under Packages. Links that name a scope (`?scope=app`, `?scope=os`) still open with it.

@@ -456,8 +456,19 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
   const fit = cells.map((c) => c.hasAttribute("data-fit"));
   // `wide`: a name column that may grow past the usual cap to show its longest name.
   const capOf = (i: number) => (cells[i]!.hasAttribute("data-wide") ? WIDE_COLUMN_PX : MAX_COLUMN_PX);
+  // A column of dates (dd-mm-yyyy, or "never" where there is none): kept whole like numbers.
+  const dates = cells.map((_, i) => {
+    let seen = false;
+    for (const r of Array.from(table.tBodies[0]?.rows ?? [])) {
+      const text = (r.cells[i]?.textContent ?? "").trim();
+      if (!text || /^(never|-|–)$/i.test(text)) continue;
+      if (!/^\d{2}-\d{2}-\d{4}$/.test(text)) return false;
+      seen = true;
+    }
+    return seen;
+  });
   // Right-aligned or centred: a column of numbers. A number is never cut while text can give way.
-  const numeric = cells.map((c) => c.classList.contains("text-right") || c.classList.contains("text-center"));
+  const numeric = cells.map((c, i) => dates[i]! || c.classList.contains("text-right") || c.classList.contains("text-center"));
   const base = cells.map((_, i) =>
     fit[i] && fixed[i] !== null
       ? fixed[i]!

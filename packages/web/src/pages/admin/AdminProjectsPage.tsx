@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import type { ProjectInEnvironment } from "@sbom/shared";
 import { projectSort, sortDirections } from "@sbom/shared";
 import { useServerSort } from "../../lib/useSort.ts";
-import { formatDayMonthYear, formatNumber, formatRelative, humanizeKey } from "../../lib/format.ts";
+import { formatDayMonthYear, formatNumber, humanizeKey } from "../../lib/format.ts";
 import { useDeleteProject } from "../../lib/mutations.ts";
 import { useProjects, useAttributeDefinitions, useEnvironments, useLastScansEverywhere } from "../../lib/queries.ts";
 import { readEnum, readNumber, readString, readStringList, useUrlState } from "../../lib/useUrlState.ts";
@@ -284,7 +284,7 @@ export function AdminProjectsPage() {
                           >
                             {there?.lastScanAt ? (
                               <Link to={projectPath(app.id, e.id)} className="hover:text-accent hover:underline">
-                                {formatRelative(there.lastScanAt)}
+                                {formatDayMonthYear(there.lastScanAt)}
                               </Link>
                             ) : (
                               <span className="text-text-faint">{scans.isLoading ? "…" : "never"}</span>

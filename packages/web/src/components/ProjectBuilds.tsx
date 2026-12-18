@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { MatrixSeverityCounts, ProjectMatrixCell } from "@sbom/shared";
-import { formatRelative, shortSha } from "../lib/format.ts";
+import { formatDateTime, formatDayMonthYear, shortSha } from "../lib/format.ts";
 import { Badge } from "./ui.tsx";
 
 /*
@@ -70,7 +70,7 @@ export function BuildCell({
         ) : null}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-text-faint">
-        <span>{cell.lastScanAt ? `built ${formatRelative(cell.lastScanAt)}` : "never scanned"}</span>
+        <span title={cell.lastScanAt ? formatDateTime(cell.lastScanAt) : undefined}>{cell.lastScanAt ? `built ${formatDayMonthYear(cell.lastScanAt)}` : "never scanned"}</span>
         {sha ? <span className="font-mono">{sha}</span> : null}
         {cell.stale && cell.status !== "inactive" ? <Badge tone="warn">stale</Badge> : null}
       </div>

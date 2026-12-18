@@ -6,7 +6,7 @@ import type { ProjectInEnvironment, Attributes, SortDirection } from "@sbom/shar
 import { projectSort } from "@sbom/shared";
 import { useServerSort } from "../../lib/useSort.ts";
 import { AttributeFields, missingRequiredAttributes } from "../../components/AttributeFields.tsx";
-import { formatNumber, formatRelative } from "../../lib/format.ts";
+import { formatDateTime, formatDayMonthYear, formatNumber, formatRelative } from "../../lib/format.ts";
 import {
   useConfirmProject,
   useDeleteProject,
@@ -154,7 +154,7 @@ export function AdminPendingPage() {
                       {formatNumber(app.latestComponentCount)}
                     </Td>
                     <Td title={app.createdAt}>{formatRelative(app.createdAt)}</Td>
-                    <Td title={app.lastScanAt ?? ""}>{formatRelative(app.lastScanAt)}</Td>
+                    <Td title={app.lastScanAt ? formatDateTime(app.lastScanAt) : ""}>{app.lastScanAt ? formatDayMonthYear(app.lastScanAt) : "never"}</Td>
                     <Td align="right">
                       <div className="flex flex-wrap justify-end gap-1.5">
                         <Button

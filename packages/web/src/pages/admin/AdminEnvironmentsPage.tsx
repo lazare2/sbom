@@ -8,7 +8,7 @@ import {
   useUpdateEnvironment,
 } from "../../lib/mutations.ts";
 import { useEnvironment } from "../../environments/EnvironmentProvider.tsx";
-import { formatNumber, formatRelative } from "../../lib/format.ts";
+import { formatDateTime, formatDayMonthYear, formatNumber, formatRelative } from "../../lib/format.ts";
 import {
   Badge,
   Button,
@@ -439,8 +439,8 @@ function ComparisonCard() {
               <Td>Last build</Td>
               {rows.map((row) => (
                 <Td key={row.id} align="right">
-                  <span className="text-xs text-text-muted">
-                    {row.scans.latestAt ? formatRelative(row.scans.latestAt) : "Never"}
+                  <span className="text-xs text-text-muted" title={row.scans.latestAt ? formatDateTime(row.scans.latestAt) : undefined}>
+                    {row.scans.latestAt ? formatDayMonthYear(row.scans.latestAt) : "Never"}
                   </span>
                 </Td>
               ))}
