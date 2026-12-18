@@ -94,7 +94,9 @@ administrator shows Medium and Low) and exploited findings, and the last scan at
 halves are never added together. Every column sorts; "–" means not checked. Under each project's
 name, in grey, is its GitLab repository: the address without the server (`storefront/checkout-web`),
 linking to the full address and ending in "…" at the column's edge, "+N" for more, with a warning
-when it is archived, being deleted or gone. The row popup lists every one by its full address; **More filters → Repository** shows linked, not linked, or those with a problem.
+when it is archived, being deleted or gone (the same line is under the names in the Overview's
+vulnerable projects, a group's projects and Admin → Projects). The row popup lists every one by
+its full address; **More filters → Repository** shows linked, not linked, or those with a problem.
 
 A project's page opens with two cards. **Attributes** shows its attributes, squad and tribe
 included, with **Last updated** in the corner: when they last changed. It is the same in every

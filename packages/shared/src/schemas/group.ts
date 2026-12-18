@@ -1,4 +1,5 @@
 import type { ProjectRef } from "./project.js";
+import type { ProjectRepositoryRef } from "./repositories.js";
 import { z } from "zod";
 import { paginationQuerySchema, uuidSchema } from "./common.js";
 import { defineSortTable } from "./sort.js";
@@ -171,6 +172,8 @@ export interface GroupMember {
   status: "active" | "inactive" | "pending_confirmation";
   lastScanAt: string | null;
   latestScanId: string | null;
+  /** The project's repositories (GitLab), the same in every environment. */
+  repositories: ProjectRepositoryRef[];
   /**
    * Distinct advisories affecting this member alone, or null when it has not been assessed.
    *

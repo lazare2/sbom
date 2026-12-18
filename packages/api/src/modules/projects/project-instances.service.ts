@@ -738,7 +738,7 @@ const TEAM_NAMES = sql`
  * The project's repositories, path order. Project-level (the same in every environment), so keyed
  * on the project; a correlated aggregate like the group chips, so rows are not multiplied.
  */
-const REPOSITORIES = sql`
+export const REPOSITORIES = sql`
   COALESCE((SELECT json_agg(json_build_object('id', pr.id, 'serverName', rs.name, 'path', pr.path, 'webUrl', pr.web_url, 'state', pr.state)
                             ORDER BY lower(pr.path))
               FROM project_repository pr JOIN repository_server rs ON rs.id = pr.server_id

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { ProjectInEnvironment } from "@sbom/shared";
+import type { ProjectInEnvironment, ProjectRepositoryRef } from "@sbom/shared";
 
 /** A list row: from an environment's project list (id is the project), or from a report that also names the project. */
 export type SidesRow = ProjectInEnvironment & { projectId?: string };
@@ -98,12 +98,12 @@ export function ProjectSidesTable({
           {rows.map((row, i) => (
             <Tr key={row.id}>
               <Td align="right" className="nums !pl-3 !pr-0 text-xs text-text-faint">{offset + i + 1}</Td>
-              <Td className={`!pl-2.5 ${repositories && row.repositories?.length ? "!py-1 leading-[18px] [&>span>span]:!py-0 [&>span>span]:!leading-[16px]" : ""}`}>
+              <Td className={`!pl-2.5 ${repositories ? withRepositoryLine(row.repositories) : ""}`}>
                 <Link to={projectPath(row.projectId ?? row.id, row.environment.id)} className="font-medium leading-[18px] text-accent hover:underline">
                   {row.name}
                 </Link>
                 {extra?.(row)}
-                {repositories ? <RepositoryLine row={row} /> : null}
+                {repositories ? <RepositoryLine repositories={row.repositories} /> : null}
                 {/* Popup only: every severity of the current build, both halves together and apart. */}
                 <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
                   <VulnBreakdown counts={row.vulnerabilities} />
@@ -134,8 +134,13 @@ function Names({ names }: { names: string[] }) {
   );
 }
 
+/** The name cell's classes when it carries a repository line: the name moves up so both lines fit the row. */
+export function withRepositoryLine(repositories: ProjectRepositoryRef[] | undefined): string {
+  return repositories?.length ? "!py-1 leading-[18px] [&>span>span]:!py-0 [&>span>span]:!leading-[16px]" : "";
+}
+
 /** Everything in a repository's address after the server: "storefront/checkout-web". */
-function repositoryPath(webUrl: string): string {
+export function repositoryPath(webUrl: string): string {
   try {
     return decodeURIComponent(new URL(webUrl).pathname).replace(/^\/+|\/+$/g, "");
   } catch {
@@ -149,8 +154,8 @@ function repositoryPath(webUrl: string): string {
  * left out while the table measures), and the name and this line fit the usual row height. More
  * repositories: "+N". The row popup lists every repository by its full address.
  */
-function RepositoryLine({ row }: { row: SidesRow }) {
-  const repos = row.repositories ?? [];
+export function RepositoryLine({ repositories }: { repositories: ProjectRepositoryRef[] | undefined }) {
+  const repos = repositories ?? [];
   if (repos.length === 0) return null;
   const first = repos[0]!;
   const problem = repos.find((r) => r.state !== "ok");
