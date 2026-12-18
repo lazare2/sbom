@@ -135,6 +135,13 @@ image beside Grype. On a native install, `npm run scanners:install` fetches both
 `var/bin/`, checksum-verified. **Import from file** accepts Grype's `.tar.zst` or Trivy's
 `db.tar.gz`. OSV's databases can only be downloaded.
 
+gitleaks (8.30.1, SHA-256-checked against the project's published checksums) also ships in the
+API image, at `/usr/local/bin/gitleaks`, for secret scanning. It needs no database and makes no
+network calls. Administration -> Security -> Secret Scanning switches the module and shows the
+version found; scanning GitLab repositories with it comes in a later version. Upgrading it is an
+edit of the `gitleaks` stage in `packages/api/Dockerfile` and of `GITLEAKS_PINNED_VERSION` in
+`packages/shared/src/schemas/secrets.ts` (a test checks that they agree).
+
 ### How findings are stored, and why it matters
 
 Findings are keyed on the **component**, not the scan - `component_vulnerability` joins a
@@ -498,6 +505,7 @@ statement that there are none"*. Nullable types are what enforce it: a consumer 
 | `TRIVY_CACHE_DIR` | `./var/trivy-db` | Trivy's ~1.7 GB database. **A volume in a container.** |
 | `TRIVY_DB_REPOSITORY` | `mirror.gcr.io/aquasec/trivy-db:2` | Where Trivy pulls its database. Point at an internal registry mirror if needed. |
 | `OSV_SCANNER_PATH` | unset | Explicit osv-scanner binary path. |
+| `GITLEAKS_PATH` | unset | Explicit gitleaks binary path; otherwise `var/bin`, then `PATH`. |
 | `OSV_DB_DIR` | `./var/osv-db` | The per-ecosystem OSV archives. **A volume in a container.** |
 | `OSV_SKIP_DISTROS` | `ubuntu` | Distributions not sent to OSV (or downloaded for it). See below. |
 

@@ -2,6 +2,7 @@ import { useQueries, useQuery, type UseQueryOptions } from "@tanstack/react-quer
 import { DEFAULT_ROLE_LABELS } from "@sbom/shared";
 import type {
   RoleKey,
+  SecretScanningSettings,
   RoleLabelsResponse,
   RolesOverviewResponse,
   UserRoles,
@@ -1030,6 +1031,14 @@ export function useModules() {
     queryKey: queryKeys.modules,
     queryFn: () => api.get<ModuleListResponse>("/modules"),
     staleTime: 60_000,
+  });
+}
+
+/** Administration -> Security -> Secret Scanning: the switch, and whether gitleaks is installed. */
+export function useSecretScanning() {
+  return useQuery({
+    queryKey: ["admin", "secrets"],
+    queryFn: () => api.get<SecretScanningSettings>("/admin/secrets"),
   });
 }
 

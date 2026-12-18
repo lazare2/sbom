@@ -54,6 +54,7 @@ export interface ToolSpec {
 
 export const GRYPE_TOOL: ToolSpec = { name: "grype", envVar: "GRYPE_PATH", installHint: "npm run grype:install" };
 export const TRIVY_TOOL: ToolSpec = { name: "trivy", envVar: "TRIVY_PATH", installHint: "npm run scanners:install" };
+export const GITLEAKS_TOOL: ToolSpec = { name: "gitleaks", envVar: "GITLEAKS_PATH", installHint: "npm run scanners:install" };
 export const OSV_SCANNER_TOOL: ToolSpec = {
   name: "osv-scanner",
   envVar: "OSV_SCANNER_PATH",
