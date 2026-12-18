@@ -549,8 +549,8 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
                   </th>
                 </tr>
                 <tr>
-                  <Th width="48px">#</Th>
-                  <Th onSort={() => sort.toggle("project")} sorted={sort.stateOf("project")}>
+                  <Th fit align="right" className="!pl-3 !pr-0">#</Th>
+                  <Th className="!pl-2.5" onSort={() => sort.toggle("project")} sorted={sort.stateOf("project")}>
                     Project
                   </Th>
                   <Th width="120px" onSort={() => sort.toggle("squad")} sorted={sort.stateOf("squad")}>
@@ -566,8 +566,8 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
               <tbody>
                 {paged.pageRows.map((row, i) => (
                   <Tr key={row.instanceId}>
-                    <Td className="nums text-xs text-text-faint">{paged.offset + i + 1}</Td>
-                    <Td>
+                    <Td align="right" className="nums !pl-3 !pr-0 text-xs text-text-faint">{paged.offset + i + 1}</Td>
+                    <Td className="!pl-2.5">
                       <Link
                         to={projectHref(row, "?tab=vulnerabilities")}
                         className="font-medium text-accent hover:underline"

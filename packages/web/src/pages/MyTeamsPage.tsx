@@ -261,7 +261,7 @@ function TeamSection({ team }: { team: MyTeam }) {
         {team.projectRows.length === 0 ? (
           <EmptyState title="No projects in this environment" />
         ) : (
-          <ProjectSidesTable rows={sort.rows} severities={severities} sort={sort} />
+          <ProjectSidesTable rows={sort.rows} severities={severities} sort={sort} repositories />
         )}
       </Card>
 

@@ -49,7 +49,7 @@ export function ProjectSidesTable({
   sort?: SidesSort;
   /** More for the project cell: badges, the row popup's parts. */
   extra?: (row: SidesRow) => ReactNode;
-  /** A column with each project's GitLab repositories. */
+  /** Each project's GitLab repository, in grey under its name. */
   repositories?: boolean;
 }) {
   const sortable = (field: SidesSortField) =>
@@ -75,7 +75,7 @@ export function ProjectSidesTable({
       <Table>
         <thead>
           <tr>
-            <th colSpan={repositories ? 5 : 4} className="border-b border-border-base bg-bg-subtle" />
+            <th colSpan={4} className="border-b border-border-base bg-bg-subtle" />
             <th colSpan={2 + severities.length} className={GROUP_HEAD} title="The application's own dependencies">
               App
             </th>
@@ -85,11 +85,10 @@ export function ProjectSidesTable({
             <th className="border-b border-l border-border-base bg-bg-subtle" />
           </tr>
           <tr>
-            <Th width="36px" fit className="!px-2">#</Th>
-            <Th wide {...sortable("name")}>Project</Th>
+            <Th fit align="right" className="!pl-3 !pr-0">#</Th>
+            <Th wide className="!pl-2.5" {...sortable("name")}>Project</Th>
             <Th width="120px" {...sortable("squad")}>Squad</Th>
             <Th width="110px" {...sortable("tribe")}>Tribe</Th>
-            {repositories ? <Th>Repository</Th> : null}
             {half("app")}
             {half("os")}
             <Th width="110px" className="border-l" {...sortable("lastScanAt")}>Last Scan</Th>
@@ -98,12 +97,13 @@ export function ProjectSidesTable({
         <tbody>
           {rows.map((row, i) => (
             <Tr key={row.id}>
-              <Td className="nums !px-2 text-xs text-text-faint">{offset + i + 1}</Td>
-              <Td>
-                <Link to={projectPath(row.projectId ?? row.id, row.environment.id)} className="font-medium text-accent hover:underline">
+              <Td align="right" className="nums !pl-3 !pr-0 text-xs text-text-faint">{offset + i + 1}</Td>
+              <Td className={`!pl-2.5 ${repositories && row.repositories?.length ? "!py-1 leading-[18px] [&>span>span]:!py-0 [&>span>span]:!leading-[16px]" : ""}`}>
+                <Link to={projectPath(row.projectId ?? row.id, row.environment.id)} className="font-medium leading-[18px] text-accent hover:underline">
                   {row.name}
                 </Link>
                 {extra?.(row)}
+                {repositories ? <RepositoryLine row={row} /> : null}
                 {/* Popup only: every severity of the current build, both halves together and apart. */}
                 <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
                   <VulnBreakdown counts={row.vulnerabilities} />
@@ -111,7 +111,6 @@ export function ProjectSidesTable({
               </Td>
               <Names names={row.squads} />
               <Names names={row.tribes} />
-              {repositories ? <Repositories row={row} /> : null}
               <HalfCells row={row} half="app" severities={severities} />
               <HalfCells row={row} half="os" severities={severities} />
               <Td className="border-l text-text-muted" title={formatDateTime(row.lastScanAt)}>
@@ -135,22 +134,46 @@ function Names({ names }: { names: string[] }) {
   );
 }
 
-/** The first repository with a link to GitLab, and how many more; a dash when none is linked. */
-function Repositories({ row }: { row: SidesRow }) {
+/** Everything in a repository's address after the server: "storefront/checkout-web". */
+function repositoryPath(webUrl: string): string {
+  try {
+    return decodeURIComponent(new URL(webUrl).pathname).replace(/^\/+|\/+$/g, "");
+  } catch {
+    return webUrl;
+  }
+}
+
+/**
+ * The project's GitLab repository, in grey under its name: the address without the server, as a
+ * link to the full address, ending in "…" at the column's edge. It never widens the column (it is
+ * left out while the table measures), and the name and this line fit the usual row height. More
+ * repositories: "+N". The row popup lists every repository by its full address.
+ */
+function RepositoryLine({ row }: { row: SidesRow }) {
   const repos = row.repositories ?? [];
-  if (repos.length === 0) return <Td className="text-text-faint">–</Td>;
+  if (repos.length === 0) return null;
   const first = repos[0]!;
   const problem = repos.find((r) => r.state !== "ok");
   return (
-    <Td title={repos.map((r) => r.path).join("\n")}>
-      {/* The name only: the group is in the tooltip and on the project page. */}
-      <a href={first.webUrl} target="_blank" rel="noreferrer" className="text-text-muted hover:text-accent hover:underline">
-        {first.path.split("/").pop()}
-      </a>
-      {repos.length > 1 ? <span className="ml-1 text-[11px] text-text-faint">+{repos.length - 1}</span> : null}
-      {problem ? <RepositoryStateBadge state={problem.state} short /> : null}
-      {/* The row popup lists every repository by its full address. */}
-      <span hidden data-detail-list>
+    <>
+      <span data-no-fit="" data-detail-hide="" className="grid grid-flow-col items-center justify-start [grid-template-columns:minmax(0,auto)] text-[11px] leading-[13px] [[data-measuring]_&]:hidden">
+        <a
+          href={first.webUrl}
+          target="_blank"
+          rel="noreferrer"
+          title={repos.map((r) => r.webUrl).join("\n")}
+          className="block min-w-0 truncate text-text-faint hover:text-accent hover:underline"
+        >
+          {repositoryPath(first.webUrl)}
+        </a>
+        {repos.length > 1 ? <span className="ml-1 shrink-0 text-text-faint">+{repos.length - 1}</span> : null}
+        {problem ? (
+          <span className="shrink-0 [&>span]:py-0 [&>span]:leading-[13px]">
+            <RepositoryStateBadge state={problem.state} short />
+          </span>
+        ) : null}
+      </span>
+      <span data-detail-part="left" data-detail-label={repos.length === 1 ? "Repository" : "Repositories"} hidden>
         {repos.map((r) => (
           <span key={r.webUrl} className="block">
             <a href={r.webUrl} target="_blank" rel="noreferrer" className="break-all text-accent hover:underline">
@@ -160,7 +183,7 @@ function Repositories({ row }: { row: SidesRow }) {
           </span>
         ))}
       </span>
-    </Td>
+    </>
   );
 }
 

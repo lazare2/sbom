@@ -577,7 +577,7 @@ function LineTable({
           count: 3,
           heads: (
             <>
-              <Th fit width="44px" align="right">
+              <Th fit align="right">
                 #
               </Th>
               <Th width="160px">Asked</Th>

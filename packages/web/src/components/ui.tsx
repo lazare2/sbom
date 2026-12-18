@@ -415,6 +415,10 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
   setStyle(table, "width", "max-content");
   setStyle(table, "minWidth", "0");
   table.querySelectorAll<HTMLElement>(":scope > colgroup > col").forEach((col) => setStyle(col, "width", ""));
+  // A row-number column (`fit`) is measured without its set width: it gets what its numbers need.
+  cells.forEach((c) => {
+    if (c.hasAttribute("data-fit")) setStyle(c, "width", "");
+  });
   for (const r of Array.from(table.rows)) {
     if (r !== row && Array.from(r.cells).some((c) => c.colSpan > 1)) setStyle(r, "display", "none");
   }
@@ -452,7 +456,7 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
 
   const buttons = cells.map((c) => (c.textContent ?? "").replace(/[↕▲▼]/g, "").trim() === "");
   const fixed = cells.map(explicitWidth);
-  // `fit`: a small column (a row number) that keeps its set width and takes no spare room.
+  // `fit`: a row-number column, exactly as wide as its widest number and heading, never more.
   const fit = cells.map((c) => c.hasAttribute("data-fit"));
   // `wide`: a name column that may grow past the usual cap to show its longest name.
   const capOf = (i: number) => (cells[i]!.hasAttribute("data-wide") ? WIDE_COLUMN_PX : MAX_COLUMN_PX);
@@ -470,8 +474,8 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
   // Right-aligned or centred: a column of numbers. A number is never cut while text can give way.
   const numeric = cells.map((c, i) => dates[i]! || c.classList.contains("text-right") || c.classList.contains("text-center"));
   const base = cells.map((_, i) =>
-    fit[i] && fixed[i] !== null
-      ? fixed[i]!
+    fit[i]
+      ? natural[i]!
       : Math.max(
           MIN_AUTO_COLUMN_PX,
           controlNeed[i]!,
@@ -1156,7 +1160,7 @@ export function Th({
   fit = false,
   wide = false,
 }: {
-  /** Keep the set `width` exactly: no spare room, no minimum. For a narrow row-number column. */
+  /** A row-number column: exactly as wide as its widest number, no spare room, no minimum. */
   fit?: boolean;
   /** A name column: may grow to WIDE_COLUMN_PX, past the usual cap, to show its longest name. */
   wide?: boolean;
