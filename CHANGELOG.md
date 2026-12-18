@@ -44,11 +44,45 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Added
 
-- **gitleaks 8.30.1 comes with the server**, for secret scanning (finding passwords, keys and
-  tokens committed to GitLab repositories). **Administration -> Security -> Secret Scanning**
-  switches it on or off (off by default, also under Modules) and shows the gitleaks version the
-  server has. This release brings only the program and the switch: scanning repositories comes in
-  a later version, and the choice made now is kept for it.
+- **Secret scanning: passwords, keys and tokens committed to GitLab repositories**, found with
+  gitleaks 8.30.1, which comes with the server (and git, to read repositories). Off until an
+  administrator switches it on in **Administration -> Security -> Secret Scanning** (or Modules).
+  - **Secrets** has its own area: **SBOM | Secrets** at the top switches between the two. Its menu:
+    **My Teams' Secrets**, **Overview** (open findings, new and closed per month, scan coverage, and
+    the projects ranked 10 per page), **Findings**, **Projects**, **Repositories**. The environment
+    picker is hidden there: repositories are the same in every environment.
+  - **Findings** can be filtered (state, current code or history only, kind, rule, allowed in code,
+    my teams, search) and exported to Excel: every row matching the filters, with the file path and
+    a link to the line in GitLab. A finding opens a popup: where in the code (repository, folder,
+    file, full path, line and columns, commit), who introduced it (author, commit, date, message,
+    whether the committer differs and whether the author has a platform account), the same secret
+    in other repositories, and the decision.
+  - **The secret itself is never stored or shown**: a SHA-256 of it (to recognize it elsewhere) and
+    a masked hint. **No copy of any code is kept**: each scan downloads the repository into a
+    temporary folder, reads it and deletes it.
+  - **Fast on many repositories**: a repository with no new commit is not downloaded again; a changed
+    one downloads and reads only the commits since its last scan. A few at a time (1 to 4), with a
+    size limit and a time limit per repository.
+  - **Nothing in a repository can hide a secret.** `gitleaks:allow` findings are reported, marked
+    **Allowed in code**, with who added the allow and in which commit. A repository's own
+    `.gitleaks.toml` (which could replace the rules) and `.gitleaksignore` (which could silence
+    findings) are never used: findings it lists are reported marked **In .gitleaksignore**, with
+    who listed them, and the repository is flagged.
+  - **Detection rules against false positives**: turn off a rule, skip paths (vendored code,
+    minified files and lock files to start with), placeholder words (dummy, changeme, ...), and
+    optionally skip test folders. A preview counts what a change would hide before saving. Hidden
+    findings are kept, counted nowhere, and listed under **Hidden by detection rules**; loosening
+    the rules brings them back without a scan.
+  - **Decisions**: Revoked, False positive or Test data, each with a reason, or Reopen; by
+    administrators and the leads of the project's squads, in the audit log. Administrators can
+    decide **for every repository with this same value**, which also covers copies found later.
+  - **Scan now** on a repository, a project or a finding; **Scan all now** in Administration.
+  - **Settings**: who sees findings (administrators only, or also chosen roles on the projects they
+    can open), which repositories (those linked to a project, or every repository the token can
+    read), the schedule (every 6 hours to every week, optionally only in a time window), and the
+    limits.
+  - The GitLab token needs `read_repository` too, and the Reporter role; the GitLab page says so
+    after a connection test.
 
 
 - **GitLab: Admin → Integrations → Repositories.** Connect one or more GitLab servers with a
@@ -101,8 +135,9 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Database
 
-- Two additions, nothing changed or removed: the tables for GitLab servers, linked repositories
-  and link suggestions, and two optional columns on builds (`repository_id`, `repository_url`).
+- Additions only, nothing changed or removed: the tables for GitLab servers, linked repositories
+  and link suggestions, two optional columns on builds (`repository_id`, `repository_url`), and
+  three tables for secret scanning (`secret_repository`, `secret_scan_run`, `secret_finding`).
   Existing data is untouched; upgrading from 0.9.x needs nothing by hand.
 
 ### Known
@@ -110,8 +145,9 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - **Findings inside the scanner programs**, none in the platform's own code or the web image. An
   image scan of the API image lists critical or high Go advisories in gitleaks 8.30.1 (44: it is
   the newest release, built in March with Go 1.24), Trivy 0.77.0 (8), osv-scanner 2.8.0 (6) and
-  Grype 0.124.0 (2), all fixed only by newer builds from their makers. gitleaks is only asked for
-  its version in this release; none of them takes network connections from outside.
+  Grype 0.124.0 (2), all fixed only by newer builds from their makers. None of them takes network
+  connections from outside; gitleaks reads only repositories downloaded from the configured GitLab
+  servers.
 
 ## 0.9.2 (2026-12-17)
 

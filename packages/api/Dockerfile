@@ -84,8 +84,9 @@ ENV NODE_USE_ENV_PROXY=1
 # Drop the build toolchain from the final image, and npm with it: the running API never
 # installs anything, and npm's own bundled packages were most of the image's findings.
 # Alpine's package fixes are taken at build time: this image is the release, nothing is
-# patched in a running container.
-RUN apk del python3 make g++ || true;     apk upgrade --no-cache;     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+# patched in a running container. git is for secret scanning: gitleaks reads a repository's
+# history through it (a temporary download, deleted after each scan).
+RUN apk del python3 make g++ || true;     apk upgrade --no-cache;     apk add --no-cache git;     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 COPY --from=proddeps /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./package.json

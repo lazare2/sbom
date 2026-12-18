@@ -1,31 +1,85 @@
-import { eq } from "drizzle-orm";
-import { GITLEAKS_PINNED_VERSION, type GitleaksStatus, type SecretScanningSettings } from "@sbom/shared";
+import { eq, sql } from "drizzle-orm";
+import type { FastifyBaseLogger } from "fastify";
+import {
+  DEFAULT_SECRET_RULES,
+  DEFAULT_SECRET_SCANNING_CONFIG,
+  GITLEAKS_PINNED_VERSION,
+  SECRET_TEST_PATH_PATTERN,
+  secretRulesSchema,
+  secretScanningConfigSchema,
+  type SecretHiddenBy,
+  type SecretRules,
+  type SecretRulesPreview,
+  type SecretRulesState,
+  type GitStatus,
+  type GitleaksStatus,
+  type SecretScanCoverage,
+  type SecretScanningConfig,
+  type SecretScanningSettings,
+  type SecretsAccess,
+} from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { setting } from "../../db/schema.js";
+import { rowsOf, type Row } from "../../lib/rows.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
-import { GITLEAKS_TOOL, resolveToolBinary } from "../../services/scanner/grype-binary.js";
+import { GIT_TOOL, GITLEAKS_TOOL, resolveToolBinary } from "../../services/scanner/grype-binary.js";
 import { lastLine, runProcess } from "../../services/scanner/process.js";
+import { gitlabGet, GitlabError, headerNumber, refusal } from "../repositories/gitlab-client.js";
+import type { RepositoryServersService } from "../repositories/repositories.service.js";
+import { ValidationError } from "../../lib/errors.js";
+import { gitVersion, rulesToml, ScanError, scanRepository, type AllowInfo, type FoundSecret, type ScanTools } from "./git-scan.js";
 
 /** The setting that switches secret scanning. Off on a fresh install and after an upgrade. */
 export const SECRETS_ENABLED_KEY = "secrets.enabled";
+const CONFIG_KEY = "secrets.config";
+const SCHEDULE_KEY = "secrets.schedule";
+const RULES_KEY = "secrets.rules";
+const HOUR_MS = 3600_000;
+/** How often the queue looks for work. A "Scan now" starts at once regardless. */
+const TICK_MS = 15_000;
+/** With "every repository", at most this many pages of 100 are listed per server. */
+const MAX_LIST_PAGES = 500;
 
 export interface SecretScanningDeps {
   db: Database;
   config: Config;
   audit: AuditService;
+  servers: () => RepositoryServersService;
+  logger?: FastifyBaseLogger;
 }
 
+/** The person asking, as far as secret scanning cares. */
+export interface SecretViewer {
+  id: string;
+  email: string;
+  role: string;
+}
+
+type RepoRow = Row<{
+  id: string;
+  server_id: string;
+  repo_id: number | string;
+  path: string;
+  web_url: string;
+  last_commit: string | null;
+  last_commit_at: string | Date | null;
+}>;
+
 /**
- * Secret scanning with gitleaks: the switch, and whether the program is there.
- *
- * This version carries the program and the switch only. Scanning repositories comes later; the
- * switch is stored now so an administrator's choice survives the upgrade that brings it.
+ * Secret scanning with gitleaks: the switch and settings, who may see findings, and the queue that
+ * scans repositories one after another (a few at a time) on a schedule and on "Scan now".
  */
 export class SecretScanningService {
-  private versionCache: { value: GitleaksStatus; expiresAt: number } | null = null;
+  private versionCache: { value: { gitleaks: GitleaksStatus; git: GitStatus }; expiresAt: number } | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private ticking = false;
+  private readonly active = new Set<string>();
+  private lastQuickSync = 0;
 
   constructor(private readonly deps: SecretScanningDeps) {}
+
+  // ---- switch and settings ---------------------------------------------------------------------
 
   async enabled(): Promise<boolean> {
     const rows = await this.deps.db.select({ value: setting.value }).from(setting).where(eq(setting.key, SECRETS_ENABLED_KEY));
@@ -35,13 +89,7 @@ export class SecretScanningService {
   async setEnabled(enabled: boolean, actor: Actor | null): Promise<void> {
     const before = await this.enabled();
     if (before === enabled) return;
-    await this.deps.db
-      .insert(setting)
-      .values({ key: SECRETS_ENABLED_KEY, value: enabled, updatedByUserId: actor?.id ?? null, updatedByEmail: actor?.email ?? null })
-      .onConflictDoUpdate({
-        target: setting.key,
-        set: { value: enabled, updatedAt: new Date(), updatedByUserId: actor?.id ?? null, updatedByEmail: actor?.email ?? null },
-      });
+    await this.writeSetting(SECRETS_ENABLED_KEY, enabled, actor);
     await this.deps.audit.record({
       actor,
       action: "module.switch",
@@ -49,25 +97,224 @@ export class SecretScanningService {
       targetId: "secrets",
       metadata: { enabled: { from: before, to: enabled } },
     });
+    if (enabled) this.kick();
+  }
+
+  async config(): Promise<SecretScanningConfig> {
+    const rows = await this.deps.db.select({ value: setting.value }).from(setting).where(eq(setting.key, CONFIG_KEY));
+    const parsed = secretScanningConfigSchema.safeParse({ ...DEFAULT_SECRET_SCANNING_CONFIG, ...((rows[0]?.value as object | undefined) ?? {}) });
+    return parsed.success ? parsed.data : DEFAULT_SECRET_SCANNING_CONFIG;
+  }
+
+  async setConfig(next: SecretScanningConfig, actor: Actor): Promise<void> {
+    const before = await this.config();
+    await this.writeSetting(CONFIG_KEY, next, actor);
+    const changed = Object.fromEntries(
+      (Object.keys(next) as (keyof SecretScanningConfig)[])
+        .filter((k) => JSON.stringify(before[k]) !== JSON.stringify(next[k]))
+        .map((k) => [k, { from: before[k], to: next[k] }]),
+    );
+    await this.deps.audit.record({ actor, action: "secret_scanning.settings", targetType: "module", targetId: "secrets", metadata: changed });
+    if (before.scope !== next.scope) await this.syncScope(next).catch((error) => this.deps.logger?.warn({ err: error }, "secret scanning scope sync failed"));
+  }
+
+  // ---- detection rules ---------------------------------------------------------------------------
+
+  /** The platform's detection rules; the cautious starter set until an administrator saves some. */
+  async rules(): Promise<SecretRules> {
+    const rows = await this.deps.db.select({ value: setting.value }).from(setting).where(eq(setting.key, RULES_KEY));
+    if (!rows[0]) return DEFAULT_SECRET_RULES;
+    const parsed = secretRulesSchema.safeParse(rows[0].value);
+    return parsed.success ? parsed.data : DEFAULT_SECRET_RULES;
+  }
+
+  async rulesState(): Promise<SecretRulesState> {
+    const [rules, hidden, seen] = await Promise.all([
+      this.rules(),
+      this.deps.db.execute<Row<{ n: number }>>(sql`SELECT count(*)::int AS n FROM secret_finding WHERE status = 'open' AND hidden_by IS NOT NULL`),
+      this.deps.db.execute<Row<{ rule_id: string; open: number }>>(sql`
+        SELECT rule_id, (count(*) FILTER (WHERE status = 'open'))::int AS open FROM secret_finding GROUP BY rule_id ORDER BY 2 DESC, 1`),
+    ]);
+    return {
+      rules,
+      hiddenOpen: rowsOf(hidden)[0]?.n ?? 0,
+      rulesSeen: rowsOf(seen).map((r) => ({ ruleId: r.rule_id, open: r.open })),
+    };
+  }
+
+  /** Each skipped path must be a pattern PostgreSQL accepts: it is what applies them. */
+  private async checkPatterns(rules: SecretRules): Promise<void> {
+    for (const [i, pattern] of rules.skipPaths.entries()) {
+      try {
+        await this.deps.db.execute(sql`SELECT '' ~* ${pattern}`);
+      } catch {
+        throw new ValidationError(`Skipped path ${i + 1} ("${pattern.slice(0, 60)}") is not a valid pattern.`);
+      }
+    }
+  }
+
+  /** What a set of rules would hide, counted on the findings stored now. Nothing is changed. */
+  async previewRules(rules: SecretRules): Promise<SecretRulesPreview> {
+    await this.checkPatterns(rules);
+    const hidden = hiddenCase(rules);
+    const [counts, examples] = await Promise.all([
+      this.deps.db.execute<Row<{ rule: number; path: number; test_folder: number; total: number; all: number; now: number }>>(sql`
+        SELECT (count(*) FILTER (WHERE status = 'open' AND h = 'rule'))::int AS rule,
+               (count(*) FILTER (WHERE status = 'open' AND h = 'path'))::int AS path,
+               (count(*) FILTER (WHERE status = 'open' AND h = 'test_folder'))::int AS test_folder,
+               (count(*) FILTER (WHERE status = 'open' AND h IS NOT NULL))::int AS total,
+               (count(*) FILTER (WHERE h IS NOT NULL))::int AS all,
+               (count(*) FILTER (WHERE status = 'open' AND hidden_by IS NOT NULL))::int AS now
+          FROM (SELECT f.status, f.hidden_by, ${hidden} AS h FROM secret_finding f) x`),
+      this.deps.db.execute<Row<{ path: string; file: string; rule_id: string; h: SecretHiddenBy }>>(sql`
+        SELECT sr.path, x.file, x.rule_id, x.h
+          FROM (SELECT f.repository_id, f.file, f.rule_id, f.status, ${hidden} AS h FROM secret_finding f) x
+          JOIN secret_repository sr ON sr.id = x.repository_id
+         WHERE x.status = 'open' AND x.h IS NOT NULL
+         ORDER BY sr.path, x.file LIMIT 8`),
+    ]);
+    const c = rowsOf(counts)[0];
+    return {
+      open: { rule: c?.rule ?? 0, path: c?.path ?? 0, testFolder: c?.test_folder ?? 0, total: c?.total ?? 0 },
+      all: c?.all ?? 0,
+      hiddenNow: c?.now ?? 0,
+      examples: rowsOf(examples).map((e) => ({ repositoryPath: e.path, file: e.file, ruleId: e.rule_id, hiddenBy: e.h })),
+    };
+  }
+
+  async setRules(next: SecretRules, actor: Actor): Promise<void> {
+    await this.checkPatterns(next);
+    const before = await this.rules();
+    await this.writeSetting(RULES_KEY, next, actor);
+    const changed = Object.fromEntries(
+      (Object.keys(next) as (keyof SecretRules)[])
+        .filter((k) => JSON.stringify(before[k]) !== JSON.stringify(next[k]))
+        .map((k) => [k, { from: before[k], to: next[k] }]),
+    );
+    await this.deps.audit.record({ actor, action: "secret_scanning.rules", targetType: "module", targetId: "secrets", metadata: changed });
+    await this.applyRules(next, null);
+  }
+
+  /** Marks which findings the rules hide, in one repository or everywhere. */
+  async applyRules(rules: SecretRules, repositoryId: string | null): Promise<void> {
+    const hidden = hiddenCase(rules);
+    const where = repositoryId ? sql`f.repository_id = ${repositoryId}::uuid AND` : sql``;
+    await this.deps.db.execute(sql`
+      UPDATE secret_finding f SET hidden_by = ${hidden}
+       WHERE ${where} f.hidden_by IS DISTINCT FROM (${hidden})`);
+  }
+
+  /**
+   * Later copies of a value decided "everywhere" get the same decision: only findings never
+   * decided (a reopened one stays open).
+   */
+  private async applyEverywhereDecisions(repositoryId: string): Promise<void> {
+    await this.deps.db.execute(sql`
+      UPDATE secret_finding n
+         SET status = o.status, status_reason = o.status_reason, status_by_user_id = o.status_by_user_id,
+             status_by_email = o.status_by_email, status_at = now(), status_everywhere = TRUE
+        FROM (SELECT DISTINCT ON (secret_hash) secret_hash, status, status_reason, status_by_user_id, status_by_email
+                FROM secret_finding
+               WHERE status_everywhere AND status <> 'open'
+               ORDER BY secret_hash, status_at DESC) o
+       WHERE n.repository_id = ${repositoryId}::uuid AND n.secret_hash = o.secret_hash
+         AND n.status = 'open' AND n.status_at IS NULL`);
+  }
+
+  private async writeSetting(key: string, value: unknown, actor: Actor | null): Promise<void> {
+    await this.deps.db
+      .insert(setting)
+      .values({ key, value, updatedByUserId: actor?.id ?? null, updatedByEmail: actor?.email ?? null })
+      .onConflictDoUpdate({
+        target: setting.key,
+        set: { value, updatedAt: new Date(), updatedByUserId: actor?.id ?? null, updatedByEmail: actor?.email ?? null },
+      });
+  }
+
+  private async lastScheduledAt(): Promise<string | null> {
+    const rows = await this.deps.db.select({ value: setting.value }).from(setting).where(eq(setting.key, SCHEDULE_KEY));
+    const v = rows[0]?.value as { lastScheduledAt?: string } | undefined;
+    return v?.lastScheduledAt ?? null;
   }
 
   async settings(): Promise<SecretScanningSettings> {
-    return { enabled: await this.enabled(), gitleaks: await this.gitleaks() };
+    const [enabled, tools, config, coverage, queue, lastScheduledAt, servers] = await Promise.all([
+      this.enabled(),
+      this.tools(),
+      this.config(),
+      this.coverage(null),
+      this.queueCounts(),
+      this.lastScheduledAt(),
+      this.deps.servers().rows(),
+    ]);
+    const next = config.scheduled ? nextScheduled(config.everyHours, lastScheduledAt) : null;
+    return {
+      enabled,
+      gitleaks: tools.gitleaks,
+      git: tools.git,
+      config,
+      coverage,
+      queue,
+      lastScheduledAt,
+      nextScheduledAt: next ? next.toISOString() : null,
+      servers: servers.length,
+    };
   }
 
-  /** Finds gitleaks and asks it for its version. Kept a minute: the page polls nothing, but reloads. */
+  // ---- who may see ------------------------------------------------------------------------------
+
+  /**
+   * Administrators always; with the "roles" setting, also the chosen roles, each only on the
+   * projects they can open. Every account counts as a member; leads and tribe managers as such.
+   */
+  async access(viewer: SecretViewer): Promise<SecretsAccess> {
+    const enabled = await this.enabled();
+    const isAdmin = viewer.role === "admin";
+    if (isAdmin) return { enabled, canSee: enabled, isAdmin };
+    if (!enabled) return { enabled, canSee: false, isAdmin };
+    const config = await this.config();
+    if (config.visibility === "admins") return { enabled, canSee: false, isAdmin };
+    if (config.roles.includes("member")) return { enabled, canSee: true, isAdmin };
+    const rows = await this.deps.db.execute<Row<{ manager: boolean; lead: boolean }>>(sql`
+      SELECT EXISTS (SELECT 1 FROM tribe_manager WHERE user_id = ${viewer.id}::uuid) AS manager,
+             EXISTS (SELECT 1 FROM squad_member WHERE user_id = ${viewer.id}::uuid AND is_lead) AS lead`);
+    const r = rowsOf(rows)[0];
+    const canSee = (config.roles.includes("tribe_manager") && r?.manager === true) || (config.roles.includes("squad_lead") && r?.lead === true);
+    return { enabled, canSee, isAdmin };
+  }
+
+  // ---- tools -------------------------------------------------------------------------------------
+
   async gitleaks(): Promise<GitleaksStatus> {
+    return (await this.tools()).gitleaks;
+  }
+
+  /** Finds gitleaks and git and asks for their versions. Kept a minute. */
+  async tools(): Promise<{ gitleaks: GitleaksStatus; git: GitStatus }> {
     if (this.versionCache && this.versionCache.expiresAt > Date.now()) return this.versionCache.value;
-    const value = await this.probe();
+    const value = { gitleaks: await this.probeGitleaks(), git: await this.probeGit() };
     this.versionCache = { value, expiresAt: Date.now() + 60_000 };
     return value;
   }
 
-  private async probe(): Promise<GitleaksStatus> {
+  private async toolPaths(): Promise<ScanTools | null> {
+    const [leaks, git] = await Promise.all([resolveToolBinary(GITLEAKS_TOOL, this.deps.config.GITLEAKS_PATH), resolveToolBinary(GIT_TOOL)]);
+    if (!leaks.binary || !git.binary) return null;
+    return { gitleaks: leaks.binary.path, git: git.binary.path };
+  }
+
+  private async probeGit(): Promise<GitStatus> {
+    const resolution = await resolveToolBinary(GIT_TOOL);
+    if (!resolution.binary) return { found: false, version: null, problem: "git is not installed on this server. It comes with the server image." };
+    const v = await gitVersion(resolution.binary.path);
+    return { found: true, version: v.version, problem: v.problem };
+  }
+
+  private async probeGitleaks(): Promise<GitleaksStatus> {
     const resolution = await resolveToolBinary(GITLEAKS_TOOL, this.deps.config.GITLEAKS_PATH);
     const base = { pinnedVersion: GITLEAKS_PINNED_VERSION };
     if (!resolution.binary) {
-      return { ...base, found: false, path: null, version: null, problem: "gitleaks is not installed on this server. It comes with the server image from 0.10.0 on." };
+      return { ...base, found: false, path: null, version: null, problem: "gitleaks is not installed on this server. It comes with the server image." };
     }
     const result = await runProcess(resolution.binary.path, ["version"], {
       label: "gitleaks",
@@ -80,6 +327,417 @@ export class SecretScanningService {
     }
     return { ...base, found: true, path: resolution.binary.path, version: parseGitleaksVersion(result.stdout), problem: null };
   }
+
+  // ---- scope ------------------------------------------------------------------------------------
+
+  /**
+   * Brings `secret_repository` in line with what should be scanned: every linked repository, and
+   * with the "every repository" setting everything each server lists. Rows that fall out of scope
+   * keep their findings and stop being scanned.
+   */
+  async syncScope(config: SecretScanningConfig, listServers = config.scope === "all"): Promise<void> {
+    const db = this.deps.db;
+    await db.execute(sql`
+      INSERT INTO secret_repository (server_id, repo_id, path, web_url, in_scope)
+      SELECT DISTINCT ON (pr.server_id, pr.repo_id) pr.server_id, pr.repo_id, pr.path, pr.web_url, TRUE
+        FROM project_repository pr
+       WHERE pr.state <> 'not_found'
+       ORDER BY pr.server_id, pr.repo_id, pr.checked_at DESC NULLS LAST
+      ON CONFLICT (server_id, repo_id) DO UPDATE SET path = EXCLUDED.path, web_url = EXCLUDED.web_url, in_scope = TRUE`);
+    if (config.scope === "linked") {
+      await db.execute(sql`
+        UPDATE secret_repository sr SET in_scope = FALSE
+         WHERE sr.in_scope AND NOT EXISTS (
+           SELECT 1 FROM project_repository pr WHERE pr.server_id = sr.server_id AND pr.repo_id = sr.repo_id AND pr.state <> 'not_found')`);
+      return;
+    }
+    if (!listServers) return;
+    for (const server of await this.deps.servers().rows()) {
+      try {
+        const target = await this.deps.servers().connection(server.id);
+        const seen: number[] = [];
+        for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+          const answer = await gitlabGet(target, "/projects", { simple: true, archived: false, per_page: 100, page, order_by: "id", sort: "asc" });
+          const refused = refusal(answer);
+          if (refused) throw refused;
+          const list = Array.isArray(answer.body) ? (answer.body as { id: number; path_with_namespace: string; web_url: string; default_branch?: string | null }[]) : [];
+          for (let i = 0; i < list.length; i += 200) {
+            const chunk = list.slice(i, i + 200).filter((p) => typeof p.id === "number" && typeof p.path_with_namespace === "string");
+            if (chunk.length === 0) continue;
+            await db.execute(sql`
+              INSERT INTO secret_repository (server_id, repo_id, path, web_url, default_branch, in_scope)
+              SELECT ${server.id}::uuid, x.repo_id, x.path, x.web_url, x.default_branch, TRUE
+                FROM json_to_recordset(${JSON.stringify(chunk.map((p) => ({ repo_id: p.id, path: p.path_with_namespace, web_url: p.web_url, default_branch: p.default_branch ?? null })))}::json)
+                  AS x(repo_id bigint, path text, web_url text, default_branch text)
+              ON CONFLICT (server_id, repo_id) DO UPDATE SET path = EXCLUDED.path, web_url = EXCLUDED.web_url,
+                default_branch = COALESCE(EXCLUDED.default_branch, secret_repository.default_branch), in_scope = TRUE`);
+            seen.push(...chunk.map((p) => p.id));
+          }
+          const next = headerNumber(answer, "x-next-page");
+          if (!next || list.length === 0) break;
+        }
+        await db.execute(sql`
+          UPDATE secret_repository sr SET in_scope = FALSE
+           WHERE sr.server_id = ${server.id}::uuid AND sr.in_scope
+             AND NOT (sr.repo_id = ANY(${sql.param(seen)}::bigint[]))
+             AND NOT EXISTS (SELECT 1 FROM project_repository pr WHERE pr.server_id = sr.server_id AND pr.repo_id = sr.repo_id)`);
+      } catch (error) {
+        // This server's repositories stay as they were; the others go on.
+        this.deps.logger?.warn({ err: error, server: server.name }, "secret scanning could not list a server's repositories");
+      }
+    }
+  }
+
+  async coverage(restrict: ReturnType<typeof sql> | null): Promise<SecretScanCoverage> {
+    const rows = await this.deps.db.execute<Row<{ in_scope: number; scanned: number; waiting: number; failed: number; too_large: number }>>(sql`
+      SELECT count(*)::int AS in_scope,
+             count(*) FILTER (WHERE sr.last_status = 'ok')::int AS scanned,
+             count(*) FILTER (WHERE sr.last_status IS NULL)::int AS waiting,
+             count(*) FILTER (WHERE sr.last_status = 'failed')::int AS failed,
+             count(*) FILTER (WHERE sr.last_status = 'too_large')::int AS too_large
+        FROM secret_repository sr
+       WHERE sr.in_scope AND ${restrict ?? sql`TRUE`}`);
+    const r = rowsOf(rows)[0];
+    return { inScope: r?.in_scope ?? 0, scanned: r?.scanned ?? 0, waiting: r?.waiting ?? 0, failed: r?.failed ?? 0, tooLarge: r?.too_large ?? 0 };
+  }
+
+  private async queueCounts(): Promise<{ waiting: number; running: number }> {
+    const rows = await this.deps.db.execute<Row<{ waiting: number; running: number }>>(sql`
+      SELECT count(*) FILTER (WHERE status = 'waiting')::int AS waiting, count(*) FILTER (WHERE status = 'running')::int AS running
+        FROM secret_scan_run WHERE status IN ('waiting', 'running')`);
+    const r = rowsOf(rows)[0];
+    return { waiting: r?.waiting ?? 0, running: r?.running ?? 0 };
+  }
+
+  // ---- the queue --------------------------------------------------------------------------------
+
+  /**
+   * Puts repositories in the queue. One already waiting or running is not added twice; a manual
+   * request moves a waiting scheduled one to the front. Returns how many will be scanned.
+   */
+  async enqueue(repositoryIds: readonly string[], trigger: "manual" | "scheduled", actor: Actor | null): Promise<number> {
+    if (repositoryIds.length === 0) return 0;
+    const ids = sql.param([...new Set(repositoryIds)]);
+    if (trigger === "manual") {
+      await this.deps.db.execute(sql`
+        UPDATE secret_scan_run SET trigger = 'manual', requested_by_user_id = ${actor?.id ?? null}
+         WHERE status = 'waiting' AND repository_id = ANY(${ids}::uuid[])`);
+    }
+    await this.deps.db.execute(sql`
+      INSERT INTO secret_scan_run (repository_id, trigger, requested_by_user_id)
+      SELECT sr.id, ${trigger}, ${actor?.id ?? null}
+        FROM secret_repository sr
+       WHERE sr.id = ANY(${ids}::uuid[])
+         AND NOT EXISTS (SELECT 1 FROM secret_scan_run r WHERE r.repository_id = sr.id AND r.status IN ('waiting', 'running'))`);
+    const rows = await this.deps.db.execute<Row<{ n: number }>>(sql`
+      SELECT count(*)::int AS n FROM secret_scan_run WHERE status IN ('waiting', 'running') AND repository_id = ANY(${ids}::uuid[])`);
+    this.kick();
+    return rowsOf(rows)[0]?.n ?? 0;
+  }
+
+  /** Every repository in scope, now (Administration's "Scan all now"). */
+  async scanAll(actor: Actor): Promise<number> {
+    await this.syncScope(await this.config());
+    const rows = await this.deps.db.execute<Row<{ id: string }>>(sql`SELECT id FROM secret_repository WHERE in_scope`);
+    const ids = rowsOf(rows).map((r) => r.id);
+    const n = await this.enqueue(ids, "manual", actor);
+    await this.deps.audit.record({ actor, action: "secret_scan.request", targetType: "module", targetId: "secrets", metadata: { repositories: n, all: true } });
+    return n;
+  }
+
+  /** Runs that a stopped server left running go back to waiting. */
+  async reconcile(): Promise<number> {
+    const rows = await this.deps.db.execute<Row<{ id: string }>>(sql`
+      UPDATE secret_scan_run SET status = 'waiting', started_at = NULL WHERE status = 'running' RETURNING id`);
+    return rowsOf(rows).length;
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.tick(), TICK_MS);
+    this.timer.unref?.();
+    setTimeout(() => void this.tick(), 2_000).unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  private kick(): void {
+    setTimeout(() => void this.tick(), 0).unref?.();
+  }
+
+  async tick(now = new Date()): Promise<void> {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      if (!(await this.enabled())) return;
+      const config = await this.config();
+      if (now.getTime() - this.lastQuickSync > 60_000) {
+        this.lastQuickSync = now.getTime();
+        await this.syncScope(config, false);
+      }
+      if (config.scheduled && inWindow(config, now)) {
+        const last = await this.lastScheduledAt();
+        if (nextScheduled(config.everyHours, last, now).getTime() <= now.getTime()) {
+          await this.writeSetting(SCHEDULE_KEY, { lastScheduledAt: now.toISOString() }, null);
+          if (config.scope === "all") await this.syncScope(config);
+          const rows = await this.deps.db.execute<Row<{ id: string }>>(sql`SELECT id FROM secret_repository WHERE in_scope`);
+          await this.enqueue(rowsOf(rows).map((r) => r.id), "scheduled", null);
+        }
+      }
+      await this.startWaiting(config, now);
+    } catch (error) {
+      this.deps.logger?.warn({ err: error }, "secret scanning queue could not run");
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async startWaiting(config: SecretScanningConfig, now: Date): Promise<void> {
+    const slots = config.parallel - this.active.size;
+    if (slots <= 0) return;
+    const scheduledToo = inWindow(config, now);
+    const rows = await this.deps.db.execute<Row<{ id: string }>>(sql`
+      UPDATE secret_scan_run SET status = 'running', started_at = now()
+       WHERE id IN (
+         SELECT r.id FROM secret_scan_run r
+          WHERE r.status = 'waiting' AND (r.trigger = 'manual' OR ${scheduledToo})
+            AND NOT EXISTS (SELECT 1 FROM secret_scan_run o WHERE o.repository_id = r.repository_id AND o.status = 'running')
+          ORDER BY (r.trigger = 'manual') DESC, r.queued_at
+          LIMIT ${slots})
+       RETURNING id`);
+    for (const { id } of rowsOf(rows)) {
+      this.active.add(id);
+      void this.execute(id).finally(() => {
+        this.active.delete(id);
+        this.kick();
+      });
+    }
+  }
+
+  /** One scan, start to finish. Never throws: the run and the repository say how it went. */
+  async execute(runId: string): Promise<void> {
+    const db = this.deps.db;
+    const repo = rowsOf(
+      await db.execute<RepoRow>(sql`
+        SELECT sr.id, sr.server_id, sr.repo_id, sr.path, sr.web_url, sr.last_commit, sr.last_commit_at
+          FROM secret_scan_run r JOIN secret_repository sr ON sr.id = r.repository_id WHERE r.id = ${runId}::uuid`),
+    )[0];
+    if (!repo) return;
+    const finish = async (status: string, fields: { head?: string | null; newFindings?: number | null; error?: string | null }) => {
+      await db.execute(sql`
+        UPDATE secret_scan_run SET status = ${status}, finished_at = now(), head_commit = ${fields.head ?? null},
+               new_findings = ${fields.newFindings ?? null}, error = ${fields.error ?? null}
+         WHERE id = ${runId}::uuid`);
+      const repoStatus = status === "done" || status === "unchanged" ? "ok" : status;
+      await db.execute(sql`
+        UPDATE secret_repository SET last_scan_at = now(), last_status = ${repoStatus}, last_error = ${fields.error ?? null}
+         WHERE id = ${repo.id}::uuid`);
+    };
+    try {
+      const tools = await this.toolPaths();
+      if (!tools) throw new ScanError("gitleaks or git is not installed on this server.");
+      const config = await this.config();
+      const target = await this.deps.servers().connection(repo.server_id);
+
+      // What GitLab says about the repository now: where it is, its default branch, its size.
+      const answer = await gitlabGet(target, `/projects/${repo.repo_id}`, { statistics: true });
+      if (answer.status === 404) throw new ScanError("GitLab no longer finds this repository, or the token cannot see it.");
+      const refused = refusal(answer);
+      if (refused) throw refused;
+      const info = answer.body as { path_with_namespace?: string; web_url?: string; default_branch?: string | null; statistics?: { repository_size?: number } };
+      const path = info.path_with_namespace ?? repo.path;
+      await db.execute(sql`
+        UPDATE secret_repository SET path = ${path}, web_url = ${info.web_url ?? repo.web_url}, default_branch = ${info.default_branch ?? null}
+         WHERE id = ${repo.id}::uuid`);
+      const size = info.statistics?.repository_size;
+      if (typeof size === "number" && size > config.maxRepositoryMb * 1024 * 1024) {
+        await finish("too_large", {
+          error: `${formatMb(size)}, over the ${config.maxRepositoryMb.toLocaleString("en-US")} MB limit set in Admin > Security > Secret Scanning.`,
+        });
+        return;
+      }
+
+      const rules = await this.rules();
+      const outcome = await scanRepository(tools, {
+        target,
+        path,
+        lastCommit: repo.last_commit,
+        lastCommitAt: repo.last_commit_at ? new Date(repo.last_commit_at).toISOString() : null,
+        force: false,
+        timeoutMs: config.timeoutMinutes * 60_000,
+        rulesToml: rulesToml(rules.placeholderWords),
+      });
+      if (outcome.kind === "unchanged") {
+        await finish("unchanged", { head: outcome.head, newFindings: 0 });
+        return;
+      }
+      const added = await this.store(repo.id, outcome.history, outcome.current, outcome.allowedBy);
+      await this.applyRules(rules, repo.id);
+      await this.applyEverywhereDecisions(repo.id);
+      await db.execute(sql`
+        UPDATE secret_repository SET last_commit = ${outcome.head}, last_commit_at = ${outcome.headAt}::timestamptz,
+               ignore_files = ${outcome.ignoreFiles.length > 0 ? outcome.ignoreFiles.join(", ") : null}
+         WHERE id = ${repo.id}::uuid`);
+      await finish("done", { head: outcome.head, newFindings: added });
+    } catch (error) {
+      const message =
+        error instanceof ScanError || error instanceof GitlabError ? error.message : "The scan failed unexpectedly. The server log has the details.";
+      if (!(error instanceof ScanError) && !(error instanceof GitlabError)) this.deps.logger?.error({ err: error, repository: repo.path }, "secret scan failed");
+      else this.deps.logger?.warn({ repository: repo.path, reason: message, detail: error instanceof ScanError ? error.detail : null }, "secret scan failed");
+      await finish("failed", { error: message }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Stores what a scan found. One row per rule, file and secret: a secret seen again keeps its
+   * first commit (an older one wins), and a gitleaks:allow seen once stays recorded. The current
+   * files decide which findings are still in the code. Returns how many findings are new.
+   */
+  async store(repositoryId: string, history: FoundSecret[], current: FoundSecret[], allowedBy: Map<string, AllowInfo>): Promise<number> {
+    let added = 0;
+    await this.deps.db.transaction(async (tx) => {
+      for (let i = 0; i < history.length; i += 200) {
+        const chunk = history.slice(i, i + 200).map((f) => ({
+          ...f,
+          allowedCommit: f.allowedFrom?.commit ?? null,
+          allowedAuthorName: f.allowedFrom?.authorName ?? null,
+          allowedAt: f.allowedFrom?.at || null,
+          allowedMessage: f.allowedFrom?.message ?? null,
+          allowedHow: f.allowedHow ?? null,
+          inCurrent: null,
+        }));
+        added += await upsertFindings(tx as unknown as Database, repositoryId, chunk);
+      }
+      await tx.execute(sql`UPDATE secret_finding SET in_current = FALSE WHERE repository_id = ${repositoryId}::uuid`);
+      for (let i = 0; i < current.length; i += 200) {
+        const chunk = current.slice(i, i + 200).map((f) => {
+          const by = f.allowedFrom ?? (f.allowedInCode ? allowedBy.get(f.file) : undefined);
+          return {
+            ...f,
+            allowedCommit: by?.commit ?? null,
+            allowedAuthorName: by?.authorName ?? null,
+            allowedAt: by?.at || null,
+            allowedMessage: by?.message ?? null,
+            allowedHow: f.allowedHow ?? null,
+            inCurrent: true,
+          };
+        });
+        added += await upsertFindings(tx as unknown as Database, repositoryId, chunk);
+      }
+    });
+    return added;
+  }
+}
+
+type StoredFinding = FoundSecret & {
+  allowedCommit: string | null;
+  allowedAuthorName: string | null;
+  allowedAt: string | null;
+  allowedMessage: string | null;
+  allowedHow: "comment" | "ignore_file" | null;
+  inCurrent: boolean | null;
+};
+
+/** Inserts findings, or updates the stored ones with the same key. Returns how many were new. */
+async function upsertFindings(db: Database, repositoryId: string, rows: StoredFinding[]): Promise<number> {
+  if (rows.length === 0) return 0;
+  const json = JSON.stringify(
+    rows.map((f) => ({
+      rule_id: f.ruleId,
+      description: f.description,
+      file: f.file,
+      start_line: f.startLine,
+      end_line: f.endLine,
+      start_column: f.startColumn,
+      end_column: f.endColumn,
+      commit: f.commit,
+      commit_message: f.commitMessage,
+      committed_at: f.committedAt,
+      author_name: f.authorName,
+      author_email: f.authorEmail,
+      committer_name: f.committerName,
+      committer_email: f.committerEmail,
+      secret_hash: f.secretHash,
+      hint: f.hint,
+      entropy: f.entropy,
+      in_current: f.inCurrent,
+      allowed_in_code: f.allowedInCode,
+      allowed_commit: f.allowedCommit,
+      allowed_author_name: f.allowedAuthorName,
+      allowed_at: f.allowedAt,
+      allowed_message: f.allowedMessage,
+      allowed_how: f.allowedHow,
+    })),
+  );
+  // Fixed text, no input: the commit columns follow the older commit (the one that added the
+  // secret), and a gitleaks:allow seen once stays recorded with who added it.
+  const older =
+    "(secret_finding.commit IS NULL OR (EXCLUDED.commit IS NOT NULL AND EXCLUDED.committed_at IS NOT NULL AND secret_finding.committed_at > EXCLUDED.committed_at))";
+  const commitCols = ["start_line", "end_line", "start_column", "end_column", "commit_message", "committed_at", "author_name", "author_email", "committer_name", "committer_email", "commit"];
+  const allowCols = ["allowed_commit", "allowed_author_name", "allowed_at", "allowed_message"];
+  const set = sql.raw(
+    [
+      "last_seen_at = now()",
+      "description = EXCLUDED.description",
+      "in_current = COALESCE(EXCLUDED.in_current, secret_finding.in_current)",
+      ...allowCols.map(
+        (c) =>
+          `${c} = CASE WHEN EXCLUDED.allowed_in_code AND (NOT secret_finding.allowed_in_code OR secret_finding.allowed_commit IS NULL) AND EXCLUDED.allowed_commit IS NOT NULL THEN EXCLUDED.${c} ELSE secret_finding.${c} END`,
+      ),
+      "allowed_how = COALESCE(secret_finding.allowed_how, EXCLUDED.allowed_how)",
+      "allowed_in_code = secret_finding.allowed_in_code OR EXCLUDED.allowed_in_code",
+      ...commitCols.map((c) => `${c} = CASE WHEN ${older} THEN EXCLUDED.${c} ELSE secret_finding.${c} END`),
+    ].join(", "),
+  );
+  const result = await db.execute<Row<{ inserted: boolean }>>(sql`
+    INSERT INTO secret_finding (repository_id, rule_id, description, file, start_line, end_line, start_column, end_column,
+      commit, commit_message, committed_at, author_name, author_email, committer_name, committer_email, secret_hash, hint,
+      entropy, in_current, allowed_in_code, allowed_commit, allowed_author_name, allowed_at, allowed_message, allowed_how)
+    SELECT ${repositoryId}::uuid, x.rule_id, x.description, x.file, x.start_line, x.end_line, x.start_column, x.end_column,
+      x.commit, x.commit_message, x.committed_at, x.author_name, x.author_email, x.committer_name, x.committer_email, x.secret_hash, x.hint,
+      x.entropy, x.in_current, x.allowed_in_code, x.allowed_commit, x.allowed_author_name, x.allowed_at, x.allowed_message, x.allowed_how
+      FROM json_to_recordset(${json}::json) AS x(rule_id text, description text, file text, start_line int, end_line int,
+        start_column int, end_column int, commit text, commit_message text, committed_at timestamptz, author_name text,
+        author_email text, committer_name text, committer_email text, secret_hash text, hint text, entropy double precision,
+        in_current boolean, allowed_in_code boolean, allowed_commit text, allowed_author_name text, allowed_at timestamptz,
+        allowed_message text, allowed_how text)
+    ON CONFLICT (repository_id, rule_id, file, secret_hash) DO UPDATE SET ${set}
+    RETURNING (xmax = 0) AS inserted`);
+  return rowsOf(result).filter((r) => r.inserted).length;
+}
+
+/**
+ * Why the rules hide a finding (alias f): a rule turned off, a skipped path, or a test folder;
+ * NULL when shown. Patterns are matched by PostgreSQL, case-insensitive.
+ */
+function hiddenCase(rules: SecretRules) {
+  return sql`CASE
+    WHEN f.rule_id IN (SELECT json_array_elements_text(${JSON.stringify(rules.disabledRules)}::json)) THEN 'rule'
+    WHEN EXISTS (SELECT 1 FROM json_array_elements_text(${JSON.stringify(rules.skipPaths)}::json) p(v) WHERE f.file ~* p.v) THEN 'path'
+    WHEN ${rules.skipTestFolders} AND f.file ~* ${SECRET_TEST_PATH_PATTERN} THEN 'test_folder'
+    ELSE NULL END`;
+}
+
+function formatMb(bytes: number): string {
+  const mb = bytes / 1024 / 1024;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb).toLocaleString("en-US")} MB`;
+}
+
+/** Whether scheduled scans may start at this hour (server time). Both ends null: any time. */
+export function inWindow(config: Pick<SecretScanningConfig, "windowStartHour" | "windowEndHour">, now: Date): boolean {
+  const { windowStartHour: start, windowEndHour: end } = config;
+  if (start === null || end === null || start === end) return true;
+  const h = now.getHours();
+  return start < end ? h >= start && h < end : h >= start || h < end;
+}
+
+/** When the next scheduled round is due: `everyHours` after the last, or now if none ran yet. */
+export function nextScheduled(everyHours: number, lastScheduledAt: string | null, now = new Date()): Date {
+  if (!lastScheduledAt) return now;
+  return new Date(new Date(lastScheduledAt).getTime() + everyHours * HOUR_MS);
 }
 
 /** "v8.30.1\n" or "8.30.1" -> "8.30.1"; anything else -> null. */

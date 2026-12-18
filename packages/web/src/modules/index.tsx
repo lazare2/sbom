@@ -37,6 +37,13 @@ const AdminRepositoriesPage = lazy(() =>
 const AdminSecretScanningPage = lazy(() =>
   import("../pages/admin/AdminSecretScanningPage.tsx").then((m) => ({ default: m.AdminSecretScanningPage })),
 );
+const secretsPage = (name: "SecretsFindingsPage" | "SecretsProjectsPage" | "SecretsProjectPage" | "SecretsRepositoriesPage") =>
+  lazy(() => import("../pages/SecretsPages.tsx").then((m) => ({ default: m[name] })));
+const SecretsOverviewPage = lazy(() => import("../pages/SecretsPages.tsx").then((m) => ({ default: m.SecretsOverviewPage })));
+const SecretsFindingsPage = secretsPage("SecretsFindingsPage");
+const SecretsProjectsPage = secretsPage("SecretsProjectsPage");
+const SecretsProjectPage = secretsPage("SecretsProjectPage");
+const SecretsRepositoriesPage = secretsPage("SecretsRepositoriesPage");
 const GroupDetailPage = lazy(() => import("../pages/GroupDetailPage.tsx").then((m) => ({ default: m.GroupDetailPage })));
 
 /**
@@ -116,6 +123,15 @@ export const WEB_MODULES: readonly WebModule[] = [
   },
   {
     id: "secrets",
+    // The Secrets area has its own menu, reached by the SBOM | Secrets switch in the header.
+    routes: [
+      { path: "/secrets", element: <SecretsOverviewPage /> },
+      { path: "/secrets/my-teams", element: <SecretsOverviewPage mine /> },
+      { path: "/secrets/findings", element: <SecretsFindingsPage /> },
+      { path: "/secrets/projects", element: <SecretsProjectsPage /> },
+      { path: "/secrets/projects/:id", element: <SecretsProjectPage /> },
+      { path: "/secrets/repositories", element: <SecretsRepositoriesPage /> },
+    ],
     // The switch lives on this page, so it is reachable while the module is off.
     adminPages: [
       { path: "secrets", label: "Secret Scanning", element: <AdminSecretScanningPage />, section: "scanners" },

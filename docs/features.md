@@ -230,6 +230,37 @@ still produces the flat project × version list for a spreadsheet.
 All filter and pagination state lives in the URL, so a filtered view can be pasted
 into a ticket and opens the same way for the next person.
 
+## Secrets
+
+Shown once an administrator switches secret scanning on, to the people its settings allow.
+**SBOM | Secrets** at the top switches between the two areas; in Secrets the environment picker is
+hidden (repositories are the same in every environment). Pages show no title; the menu names them.
+How scans work: [scanning.md](scanning.md#secret-scanning).
+
+| Page | What it shows |
+|---|---|
+| My Teams' Secrets | The Overview for the projects of your own squads and tribes |
+| Overview | Open findings, in current code, known formats, projects affected, allowed in code (each opens the findings behind it); New and Closed per month and in the last 30 days; Scan Coverage (in scope, scanned, waiting, failed, too large: not scanned is never counted as clean); the projects ranked by open findings in the current code, numbered, 10 per page, with Last Scan. A project opens its own page |
+| Findings | One row per secret, file and rule: rule (known format or generic match, allowed in code), project and repository, folder and file with the masked hint, line, current code or history only, who introduced it and when, state. Filters, search, and **Export N rows** (Excel, every row matching the filters, with the full file path and a link to the line in GitLab; never the secret). The filters live in the address |
+| Projects | Every project with scanned repositories, searchable, 25 per page, exportable |
+| A project | Its repositories and how their scans went, **Scan now**, and its findings |
+| Repositories | Every repository in scope: projects, open and closed findings, last scan, state, why a scan failed or was skipped, **Scan now** |
+
+**A finding's popup**: *Where in the Code* (repository, folder, file, full path, line and columns,
+commit, links to the line at that commit and in the default branch, the masked hint); *Introduced
+By* (author and email, commit, date and message; "Platform account" when the email belongs to an
+account; a note when someone else committed it); *Allowed in Code* (who added the gitleaks:allow,
+in which commit); *Same Secret Elsewhere*; *Decision*. Administrators and the leads of the
+project's squads mark it **Revoked**, **False positive** or **Test data** with a reason, or
+**Reopen** it. An administrator can tick **For every repository with this same value**: the
+decision then covers every copy, and copies found later. A finding listed in the repository's own
+`.gitleaksignore` is reported anyway, marked **In .gitleaksignore** with who listed it; a
+repository with its own `.gitleaks.toml` or `.gitleaksignore` says so (the platform never uses
+them). **Scan this repository now** puts it at the front of the queue.
+
+Findings hidden by the **detection rules** (see Admin) are not counted anywhere; Findings lists them
+under the state **Hidden by detection rules**, and the Overview's Open tile says how many.
+
 ## Admin
 
 Visible only to administrators, at `/admin`. Opening Admin folds the main menu to icons (it can be
@@ -258,7 +289,7 @@ the page but not counted, as they are handled outside Admin or are not a queue.
 | | Active Directory | Connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA); its parts are listed on the left with their status and the chosen one opens on the right; once a connection is saved, **Search** finds people and groups in AD, 20 per page |
 | **Security** | Vulnerability Scanning | Switch on, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings), update the databases and set how often they are checked. See [scanning](scanning.md) |
 | | Malicious Packages | The feed, its refresh, and email alerts |
-| | Secret Scanning | Switches secret scanning on or off (off by default) and shows whether the server has gitleaks and which version. This version brings only the program and the switch; scanning GitLab repositories comes later |
+| | Secret Scanning | Switches secret scanning on or off (off by default). Who sees findings (administrators only, or also chosen roles on the projects they can open), which repositories (linked to a project, or every one the token can read), the schedule and time window, how many at once, size and time limits, **Scan all now**, **Detection Rules** (rules turned off, skipped paths, placeholder words, skip test folders, with a count of what a change would hide before saving and a Starter set button), what the GitLab token needs, and the gitleaks and git versions |
 | | Accepted Risks | Findings assessed and excluded from every count, with their review dates |
 | | Fix Rules | Target dates (days to fix), the "needs attention" rules, and which severities tables show |
 | **Reports & Email** | Monthly Report | Generate, switch sending on or off, see what was sent, and set when it is sent, to whom and what the email says. See [the monthly report](#the-monthly-management-report) |

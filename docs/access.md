@@ -13,6 +13,14 @@
 - An account created by single sign-on sees **nothing** until it is given a project or a squad.
   Someone AD puts in a linked squad gets an account at their first sign-in, already on that squad.
 
+## Secrets
+
+Who sees the Secrets area is a setting (Administration -> Security -> Secret Scanning):
+administrators only, or administrators and chosen roles. Those roles see the secrets of
+repositories linked to projects they can open, nothing else; a repository linked to no project is
+for administrators only. Administrators and the leads of a project's squads (or managers of its
+tribe) can mark its findings Revoked, False positive or Test data.
+
 ## The four roles
 
 | Role | Sees | Can also |

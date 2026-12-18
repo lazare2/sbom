@@ -127,6 +127,27 @@ const PATHS: Record<string, ReactNode> = {
   ),
 };
 
+// The Secrets area's menu: the same drawings where the page is the same kind of page.
+PATHS["/secrets"] = PATHS["/"];
+PATHS["/secrets/projects"] = PATHS["/projects"];
+PATHS["/secrets/my-teams"] = PATHS["/my-teams"];
+PATHS["/secrets/findings"] = (
+  <>
+    <circle cx="7.5" cy="15.5" r="5.5" />
+    <path d="m21 2-9.6 9.6" />
+    <path d="m15.5 7.5 3 3L22 7l-3-3" />
+  </>
+);
+PATHS["/secrets/repositories"] = (
+  <>
+    <circle cx="6" cy="6" r="3" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="18" cy="8" r="3" />
+    <path d="M6 9v6" />
+    <path d="M18 11a6 6 0 0 1-6 6H9" />
+  </>
+);
+
 /** The icon for a menu entry, by its route; a plain dot for an entry without one. */
 export function NavIcon({ to }: { to: string }) {
   return <Outline>{PATHS[to] ?? <circle cx="12" cy="12" r="3" />}</Outline>;

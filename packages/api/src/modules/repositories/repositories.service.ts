@@ -310,6 +310,14 @@ export class RepositoryServersService {
     return true;
   }
 
+  /**
+   * A saved server's address, token and trusted certificates, for secret scanning: git downloads
+   * a repository over the same connection the API calls use. Never leaves the server.
+   */
+  async connection(serverId: string): Promise<GitlabTarget> {
+    return this.target(await this.row(serverId));
+  }
+
   /** The saved servers, for jobs that go through each. */
   async rows(): Promise<ServerRow[]> {
     return this.deps.db.select().from(repositoryServer).orderBy(asc(repositoryServer.createdAt));

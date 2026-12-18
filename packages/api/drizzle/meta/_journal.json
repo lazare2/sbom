@@ -316,6 +316,13 @@
       "when": 1797585238276,
       "tag": "0044_repository_links",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797620667355,
+      "tag": "0045_secret_scanning",
+      "breakpoints": true
     }
   ]
 }

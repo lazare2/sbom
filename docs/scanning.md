@@ -136,11 +136,87 @@ image beside Grype. On a native install, `npm run scanners:install` fetches both
 `db.tar.gz`. OSV's databases can only be downloaded.
 
 gitleaks (8.30.1, SHA-256-checked against the project's published checksums) also ships in the
-API image, at `/usr/local/bin/gitleaks`, for secret scanning. It needs no database and makes no
-network calls. Administration -> Security -> Secret Scanning switches the module and shows the
-version found; scanning GitLab repositories with it comes in a later version. Upgrading it is an
-edit of the `gitleaks` stage in `packages/api/Dockerfile` and of `GITLEAKS_PINNED_VERSION` in
-`packages/shared/src/schemas/secrets.ts` (a test checks that they agree).
+API image, at `/usr/local/bin/gitleaks`, with git (from Alpine), for secret scanning. Upgrading
+it is an edit of the `gitleaks` stage in `packages/api/Dockerfile` and of
+`GITLEAKS_PINNED_VERSION` in `packages/shared/src/schemas/secrets.ts` (a test checks that they
+agree).
+
+## Secret scanning
+
+Code: `packages/api/src/modules/secrets` (`git-scan.ts` one scan, `secrets.service.ts` settings,
+scope, queue and storing, `secrets-read.service.ts` what the pages show). Off by default.
+
+**Which repositories.** `secret_repository` holds one row per GitLab repository in scope: every
+repository linked to a project, or, with the "every repository" setting, everything each server
+lists (archived ones left out). Linked repositories are brought in once a minute; the full list at
+each scheduled round. A repository that falls out of scope keeps its findings and is not scanned.
+
+**The queue.** `secret_scan_run` rows: waiting, running, then done, unchanged, failed or too_large.
+"Scan now" (a repository, a project, a finding) and "Scan all now" go first; scheduled rounds start
+only in the time window, if one is set. 1 to 4 at once. A server restart puts running scans back
+to waiting.
+
+**One scan** (`scanRepository`):
+
+1. GitLab's API gives the repository's current path, default branch and size; past the size limit
+   it is skipped as too large.
+2. `git ls-remote` asks for the newest commit. Unchanged since the last scan: done, nothing
+   downloaded.
+3. `git clone --single-branch` into a fresh temporary folder: the whole history the first time,
+   then `--shallow-since` the last scanned commit's date (less a day).
+4. The repository's own `.gitleaks.toml` and `.gitleaksignore` are noted (shown on the
+   repository and in each finding's popup), the ignore list is kept for step 5, and both are
+   deleted from the download. gitleaks gets the platform's rules file (`--config`) and an empty
+   ignore folder (`--gitleaks-ignore-path`); `GITLEAKS_CONFIG` is removed from its environment.
+   Without this, a developer could hide every finding by committing either file (tested: a
+   `.gitleaksignore` still works against `--config`, only deleting it stops it).
+5. `gitleaks git --ignore-gitleaks-allow` reads the commits since the last scan
+   (`--log-opts last..HEAD`), or all of them. `gitleaks dir` reads the current files.
+6. In memory, each secret becomes a SHA-256 and a masked hint. `git cat-file --batch` reads each
+   finding's lines at its commit to see `gitleaks:allow`; `git log -G` finds who added an allow to
+   a current file. A finding the `.gitleaksignore` lists (`commit:file:rule:line` or
+   `file:rule:line`) is marked allowed the same way, with who listed it (`git log -S`).
+   Committers come from `git log`.
+7. The folder is deleted, whatever happened.
+
+**Detection rules** (Administration -> Security -> Secret Scanning, setting `secrets.rules`,
+audited as `secret_scanning.rules`). gitleaks' built-in rules (about 220; they already skip
+`node_modules` and many placeholders) plus:
+
+| Setting | Applied by | Effect |
+|---|---|---|
+| Rules turned off | the platform (`hidden_by = 'rule'`) | Hidden, reversible without a scan |
+| Skipped paths (regular expressions, case-insensitive, checked by PostgreSQL on save) | the platform (`'path'`) | Same |
+| Skip test folders (`SECRET_TEST_PATH_PATTERN`; off by default) | the platform (`'test_folder'`) | Same |
+| Placeholder words | gitleaks (stopwords in the rules file) | Not reported by later scans; found ones stay |
+
+`hidden_by` is recomputed for every finding when the rules are saved and for a repository after
+each scan. Hidden findings count nowhere; Findings lists them under "Hidden by detection rules",
+and the Overview's Open tile says how many there are. The preview
+(`POST /admin/secrets/rules/preview`) counts what a change would hide before saving it. The starter
+set skips vendored folders, minified files, source maps and lock files, with five placeholder
+words.
+
+The token reaches git in its environment as an `Authorization` header (`GIT_CONFIG_*`), never on
+the command line or in an address; git's prompts, system and user settings and credential helpers
+are off. The server's CA certificate (Integrations > GitLab) is written to the temporary folder for
+`http.sslCAInfo`. `HTTPS_PROXY` and `NO_PROXY` apply as for every other call.
+
+**Findings.** `secret_finding` keeps one row per repository, rule, file and secret hash, however
+many commits touch it. The commit is the oldest one seen (the one that added it); a gitleaks:allow
+seen once stays recorded, with who added it. Each scan sets `in_current` from the current files:
+true is still in the code, false only in history. Decisions (`status`: open, revoked,
+false_positive, test_data) need a reason and are audited as `secret_finding.decision`. An
+administrator can decide **for every repository with this value** (`status_everywhere`): every
+copy with the same hash gets the decision, and so do copies found later that were never decided
+(a reopened one stays open). Reopening everywhere reopens those copies and stops the copying.
+
+**Who sees what.** Administrators see every repository. With the "roles" setting, the chosen roles
+(every account counts as a member) see repositories linked to projects they can open
+(`visibleProjects`); a repository linked to no project is for administrators only. Decisions:
+administrators and the leads of a linked project's squads, or managers of its tribe.
+
+**The token** needs `read_api` and `read_repository`, and the Reporter role.
 
 ### How findings are stored, and why it matters
 
@@ -506,6 +582,7 @@ statement that there are none"*. Nullable types are what enforce it: a consumer 
 | `TRIVY_DB_REPOSITORY` | `mirror.gcr.io/aquasec/trivy-db:2` | Where Trivy pulls its database. Point at an internal registry mirror if needed. |
 | `OSV_SCANNER_PATH` | unset | Explicit osv-scanner binary path. |
 | `GITLEAKS_PATH` | unset | Explicit gitleaks binary path; otherwise `var/bin`, then `PATH`. |
+| `GIT_PATH` | unset | Explicit git binary path for secret scanning; otherwise `var/bin`, then `PATH`. |
 | `OSV_DB_DIR` | `./var/osv-db` | The per-ecosystem OSV archives. **A volume in a container.** |
 | `OSV_SKIP_DISTROS` | `ubuntu` | Distributions not sent to OSV (or downloaded for it). See below. |
 

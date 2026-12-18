@@ -4,6 +4,13 @@ import type {
   RolesOverviewResponse,
   SetUserRoles,
   UpdateRoleLabels,
+  SecretDecision,
+  SecretFindingDetail,
+  SecretScanningConfig,
+  SecretRules,
+  SecretRulesPreview,
+  SecretRulesState,
+  SecretScanningSettings,
   UserRoles,
   AcceptRisk,
   TargetDates,
@@ -1362,6 +1369,69 @@ export function useSetModuleEnabled() {
       api.patch<{ module: ModuleState }>(`/admin/modules/${encodeURIComponent(id)}`, { enabled }),
     onSuccess: () => {
       void qc.invalidateQueries();
+    },
+  });
+}
+
+// --- secrets ----------------------------------------------------------------
+
+export function useDecideSecret(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SecretDecision) => api.put<SecretFindingDetail>(`/secrets/findings/${id}/decision`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["secrets"] }),
+  });
+}
+
+/** "Scan now": one repository, or every repository of a project. */
+export function useScanSecrets() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (target: { repositoryId: string } | { projectId: string }) =>
+      api.post<{ queued: number }>(
+        "repositoryId" in target ? `/secrets/repositories/${target.repositoryId}/scan` : `/secrets/projects/${target.projectId}/scan`,
+        {},
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["secrets"] }),
+  });
+}
+
+export function useSetSecretRules() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SecretRules) => api.put<SecretRulesState>("/admin/secrets/rules", body),
+    onSuccess: (data) => {
+      qc.setQueryData(["admin", "secrets", "rules"], data);
+      void qc.invalidateQueries({ queryKey: ["secrets"] });
+    },
+  });
+}
+
+/** What a set of rules would hide; changes nothing. */
+export function usePreviewSecretRules() {
+  return useMutation({
+    mutationFn: (body: SecretRules) => api.post<SecretRulesPreview>("/admin/secrets/rules/preview", body),
+  });
+}
+
+export function useSetSecretScanningConfig() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SecretScanningConfig) => api.put<SecretScanningSettings>("/admin/secrets/config", body),
+    onSuccess: (data) => {
+      qc.setQueryData(["admin", "secrets"], data);
+      void qc.invalidateQueries({ queryKey: ["secrets"] });
+    },
+  });
+}
+
+export function useScanAllSecrets() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<{ queued: number }>("/admin/secrets/scan-all", {}),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "secrets"] });
+      void qc.invalidateQueries({ queryKey: ["secrets"] });
     },
   });
 }
