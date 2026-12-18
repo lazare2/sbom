@@ -20,7 +20,7 @@ const MODULE_PAGES = WEB_MODULES.flatMap((m) => m.adminPages ?? []);
 const moduleLinks = (where: (path: string) => boolean): AdminLink[] =>
   MODULE_PAGES.filter((p) => p.section === undefined && where(p.path)).map((p) => ({ to: `/admin/${p.path}`, label: p.label }));
 const PEOPLE_MODULES = new Set(["directory"]);
-const INTEGRATION_MODULES = new Set(["reports"]);
+const INTEGRATION_MODULES = new Set(["repositories", "reports"]);
 
 /**
  * The admin menu: daily work first (the home page's queue, then projects and people), the

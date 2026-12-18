@@ -1353,6 +1353,39 @@ export const ingestToken = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Repository servers
+// ---------------------------------------------------------------------------
+
+/**
+ * A code host the platform reads repositories from (GitLab first). Several may be connected.
+ *
+ * The token is sealed with SECRETS_KEY (lib/secret-box.ts): the platform has to present it to the
+ * server, so it is recoverable, but it is never returned by any endpoint, logged, or audited. A
+ * read-only token (GitLab's read_api scope) is enough; the platform never writes to the server.
+ */
+export const repositoryServer = pgTable(
+  "repository_server",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Which kind of server: only `gitlab` so far. */
+    kind: text("kind").notNull(),
+    /** The administrator's name for it, shown everywhere the server is. */
+    name: text("name").notNull(),
+    /** Where it answers, e.g. https://gitlab.example.com, without a trailing slash. */
+    url: text("url").notNull(),
+    tokenSealed: text("token_sealed").notNull(),
+    /** A CA certificate to trust for this server, when its certificate is signed by an internal CA. */
+    caCertificate: text("ca_certificate"),
+    /** The last connection test: kept for the screen, cleared by any change to the connection. */
+    lastTest: jsonb("last_test"),
+    createdByUserId: uuid("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("repository_server_name_uniq").on(sql`lower(${t.name})`)],
+);
+
+// ---------------------------------------------------------------------------
 // Audit trail
 // ---------------------------------------------------------------------------
 

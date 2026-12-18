@@ -314,6 +314,9 @@ Access is given by project and covers every environment it runs in: see [access]
 | `POST /admin/malicious/update` | Fetch the feed now. 200 with `unreachable` when offline |
 | `GET /admin/malicious/history` | Feed refresh attempts, successful or not |
 | `POST/DELETE /admin/malicious/acknowledgements[/:id]` | Record or withdraw a decision |
+| `GET/POST /admin/repositories/servers`, `PATCH/DELETE /admin/repositories/servers/:id` | GitLab servers. The token is write-only: never returned, an omitted one is kept |
+| `POST /admin/repositories/servers/test` | Test a saved server (`{ id }`, result kept) or a form as typed (`{ connection }`). Always 200; `code` names the failed step |
+| `GET /admin/repositories/search?server=&q=&page=` | One page (20) of repositories whose names contain `q` (3+ characters), or one by its address. 502 when GitLab cannot answer, 429 when it asked to slow down |
 | `GET/POST/PATCH/DELETE /admin/users[/:id]` | Account management |
 | `POST /admin/users/:id/reset-password` | Issue a new password, returned once |
 | `POST/PATCH/DELETE /admin/attribute-definitions[/:id]` | Attribute schema |

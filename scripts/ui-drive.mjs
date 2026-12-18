@@ -1503,6 +1503,24 @@ await shot("admin-configuration-smtp-diagnosis");
 await page.reload({ waitUntil: "networkidle" });
 await page.waitForTimeout(600);
 
+// --- 21e. admin: repositories (GitLab) --------------------------------------
+log("21e. admin panel, repositories");
+await page.goto(`${BASE}/admin/repositories`, { waitUntil: "networkidle" });
+await page.waitForTimeout(600);
+await expectText("Add GitLab Server");
+// The form refuses to add a server without its token, rather than failing on the server.
+await page.getByRole("navigation", { name: "Repositories" }).getByText("Add GitLab Server").click();
+await page.locator("#repo-name-new").fill("ui-drive GitLab");
+await page.locator("#repo-url-new").fill("https://gitlab.invalid");
+if (await page.getByRole("button", { name: "Add server" }).isEnabled()) {
+  problems.push("a GitLab server can be added without a token");
+} else {
+  log("  OK   a server without a token cannot be added");
+}
+await shot("admin-repositories");
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+
 // --- 22. admin: audit log ---------------------------------------------------
 log("22. admin panel, audit log");
 await adminPage("System", "Audit log", /\/admin\/audit/);

@@ -1,0 +1,151 @@
+import { z } from "zod";
+
+// ---------------------------------------------------------------------------------------------
+// Repository servers: code hosts the platform reads repositories from (GitLab first)
+// ---------------------------------------------------------------------------------------------
+
+export const repositoryServerKinds = ["gitlab"] as const;
+export type RepositoryServerKind = (typeof repositoryServerKinds)[number];
+
+/** Rows on one page of repository search results. */
+export const REPOSITORY_SEARCH_PAGE_SIZE = 20;
+/** The fewest characters a search needs: shorter ones match too much and cost the server more. */
+export const REPOSITORY_SEARCH_MIN_CHARS = 3;
+
+/** A server's address: http(s), no query, kept without a trailing slash. */
+const serverUrl = z
+  .string()
+  .trim()
+  .min(1, "required")
+  .max(500)
+  .url("a full address, such as https://gitlab.example.com")
+  .refine((v) => /^https?:\/\//i.test(v), "starts with https:// (or http://)")
+  .refine((v) => !/[?#]/.test(v), "the server's address only, without ? or #")
+  .transform((v) => v.replace(/\/+$/, ""));
+
+/** Adding a server. The token is required here; it is never sent back. */
+export const repositoryServerInputSchema = z.object({
+  kind: z.enum(repositoryServerKinds).default("gitlab"),
+  name: z.string().trim().min(1, "required").max(100),
+  url: serverUrl,
+  token: z.string().trim().min(1, "required").max(500),
+  caCertificate: z.string().trim().max(20_000).optional().default(""),
+});
+export type RepositoryServerInput = z.input<typeof repositoryServerInputSchema>;
+
+/** Changing a server. An omitted token keeps the stored one. */
+export const repositoryServerUpdateSchema = z.object({
+  name: z.string().trim().min(1, "required").max(100).optional(),
+  url: serverUrl.optional(),
+  token: z.string().trim().min(1).max(500).optional(),
+  caCertificate: z.string().trim().max(20_000).optional(),
+});
+export type RepositoryServerUpdate = z.input<typeof repositoryServerUpdateSchema>;
+
+/**
+ * Testing a connection: a saved server by `id`, or the form as typed (`connection`, not saved).
+ * With both, the form is tested and a missing token means the saved server's token.
+ */
+export const repositoryServerTestSchema = z.object({
+  id: z.string().uuid().optional(),
+  connection: z
+    .object({
+      kind: z.enum(repositoryServerKinds).default("gitlab"),
+      url: serverUrl,
+      token: z.string().trim().max(500).optional(),
+      caCertificate: z.string().trim().max(20_000).optional().default(""),
+    })
+    .optional(),
+});
+export type RepositoryServerTestRequest = z.input<typeof repositoryServerTestSchema>;
+
+/** The step a connection test stopped at: each needs a different fix. */
+export const repositoryDiagnosisCodes = [
+  "ok",
+  "secrets_key_missing",
+  "unreachable",
+  "timeout",
+  "tls_untrusted",
+  "tls_failed",
+  "not_gitlab",
+  "token_rejected",
+  "token_expired",
+  "token_no_read",
+  "rate_limited",
+  "server_error",
+] as const;
+export type RepositoryDiagnosisCode = (typeof repositoryDiagnosisCodes)[number];
+
+export interface RepositoryDiagnosis {
+  ok: boolean;
+  code: RepositoryDiagnosisCode;
+  /** One sentence: what happened. */
+  summary: string;
+  /** What to do about it, when something can be done. */
+  hint: string | null;
+  /** The raw error, for whoever runs the server. */
+  detail: string | null;
+  /** When the test ran (ISO). */
+  at: string;
+  /** Details the server gave about itself and the token, when it got that far. */
+  gitlabVersion?: string | null;
+  tokenUser?: string | null;
+  tokenScopes?: string[] | null;
+  tokenExpiresAt?: string | null;
+  /** The token may also write (GitLab's api or write_repository scope): a read-only one is enough. */
+  tokenCanWrite?: boolean;
+  /** The address is http://: the token crosses the network readable. */
+  unencrypted?: boolean;
+}
+
+/** A server as the screen sees it: never its token. */
+export interface RepositoryServer {
+  id: string;
+  kind: RepositoryServerKind;
+  name: string;
+  url: string;
+  tokenConfigured: boolean;
+  caCertificate: string | null;
+  lastTest: RepositoryDiagnosis | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Searching repositories
+// ---------------------------------------------------------------------------------------------
+
+export const repositorySearchSchema = z.object({
+  server: z.string().uuid(),
+  q: z
+    .string()
+    .trim()
+    .min(REPOSITORY_SEARCH_MIN_CHARS, `at least ${REPOSITORY_SEARCH_MIN_CHARS} characters`)
+    .max(200),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+});
+
+/** One repository as a search finds it. */
+export interface RepositoryHit {
+  /** The server's own id for it: permanent, kept when the repository is moved or renamed. */
+  id: number;
+  name: string;
+  /** Its full path, e.g. payments/billing-service. */
+  path: string;
+  webUrl: string;
+  description: string | null;
+  defaultBranch: string | null;
+  lastActivityAt: string | null;
+}
+
+export interface RepositorySearchResult {
+  items: RepositoryHit[];
+  page: number;
+  pageSize: number;
+  /** All matches; null when the server does not count them (GitLab stops counting past 10,000). */
+  total: number | null;
+  /** There is a next page. */
+  hasNext: boolean;
+  /** The search was an address or a path, looked up directly instead of searched. */
+  exact: boolean;
+}
