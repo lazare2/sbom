@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Link } from "react-router";
-import type { RepositoryDiagnosis, RepositoryHitWithLinks, RepositoryServer } from "@sbom/shared";
+import type { RepositoryCheckSettings, RepositoryDiagnosis, RepositoryHitWithLinks, RepositoryServer } from "@sbom/shared";
 import {
   useAddRepositoryServer,
   useAcceptSuggestion,
+  useRepositoryCheck,
+  useRunRepositoryCheck,
+  useSaveRepositoryCheckSettings,
+  useUnlinkRepository,
   useDismissSuggestion,
   useLinkableProjects,
   useLinkRepository,
@@ -20,6 +24,7 @@ import { useDebounced } from "../../lib/useDebounced.ts";
 import {
   Badge,
   Button,
+  Checkbox,
   ErrorBanner,
   FormError,
   FormRow,
@@ -37,7 +42,7 @@ import {
   Tr,
 } from "../../components/ui.tsx";
 import { Part, PartsLayout } from "../../components/PartsLayout.tsx";
-import { RepositoryFinder } from "../../components/RepositoryFinder.tsx";
+import { RepositoryFinder, RepositoryStateBadge } from "../../components/RepositoryFinder.tsx";
 import { SuggestionReasonBadge } from "../../components/ProjectRepositoriesModal.tsx";
 
 /**
@@ -51,7 +56,7 @@ export function AdminRepositoriesPage() {
   const [params, setParams] = useSearchParams();
   const list = servers.data ?? [];
   const asked = params.get("part");
-  const known = asked === "search" || asked === "suggestions" || asked === "add" || list.some((s) => `server:${s.id}` === asked);
+  const known = asked === "search" || asked === "suggestions" || asked === "check" || asked === "add" || list.some((s) => `server:${s.id}` === asked);
   const selected = known ? asked! : list.length > 0 ? "search" : "add";
   const select = (id: string) =>
     setParams(
@@ -75,6 +80,11 @@ export function AdminRepositoriesPage() {
             <SearchPart servers={list} />
           ) : (
             <Part id="search" order={0} title="Search" subtitle="Find repositories by name." unavailable="Add a GitLab server first" />
+          )}
+          {list.length > 0 ? (
+            <CheckPart />
+          ) : (
+            <Part id="check" order={2} title="Scheduled Check" subtitle="Checks linked repositories in GitLab." unavailable="Add a GitLab server first" />
           )}
           {list.length > 0 ? (
             <SuggestionsPart />
@@ -362,6 +372,163 @@ function LinkToProjectModal({ hit, serverId, onClose }: { hit: RepositoryHitWith
         )}
       </div>
     </Modal>
+  );
+}
+
+/** How often the linked repositories are checked against GitLab, the last check, and the links with a problem. */
+const EVERY: Array<{ value: string; label: string }> = [
+  { value: "6", label: "Every 6 hours" },
+  { value: "12", label: "Every 12 hours" },
+  { value: "24", label: "Every night (24 hours)" },
+  { value: "48", label: "Every 2 days" },
+  { value: "168", label: "Every week" },
+];
+
+/** A coming time as Directory shows its next sync: the day and the time. */
+function whenNext(iso: string): string {
+  return new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function CheckPart() {
+  const check = useRepositoryCheck();
+  const save = useSaveRepositoryCheckSettings();
+  const runNow = useRunRepositoryCheck();
+  const unlink = useUnlinkRepository();
+  const data = check.data;
+  const [draft, setDraft] = useState<RepositoryCheckSettings | null>(null);
+  const settings = draft ?? data?.settings ?? null;
+  const changed = !!draft && !!data && JSON.stringify(draft) !== JSON.stringify(data.settings);
+  const run = data?.lastRun ?? null;
+  const problems = data?.problems ?? [];
+  const error = save.error ?? runNow.error ?? unlink.error;
+  return (
+    <Part
+      id="check"
+      order={2}
+      title="Scheduled Check"
+      subtitle="Asks GitLab about every linked repository: follows moves and renames, and marks archived, deleted and missing ones."
+      summary={
+        problems.length > 0 ? (
+          <Badge tone="warn">
+            {problems.length} problem{problems.length === 1 ? "" : "s"}
+          </Badge>
+        ) : data ? (
+          data.settings.enabled ? (EVERY.find((e) => e.value === String(data.settings.everyHours))?.label ?? "On") : "Off"
+        ) : null
+      }
+      actions={
+        <Button size="sm" variant="primary" disabled={runNow.isPending || data?.running} onClick={() => runNow.mutate()}>
+          {data?.running ? "Checking…" : "Check Now"}
+        </Button>
+      }
+    >
+      <div className="space-y-4 p-4 pt-0">
+        {check.isLoading || !settings ? (
+          <LoadingBlock />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <Checkbox
+                checked={settings.enabled}
+                onChange={(enabled) => setDraft({ ...settings, enabled })}
+                label="Check on a schedule"
+              />
+              <Select
+                ariaLabel="How often"
+                value={String(settings.everyHours)}
+                onChange={(v) => setDraft({ ...settings, everyHours: Number(v) })}
+                options={EVERY}
+                disabled={!settings.enabled}
+              />
+              <Checkbox
+                checked={settings.lookForSuggestions}
+                onChange={(lookForSuggestions) => setDraft({ ...settings, lookForSuggestions })}
+                label="Then look for suggestions"
+              />
+              <Button size="sm" disabled={!changed || save.isPending} onClick={() => save.mutate(draft!, { onSuccess: () => setDraft(null) })}>
+                Save
+              </Button>
+            </div>
+            <p className="text-xs text-text-muted">
+              One request per repository, one at a time. If GitLab suddenly no longer finds half or more of a
+              server&apos;s repositories, none is marked gone: the token has more likely lost its access, and the
+              result says so.
+            </p>
+            {data?.running ? (
+              <p className="text-sm text-text-muted">Checking…</p>
+            ) : run ? (
+              <p className="nums text-sm text-text-muted">
+                Last check {run.finishedAt ? formatRelative(run.finishedAt) : formatRelative(run.startedAt)}
+                {run.trigger === "manual" ? " (Check Now)" : ""}: {run.checked} repositor{run.checked === 1 ? "y" : "ies"} checked,{" "}
+                {run.moved} moved, {run.changed} changed state
+                {run.suggested !== null ? `, ${run.suggested} new suggestion${run.suggested === 1 ? "" : "s"}` : ""}.
+                {data?.nextRunAt ? <span className="text-text-faint"> Next: {whenNext(data.nextRunAt)}.</span> : null}
+              </p>
+            ) : (
+              <p className="text-sm text-text-muted">
+                Not checked yet.{data?.nextRunAt ? ` First check: ${whenNext(data.nextRunAt)}.` : ""}
+              </p>
+            )}
+            {run && run.errors.length > 0 ? (
+              <ul className="space-y-1 rounded-md border border-warn bg-warn-subtle px-3 py-2 text-sm text-warn">
+                {run.errors.map((e, i) => (
+                  <li key={i}>
+                    <strong className="font-semibold">{e.server}:</strong> {e.message}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {error ? <FormError error={error} /> : null}
+
+            <div>
+              <h3 className="mb-2 text-sm font-semibold text-text-base">Repository Problems</h3>
+              {problems.length === 0 ? (
+                <p className="text-sm text-text-muted">None: every linked repository was found and is in use.</p>
+              ) : (
+                <TableWrap>
+                  <Table rowPopup={false}>
+                    <thead>
+                      <tr>
+                        <Th wide>Project</Th>
+                        <Th wide>Repository</Th>
+                        <Th>Problem</Th>
+                        <Th>Checked</Th>
+                        <Th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {problems.map((p) => (
+                        <Tr key={p.id}>
+                          <Td>
+                            <Link to={`/projects/${p.projectId}`} className="font-medium text-accent hover:underline">
+                              {p.projectName}
+                            </Link>
+                          </Td>
+                          <Td>
+                            <a href={p.webUrl} target="_blank" rel="noreferrer" className="text-text-base hover:text-accent hover:underline">
+                              {p.path} ↗
+                            </a>
+                          </Td>
+                          <Td>
+                            <RepositoryStateBadge state={p.state} />
+                          </Td>
+                          <Td title={p.checkedAt ?? undefined}>{p.checkedAt ? formatRelative(p.checkedAt) : "-"}</Td>
+                          <Td>
+                            <Button size="sm" variant="ghost" disabled={unlink.isPending} onClick={() => unlink.mutate(p.id)}>
+                              Unlink
+                            </Button>
+                          </Td>
+                        </Tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                </TableWrap>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </Part>
   );
 }
 

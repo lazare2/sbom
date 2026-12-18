@@ -181,3 +181,19 @@ describe("repository address from an upload", () => {
     expect(withoutCredentials(undefined)).toBeNull();
   });
 });
+
+describe("the scheduled repository check", () => {
+  it("is due everyHours after the last one, or within a minute when none ran", async () => {
+    const { nextRun } = await import("../../src/modules/repositories/check.service.js");
+    const now = new Date("2026-12-18T12:00:00Z");
+    expect(nextRun(24, null, now).toISOString()).toBe("2026-12-18T12:01:00.000Z");
+    expect(nextRun(24, "2026-12-18T02:00:00Z", now).toISOString()).toBe("2026-12-19T02:00:00.000Z");
+    expect(nextRun(6, "2026-12-17T02:00:00Z", now).toISOString()).toBe("2026-12-18T12:01:00.000Z");
+  });
+
+  it("defaults to every night with suggestions, and refuses other intervals", async () => {
+    const { repositoryCheckSettingsSchema } = await import("@sbom/shared");
+    expect(repositoryCheckSettingsSchema.parse({})).toEqual({ enabled: true, everyHours: 24, lookForSuggestions: true });
+    expect(repositoryCheckSettingsSchema.safeParse({ everyHours: 5 }).success).toBe(false);
+  });
+});

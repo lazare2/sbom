@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   idParamSchema,
   linkRepositorySchema,
+  repositoryCheckSettingsSchema,
   repositorySearchSchema,
   repositoryServerInputSchema,
   repositoryServerTestSchema,
@@ -12,6 +13,7 @@ import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "../admin/audit.service.js";
 import { GitlabError } from "./gitlab-client.js";
+import type { RepositoryCheckService } from "./check.service.js";
 import type { RepositoryLinksService } from "./links.service.js";
 import type { RepositoryServersService } from "./repositories.service.js";
 import { z } from "zod";
@@ -38,7 +40,11 @@ function asHttp(error: unknown): never {
 }
 
 /** Administration > Integrations > Repositories: GitLab servers and searching their repositories. */
-export function repositoryAdminRoutes(service: () => RepositoryServersService, links: () => RepositoryLinksService) {
+export function repositoryAdminRoutes(
+  service: () => RepositoryServersService,
+  links: () => RepositoryLinksService,
+  check: () => RepositoryCheckService,
+) {
   return async (fastify: FastifyInstance): Promise<void> => {
     fastify.get("/servers", async (_request, reply) => reply.send({ servers: await service().list() }));
 
@@ -101,6 +107,22 @@ export function repositoryAdminRoutes(service: () => RepositoryServersService, l
     fastify.get("/suggestions", async (request, reply) => {
       const { project } = parseOrThrow(suggestionQuerySchema, request.query, "Query");
       return reply.send({ suggestions: await links().suggestions(project), scan: links().scanStatus() });
+    });
+
+    // ---- the scheduled check --------------------------------------------------------------------
+
+    fastify.get("/check", async (_request, reply) =>
+      reply.send({ ...(await check().status()), problems: await check().problems() }),
+    );
+
+    fastify.put("/check/settings", async (request, reply) => {
+      const body = parseOrThrow(repositoryCheckSettingsSchema, request.body);
+      return reply.send(await check().saveSettings(body, actorOf(request)));
+    });
+
+    fastify.post("/check/run", async (request, reply) => {
+      check().startNow(actorOf(request));
+      return reply.code(202).send(await check().status());
     });
 
     fastify.post("/suggestions/scan", async (_request, reply) => reply.code(202).send({ scan: links().startScan() }));

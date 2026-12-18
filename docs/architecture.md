@@ -175,7 +175,9 @@ the load low (one page at a time, at most 4 requests per server at once, a pause
 `links.service.ts` links projects to repositories (`project_repository`, by GitLab's numeric id, which
 survives moves) and makes suggestions (`repository_link_suggestion`). Project answers carry
 `repositories` from the same table; the search finder and the project's window are
-`components/RepositoryFinder.tsx` and `components/ProjectRepositoriesModal.tsx`.
+`components/RepositoryFinder.tsx` and `components/ProjectRepositoriesModal.tsx`. `check.service.ts` is
+the scheduled check (the module's job, a timer that looks once a minute whether it is due; settings and
+last run in the `setting` row `repositories.check`).
 The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `components/PartsLayout.tsx`.
 
 **Another scanner**: an adapter in `services/scanner`, added to the list in

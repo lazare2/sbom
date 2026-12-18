@@ -320,6 +320,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `POST /admin/repositories/servers/test` | Test a saved server (`{ id }`, result kept) or a form as typed (`{ connection }`). Always 200; `code` names the failed step |
 | `GET /admin/repositories/search?server=&q=&page=` | One page (20) of repositories whose names contain `q` (3+ characters), or one by its address, each with `linkedTo` (the projects it is linked to). 502 when GitLab cannot answer, 429 when it asked to slow down |
 | `GET /admin/repositories/links/:projectId`, `POST /admin/repositories/links`, `DELETE /admin/repositories/links/:id` | A project's repository links. `POST { projectId, serverId, repoId }` reads the repository from GitLab first; 409 when already linked |
+| `GET /admin/repositories/check`, `PUT /admin/repositories/check/settings`, `POST /admin/repositories/check/run` | The scheduled check of linked repositories: settings (`enabled`, `everyHours` 6/12/24/48/168, `lookForSuggestions`), last run, next run and the links with a problem; run now (202) |
 | `GET /admin/repositories/projects?q=` | Projects by name, platform-wide, to choose one to link |
 | `GET /admin/repositories/suggestions[?project=]`, `POST .../suggestions/scan`, `POST .../suggestions/:id/accept`, `POST .../suggestions/:id/dismiss` | Suggested links and the background look for them (one GitLab request at a time). A dismissed suggestion is not made again |
 | `GET/POST/PATCH/DELETE /admin/users[/:id]` | Account management |

@@ -1,12 +1,14 @@
-import { linkRepositorySchema, repositoryServerInputSchema, repositoryServerTestSchema, repositoryServerUpdateSchema } from "@sbom/shared";
+import { linkRepositorySchema, repositoryCheckSettingsSchema, repositoryServerInputSchema, repositoryServerTestSchema, repositoryServerUpdateSchema } from "@sbom/shared";
 import type { AppContext } from "../../context.js";
 import type { PlatformModule } from "../platform/module.js";
 import { repositoryAdminRoutes } from "./repositories.routes.js";
+import { RepositoryCheckService } from "./check.service.js";
 import { RepositoryLinksService } from "./links.service.js";
 import { RepositoryServersService } from "./repositories.service.js";
 
 let built: RepositoryServersService | null = null;
 let linksBuilt: RepositoryLinksService | null = null;
+let checkBuilt: RepositoryCheckService | null = null;
 
 /**
  * Repositories: code hosts (GitLab first) the platform reads repositories from, read only, with
@@ -20,6 +22,7 @@ export const repositoriesModule: PlatformModule = {
   services: (ctx: AppContext) => {
     built = new RepositoryServersService({ db: ctx.db, config: ctx.config, audit: ctx.audit });
     linksBuilt = new RepositoryLinksService({ db: ctx.db, audit: ctx.audit, servers: built });
+    checkBuilt = new RepositoryCheckService({ db: ctx.db, audit: ctx.audit, servers: built, links: linksBuilt, logger: ctx.logger });
     return built;
   },
 
@@ -36,7 +39,20 @@ export const repositoriesModule: PlatformModule = {
           if (!linksBuilt) throw new Error("repositories services are not built yet");
           return linksBuilt;
         },
+        () => {
+          if (!checkBuilt) throw new Error("repositories services are not built yet");
+          return checkBuilt;
+        },
       ),
+    },
+  ],
+
+  jobs: [
+    {
+      name: "repository check",
+      // Checks once a minute whether the scheduled check is due; idle until a server is added.
+      start: () => checkBuilt?.start(),
+      stop: () => checkBuilt?.stop(),
     },
   ],
 
@@ -124,6 +140,29 @@ export const repositoriesModule: PlatformModule = {
       summary: "Dismisses a suggestion. It is kept, so the same repository is not proposed for the project again.",
       tag: "Repositories",
       auth: "admin",
+    },
+    "GET /api/v1/admin/repositories/check": {
+      summary: "The scheduled check of linked repositories: its settings, last run, next run, and the links with a problem.",
+      tag: "Repositories",
+      auth: "admin",
+      notes:
+        "problems lists links whose repository GitLab reports archived or marked for deletion, or no longer finds. " +
+        "A moved or renamed repository is followed by its id: its path is updated and audited as project_repository.moved.",
+    },
+    "PUT /api/v1/admin/repositories/check/settings": {
+      summary: "Switches the scheduled check, sets how often (6, 12, 24, 48 or 168 hours) and whether it also looks for suggestions.",
+      tag: "Repositories",
+      auth: "admin",
+      body: repositoryCheckSettingsSchema,
+      notes: "Audited as repository_check.settings.",
+    },
+    "POST /api/v1/admin/repositories/check/run": {
+      summary: "Starts a check now, in the background. 202; nothing happens while one runs.",
+      tag: "Repositories",
+      auth: "admin",
+      notes:
+        "One GitLab request per repository, one at a time. When GitLab no longer finds half or more of a server's " +
+        "repositories (3 or more), none is marked gone: the token has more likely lost access.",
     },
     "GET /api/v1/admin/repositories/search": {
       summary: "One page (20) of a server's repositories whose names contain q, as GitLab ranks them.",

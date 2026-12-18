@@ -258,18 +258,28 @@ export class RepositoryLinksService {
 
   /** Starts the look for suggestions in the background, unless it is already running. */
   startScan(): RepositorySuggestionScan {
-    if (!this.scanState.running) {
-      this.scanState = { running: true, startedAt: new Date().toISOString(), finishedAt: null, done: 0, total: 0, found: 0, error: null };
-      void this.scan()
-        .catch((error: unknown) => {
-          this.scanState.error = error instanceof Error ? error.message : String(error);
-        })
-        .finally(() => {
-          this.scanState.running = false;
-          this.scanState.finishedAt = new Date().toISOString();
-        });
+    if (!this.scanState.running) void this.look();
+    return this.scanStatus();
+  }
+
+  /** The look for suggestions, awaited, with its progress on screen; the scheduled check calls it. */
+  async look(): Promise<RepositorySuggestionScan> {
+    if (this.scanState.running) return this.scanStatus();
+    this.scanState = { running: true, startedAt: new Date().toISOString(), finishedAt: null, done: 0, total: 0, found: 0, error: null };
+    try {
+      await this.scan();
+    } catch (error) {
+      this.scanState.error = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.scanState.running = false;
+      this.scanState.finishedAt = new Date().toISOString();
     }
     return this.scanStatus();
+  }
+
+  async byIds(ids: string[]): Promise<ProjectRepositoryLink[]> {
+    if (ids.length === 0) return [];
+    return this.links(sql`pr.id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`);
   }
 
   /**
