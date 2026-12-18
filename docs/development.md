@@ -88,6 +88,8 @@ while `ui-drive` runs: the web server reloads and the run reports errors that ar
   written), and "High" on the Overview has no sort button (the narrow severity headings).
 - `ui-drive`, now and then: a sort on Projects or Vulnerabilities "did not reverse", and
   `net::ERR_ABORTED` requests in the dark-scheme pass. They come and go between runs.
+- Smoke test, now and then: one request ends "connection dropped (curl exit 56)", expected 200, got 0.
+  This PC's proxy cuts a local connection; the same request passes when repeated (seen at 0.10.0).
 - Smoke test: "sweeps the component set" fails when a new vulnerability database arrived during the
   run: rechecking all 2,464 demo packages takes about 8 minutes on this PC and the test waits 6.
 

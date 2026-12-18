@@ -9,7 +9,7 @@ Built in, using [Grype](https://github.com/anchore/grype), Trivy and OSV.dev tog
 Enable it under **Admin → Security → Vulnerability Scanning**; the update interval is on the
 same page.
 
-Grype ships inside the container image (`COPY --from=anchore/grype:v0.122.1`), pinned so
+Grype ships inside the container image (`COPY --from=anchore/grype:v0.124.0`), pinned so
 findings are reproducible - results shift between releases, and the database schema is
 tied to the binary version. On a native install, `npm run grype:install` fetches the same
 pinned build into `var/bin/` after verifying its SHA-256 against a checksum committed in

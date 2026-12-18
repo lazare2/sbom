@@ -15,7 +15,7 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Latest release **0.9.2** (2026-12-17), on `main`, tag `v0.9.2`, GitHub `lazare2/sbom`.
+- Latest release **0.10.0** (2026-12-18), on `main`, tag `v0.10.0`, GitHub `lazare2/sbom`.
 - The owner runs it on a **Windows Server with Hyper-V** (a Debian VM, installed from the offline
   bundle). Its Group Policy allows only signed scripts, so the bundle carries `windows\*-paste.txt`
   versions to paste into PowerShell. It signs in through Active Directory over LDAPS (the domain's CA
