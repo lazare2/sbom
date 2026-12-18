@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Unreleased
+## 0.10.0 (2026-12-18)
 
 ### Changed
 
@@ -92,6 +92,26 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   width: hidden group buttons in the name cells made it count as a buttons column that never
   shrinks. Now text columns give way first, the widest first; numbers and headings stay whole; and
   only a column of nothing but buttons is kept at full width. This applies to every table.
+
+### Updated
+
+- Grype 0.124.0 (same database format; fixes a high-severity flaw in Grype itself), TypeScript
+  7.1.2, Playwright 1.66.1, TanStack Query 5.108.8. Trivy, osv-scanner, Docker, Compose, the base
+  images and the other packages were already the newest. PostgreSQL stays on 16.
+
+### Database
+
+- Two additions, nothing changed or removed: the tables for GitLab servers, linked repositories
+  and link suggestions, and two optional columns on builds (`repository_id`, `repository_url`).
+  Existing data is untouched; upgrading from 0.9.x needs nothing by hand.
+
+### Known
+
+- **Findings inside the scanner programs**, none in the platform's own code or the web image. An
+  image scan of the API image lists critical or high Go advisories in gitleaks 8.30.1 (44: it is
+  the newest release, built in March with Go 1.24), Trivy 0.77.0 (8), osv-scanner 2.8.0 (6) and
+  Grype 0.124.0 (2), all fixed only by newer builds from their makers. gitleaks is only asked for
+  its version in this release; none of them takes network connections from outside.
 
 ## 0.9.2 (2026-12-17)
 

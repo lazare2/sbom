@@ -505,7 +505,8 @@ foreach ($app in $apps | Where-Object { $_ -ne "unconfirmed-tool" }) {
     $null = Assert-Status (Invoke-Api POST $confirmPath @{}) 200, 201 "confirm $app"
 }
 
-$dbToken = (Assert-Status (Invoke-Api POST "/api/v1/admin/ingest-tokens" @{ name = "rehearsal-db" }) 201 "create ingest token").Json.plaintext
+# From 0.9.2 a pipeline token names its environment, or "any environment" (unrestricted).
+$dbToken = (Assert-Status (Invoke-Api POST "/api/v1/admin/ingest-tokens" @{ name = "rehearsal-db"; unrestricted = $true }) 201 "create ingest token").Json.plaintext
 $null = Assert-Status (Send-Sbom -App "payments-api" -Variant 3 -Token $dbToken -Environment $seedEnv) 201 "upload with the database token"
 
 $devPassword = New-Secret 20

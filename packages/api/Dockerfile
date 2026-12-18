@@ -4,14 +4,14 @@
 #
 # Pinned by tag so the binary, and therefore the findings, are reproducible: results
 # shift between Grype releases, and the database schema is tied to the binary version
-# (0.122.1 supports schema 6). Upgrading is an edit here, not a drift.
+# (0.124.0 supports schema 6). Upgrading is an edit here, not a drift.
 #
 # Copied from the official image rather than fetched by a script: the image digest is
 # the integrity check, so there is no checksum list to keep current and no network call
 # inside the build. The vulnerability DATABASE is deliberately not included - it is
 # 1.9 GB expanded and Anchore rebuilds it daily, so a baked copy would be stale before
 # anyone pulled the image. It lives on a volume and is fetched at runtime.
-FROM anchore/grype:v0.122.1 AS grype
+FROM anchore/grype:v0.124.0 AS grype
 
 # Trivy, the second scanner, the same way: from its official image, pinned by tag.
 FROM aquasec/trivy:0.77.0 AS trivy
