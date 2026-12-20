@@ -3,6 +3,7 @@ import type { SettingsService } from "../settings/settings.service.js";
 import type { MaliciousAlertService } from "./malicious-alert.service.js";
 import type { MaliciousFeedService } from "./malicious-feed.service.js";
 import type { MaliciousMatchService } from "./malicious-match.service.js";
+import type { ScannerMaliciousService } from "./scanner-malicious.service.js";
 import type { XrayMaliciousService } from "./xray-malicious.service.js";
 
 /**
@@ -60,9 +61,31 @@ export class MaliciousWorker {
       match: MaliciousMatchService;
       alerts: MaliciousAlertService;
       xray: XrayMaliciousService;
+      scanner: ScannerMaliciousService;
       logger: Logger;
     },
   ) {}
+
+  /** Recounts the vulnerability figures; set once the sweep exists (context.ts). */
+  private refreshFigures: (() => Promise<void>) | null = null;
+
+  setFigureRefresh(refresh: () => Promise<void>): void {
+    this.refreshFigures = refresh;
+  }
+
+  /**
+   * Called by the vulnerability sweep after each batch it stores: malware the scanners
+   * reported moves to Malicious Packages before the sweep counts the figures, and Xray's
+   * verdicts are asked for at the next tick rather than within the half hour.
+   */
+  async afterSweepBatch(): Promise<void> {
+    try {
+      await this.deps.scanner.run();
+    } catch (err) {
+      this.deps.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "scanner malware check failed");
+    }
+    this.deps.xray.request();
+  }
 
   start(): void {
     if (this.timer) return;
@@ -112,6 +135,7 @@ export class MaliciousWorker {
     if (this.ticking) return;
     this.ticking = true;
 
+    let moved = false;
     try {
       const settings = await this.deps.settings.getMaliciousSettings();
       if (!settings.enabled) {
@@ -119,6 +143,8 @@ export class MaliciousWorker {
         // switching it on does not replay a backlog of stale triggers.
         this.forcedRefresh = null;
         this.sweepRequested = false;
+        // Switched off: malware the scanners reported goes back to the vulnerability lists.
+        moved = await this.sourcesTick();
         return;
       }
 
@@ -138,21 +164,17 @@ export class MaliciousWorker {
       }
 
       /*
-        Xray's flags before the feed: they need no feed, so a server that cannot reach GitHub
-        still gets them. Its own failures are reported on its status, never thrown into the
-        feed's half of the tick.
+        Xray's flags and the scanners' markers need no feed, so a server that cannot reach
+        GitHub still gets them. Their failures are logged, never thrown into the feed's half.
       */
-      try {
-        await this.deps.xray.tick();
-      } catch (err) {
-        this.deps.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Xray malicious-package check failed");
-      }
+      moved = await this.sourcesTick();
 
       const snapshot = await this.deps.feed.snapshot();
       if (!snapshot.builtAt) {
         await this.deps.alerts.dispatch();
         return;
       }
+      const reportsBefore = snapshot.builtAt.getTime();
 
       const wantSweep = this.sweepRequested;
       this.sweepRequested = false;
@@ -164,6 +186,10 @@ export class MaliciousWorker {
           this.deps.logger.info(swept, "malicious package sweep completed");
         }
       }
+      // After a feed update the scanners' findings may now belong under an OpenSSF report.
+      if (forced !== null || reportsBefore !== (await this.deps.feed.snapshot()).builtAt?.getTime()) {
+        moved = (await this.scannerRun()) || moved;
+      }
 
       // Always attempted, even when this tick swept nothing: a previous send may have failed
       // against a relay that is now back, and those findings are still unannounced.
@@ -174,7 +200,33 @@ export class MaliciousWorker {
         "malicious detection tick failed",
       );
     } finally {
+      if (moved && this.refreshFigures) {
+        await this.refreshFigures().catch((err: unknown) =>
+          this.deps.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "vulnerability figures not recounted"),
+        );
+      }
       this.ticking = false;
+    }
+  }
+
+  /** Xray, then the scanners' markers. True when findings moved in or out of the vulnerability lists. */
+  private async sourcesTick(): Promise<boolean> {
+    let moved = false;
+    try {
+      moved = await this.deps.xray.tick();
+    } catch (err) {
+      this.deps.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Xray malicious-package check failed");
+    }
+    return (await this.scannerRun()) || moved;
+  }
+
+  private async scannerRun(): Promise<boolean> {
+    try {
+      const r = await this.deps.scanner.run();
+      return r.added > 0 || r.removed > 0;
+    } catch (err) {
+      this.deps.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "scanner malware check failed");
+      return false;
     }
   }
 }

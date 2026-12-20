@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
   MALICIOUS_ACK_LABELS,
+  foundByText,
   maliciousCorroborations,
   maliciousFindingSort,
   type MaliciousAckState,
@@ -142,12 +143,14 @@ export function MaliciousPage() {
   }
 
   /*
-    Enabled but nothing downloaded yet is also not a clean bill of health -- unless JFrog Xray
-    is checking, in which case its findings are shown and the subtitle says only Xray looked.
+    Enabled but nothing downloaded yet is also not a clean bill of health -- unless the
+    vulnerability scanners or JFrog Xray are checking, in which case their findings are shown
+    and the subtitle says which checks looked.
   */
   const feedBuiltAt = status.data?.feedBuiltAt ?? null;
   const xrayActive = status.data?.xrayActive === true;
-  if (feedBuiltAt === null && !xrayActive) {
+  const scannersActive = status.data?.scannersActive === true;
+  if (feedBuiltAt === null && !xrayActive && !scannersActive) {
     return (
       <>
         <PageHeader title="Malicious Packages" subtitle="Awaiting the first feed download." />
@@ -173,12 +176,19 @@ export function MaliciousPage() {
               <>
                 Matched against {formatNumber(status.data?.reportCount ?? 0)} reports from the OpenSSF
                 malicious-packages feed, built {formatRelative(feedBuiltAt)}
-                {xrayActive ? ", and checked by JFrog Xray" : ""}.{" "}
+                {scannersActive || xrayActive
+                  ? `, and malware reported by ${[scannersActive ? "the vulnerability scanners" : null, xrayActive ? "JFrog Xray" : null].filter(Boolean).join(" and ")}`
+                  : ""}
+                .{" "}
               </>
             ) : (
               <>
-                Checked by JFrog Xray only: the OpenSSF feed has not been downloaded yet, so its
-                reports are not included.{" "}
+                Malware reported by{" "}
+                {[scannersActive ? "the vulnerability scanners" : null, xrayActive ? "JFrog Xray" : null]
+                  .filter(Boolean)
+                  .join(" and ")}{" "}
+                only: the OpenSSF feed has not been downloaded yet, so its other reports are not
+                included.{" "}
               </>
             )}
             {status.data?.coverage && status.data.coverage.pending > 0 ? (
@@ -195,6 +205,8 @@ export function MaliciousPage() {
             fetchRows={(progress) => fetchAllPages<MaliciousFinding>("/malicious", params, progress)}
             columns={[
               { header: "Report", value: (f) => f.id, width: 18 },
+              { header: "All Reports", value: (f) => exportList(f.reports.map((r) => r.id)), width: 30 },
+              { header: "Found By", value: (f) => foundByText(f.foundBy), width: 28 },
               { header: "Package", value: (f) => f.packageName, width: 32 },
               { header: "Ecosystem", value: (f) => f.ecosystem, width: 12 },
               { header: "Versions Found", value: (f) => exportList(f.observedVersions), width: 20 },
@@ -339,8 +351,14 @@ export function MaliciousPage() {
                         >
                           {finding.packageName}
                         </button>
-                        <div className="mt-0.5 text-[11px] text-text-faint">
+                        <div
+                          className="mt-0.5 text-[11px] text-text-faint"
+                          title={finding.reports.map((r) => r.id).join(", ")}
+                        >
                           <Mono>{finding.id}</Mono>
+                          {finding.reports.length > 1 ? (
+                            <span className="ml-1">+{finding.reports.length - 1} more {finding.reports.length === 2 ? "report" : "reports"}</span>
+                          ) : null}
                           {finding.observedVersions.length > 0 ? (
                             <span className="ml-1.5">
                               {finding.observedVersions.slice(0, 3).join(", ")}
@@ -358,6 +376,7 @@ export function MaliciousPage() {
                           sources={finding.sources}
                           reporterCount={finding.reporterCount}
                         />
+                        <div className="mt-0.5 text-[11px] text-text-faint">Found by {foundByText(finding.foundBy)}</div>
                       </Td>
                       <Td align="right">
                         {/*
@@ -424,13 +443,15 @@ export function MaliciousPage() {
           OpenSSF malicious-packages
         </a>{" "}
         feed (Apache-2.0), pooled from GitHub, Amazon Inspector, Checkmarx and others
-        {xrayActive ? ", and from JFrog Xray (reported by jfrog-xray)" : ""}. Coverage is
+        {scannersActive ? "; malware Grype, Trivy and OSV report (a MAL- id, a link to an OpenSSF report, or weakness CWE-506)" : ""}
+        {xrayActive ? "; and JFrog Xray's malicious-package flag" : ""}. One row is one package, with
+        every report of it. Coverage is
         reactive: a package published in the last few hours may not be reported yet, so an empty
         result is not proof of safety.{" "}
         <Link to="/vulnerabilities" className="text-accent hover:underline">
           Vulnerabilities
         </Link>{" "}
-        are tracked separately.
+        are tracked separately and never count malware.
       </p>
 
       <MaliciousDetailModal

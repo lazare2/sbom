@@ -97,6 +97,7 @@ export async function urgencyCountsFor(
       noneSerious: Number(r.none_serious),
       late: Number(r.late),
       newSinceVisit: Number(r.new_since),
+      malicious: 0,
     });
   }
   return out;

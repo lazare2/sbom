@@ -7,7 +7,6 @@ import { BuildCell, Legend, promotionPath } from "../components/ProjectBuilds.ts
 import { SeverityBadge } from "../components/Severity.tsx";
 import {
   Badge,
-  MaliciousBadge,
   Button,
   Card,
   EmptyState,
@@ -251,11 +250,6 @@ function FindingRow({
       <Td>
         <div>
           <AdvisoryId id={f.vulnerabilityId} aliases={f.aliases} />
-          {f.malicious ? (
-            <span className="ml-1.5">
-              <MaliciousBadge />
-            </span>
-          ) : null}
           {f.knownExploited ? (
             <span className="ml-1.5">
               <Badge tone="danger" title="Listed as exploited in real attacks">

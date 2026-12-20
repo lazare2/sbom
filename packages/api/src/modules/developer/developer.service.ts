@@ -82,6 +82,8 @@ export class DeveloperService {
 
     const visits = await this.visitsOf(userId, list.map((r) => r.id));
     const counts = await this.ctx.modules.urgencyCounts(this.ctx, list.map((r) => r.id), visits);
+    // Asked of the setting: the malicious-package module adds counts of its own.
+    const scanningOff = !(await this.ctx.settings.vulnScanningEnabled());
     const projects: MyProject[] = list.map((r) => {
       const lastBuildAt = r.last_scan_at === null ? null : new Date(r.last_scan_at).toISOString();
       const c: ProjectUrgencyCounts = counts?.get(r.id) ?? { ...EMPTY_URGENCY_COUNTS };
@@ -90,7 +92,7 @@ export class DeveloperService {
         hasBuild: lastBuildAt !== null,
         stale: r.is_stale === true,
         daysSinceBuild: daysSince(lastBuildAt),
-        scanningOff: counts === null,
+        scanningOff,
       });
       const via =
         viewAs === "admin"
@@ -133,7 +135,7 @@ export class DeveloperService {
       hasBuild: app.lastScanAt !== null,
       stale: app.isStale,
       daysSinceBuild: daysSince(app.lastScanAt),
-      scanningOff: counts === null,
+      scanningOff: !(await this.ctx.settings.vulnScanningEnabled()),
     });
     // The registry checks access again before asking any module; cheap, and it keeps the rule
     // in one place for every caller.

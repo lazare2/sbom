@@ -107,7 +107,7 @@ export function AdminMaliciousPage() {
       <Card>
         <CardHeader
           title="Malicious Package Detection"
-          subtitle="Matches the estate against the OpenSSF malicious-packages feed - typosquats, dependency-confusion stubs, and legitimate packages whose maintainer accounts were compromised. Apache-2.0, no account or key required."
+          subtitle="One switch for every source: the OpenSSF malicious-packages feed (typosquats, dependency-confusion stubs, hijacked maintainer accounts), the malware Grype, Trivy and OSV report, and JFrog Xray's malicious-package flag when Xray is a scanner. Malware found this way is listed under Malicious Packages and never counted as a vulnerability."
           actions={
             <Button
               variant={settings.enabled ? "secondary" : "primary"}
@@ -257,66 +257,69 @@ export function AdminMaliciousPage() {
 
       <Card>
         <CardHeader
-          title="JFrog Xray"
-          subtitle="Also report packages JFrog Xray identifies as malicious. Xray already checks every package during vulnerability scanning; this reads JFrog's malicious-package flag on the issues it returns."
+          title="Other Sources"
+          subtitle="Switched on and off with detection above; there is no separate switch."
           actions={
-            settings.useXray && !xray.blockedBy ? (
-              <Button
-                disabled={xrayCheck.isPending || !settings.enabled}
-                onClick={() => xrayCheck.mutate()}
-              >
-                {xrayCheck.isPending ? "Starting…" : "Check now"}
+            settings.enabled && !xray.blockedBy ? (
+              <Button disabled={xrayCheck.isPending} onClick={() => xrayCheck.mutate()}>
+                {xrayCheck.isPending ? "Starting…" : "Check Xray now"}
               </Button>
             ) : undefined
           }
         />
-        <div className="space-y-3 p-4">
-          <Checkbox
-            checked={settings.useXray}
-            disabled={update.isPending || !settings.enabled || (!settings.useXray && xray.blockedBy !== null)}
-            onChange={(useXray) => update.mutate({ useXray })}
-            label="Use JFrog Xray to find malicious packages"
-          />
-          {!settings.useXray && xray.blockedBy ? (
-            <p className="text-xs text-text-faint">{xray.blockedBy} Switch it on under Admin → Vulnerability Scanning first.</p>
-          ) : null}
-          {settings.useXray && xray.blockedBy ? (
-            <p className="text-xs text-warn">Ticked, but not running: {xray.blockedBy}</p>
-          ) : null}
-          <FormError error={xrayCheck.error} />
-          {settings.useXray && !xray.blockedBy ? (
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
-              <div>
-                <dt className="text-text-faint">Xray issues checked</dt>
-                <dd className="text-text-base">{formatNumber(xray.issuesKnown)}</dd>
-              </div>
-              <div>
-                <dt className="text-text-faint">Waiting to be checked</dt>
-                <dd className="text-text-base">{formatNumber(xray.issuesWaiting)}</dd>
-              </div>
-              <div>
-                <dt className="text-text-faint">Flagged malicious</dt>
-                <dd className="text-text-base">{formatNumber(xray.issuesFlagged)}</dd>
-              </div>
-              <div>
-                <dt className="text-text-faint">Packages found</dt>
-                <dd className="text-text-base">{formatNumber(xray.findings)}</dd>
-              </div>
-            </dl>
-          ) : null}
-          {settings.useXray && xray.lastRun ? (
-            <p className={`text-xs ${xray.lastRun.error ? "text-warn" : "text-text-muted"}`}>
-              Last check {formatRelative(xray.lastRun.at)}
-              {xray.lastRun.error
-                ? `: stopped. ${xray.lastRun.error} Findings from earlier checks are kept.`
-                : `: ${formatNumber(xray.lastRun.looked)} issues looked up.`}
+        <div className="space-y-4 p-4">
+          <div className="space-y-1">
+            <h3 className="text-sm font-medium text-text-base">Grype, Trivy and OSV</h3>
+            <p className="text-xs text-text-muted">
+              The vulnerability scanners also report malware. A finding counts as malware when its
+              advisory has a MAL- id, links to an OpenSSF report, or carries weakness CWE-506
+              (embedded malicious code). Grype leaves the weakness out of GitHub's advisories, so
+              keep Trivy or OSV on as well. Checked after every batch of a sweep.
             </p>
-          ) : null}
-          <p className="text-xs text-text-faint">
-            Each Xray issue is looked up once and again after a week, a few at a time. Findings
-            appear on the Malicious Packages page and in the email alerts, marked as reported by
-            JFrog Xray, and the issue keeps a Malicious badge in the vulnerability list.
-          </p>
+          </div>
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium text-text-base">JFrog Xray</h3>
+            {xray.blockedBy ? (
+              <p className={`text-xs ${settings.enabled ? "text-warn" : "text-text-faint"}`}>
+                {settings.enabled ? "Not running: " : ""}
+                {xray.blockedBy} Switch it on under Admin → Vulnerability Scanning to use it.
+              </p>
+            ) : (
+              <p className="text-xs text-text-muted">
+                Xray checks every package during vulnerability scanning; each Xray issue it returns
+                is looked up once (and again after a week) for JFrog's malicious-package flag.
+              </p>
+            )}
+            <FormError error={xrayCheck.error} />
+            {settings.enabled && !xray.blockedBy ? (
+              <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
+                <div>
+                  <dt className="text-text-faint">Xray issues checked</dt>
+                  <dd className="text-text-base">{formatNumber(xray.issuesKnown)}</dd>
+                </div>
+                <div>
+                  <dt className="text-text-faint">Waiting to be checked</dt>
+                  <dd className="text-text-base">{formatNumber(xray.issuesWaiting)}</dd>
+                </div>
+                <div>
+                  <dt className="text-text-faint">Flagged malicious</dt>
+                  <dd className="text-text-base">{formatNumber(xray.issuesFlagged)}</dd>
+                </div>
+                <div>
+                  <dt className="text-text-faint">Packages found</dt>
+                  <dd className="text-text-base">{formatNumber(xray.findings)}</dd>
+                </div>
+              </dl>
+            ) : null}
+            {settings.enabled && xray.lastRun ? (
+              <p className={`text-xs ${xray.lastRun.error ? "text-warn" : "text-text-muted"}`}>
+                Last check {formatRelative(xray.lastRun.at)}
+                {xray.lastRun.error
+                  ? `: stopped. ${xray.lastRun.error} Findings from earlier checks are kept.`
+                  : `: ${formatNumber(xray.lastRun.looked)} issues looked up.`}
+              </p>
+            ) : null}
+          </div>
         </div>
       </Card>
 

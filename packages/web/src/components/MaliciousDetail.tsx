@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
   MALICIOUS_ACK_LABELS,
+  foundByText,
   maliciousAckStates,
   type MaliciousAckState,
   type MaliciousProjectImpact,
@@ -89,9 +90,21 @@ export function MaliciousDetailModal({
           </div>
 
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Field label="Report">
-              <Mono>{finding.id}</Mono>
+            <Field label={finding.reports.length > 1 ? "Reports" : "Report"}>
+              {/* Every report of this package, from the feed, Xray and the scanners; this one first. */}
+              <span className="flex flex-col gap-0.5">
+                {(finding.reports.length > 0 ? finding.reports : [{ id: finding.id, referenceUrl: finding.referenceUrl }]).map((r) =>
+                  r.referenceUrl ? (
+                    <a key={r.id} href={r.referenceUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                      <Mono>{r.id}</Mono>
+                    </a>
+                  ) : (
+                    <Mono key={r.id}>{r.id}</Mono>
+                  ),
+                )}
+              </span>
             </Field>
+            <Field label="Found by">{foundByText(finding.foundBy) || " - "}</Field>
             <Field label="Ecosystem">{finding.ecosystem}</Field>
             <Field label="In current builds">
               {finding.currentProjects > 0 ? (

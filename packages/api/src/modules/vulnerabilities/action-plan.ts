@@ -115,6 +115,7 @@ export function urgencyOf(f: PlanFinding): Urgency {
 export function urgencyCounts(findings: readonly PlanFinding[], timing?: PlanTiming): ProjectUrgencyCounts {
   const c: ProjectUrgencyCounts = {
     total: 0, now: 0, nowUsedInAttacks: 0, soon: 0, later: 0, none: 0, noneSerious: 0, late: 0, newSinceVisit: 0,
+    malicious: 0,
   };
   for (const f of findings) {
     if (timing) {

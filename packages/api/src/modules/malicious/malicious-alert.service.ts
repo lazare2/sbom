@@ -116,7 +116,7 @@ export class MaliciousAlertService {
         mp.id AS malicious_package_id,
         a.id AS instance_id,
         a.name AS project_name,
-        mp.package_name, mp.ecosystem, mp.reference_url,
+        c.name AS package_name, mp.ecosystem, mp.reference_url,
         c.version,
         bool_or(sc.scan_id = a.latest_scan_id) OVER (PARTITION BY mp.id, a.id) AS in_current_build
       FROM component_malicious cm
@@ -134,7 +134,8 @@ export class MaliciousAlertService {
   }
 
   private subject(pending: PendingRow[]): string {
-    const packages = new Set(pending.map((p) => p.malicious_package_id)).size;
+    // Packages, not reports: the feed, Xray and the scanners can each report the same one.
+    const packages = new Set(pending.map((p) => `${p.ecosystem}/${p.package_name.toLowerCase()}`)).size;
     const apps = new Set(pending.map((p) => p.instance_id)).size;
     const noun = packages === 1 ? "malicious package" : "malicious packages";
     return `[SBOM] ${packages} ${noun} detected across ${apps} project${apps === 1 ? "" : "s"}`;
@@ -166,7 +167,16 @@ export class MaliciousAlertService {
       "",
     ];
 
-    const render = (rows: PendingRow[], heading: string, note: string): void => {
+    const render = (all: PendingRow[], heading: string, note: string): void => {
+      // One entry per project and package version, naming every report of it.
+      const merged = new Map<string, PendingRow>();
+      for (const row of all) {
+        const key = `${row.instance_id}|${row.ecosystem}|${row.package_name.toLowerCase()}|${row.version ?? ""}`;
+        const seen = merged.get(key);
+        if (seen) seen.malicious_package_id = `${seen.malicious_package_id}, ${row.malicious_package_id}`;
+        else merged.set(key, { ...row });
+      }
+      const rows = [...merged.values()];
       if (rows.length === 0) return;
       lines.push(heading, note, "");
       for (const row of rows.slice(0, MAX_LISTED)) {

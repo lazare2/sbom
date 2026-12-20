@@ -301,8 +301,6 @@ export interface ProjectFinding {
   severity: VulnSeverity;
   summary: string | null;
   knownExploited: boolean;
-  /** JFrog Xray flags it as a malicious package (only with its check on). */
-  malicious: boolean;
   /** `app`: a dependency the project chose. `os`: base-image and runtime packages. */
   side: "app" | "os";
   /** The environments whose current build has it, in stage order. */

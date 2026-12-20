@@ -10,6 +10,7 @@ import { MaliciousFeedService } from "./malicious-feed.service.js";
 import { MaliciousMatchService } from "./malicious-match.service.js";
 import { MaliciousService } from "./malicious.service.js";
 import { MaliciousWorker } from "./malicious-worker.js";
+import { ScannerMaliciousService } from "./scanner-malicious.service.js";
 import { XrayMaliciousService } from "./xray-malicious.service.js";
 
 /**
@@ -36,6 +37,7 @@ export function buildMaliciousServices(deps: {
   const maliciousFeed = new MaliciousFeedService({ db, settings, logger });
   const xrayMalicious = new XrayMaliciousService({ db, settings, logger, caDir: config.GRYPE_DB_CA_DIR || null });
   const maliciousMatch = new MaliciousMatchService({ db, logger });
+  const scannerMalicious = new ScannerMaliciousService({ db, settings, logger });
   const maliciousAlerts = new MaliciousAlertService({
     db,
     settings,
@@ -57,6 +59,7 @@ export function buildMaliciousServices(deps: {
     match: maliciousMatch,
     alerts: maliciousAlerts,
     xray: xrayMalicious,
+    scanner: scannerMalicious,
     logger,
   });
 

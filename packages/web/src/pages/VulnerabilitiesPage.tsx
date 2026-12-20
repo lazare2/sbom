@@ -8,6 +8,7 @@ import type { AdvisoryProjectRow, AdvisoryDetail, AdvisoryImpact, AdvisorySummar
 import {
   useAdvisoryImpact,
   useAdvisorySearch,
+  useDashboardMalicious,
   useProjects,
   useAttributeValues,
   useComponentEcosystems,
@@ -137,6 +138,27 @@ const urlSpec = {
  * retained scan, so a CVE published this morning immediately lists the projects that
  * have been shipping the affected version for months.
  */
+/**
+ * Malware is a different kind of finding and is never counted here. Says how many malicious
+ * packages the current builds hold, and where they are; nothing while detection is off.
+ */
+function MalwareApartNote() {
+  const { data } = useDashboardMalicious();
+  if (!data) return null;
+  const n = data.currentPackages;
+  return (
+    <Link
+      to="/malicious?presence=current"
+      className={n > 0 ? "font-medium text-danger hover:underline" : "text-ok hover:underline"}
+      title="Malware the scanners, JFrog Xray or the OpenSSF feed report is listed under Malicious Packages, not here."
+    >
+      {n > 0
+        ? `${formatNumber(n)} malicious ${n === 1 ? "package" : "packages"} in current builds: see Malicious Packages`
+        : "No malicious packages in current builds"}
+    </Link>
+  );
+}
+
 export function VulnerabilitiesPage() {
   const { state, setState } = useUrlState(urlSpec);
   const sort = useServerSort(advisorySort, state, setState);
@@ -176,6 +198,7 @@ export function VulnerabilitiesPage() {
                 {formatNumber(status.coverage.pending)} packages pending
               </Badge>
             ) : null}
+            <MalwareApartNote />
           </span>
         }
         actions={
@@ -270,7 +293,6 @@ export function VulnerabilitiesPage() {
                       <Td>
                         <div className="flex items-center gap-1.5 whitespace-nowrap">
                           <AdvisoryId id={advisory.vulnerabilityId} aliases={advisory.aliases} />
-                          {advisory.malicious ? <MaliciousBadge /> : null}
                         </div>
                       </Td>
                       <Td className="text-text-muted" title={advisory.description ?? undefined} detail="left">
@@ -392,10 +414,16 @@ export function AdvisoryDetailPage() {
         }
         subtitle={
           <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span>
-              {formatNumber(current.length)} project{current.length === 1 ? "" : "s"} affected now
-            </span>
-            <span>{formatNumber(advisory.affectedPackages)} package versions</span>
+            {advisory.malicious ? (
+              <span className="font-medium text-danger">Malware: counted under Malicious Packages</span>
+            ) : (
+              <>
+                <span>
+                  {formatNumber(current.length)} project{current.length === 1 ? "" : "s"} affected now
+                </span>
+                <span>{formatNumber(advisory.affectedPackages)} package versions</span>
+              </>
+            )}
             {advisory.fixAvailable ? <span className="text-ok">A fix is available</span> : null}
             {/* Where an attacker has to be, in plain words, from the CVSS vector. */}
             <span className={isOpenRemoteAttack(advisory.exploitability) ? "font-medium text-danger" : undefined}>
@@ -648,6 +676,35 @@ function InPlainWords({
   current: AdvisoryImpact["projects"];
   historical: number;
 }) {
+  // Malware is not counted here, so "not affected" would be wrong: say where it is instead.
+  if (advisory.malicious) {
+    return (
+      <Card className="mb-4">
+        <dl className="grid gap-4 p-4 sm:grid-cols-3">
+          <div>
+            <dt className="text-xs font-semibold tracking-wide text-text-faint uppercase">Does it affect us?</dt>
+            <dd className="mt-1 text-sm text-text-base">
+              <strong>It is malware.</strong> The packages it was found on are listed under{" "}
+              <Link to="/malicious" className="text-accent hover:underline">
+                Malicious Packages
+              </Link>
+              , not here.
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold tracking-wide text-text-faint uppercase">What to do</dt>
+            <dd className="mt-1 text-sm text-text-base">
+              Remove the package and rebuild, then rotate every credential the build machines could read.
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold tracking-wide text-text-faint uppercase">How urgent?</dt>
+            <dd className="mt-1 text-sm font-medium text-danger">Now, wherever it was installed.</dd>
+          </div>
+        </dl>
+      </Card>
+    );
+  }
   const remote = advisory.exploitability.attackVector === "network";
   const urgency = findingUrgency({
     fixable: advisory.fixAvailable,
@@ -788,8 +845,12 @@ function AdvisoryAboutCard({ advisory }: { advisory: AdvisoryDetail }) {
 
         {advisory.malicious ? (
           <p className="rounded-md border border-danger/40 bg-danger-subtle px-3 py-2 text-xs text-danger">
-            JFrog Xray identifies this as a malicious package. Removing it is not enough: assume
-            any machine that installed it is compromised, and rotate the secrets it could reach.
+            This is malware, not a vulnerability: the packages it was found on are listed under{" "}
+            <Link to="/malicious" className="font-medium underline">
+              Malicious Packages
+            </Link>{" "}
+            and counted there only. Removing the package is not enough: assume any machine that
+            installed it is compromised, and rotate the secrets it could reach.
           </p>
         ) : null}
         {advisory.knownExploited ? (

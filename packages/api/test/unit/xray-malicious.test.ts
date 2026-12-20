@@ -83,10 +83,10 @@ describe("namesMatch", () => {
 });
 
 /** Settings the service reads, with what a test changes. */
-function fakeSettings(over: { enabled?: boolean; useXray?: boolean; xray?: boolean; credentials?: boolean } = {}) {
-  const o = { enabled: true, useXray: true, xray: true, credentials: true, ...over };
+function fakeSettings(over: { enabled?: boolean; xray?: boolean; credentials?: boolean } = {}) {
+  const o = { enabled: true, xray: true, credentials: true, ...over };
   return {
-    getMaliciousSettings: vi.fn(async () => ({ enabled: o.enabled, useXray: o.useXray })),
+    getMaliciousSettings: vi.fn(async () => ({ enabled: o.enabled })),
     vulnScanners: vi.fn(async () => ({ grype: true, trivy: true, osv: true, xray: o.xray })),
     xrayCredentials: vi.fn(async () =>
       o.credentials ? { baseUrl: "https://xray.test", username: "u", token: "t", allowSelfSignedCertificate: false } : null,
@@ -98,18 +98,24 @@ function fakeSettings(over: { enabled?: boolean; useXray?: boolean; xray?: boole
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
 describe("XrayMaliciousService gating", () => {
-  it("asks Xray nothing while the checkbox or detection is off", async () => {
-    for (const over of [{ useXray: false, enabled: false }, { enabled: false }]) {
+  it("asks Xray nothing while detection is off, or Xray is switched off as a scanner", async () => {
+    for (const over of [{ enabled: false }, { xray: false }, { enabled: false, xray: false }]) {
       const settings = fakeSettings(over);
-      const db = { execute: vi.fn() };
-      const service = new XrayMaliciousService({ db: db as never, settings: settings as never, logger: logger as never });
-      await service.tick();
-      expect(db.execute).not.toHaveBeenCalled();
+      const source = { issue: vi.fn() };
+      const db = { execute: vi.fn(async () => ({ rows: [{ n: 0 }] })) };
+      const service = new XrayMaliciousService({
+        db: db as never,
+        settings: settings as never,
+        logger: logger as never,
+        source: () => source,
+      });
+      expect(await service.tick()).toBe(false);
       expect(settings.xrayCredentials).not.toHaveBeenCalled();
+      expect(source.issue).not.toHaveBeenCalled();
     }
   });
 
-  it("removes Xray's findings when the checkbox is turned off", async () => {
+  it.each([[{ enabled: false }], [{ xray: false }]])("removes Xray's findings when switched off (%o)", async (over) => {
     const statements: string[] = [];
     const db = {
       execute: vi.fn(async (query: { queryChunks?: unknown[] }) => {
@@ -120,20 +126,17 @@ describe("XrayMaliciousService gating", () => {
     };
     const service = new XrayMaliciousService({
       db: db as never,
-      settings: fakeSettings({ useXray: false }) as never,
+      settings: fakeSettings(over) as never,
       logger: logger as never,
     });
-    await service.tick();
+    expect(await service.tick()).toBe(true);
     expect(statements.some((s) => s.includes("DELETE FROM component_malicious WHERE source = 'xray'"))).toBe(true);
     expect(statements.some((s) => s.includes("origin = 'xray' AND withdrawn_at IS NULL"))).toBe(true);
     expect(statements.join(" ")).not.toContain("'ossf'");
   });
 
-  it("says why when Xray is off or has no connection, and asks Xray nothing", async () => {
-    for (const [over, words] of [
-      [{ xray: false }, "not switched on"],
-      [{ credentials: false }, "No working Xray connection"],
-    ] as const) {
+  it("says why when Xray has no connection, keeps its findings, and asks Xray nothing", async () => {
+    for (const [over, words] of [[{ credentials: false }, "No working Xray connection"]] as const) {
       const source = { issue: vi.fn() };
       const db = { execute: vi.fn(async () => ({ rows: [{ known: 0, flagged: 0, findings: 0 }] })) };
       const service = new XrayMaliciousService({
@@ -217,5 +220,13 @@ describe("XrayMaliciousService lookups", () => {
     expect(stored).toHaveLength(0);
     expect(db.transaction).not.toHaveBeenCalled();
     expect((await service.status()).lastRun?.error).toContain("no");
+  });
+});
+
+describe("XrayMaliciousService status", () => {
+  it("says Xray is not switched on as a scanner", async () => {
+    const db = { execute: vi.fn(async () => ({ rows: [{ known: 0, flagged: 0, findings: 0 }] })) };
+    const service = new XrayMaliciousService({ db: db as never, settings: fakeSettings({ xray: false }) as never, logger: logger as never });
+    expect((await service.status()).blockedBy).toContain("not switched on");
   });
 });

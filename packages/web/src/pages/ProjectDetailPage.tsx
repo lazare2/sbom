@@ -1,7 +1,8 @@
 import { projectApi } from "../lib/projectPaths.ts";
 import { SupportMarks } from "../components/SupportMarks.tsx";
 import { ActionPlanPanel } from "../components/ActionPlan.tsx";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { MaliciousTabLabel, ProjectMaliciousTab } from "../components/ProjectMaliciousTab.tsx";
 import { Link, useParams } from "react-router";
 import type { RemovedComponent, ScanComponentEntry, ScanSummary, SeverityCounts, SortDirection } from "@sbom/shared";
 import { componentListSort, removedComponentSort, scanHistorySort } from "@sbom/shared";
@@ -72,7 +73,7 @@ import {
   Tr,
 } from "../components/ui.tsx";
 
-const TABS = ["plan", "components", "history", "removed", "changes", "vulnerabilities"] as const;
+const TABS = ["plan", "components", "history", "removed", "changes", "vulnerabilities", "malicious"] as const;
 /** The two views inside the Vulnerabilities tab. */
 const VULN_VIEWS = ["findings", "recommendations"] as const;
 const COMPONENT_SORTS = componentListSort.fields;
@@ -332,9 +333,24 @@ export function ProjectDetailPage() {
           <TabButton
             active={state.tab === "vulnerabilities"}
             onClick={() => setState({ tab: "vulnerabilities" })}
-            label="Vulnerabilities"
+            label={
+              <span className="inline-flex items-center gap-1.5">
+                Vulnerabilities
+                {/* Findings in the current build; nothing when the build is not checked yet. */}
+                {app.vulnerabilities ? (
+                  <span className="rounded-full bg-bg-subtle px-1.5 text-xs text-text-muted">
+                    {formatNumber(app.vulnerabilities.total)}
+                  </span>
+                ) : null}
+              </span>
+            }
           />
         ) : null}
+        <TabButton
+          active={state.tab === "malicious"}
+          onClick={() => setState({ tab: "malicious" })}
+          label={<MaliciousTabLabel projectId={app.id} />}
+        />
         <TabButton
           active={state.tab === "removed"}
           onClick={() => setState({ tab: "removed", removedPage: 1 })}
@@ -367,6 +383,8 @@ export function ProjectDetailPage() {
           view={state.vulnView}
           onViewChange={(vulnView) => setState({ vulnView })}
         />
+      ) : state.tab === "malicious" ? (
+        <ProjectMaliciousTab projectId={app.id} isAdmin={isAdmin} />
       ) : state.tab === "removed" ? (
         <RemovedTab projectId={app.id} projectName={app.name} state={state} setState={setState} />
       ) : (
@@ -389,7 +407,7 @@ export function ProjectDetailPage() {
   );
 }
 
-function TabButton({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
+function TabButton({ active, onClick, label }: { active: boolean; onClick: () => void; label: ReactNode }) {
   return (
     <button
       type="button"

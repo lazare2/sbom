@@ -2,6 +2,7 @@ import type { ModuleState, ProjectUrgencyCounts } from "@sbom/shared";
 
 export const EMPTY_URGENCY_COUNTS: ProjectUrgencyCounts = {
   total: 0, now: 0, nowUsedInAttacks: 0, soon: 0, later: 0, none: 0, noneSerious: 0, late: 0, newSinceVisit: 0,
+  malicious: 0,
 };
 import type { AppContext } from "../../context.js";
 import type { Actor } from "../admin/audit.service.js";

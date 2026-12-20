@@ -44,6 +44,7 @@ export interface XrayIssueSource {
 interface Pair {
   component_id: number;
   issue_id: string;
+  vulnerability_id: string;
   via: "own" | "alias";
   name: string;
   version: string | null;
@@ -73,15 +74,15 @@ export class XrayMaliciousService {
     return this.deps.now?.() ?? Date.now();
   }
 
-  /** Ask for a run at the next tick (the checkbox was ticked, or someone pressed Check now). */
+  /** Ask for a run at the next tick (after a sweep batch, detection switched on, or Check now). */
   request(): void {
     this.requested = true;
   }
 
-  /** Detection on, the box ticked, and Xray switched on with a connection. */
+  /** Detection on, and Xray switched on with a connection: one switch turns on every source. */
   async isActive(): Promise<boolean> {
     const settings = await this.deps.settings.getMaliciousSettings();
-    if (!settings.enabled || !settings.useXray) return false;
+    if (!settings.enabled) return false;
     return (await this.blockedBy()).reason === null;
   }
 
@@ -98,30 +99,33 @@ export class XrayMaliciousService {
     return { reason: null, credentials };
   }
 
-  /** Called by the malicious worker every minute; runs when due. */
-  async tick(): Promise<void> {
+  /**
+   * Called by the malicious worker every minute; runs when due. Returns whether findings
+   * changed, so the vulnerability figures can be recounted.
+   *
+   * Detection off, or Xray switched off as a scanner: Xray's findings are removed (they go
+   * back to the vulnerability lists). Xray on but no connection: kept, as for an outage.
+   */
+  async tick(): Promise<boolean> {
     const settings = await this.deps.settings.getMaliciousSettings();
-    if (!settings.useXray) {
+    const scanners = await this.deps.settings.vulnScanners();
+    if (!settings.enabled || !scanners.xray) {
       this.requested = false;
-      if (settings.enabled) await this.clear();
-      return;
+      return (await this.clear()) > 0;
     }
-    if (!settings.enabled) {
-      this.requested = false;
-      return;
-    }
-    if (!this.requested && this.now() < this.nextRunAt) return;
+    if (!this.requested && this.now() < this.nextRunAt) return false;
     this.requested = false;
-    const waiting = await this.run();
+    const { waiting, changed } = await this.run();
     this.nextRunAt = this.now() + (waiting > 0 ? 0 : IDLE_INTERVAL_MS);
+    return changed;
   }
 
-  /** One run. Returns how many issue ids are still waiting to be looked up. */
-  async run(): Promise<number> {
+  /** One run: how many issue ids are still waiting, and whether findings changed. */
+  async run(): Promise<{ waiting: number; changed: boolean }> {
     const { reason, credentials } = await this.blockedBy();
     if (reason || !credentials) {
       this.lastRun = { at: new Date(this.now()).toISOString(), looked: 0, flagged: 0, findingsAdded: 0, findingsRemoved: 0, error: reason };
-      return 0;
+      return { waiting: 0, changed: false };
     }
 
     const source =
@@ -149,7 +153,7 @@ export class XrayMaliciousService {
     if (added > 0 || removed > 0) {
       this.deps.logger.info({ looked, flagged, added, removed }, "Xray malicious-package findings updated");
     }
-    return error === null ? await this.waitingCount() : 0;
+    return { waiting: error === null ? await this.waitingCount() : 0, changed: added > 0 || removed > 0 };
   }
 
   // -------------------------------------------------------------------------
@@ -173,14 +177,14 @@ export class XrayMaliciousService {
         WHERE 'xray' = ANY(cv.found_by) AND sd->>'scanner' = 'xray'
       ),
       t AS (
-        SELECT xr.component_id, xr.own AS issue_id, 'own' AS via FROM xr WHERE xr.own LIKE 'XRAY-%'
+        SELECT xr.component_id, xr.vulnerability_id, xr.own AS issue_id, 'own' AS via FROM xr WHERE xr.own LIKE 'XRAY-%'
         UNION
-        SELECT xr.component_id, a AS issue_id, 'alias' AS via
+        SELECT xr.component_id, xr.vulnerability_id, a AS issue_id, 'alias' AS via
         FROM xr JOIN vulnerability v ON v.id = xr.vulnerability_id
         CROSS JOIN LATERAL unnest(v.aliases) a
         WHERE a LIKE 'XRAY-%' AND a IS DISTINCT FROM xr.own
       )
-      SELECT t.component_id, t.issue_id, t.via, c.name, c.version, c.ecosystem, c.purl
+      SELECT t.component_id, t.vulnerability_id, t.issue_id, t.via, c.name, c.version, c.ecosystem, c.purl
       FROM t JOIN component c ON c.id = t.component_id
       WHERE ${filter}
     `;
@@ -301,6 +305,17 @@ export class XrayMaliciousService {
         if (pair.via === "own" || namesMatch(issue.package_names ?? [], pair)) keep.push({ ...pair, component_id: Number(pair.component_id) });
       }
     }
+    // One finding per package and issue (the key of component_malicious), with every advisory
+    // it was reported under.
+    const advisories = new Map<string, string[]>();
+    for (let i = keep.length - 1; i >= 0; i--) {
+      const key = `${keep[i]!.component_id}|${keep[i]!.issue_id}`;
+      const list = advisories.get(key);
+      if (list) {
+        if (!list.includes(keep[i]!.vulnerability_id)) list.push(keep[i]!.vulnerability_id);
+        keep.splice(i, 1);
+      } else advisories.set(key, [keep[i]!.vulnerability_id]);
+    }
 
     return this.deps.db.transaction(async (tx) => {
       // Reports: one per flagged issue that reaches a package. A report whose issue JFrog no
@@ -346,14 +361,17 @@ export class XrayMaliciousService {
       // Findings: exactly the kept pairs.
       let added = 0;
       if (keep.length > 0) {
-        const values = keep.map((p) => sql`(${p.component_id}::bigint, ${p.issue_id}, 'exact_versions', 'xray')`);
-        const inserted = await tx.execute<Row<{ component_id: number }>>(sql`
-          INSERT INTO component_malicious (component_id, malicious_package_id, match_mode, source)
+        const values = keep.map(
+          (p) =>
+            sql`(${p.component_id}::bigint, ${p.issue_id}, 'exact_versions', 'xray', ${sql.param((advisories.get(`${p.component_id}|${p.issue_id}`) ?? []).sort())}::text[])`,
+        );
+        const inserted = await tx.execute<Row<{ inserted: boolean }>>(sql`
+          INSERT INTO component_malicious (component_id, malicious_package_id, match_mode, source, vulnerability_ids)
           VALUES ${sql.join(values, sql`, `)}
-          ON CONFLICT (component_id, malicious_package_id) DO NOTHING
-          RETURNING component_id
+          ON CONFLICT (component_id, malicious_package_id, source) DO UPDATE SET vulnerability_ids = excluded.vulnerability_ids
+          RETURNING (xmax = 0) AS inserted
         `);
-        added = rowsOf(inserted).length;
+        added = rowsOf(inserted).filter((r) => r.inserted).length;
       }
       const keepValues = keep.map((p) => sql`(${p.component_id}::bigint, ${p.issue_id})`);
       // Only packages whose last check included Xray: one checked while Xray was down or
@@ -377,30 +395,36 @@ export class XrayMaliciousService {
   }
 
   /**
-   * The checkbox was turned off: Xray's reports are withdrawn and its findings removed, so no
-   * page or alert keeps showing them. The issue cache stays, so turning it on again is quick.
+   * Detection or Xray was switched off: Xray's reports are withdrawn and its findings removed,
+   * so no page or alert keeps showing them. The issue cache stays, so turning it on again is
+   * quick. Returns how many findings went.
    */
-  async clear(): Promise<void> {
+  async clear(): Promise<number> {
     const live = await this.count(sql`
       SELECT (
         (SELECT count(*) FROM malicious_package WHERE origin = 'xray' AND withdrawn_at IS NULL) +
         (SELECT count(*) FROM component_malicious WHERE source = 'xray')
       )::int AS n
     `);
-    if (live === 0) return;
-    await this.deps.db.transaction(async (tx) => {
-      await tx.execute(sql`DELETE FROM component_malicious WHERE source = 'xray'`);
+    if (live === 0) return 0;
+    const removed = await this.deps.db.transaction(async (tx) => {
+      const gone = await tx.execute<Row<{ component_id: number }>>(sql`
+        DELETE FROM component_malicious WHERE source = 'xray' RETURNING component_id
+      `);
       await tx.execute(sql`
         UPDATE malicious_package SET withdrawn_at = now(), updated_at = now()
         WHERE origin = 'xray' AND withdrawn_at IS NULL
       `);
+      return rowsOf(gone).length;
     });
-    this.deps.logger.info({}, "Xray malicious-package check switched off: its findings were removed");
+    this.deps.logger.info({ removed }, "Xray malicious-package check switched off: its findings were removed");
+    return removed;
   }
 
   async status(): Promise<XrayMaliciousStatus> {
     const settings = await this.deps.settings.getMaliciousSettings();
     const { reason } = await this.blockedBy();
+    const on = settings.enabled;
     const rows = await this.deps.db.execute<Row<{ known: number; flagged: number; findings: number }>>(sql`
       SELECT
         (SELECT count(*)::int FROM xray_issue) AS known,
@@ -409,11 +433,11 @@ export class XrayMaliciousService {
     `);
     const row = rowsOf(rows)[0];
     return {
-      enabled: settings.useXray,
-      blockedBy: settings.useXray ? reason : null,
+      enabled: on,
+      blockedBy: on ? reason : null,
       issuesKnown: Number(row?.known ?? 0),
       issuesFlagged: Number(row?.flagged ?? 0),
-      issuesWaiting: settings.useXray && reason === null ? await this.waitingCount() : 0,
+      issuesWaiting: on && reason === null ? await this.waitingCount() : 0,
       findings: Number(row?.findings ?? 0),
       lastRun: this.lastRun,
     };

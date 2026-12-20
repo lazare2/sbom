@@ -1,6 +1,7 @@
 import type { PlatformModule } from "../platform/module.js";
 import { maliciousAdminRoutes } from "./malicious-admin.routes.js";
 import { maliciousRoutes, maliciousStatusRoutes } from "./malicious.routes.js";
+import { maliciousCounts, maliciousPlanItems } from "./malicious-plan.js";
 
 /**
  * Malicious-package detection: the OpenSSF malicious-packages feed matched against every
@@ -35,6 +36,16 @@ export const maliciousModule: PlatformModule = {
     { prefix: "/malicious-status", access: "user", plugin: maliciousStatusRoutes },
     { prefix: "/admin/malicious", access: "admin", plugin: maliciousAdminRoutes },
   ],
+
+  /** "Remove it, then rotate the credentials": one line per malicious package, first in the plan. */
+  actionPlan: {
+    actions: (ctx, request) => maliciousPlanItems(ctx.db, request.instanceId),
+  },
+
+  /** A malicious package in the current build makes the project "Fix now". */
+  projectUrgency: {
+    counts: (ctx, instanceIds) => maliciousCounts(ctx.db, instanceIds),
+  },
 
   jobs: [
     {

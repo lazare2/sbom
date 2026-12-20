@@ -75,6 +75,11 @@ export interface ProjectUrgencyCounts {
   late: number;
   /** First seen after the person's previous visit to the project. 0 when there was none. */
   newSinceVisit: number;
+  /**
+   * Malicious packages in the current build that nobody has acknowledged. Not vulnerabilities
+   * and not in `total`: malware is its own kind of finding, and comes first.
+   */
+  malicious: number;
 }
 
 export interface ProjectStatusInput {
@@ -96,6 +101,12 @@ export function projectStatus(input: ProjectStatusInput): { status: ProjectStatu
   const built = input.daysSinceBuild === null ? "" : `last build ${plural(input.daysSinceBuild, "day")} ago`;
 
   if (!input.hasBuild) return { status: "no-recent-build", reason: "No build has been received yet." };
+  if (c.malicious > 0) {
+    return {
+      status: "fix-now",
+      reason: `${plural(c.malicious, "malicious package")} in the current build: remove ${c.malicious === 1 ? "it" : "them"}, then rotate the credentials the build machines held.`,
+    };
+  }
   if (input.scanningOff) {
     return input.stale
       ? { status: "no-recent-build", reason: `No recent build: ${built}. Vulnerability scanning is switched off.` }
@@ -204,7 +215,7 @@ export interface MyProjectsResponse {
 export interface ActionPlanItem {
   /** Stable within the module, so a later build can be matched to the same action. */
   key: string;
-  kind: "upgrade" | "base-image" | "no-fix" | "end-of-life";
+  kind: "upgrade" | "base-image" | "no-fix" | "end-of-life" | "malicious";
   /** What to do, in plain words. */
   title: string;
   /** Why, in plain words. */

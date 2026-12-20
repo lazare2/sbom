@@ -496,8 +496,11 @@ export class MaliciousFeedService {
         published_at = excluded.published_at,
         modified_at = excluded.modified_at,
         withdrawn_at = excluded.withdrawn_at,
+        -- The feed takes over a report a vulnerability scanner filed first under the same MAL- id.
+        origin = 'ossf',
         updated_at = now()
       WHERE malicious_package.modified_at IS DISTINCT FROM excluded.modified_at
+         OR malicious_package.origin <> 'ossf'
          OR malicious_package.withdrawn_at IS DISTINCT FROM excluded.withdrawn_at
          OR malicious_package.match_mode IS DISTINCT FROM excluded.match_mode
       RETURNING id

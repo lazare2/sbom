@@ -3,7 +3,7 @@ import type { VulnSeverity } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { planPackages, type FixAdvisorService } from "./fix-advisor.js";
-import { scopePredicate } from "./scope.js";
+import { isMalwareFinding, scopePredicate } from "./scope.js";
 
 /**
  * The one recommended version per package, in one environment.
@@ -69,6 +69,7 @@ export async function recommendedVersions(
       JOIN vulnerability v ON v.id = cv.vulnerability_id
      WHERE a.environment_id = ${environmentId}::uuid
        AND a.status <> 'inactive'
+       AND NOT ${isMalwareFinding(sql`c.id`, sql`v.id`)}
        AND lower(c.ecosystem) || ':' || lower(c.name) = ANY(${sql.param(keys)}::text[])
   `);
   const plans = planPackages(

@@ -11,6 +11,7 @@ import type {
   MaliciousFinding,
   MaliciousFindingDetail,
   MaliciousMatchMode,
+  MaliciousReportRef,
   MaliciousStatus,
   MaliciousSummary,
   Paginated,
@@ -54,6 +55,47 @@ import type { MaliciousMatchService } from "./malicious-match.service.js";
 
 /** Live reports only. A withdrawal must stop producing findings the moment it lands. */
 const LIVE_REPORT = sql`mp.withdrawn_at IS NULL`;
+
+/**
+ * Over `cm`: which checks found this finding, comma-separated. A scanner's finding names the
+ * scanners that reported the vulnerability it came from.
+ */
+const FOUND_BY_EXPR = sql`CASE cm.source
+  WHEN 'ossf' THEN 'openssf'
+  WHEN 'xray' THEN 'xray'
+  ELSE coalesce((
+    SELECT string_agg(array_to_string(fcv.found_by, ','), ',') FROM component_vulnerability fcv
+    WHERE fcv.component_id = cm.component_id AND fcv.vulnerability_id = ANY(cm.vulnerability_ids)
+  ), 'scanner')
+END`;
+
+/** Over `c`: one package, as the builds recorded it; reports of it from every source count once. */
+const PACKAGE_KEY = sql`lower(c.ecosystem) || ':' || lower(c.name)`;
+
+/** Which report a package's row shows first: OpenSSF's, then a scanner's, then Xray's. */
+const ORIGIN_RANK = sql`CASE h.origin WHEN 'ossf' THEN 0 WHEN 'scanner' THEN 1 ELSE 2 END`;
+const ORIGIN_ORDER: Record<MaliciousReportRef["origin"], number> = { ossf: 0, scanner: 1, xray: 2 };
+const FOUND_BY_ORDER = ["openssf", "grype", "trivy", "osv", "xray"];
+
+function orderReports(first: string, ids: readonly string[], refs: Map<string, MaliciousReportRef>): MaliciousReportRef[] {
+  return [...new Set(ids)]
+    .map((id) => refs.get(id))
+    .filter((r): r is MaliciousReportRef => r !== undefined)
+    .sort((a, b) =>
+      a.id === first ? -1 : b.id === first ? 1 : ORIGIN_ORDER[a.origin] - ORIGIN_ORDER[b.origin] || a.id.localeCompare(b.id),
+    );
+}
+
+function orderFoundBy(list: string | null): string[] {
+  const names = [...new Set((list ?? "").split(",").map((n) => n.trim()).filter(Boolean))];
+  const rank = (n: string) => (FOUND_BY_ORDER.includes(n) ? FOUND_BY_ORDER.indexOf(n) : FOUND_BY_ORDER.length);
+  return names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+interface GroupRow {
+  report_ids: string[] | null;
+  found_by: string | null;
+}
 
 /**
  * Number of reporters behind a report, as a value that can be compared.
@@ -144,7 +186,15 @@ export class MaliciousService {
       // that was fetched and found to contain nothing.
       corroboration: snapshot.builtAt ? await this.corroborationBreakdown() : null,
       xrayActive: await this.deps.xray.isActive(),
+      scannersActive: await this.scannersActive(),
     };
+  }
+
+  /** Detection on, and a vulnerability scanner that reports malware switched on. */
+  private async scannersActive(): Promise<boolean> {
+    if (!(await this.isEnabled())) return false;
+    const s = await this.deps.settings.vulnScanners();
+    return s.grype || s.trivy || s.osv;
   }
 
   /**
@@ -189,7 +239,8 @@ export class MaliciousService {
     const snapshot = await this.deps.feed.snapshot();
     // Without a feed only Xray can have found anything; without either, nothing was checked.
     const xrayActive = await this.deps.xray.isActive();
-    if (!snapshot.builtAt && !xrayActive) return null;
+    const scannersActive = await this.scannersActive();
+    if (!snapshot.builtAt && !xrayActive && !scannersActive) return null;
 
     /*
      * Every count here is of UNACKNOWLEDGED findings only.
@@ -215,11 +266,11 @@ export class MaliciousService {
      */
     const rows = await this.deps.db.execute<Row<Record<string, number | string | null>>>(sql`
       SELECT
-        count(DISTINCT mp.id) FILTER (WHERE ack.id IS NULL AND sc.scan_id = a.latest_scan_id)::int
+        count(DISTINCT ${PACKAGE_KEY}) FILTER (WHERE ack.id IS NULL AND sc.scan_id = a.latest_scan_id)::int
           AS current_packages,
         count(DISTINCT a.id)  FILTER (WHERE ack.id IS NULL AND sc.scan_id = a.latest_scan_id)::int
           AS current_projects,
-        count(DISTINCT mp.id) FILTER (WHERE ack.id IS NULL)::int AS ever_packages,
+        count(DISTINCT ${PACKAGE_KEY}) FILTER (WHERE ack.id IS NULL)::int AS ever_packages,
         count(DISTINCT a.id)  FILTER (WHERE ack.id IS NULL)::int AS ever_projects,
         /*
          * Fully acknowledged packages: everything matched, minus everything still unhandled.
@@ -227,12 +278,13 @@ export class MaliciousService {
          * is handled in one project and outstanding in another -- it would appear in this
          * figure and in ever_packages at once, and the two are shown side by side.
          */
-        (count(DISTINCT mp.id) - count(DISTINCT mp.id) FILTER (WHERE ack.id IS NULL))::int
+        (count(DISTINCT ${PACKAGE_KEY}) - count(DISTINCT ${PACKAGE_KEY}) FILTER (WHERE ack.id IS NULL))::int
           AS acknowledged_packages,
         md5(string_agg(DISTINCT mp.id, ',' ORDER BY mp.id) FILTER (WHERE ack.id IS NULL))
           AS signature
       FROM component_malicious cm
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND ${LIVE_REPORT}
+      JOIN component c ON c.id = cm.component_id
       JOIN scan_component sc ON sc.component_id = cm.component_id
       JOIN project_instance a ON a.id = sc.instance_id
       LEFT JOIN malicious_acknowledgement ack
@@ -256,6 +308,7 @@ export class MaliciousService {
       matchedComponents: coverage.matched,
       pendingComponents: coverage.pending,
       xrayActive,
+      scannersActive,
       // Null when nothing is outstanding. There is then no alert to dismiss, and a stored
       // dismissal of `null` must never match and suppress a later real one.
       signature: typeof row?.signature === "string" ? row.signature : null,
@@ -295,9 +348,9 @@ export class MaliciousService {
      */
     const presence =
       query.presence === "current"
-        ? sql`HAVING count(DISTINCT a.id) FILTER (WHERE sc.scan_id = a.latest_scan_id) > 0`
+        ? sql`HAVING count(DISTINCT h.instance_id) FILTER (WHERE h.current) > 0`
         : query.presence === "historical"
-          ? sql`HAVING count(DISTINCT a.id) FILTER (WHERE sc.scan_id = a.latest_scan_id) = 0`
+          ? sql`HAVING count(DISTINCT h.instance_id) FILTER (WHERE h.current) = 0`
           : sql``;
 
     const unacknowledged = query.unacknowledged
@@ -307,63 +360,100 @@ export class MaliciousService {
           )`
       : sql``;
 
-    const rows = await this.deps.db.execute<Row<FindingRow>>(sql`
+    /*
+     * One row per package, not per report. The feed, Xray and the vulnerability scanners can
+     * each report the same package (coa: OpenSSF's MAL-, GitHub's GHSA-, Xray's XRAY-), and
+     * one package listed three times would read as three incidents. The row shows its first
+     * report (OpenSSF's, then a scanner's, then Xray's) and lists every report and every check
+     * that found it. A package is its ecosystem and name as the builds recorded it.
+     *
+     * count(*) OVER () sits in the outer query, after HAVING, so the total always matches the
+     * filtered rows.
+     */
+    const rows = await this.deps.db.execute<Row<FindingRow & GroupRow>>(sql`
+      WITH h AS (
+        SELECT lower(c.ecosystem) || ':' || lower(c.name) AS pkg, c.name AS component_name, c.version,
+               mp.id, mp.origin, a.id AS instance_id, (sc.scan_id = a.latest_scan_id) AS current,
+               s.created_at, ${FOUND_BY_EXPR} AS found
+        FROM component_malicious cm
+        JOIN malicious_package mp ON mp.id = cm.malicious_package_id
+        JOIN component c ON c.id = cm.component_id
+        JOIN scan_component sc ON sc.component_id = cm.component_id
+        JOIN project_instance a ON a.id = sc.instance_id
+        JOIN scan s ON s.id = sc.scan_id
+        ${where} ${unacknowledged}
+      ),
+      g AS (
+        SELECT h.pkg,
+               (array_agg(h.id ORDER BY ${ORIGIN_RANK}, h.id))[1] AS primary_id,
+               min(h.component_name) AS component_name,
+               count(DISTINCT h.instance_id) FILTER (WHERE h.current)::int AS current_projects,
+               count(DISTINCT h.instance_id)::int AS affected_projects,
+               min(h.created_at) AS first_shipped_at,
+               max(h.created_at) AS last_shipped_at,
+               array_remove(array_agg(DISTINCT h.version), NULL) AS observed_versions,
+               array_agg(DISTINCT h.id) AS report_ids,
+               string_agg(DISTINCT h.found, ',') AS found_by
+        FROM h
+        GROUP BY h.pkg
+        ${presence}
+      )
       SELECT
-        mp.id, mp.ecosystem, mp.package_name, mp.summary, mp.match_mode,
+        mp.id, mp.ecosystem, g.component_name AS package_name, mp.summary, mp.match_mode,
         mp.aliases, mp.sources, mp.reference_url, mp.published_at,
-        count(DISTINCT a.id) FILTER (WHERE sc.scan_id = a.latest_scan_id)::int AS current_projects,
-        count(DISTINCT a.id)::int AS affected_projects,
-        min(s.created_at) AS first_shipped_at,
-        max(s.created_at) AS last_shipped_at,
-        array_remove(array_agg(DISTINCT c.version), NULL) AS observed_versions,
+        g.current_projects, g.affected_projects, g.first_shipped_at, g.last_shipped_at,
+        g.observed_versions, g.report_ids, g.found_by,
         count(*) OVER () AS total
-      FROM component_malicious cm
-      JOIN malicious_package mp ON mp.id = cm.malicious_package_id
-      JOIN component c ON c.id = cm.component_id
-      JOIN scan_component sc ON sc.component_id = cm.component_id
-      JOIN project_instance a ON a.id = sc.instance_id
-      JOIN scan s ON s.id = sc.scan_id
-      ${where} ${unacknowledged}
-      GROUP BY mp.id
-      ${presence}
+      FROM g
+      JOIN malicious_package mp ON mp.id = g.primary_id
       ${findingOrderBy(query.sortBy, query.sortDir)}
       LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}
     `);
 
     const items = rowsOf(rows);
-    /*
-     * `count(*) OVER ()` counts the GROUPED rows but is evaluated before HAVING trims them,
-     * so a presence filter would leave the total describing a larger set than the page. Only
-     * the unfiltered case can trust the window; the others count separately.
-     */
-    const total =
-      query.presence === "all"
-        ? totalFromRows(items)
-        : await this.countFiltered(where, unacknowledged, presence);
-
+    const total = totalFromRows(items);
     const acks = await this.acknowledgementsFor(items.map((r) => r.id));
+    const reports = await this.reportRefs(items.flatMap((r) => r.report_ids ?? []));
 
     return paginate(
-      items.map((row) => toFinding(row, acks.get(row.id) ?? null)),
+      items.map((row) => ({
+        ...toFinding(row, acks.get(row.id) ?? null),
+        reports: orderReports(row.id, row.report_ids ?? [], reports),
+        foundBy: orderFoundBy(row.found_by),
+      })),
       total,
       query,
     );
   }
 
-  private async countFiltered(where: SQL, unacknowledged: SQL, presence: SQL): Promise<number> {
-    const rows = await this.deps.db.execute<Row<{ n: number }>>(sql`
-      SELECT count(*)::int AS n FROM (
-        SELECT mp.id
-        FROM component_malicious cm
-        JOIN malicious_package mp ON mp.id = cm.malicious_package_id
-        JOIN scan_component sc ON sc.component_id = cm.component_id
-        JOIN project_instance a ON a.id = sc.instance_id
-        ${where} ${unacknowledged}
-        GROUP BY mp.id
-        ${presence}
-      ) grouped
+  /** Id, origin and summary of each report, for the list of reports on a row or a detail page. */
+  private async reportRefs(ids: string[]): Promise<Map<string, MaliciousReportRef>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.deps.db.execute<Row<{ id: string; origin: MaliciousReportRef["origin"]; summary: string | null; reference_url: string | null }>>(sql`
+      SELECT id, origin, summary, reference_url FROM malicious_package WHERE id = ANY(${sql.param([...new Set(ids)])}::text[])
     `);
-    return Number(rowsOf(rows)[0]?.n ?? 0);
+    return new Map(
+      rowsOf(rows).map((r) => [r.id, { id: r.id, origin: r.origin, summary: r.summary, referenceUrl: r.reference_url }]),
+    );
+  }
+
+  /** Every live report on the packages this report was found on, this one first. */
+  private async siblingReports(id: string): Promise<{ reports: MaliciousReportRef[]; foundBy: string[] }> {
+    const rows = await this.deps.db.execute<Row<{ ids: string[] | null; found_by: string | null }>>(sql`
+      WITH pk AS (
+        SELECT DISTINCT lower(c.ecosystem) || ':' || lower(c.name) AS pkg
+        FROM component_malicious cm JOIN component c ON c.id = cm.component_id
+        WHERE cm.malicious_package_id = ${id}
+      )
+      SELECT array_agg(DISTINCT mp.id) AS ids, string_agg(DISTINCT ${FOUND_BY_EXPR}, ',') AS found_by
+      FROM component_malicious cm
+      JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND ${LIVE_REPORT}
+      JOIN component c ON c.id = cm.component_id
+      WHERE lower(c.ecosystem) || ':' || lower(c.name) IN (SELECT pkg FROM pk)
+    `);
+    const row = rowsOf(rows)[0];
+    const ids = row?.ids ?? [];
+    return { reports: orderReports(id, ids, await this.reportRefs(ids)), foundBy: orderFoundBy(row?.found_by ?? null) };
   }
 
   /**
@@ -402,6 +492,7 @@ export class MaliciousService {
 
     return {
       ...toFinding(row, acks.get(id) ?? null),
+      ...(await this.siblingReports(id)),
       details: row.details,
       affectedVersions: row.affected_versions ?? [],
       modifiedAt: toIso(row.modified_at),
@@ -616,7 +707,7 @@ function toAck(row: AckRow): MaliciousAckSummary {
   };
 }
 
-function toFinding(row: FindingRow, ack: MaliciousAckSummary | null): MaliciousFinding {
+function toFinding(row: FindingRow, ack: MaliciousAckSummary | null): Omit<MaliciousFinding, "reports" | "foundBy"> {
   return {
     id: row.id,
     ecosystem: row.ecosystem,

@@ -79,10 +79,15 @@ export interface MaliciousStatus {
    */
   corroboration: MaliciousCorroborationBreakdown | null;
   /**
-   * The JFrog Xray check is ticked and can run. Its findings are shown even before the
-   * OpenSSF feed was ever downloaded (a closed network may never reach GitHub).
+   * The JFrog Xray check can run (detection on, Xray switched on with a connection). Its
+   * findings are shown even before the OpenSSF feed was ever downloaded.
    */
   xrayActive: boolean;
+  /**
+   * Detection on and Grype, Trivy or OSV switched on: malware those scanners report is listed
+   * here, with or without the feed (a closed network may never reach GitHub).
+   */
+  scannersActive: boolean;
 }
 
 export interface MaliciousFeedAttempt {
@@ -283,6 +288,22 @@ export interface MaliciousFinding {
   lastShippedAt: string | null;
   /** The strongest acknowledgement covering this report, if any. Never hides the row. */
   acknowledgement: MaliciousAckSummary | null;
+  /**
+   * Every report of this package: the row is one package, and the OpenSSF feed, JFrog Xray and
+   * the vulnerability scanners can each report it. This row's own report first.
+   */
+  reports: MaliciousReportRef[];
+  /** Which checks found it: `openssf`, `grype`, `trivy`, `osv`, `xray`. */
+  foundBy: string[];
+}
+
+/** One report of a malicious package, as listed beside another. */
+export interface MaliciousReportRef {
+  id: string;
+  /** `ossf`: the OpenSSF feed. `xray`: JFrog Xray. `scanner`: a vulnerability scanner's advisory. */
+  origin: "ossf" | "xray" | "scanner";
+  summary: string | null;
+  referenceUrl: string | null;
 }
 
 export interface MaliciousAckSummary {
@@ -392,6 +413,7 @@ export interface MaliciousSummary {
   matchedComponents: number;
   pendingComponents: number;
   xrayActive: boolean;
+  scannersActive: boolean;
   /**
    * Digest of the unacknowledged package ids, or null when there are none.
    *
@@ -438,12 +460,6 @@ export interface MaliciousSettings {
   /** Email alerting for newly discovered findings. */
   alertsEnabled: boolean;
   alertRecipients: string[];
-  /**
-   * Also report packages JFrog Xray flags as malicious (its `malicious_package` field), for the
-   * packages the vulnerability sweep sends to Xray. Off until an administrator ticks it; needs
-   * Xray switched on under Vulnerability Scanning.
-   */
-  useXray: boolean;
 }
 
 export const MALICIOUS_DEFAULT_FEED_URL =
@@ -457,7 +473,6 @@ export const updateMaliciousSettingsSchema = z
     feedUrl: z.string().trim().url().max(2048).optional(),
     alertsEnabled: z.boolean().optional(),
     alertRecipients: z.array(z.string().trim().email().max(320)).max(50).optional(),
-    useXray: z.boolean().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), {
     message: "provide at least one field",
@@ -502,4 +517,19 @@ export interface XrayMaliciousStatus {
     findingsRemoved: number;
     error: string | null;
   } | null;
+}
+
+/** Names of the checks that find malicious packages, as `MaliciousFinding.foundBy` gives them. */
+export const MALICIOUS_FOUND_BY_LABELS: Record<string, string> = {
+  openssf: "OpenSSF feed",
+  grype: "Grype",
+  trivy: "Trivy",
+  osv: "OSV",
+  xray: "JFrog Xray",
+};
+
+/** "OpenSSF feed, Grype and OSV". */
+export function foundByText(foundBy: readonly string[]): string {
+  const names = foundBy.map((n) => MALICIOUS_FOUND_BY_LABELS[n] ?? n);
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }

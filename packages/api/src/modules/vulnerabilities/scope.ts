@@ -66,7 +66,27 @@ export function severityBucketPredicate(buckets: readonly DashboardSeverityBucke
 }
 
 /**
- * Suppression exclusion, over `v` (vulnerability), `c` (component) and `a` (project).
+ * Whether the finding (component, advisory) is malware rather than a vulnerability.
+ *
+ * Malware a vulnerability scanner reported (a MAL- id, weakness CWE-506, or an issue JFrog Xray
+ * flags) is listed under Malicious Packages, with the finding it came from. Every
+ * vulnerability list and count leaves such a finding out, so it is never counted twice.
+ * Nothing is deleted: when the malicious-package check is switched off, or a marker goes, the
+ * row in component_malicious goes and the finding is back without a new sweep.
+ */
+export function isMalwareFinding(componentExpr: SQL, vulnExpr: SQL): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM component_malicious mwf
+    WHERE mwf.component_id = ${componentExpr} AND ${vulnExpr} = ANY(mwf.vulnerability_ids)
+  )`;
+}
+
+/** `isMalwareFinding` over `c` and `v`, negated: the finding counts as a vulnerability. */
+export const NOT_MALWARE: SQL = sql`NOT ${isMalwareFinding(sql`c.id`, sql`v.id`)}`;
+
+/**
+ * Suppression exclusion, over `v` (vulnerability), `c` (component) and `a` (project). It also
+ * leaves out malware findings (`NOT_MALWARE`): neither is counted as an open vulnerability.
  *
  * Lives here rather than beside any one query because it is the rule that decides whether an
  * accepted risk is counted, and it is now asked by three independent readers: the sweep that
@@ -78,13 +98,13 @@ export function severityBucketPredicate(buckets: readonly DashboardSeverityBucke
  * Nullable columns widen the scope rather than narrow it: both ids null suppresses estate-
  * wide, `component_id` limits it to one package version, `instance_id` to one project.
  */
-export const NOT_SUPPRESSED: SQL = sql`NOT EXISTS (
+export const NOT_SUPPRESSED: SQL = sql`(NOT EXISTS (
   SELECT 1 FROM vulnerability_suppression sup
   WHERE sup.vulnerability_id = v.id
     AND (sup.expires_at IS NULL OR sup.expires_at > now())
     AND (sup.component_id IS NULL OR sup.component_id = c.id)
     AND (sup.project_id IS NULL OR sup.project_id = a.project_id)
-)`;
+) AND ${NOT_MALWARE})`;
 
 /**
  * The id an advisory is shown and grouped under: the CVE it is about, else its own id.
@@ -160,12 +180,9 @@ export function instanceScopePredicate(
 }
 
 /**
- * Whether JFrog Xray flags the advisory `v` as a malicious package: a live Xray report under
- * its id or one of its aliases. Reports are withdrawn when JFrog drops the flag or the check
- * is switched off, so the badge goes with them.
+ * Whether the advisory `v` was reported as malware for some package: the notice on its page,
+ * for whoever reaches it through a link or a search.
  */
-export const XRAY_MALICIOUS_ADVISORY = sql`EXISTS (
-  SELECT 1 FROM malicious_package xmp
-  WHERE xmp.origin = 'xray' AND xmp.withdrawn_at IS NULL
-    AND (xmp.id = v.id OR xmp.id = ANY(v.aliases))
+export const MALWARE_ADVISORY = sql`EXISTS (
+  SELECT 1 FROM component_malicious mwa WHERE v.id = ANY(mwa.vulnerability_ids)
 )`;

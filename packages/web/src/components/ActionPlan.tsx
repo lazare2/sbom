@@ -90,7 +90,8 @@ export function ActionPlanPanel({ projectId, onShowAll }: { projectId: string; o
   if (error) return <ErrorBanner error={error} onRetry={() => void refetch()} />;
   if (!data) return null;
 
-  const todo = data.items.filter((i) => i.kind !== "no-fix");
+  // Steps that clear vulnerabilities: malware lines clear none, and are counted apart.
+  const todo = data.items.filter((i) => i.kind !== "no-fix" && i.kind !== "malicious");
   return (
     <Card>
       <CardHeader
@@ -126,11 +127,23 @@ export function ActionPlanPanel({ projectId, onShowAll }: { projectId: string; o
       ) : (
         <ol className="divide-y divide-border-base">
           {data.items.map((item, index) => (
-            <li key={`${item.moduleId}:${item.key}`} className={`px-4 py-3 ${item.kind === "no-fix" ? "bg-bg-subtle" : ""}`}>
+            <li
+              key={`${item.moduleId}:${item.key}`}
+              className={`px-4 py-3 ${item.kind === "no-fix" ? "bg-bg-subtle" : item.kind === "malicious" ? "bg-danger-subtle" : ""}`}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="nums w-5 text-sm text-text-faint">{item.kind === "no-fix" ? "" : `${index + 1}.`}</span>
-                <Badge tone={URGENCY_TONE[item.urgency]}>{URGENCY_LABEL[item.urgency]}</Badge>
+                {item.kind === "malicious" ? (
+                  <Badge tone="danger">Malware</Badge>
+                ) : (
+                  <Badge tone={URGENCY_TONE[item.urgency]}>{URGENCY_LABEL[item.urgency]}</Badge>
+                )}
                 <span className="text-sm font-medium text-text-base">{item.title}</span>
+                {item.kind === "malicious" ? (
+                  <Link to="?tab=malicious" className="text-xs text-accent hover:underline">
+                    details
+                  </Link>
+                ) : null}
                 {item.kind === "upgrade" && item.packageName && item.packageEcosystem ? (
                   <Link
                     to={`/packages/${encodeURIComponent(item.packageEcosystem)}/${encodeURIComponent(item.packageName)}`}

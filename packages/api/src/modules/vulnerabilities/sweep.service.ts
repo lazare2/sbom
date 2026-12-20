@@ -11,7 +11,7 @@ import type {
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { SCOPE_GROUP_EXPR } from "./scope.js";
+import { isMalwareFinding, SCOPE_GROUP_EXPR } from "./scope.js";
 
 /**
  * The match sweep: brings every package up to date against the installed database.
@@ -139,6 +139,13 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 }
 
 export class SweepService {
+  /** Set by context.ts: the malware checks, after each batch of findings is stored. */
+  private afterBatch: (() => Promise<void>) | null = null;
+
+  setAfterBatch(hook: () => Promise<void>): void {
+    this.afterBatch = hook;
+  }
+
   /**
    * In-process guard.
    *
@@ -303,6 +310,8 @@ export class SweepService {
           result.dbBuiltAt ?? watermark,
           provider,
         );
+        // Malware among the findings moves to Malicious Packages before anything is counted.
+        if (this.afterBatch) await this.afterBatch();
 
         progress.componentsScanned += packages.length;
         progress.findingsStored += result.findings.length;
@@ -678,6 +687,8 @@ export class SweepService {
             AND (sup.component_id IS NULL OR sup.component_id = c.id)
             AND (sup.project_id IS NULL OR sup.project_id = (SELECT project_id FROM project_instance WHERE id = r.instance_id))
         )
+          -- Malware is counted under Malicious Packages, not here.
+          AND NOT ${isMalwareFinding(sql`c.id`, sql`v.id`)}
       ),
       agg AS (
         SELECT
@@ -765,6 +776,11 @@ export class SweepService {
    * accepted. Cheap: no matching is involved, only the aggregate.
    */
   async refreshAfterSuppressionChange(): Promise<void> {
+    await this.refreshFigures();
+  }
+
+  /** Recounts every build's figures: after a suppression changes, or malware moved in or out. */
+  async refreshFigures(): Promise<void> {
     const dbStatus = await this.deps.scanner.dbStatus().catch(() => null);
     if (!dbStatus?.builtAt) return;
     const availability = await this.deps.scanner.availability().catch(() => null);

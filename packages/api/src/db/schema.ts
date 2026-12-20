@@ -2251,12 +2251,17 @@ export const vulnDbUpdate = pgTable(
 export const maliciousPackage = pgTable(
   "malicious_package",
   {
-    /** The OSV id, e.g. MAL-2024-1677, or Xray's XRAY-189057. Upstream's, never minted here. */
+    /**
+     * The OSV id, e.g. MAL-2024-1677, Xray's XRAY-189057, or the advisory id a vulnerability
+     * scanner reported malware under (GHSA-73qr-pfmq-6rp8). Upstream's, never minted here.
+     */
     id: text("id").primaryKey(),
     /**
-     * Where the report came from: `ossf` (the OpenSSF feed) or `xray` (an Xray issue JFrog flags
-     * as a malicious package). Each source maintains only its own rows: the feed matcher never
-     * matches, withdraws or counts an Xray report, and the Xray check never touches the feed's.
+     * Where the report came from: `ossf` (the OpenSSF feed), `xray` (an Xray issue JFrog flags
+     * as a malicious package) or `scanner` (an advisory Grype, Trivy or OSV reported, marked as
+     * malware by a MAL- id or weakness CWE-506). Each source maintains only its own rows: the
+     * feed matcher never matches, withdraws or counts another's report, and the others never
+     * touch the feed's. The feed takes over a `scanner` row with the same MAL- id.
      */
     origin: text("origin").$type<MaliciousOrigin>().notNull().default("ossf"),
     /**
@@ -2332,7 +2337,7 @@ export const maliciousPackage = pgTable(
 );
 
 /** Where a malicious-package report came from. */
-export type MaliciousOrigin = "ossf" | "xray";
+export type MaliciousOrigin = "ossf" | "xray" | "scanner";
 
 /**
  * Xray issues and JFrog's verdict on them, fetched once per issue.
@@ -2406,10 +2411,20 @@ export const componentMalicious = pgTable(
     matchMode: text("match_mode").$type<MaliciousMatchMode>().notNull(),
     /** Which check produced it, the same values as `malicious_package.origin`; each clears only its own. */
     source: text("source").$type<MaliciousOrigin>().notNull().default("ossf"),
+    /**
+     * For `xray` and `scanner`: the advisories of the vulnerability findings (this component,
+     * each advisory) the report came from; one package can be reported under two advisory ids
+     * that name the same report. Those findings are malware, so every vulnerability list and
+     * count leaves them out while this row exists; when the row goes, they are back without a
+     * new sweep. Empty for the feed's matches.
+     */
+    vulnerabilityIds: text("vulnerability_ids").array().notNull().default(sql`'{}'::text[]`),
     matchedAt: timestamp("matched_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    primaryKey({ name: "component_malicious_pkey", columns: [t.componentId, t.maliciousPackageId] }),
+    /* Source is part of the key: the feed and a scanner can name the same MAL- report for one package. */
+    primaryKey({ name: "component_malicious_pkey", columns: [t.componentId, t.maliciousPackageId, t.source] }),
+    index("component_malicious_finding_idx").on(t.componentId).where(sql`cardinality(vulnerability_ids) > 0`),
     /* Serves "which components does this report hit", the blast-radius direction. */
     index("component_malicious_package_idx").on(t.maliciousPackageId),
   ],

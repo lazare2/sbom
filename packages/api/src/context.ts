@@ -343,6 +343,10 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   // Malicious-package detection: built by its module (malicious/services.ts).
   const { maliciousFeed, maliciousMatch, maliciousAlerts, malicious, maliciousWorker, adminMalicious, xrayMalicious } =
     buildMaliciousServices({ db, config, settings, logger, mailer, audit });
+  // Malware the scanners report moves to Malicious Packages after each sweep batch, and the
+  // vulnerability figures are recounted when findings move in or out outside a sweep.
+  sweep.setAfterBatch(() => maliciousWorker.afterSweepBatch());
+  maliciousWorker.setFigureRefresh(() => sweep.refreshFigures());
 
   // The organization's directory: its module (directory/module.ts) switches and configures it.
   const directory = new DirectoryService({ db, config, audit });

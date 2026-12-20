@@ -337,6 +337,13 @@
       "when": 1797798430356,
       "tag": "0047_xray_malicious",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797805663562,
+      "tag": "0048_scanner_malware",
+      "breakpoints": true
     }
   ]
 }

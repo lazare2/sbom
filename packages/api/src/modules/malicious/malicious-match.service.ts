@@ -312,7 +312,7 @@ export class MaliciousMatchService {
     const inserted = await this.deps.db.execute<Row<{ component_id: number }>>(sql`
       INSERT INTO component_malicious (component_id, malicious_package_id, match_mode)
       VALUES ${sql.join(values, sql`, `)}
-      ON CONFLICT (component_id, malicious_package_id) DO NOTHING
+      ON CONFLICT (component_id, malicious_package_id, source) DO NOTHING
       RETURNING component_id
     `);
     return rowsOf(inserted).length;

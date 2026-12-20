@@ -150,7 +150,6 @@ export const DEFAULT_MALICIOUS_SETTINGS: MaliciousSettings = {
   feedUrl: MALICIOUS_DEFAULT_FEED_URL,
   alertsEnabled: false,
   alertRecipients: [],
-  useXray: false,
 };
 
 /** The stored shape. `tokenEnvelope` is ciphertext and never leaves this service as-is. */
