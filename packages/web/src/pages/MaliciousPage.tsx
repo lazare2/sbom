@@ -376,7 +376,9 @@ export function MaliciousPage() {
                           sources={finding.sources}
                           reporterCount={finding.reporterCount}
                         />
-                        <div className="mt-0.5 text-[11px] text-text-faint">Found by {foundByText(finding.foundBy)}</div>
+                        <div className="mt-0.5 text-[11px] text-text-faint" title={`Found by ${foundByText(finding.foundBy)}`}>
+                          Found by {foundByText(finding.foundBy)}
+                        </div>
                       </Td>
                       <Td align="right">
                         {/*

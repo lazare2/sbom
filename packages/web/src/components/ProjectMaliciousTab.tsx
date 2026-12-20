@@ -122,7 +122,9 @@ function FindingTable({ items, onOpen, current }: { items: MaliciousFinding[]; o
                   <Mono>{f.reports.map((r) => r.id).join(", ")}</Mono>
                 </span>
               </Td>
-              <Td className="text-text-muted">{foundByText(f.foundBy)}</Td>
+              <Td className="text-text-muted" title={foundByText(f.foundBy)}>
+                {foundByText(f.foundBy)}
+              </Td>
               <Td className="text-text-muted">{f.lastShippedAt ? formatRelative(f.lastShippedAt) : " - "}</Td>
               <Td>
                 {f.acknowledgement ? (

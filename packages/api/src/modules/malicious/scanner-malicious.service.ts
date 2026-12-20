@@ -29,6 +29,17 @@ import { normalizePackageName } from "./matching.js";
  * with a marker are a few hundred, so one statement finds them.
  */
 
+/**
+ * Who published the advisory, in the feed's words: GitHub's malware advisories are the feed's
+ * `ghsa-malware` reporter too, so the evidence reads the same for both.
+ */
+export function reporterOf(id: string): string[] {
+  if (id.startsWith("GHSA-")) return ["ghsa-malware"];
+  if (id.startsWith("CVE-")) return ["nvd"];
+  if (id.startsWith("MAL-")) return ["ossf-malicious-packages"];
+  return ["vulnerability-scanner"];
+}
+
 export const MALWARE_CWES = ["CWE-506", "CWE-507", "CWE-508", "CWE-509", "CWE-510", "CWE-511", "CWE-512"];
 
 /** Where OpenSSF keeps its report files; a link into it names the report. */
@@ -118,7 +129,7 @@ export class ScannerMaliciousService {
             ${id}, 'scanner', ${ecosystem}, ${first.name}, ${normalizePackageName(ecosystem, first.name)},
             ${first.summary ?? first.description}, ${first.description}, 'exact_versions',
             ${sql.param(versions)}::text[], ${sql.param(first.aliases ?? [])}::text[],
-            ARRAY['vulnerability-scanner']::text[], ${first.data_source}, NULL
+            ${sql.param(reporterOf(id))}::text[], ${first.data_source}, NULL
           )
           ON CONFLICT (id) DO UPDATE SET
             summary = excluded.summary,
@@ -126,6 +137,7 @@ export class ScannerMaliciousService {
             affected_versions = excluded.affected_versions,
             aliases = excluded.aliases,
             reference_url = excluded.reference_url,
+            sources = excluded.sources,
             withdrawn_at = NULL,
             updated_at = now()
           WHERE malicious_package.origin = 'scanner'

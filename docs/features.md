@@ -141,10 +141,11 @@ several projects at a stroke.
 
 | Tab | What it shows |
 |---|---|
-| Action plan | What to do now, one line per action, most urgent first. "Upgrade the base image" is one action even when it clears forty findings |
+| Action plan | What to do now, one line per action, most urgent first. "Upgrade the base image" is one action even when it clears forty findings. Malicious packages in the current build come first ("Remove X: it is malware") and make the project **Fix now** |
 | Current components | The latest build's dependencies |
 | Latest build changes | Removed / version-changed / added against the previous build |
-| Vulnerabilities | *Findings* (opens on all packages; narrow to application dependencies or base image) and *Recommendations* - one upgrade target per package, see [Fix recommendations](scanning.md#fix-recommendations). Shown only while scanning is on |
+| Vulnerabilities | *Findings* (opens on all packages; narrow to application dependencies or base image) and *Recommendations* - one upgrade target per package, see [Fix recommendations](scanning.md#fix-recommendations). Shown only while scanning is on. The tab shows the number of findings |
+| Malicious packages | Malicious packages in the current build, then those only in older builds, with who found them. The count is red from 1, green at 0, "not checked" while detection is off |
 | No longer used | Everything ever shipped that the current build does not contain, each with the build it was last seen in |
 | Scan history | Every build that submitted an SBOM, with its application and image vulnerabilities as Critical / High / Medium / Low (see below), plus **Upload SBOM** and, for admins, per-build **Delete**. Clicking a row opens its popup: the image, one **Vulnerabilities** tile with the application and the runtime image side by side (packages and the severities the tables show), and the SBOM size, which downloads it. The date opens the full build page |
 
@@ -288,7 +289,7 @@ the page but not counted, as they are handled outside Admin or are not a queue.
 | **Sign-in & Directory** | Sign-in Methods | Local passwords and single sign-on (OpenID Connect) |
 | | Active Directory | Connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA); its parts are listed on the left with their status and the chosen one opens on the right; once a connection is saved, **Search** finds people and groups in AD, 20 per page |
 | **Security** | Vulnerability Scanning | Switch on, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings, and how many requests go to Xray at the same time), update the databases and set how often they are checked. Each scanner shows its time per 1,000 packages. See [scanning](scanning.md) |
-| | Malicious Packages | The feed, its refresh, JFrog Xray as a second source (a checkbox, off by default), and email alerts |
+| | Malicious Packages | One switch for the feed, the malware Grype, Trivy and OSV report, and JFrog Xray; the feed's refresh, and email alerts |
 | | Secret Scanning | Switches secret scanning on or off (off by default). Who sees findings (administrators only, or also chosen roles on the projects they can open), which repositories (linked to a project, or every one the token can read), the schedule and time window, how many at once, size and time limits, **Scan all now**, **Detection Rules** (rules turned off, skipped paths, placeholder words, skip test folders, with a count of what a change would hide before saving and a Starter set button), what the GitLab token needs, and the gitleaks and git versions |
 | | Accepted Risks | Findings assessed and excluded from every count, with their review dates |
 | | Fix Rules | Target dates (days to fix), the "needs attention" rules, and which severities tables show |

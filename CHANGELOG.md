@@ -24,12 +24,25 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   Alpine, Ubuntu, RHEL, Node.js and Python releases. PHP 8.1 is out of support; 8.2 ends on
   2026-12-31.
 
-- **JFrog Xray finds malicious packages too** (Admin → Security → Malicious Packages, off by
-  default; needs Xray switched on). Xray issues JFrog flags as a malicious package
-  (`malicious_package`) become malicious-package findings next to the OpenSSF feed's, with the same
-  email alerts, and keep a **malicious** badge in the vulnerability list. Each issue is looked up
-  once and again after a week. Works without the OpenSSF feed (a closed network). The Xray
-  connection test also checks that issue records can be read.
+- **Malware is no longer counted as vulnerabilities.** Grype, Trivy and OSV report malware too:
+  an advisory with a MAL- id, a link to an OpenSSF report, or weakness CWE-506 to 512 (never words
+  in a summary: 508 real vulnerabilities say "malicious"). Those findings now show only under
+  **Malicious Packages**; every vulnerability list, count, figure and upgrade line leaves them out,
+  so vulnerability totals drop where malware was found. In a test with 15 npm packages reported in
+  December 2026, the scanners and the feed found 13; two published days before were in no database.
+- **JFrog Xray finds malicious packages too**: issues JFrog flags as a malicious package
+  (`malicious_package`) move the same way. Each issue is looked up once and again after a week.
+  Works without the OpenSSF feed (a closed network). The Xray connection test also checks that
+  issue records can be read.
+- **One switch**: enabling Malicious Package Detection turns on the feed, the scanners' malware and
+  Xray (when Xray is a scanner) together. The separate Xray checkbox is gone; disabling detection
+  returns the findings to Vulnerabilities without a new sweep.
+- **One row per package** on Malicious Packages, listing every report of it and which checks found
+  it (**Found by**). Counts, email alerts and acknowledgements are per package.
+- **Malicious packages tab on each project**, its count red from 1, green at 0, "not checked" when
+  detection is off; the Vulnerabilities tab shows its count. The **action plan** puts "Remove X: it
+  is malware" first, and such a project is **Fix now**. The Vulnerabilities page says how many
+  malicious packages are in current builds and links there.
 - **Faster sweeps with Xray**: Xray runs alongside Grype, Trivy and OSV instead of after them, and
   sends 2 graph scans at a time (**Requests at the same time**, 1 to 8). Packages in current builds
   are matched first. The Scanners card shows how long each scanner takes per 1,000 packages.
@@ -38,6 +51,10 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - The sweep's warning about unmatched findings names the scanner instead of always saying Grype.
 
 ### Upgrading
+
+- Migration 0048 adds the advisories a malware finding came under (`component_malicious.vulnerability_ids`)
+  and makes the source part of its key. Existing rows are kept. The scanners' malware is filed after
+  the first sweep batch, or within a minute when detection is enabled.
 
 - Migration 0047 adds only: the `xray_issue` table, and a source column on `malicious_package` and
   `component_malicious` (existing rows are the OpenSSF feed's).

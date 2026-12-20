@@ -521,7 +521,7 @@ export interface XrayMaliciousStatus {
 
 /** Names of the checks that find malicious packages, as `MaliciousFinding.foundBy` gives them. */
 export const MALICIOUS_FOUND_BY_LABELS: Record<string, string> = {
-  openssf: "OpenSSF feed",
+  openssf: "OpenSSF",
   grype: "Grype",
   trivy: "Trivy",
   osv: "OSV",

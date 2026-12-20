@@ -676,11 +676,29 @@ Reports specify versions three ways, and all three are matched exactly:
 Withdrawn reports stop producing findings immediately - roughly 350 are retracted at any time - but
 the row is retained, because somebody may already have acted on it.
 
+### Malware the vulnerability scanners report
+
+Grype, Trivy and OSV report malware as well, as advisories. A finding counts as malware only on a
+marker, never on words (508 real vulnerabilities mention "malicious"):
+
+- a `MAL-` id or alias (OpenSSF's own records, which OSV serves);
+- a link to an OpenSSF report file (`github.com/ossf/malicious-packages/.../osv/malicious/...`);
+- weakness CWE-506 to CWE-512 (embedded malicious code and its kinds). Grype leaves the weakness
+  out of GitHub's advisories, so keep Trivy or OSV on as well.
+
+After every sweep batch these findings are filed under the OpenSSF report the advisory names (by id,
+alias or link), or under a report of the advisory's own (origin `scanner`) when it names none. A
+finding remembers the advisories it came from (`component_malicious.vulnerability_ids`), and those
+advisories on that package are left out of every vulnerability list, count and upgrade line: one
+flaw, one place. Disabling detection removes the rows and the findings are vulnerabilities again.
+
+The Malicious Packages page shows one row per package, with every report of it and **Found by**
+(OpenSSF, Grype, Trivy, OSV, JFrog Xray). An acknowledgement covers all reports of the package.
+
 ### JFrog Xray as a second source
 
-When JFrog Xray is switched on under Vulnerability Scanning, an administrator can also tick
-**Use JFrog Xray to find malicious packages** (Admin → Security → Malicious Packages; off by
-default). Xray already checks every package during the vulnerability sweep, and a malicious package
+When JFrog Xray is switched on under Vulnerability Scanning, enabling Malicious Package Detection
+uses it too: there is no separate switch. Xray already checks every package during the vulnerability sweep, and a malicious package
 comes back like any other issue: an `XRAY-` id, no marker. JFrog's documented marker is the
 `malicious_package` field of the full issue record (`GET /xray/api/v2/events/{id}`), so:
 
@@ -690,13 +708,14 @@ comes back like any other issue: an `XRAY-` id, no marker. JFrog's documented ma
 - only `malicious_package == "True"` counts. The words in a summary never do;
 - a flagged issue becomes a report (id `XRAY-...`, reported by `jfrog-xray`) and a finding on each
   package Xray reported it for. An issue reached through an alias must also name the package;
-- the issue stays in the vulnerability list with a **malicious** badge.
+- the issue moves from the vulnerability list to Malicious Packages, like the scanners' malware.
 
 Each source keeps only its own rows (`malicious_package.origin`, `component_malicious.source`): the
 feed matcher never touches Xray's, and the reverse. Xray findings show, and alert, even when the
 OpenSSF feed has never been downloaded; the page then says only Xray looked. When Xray cannot be
-reached nothing is removed. Unticking the box withdraws Xray's reports and removes its findings;
-the looked-up verdicts are kept, so ticking it again needs no new lookups. The connection test also
+reached nothing is removed. Disabling detection, or switching Xray off as a scanner, withdraws
+Xray's reports and removes its findings; the looked-up verdicts are kept, so turning it on again
+needs no new lookups. The connection test also
 reads JFrog's own example, XRAY-189057 (the hijacked `coa`), and says whether it comes back flagged.
 
 ### Acknowledging a finding
