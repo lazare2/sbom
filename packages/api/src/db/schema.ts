@@ -2251,8 +2251,14 @@ export const vulnDbUpdate = pgTable(
 export const maliciousPackage = pgTable(
   "malicious_package",
   {
-    /** The OSV id, e.g. MAL-2024-1677. Upstream's, never minted here. */
+    /** The OSV id, e.g. MAL-2024-1677, or Xray's XRAY-189057. Upstream's, never minted here. */
     id: text("id").primaryKey(),
+    /**
+     * Where the report came from: `ossf` (the OpenSSF feed) or `xray` (an Xray issue JFrog flags
+     * as a malicious package). Each source maintains only its own rows: the feed matcher never
+     * matches, withdraws or counts an Xray report, and the Xray check never touches the feed's.
+     */
+    origin: text("origin").$type<MaliciousOrigin>().notNull().default("ossf"),
     /**
      * Normalised to the purl type the platform already stores on components, so PyPI
      * becomes pypi and crates.io becomes cargo.
@@ -2325,6 +2331,49 @@ export const maliciousPackage = pgTable(
   ],
 );
 
+/** Where a malicious-package report came from. */
+export type MaliciousOrigin = "ossf" | "xray";
+
+/**
+ * Xray issues and JFrog's verdict on them, fetched once per issue.
+ *
+ * The vulnerability sweep already asks Xray about every package, and a malicious package comes
+ * back looking like any other issue. Only the full issue record (`GET /xray/api/v2/events/{id}`)
+ * carries JFrog's documented `malicious_package` flag, so each issue id is looked up once and
+ * kept here, then looked up again after a week because JFrog can re-classify an issue. The
+ * flag is the only decision field: the undocumented `issue_kind` is kept for reference only.
+ */
+export const xrayIssue = pgTable(
+  "xray_issue",
+  {
+    /** XRAY-189057. */
+    id: text("id").primaryKey(),
+    /** `malicious_package == "True"` in the issue record. */
+    malicious: boolean("malicious").notNull().default(false),
+    /** `ok`, or `not_found` when Xray no longer has the issue. */
+    status: text("status").notNull().default("ok"),
+    issueKind: integer("issue_kind"),
+    summary: text("summary"),
+    description: text("description"),
+    severity: text("severity"),
+    packageType: text("package_type"),
+    /** The package names the issue is about (`components[].id`), to check a match by name. */
+    packageNames: text("package_names").array().notNull().default([]),
+    /** `vulnerable_versions` as Xray writes them, e.g. `[2.0.3,2.0.4]`, for display. */
+    vulnerableVersions: text("vulnerable_versions").array().notNull().default([]),
+    references: text("references").array().notNull().default([]),
+    /** `sources[].source_id`, e.g. XUC-NPM-1113. */
+    sourceIds: text("source_ids").array().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }),
+    modifiedAt: timestamp("modified_at", { withTimezone: true }),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("xray_issue_fetched_idx").on(t.fetchedAt),
+    index("xray_issue_malicious_idx").on(t.id).where(sql`malicious`),
+  ],
+);
+
 /** One OSV range: an introduced bound with an optional upper bound. */
 export interface MaliciousVersionRange {
   type: string;
@@ -2355,6 +2404,8 @@ export const componentMalicious = pgTable(
       .references(() => maliciousPackage.id, { onDelete: "cascade" }),
     /** Which of the report's three shapes produced this match, for explaining it on screen. */
     matchMode: text("match_mode").$type<MaliciousMatchMode>().notNull(),
+    /** Which check produced it, the same values as `malicious_package.origin`; each clears only its own. */
+    source: text("source").$type<MaliciousOrigin>().notNull().default("ossf"),
     matchedAt: timestamp("matched_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

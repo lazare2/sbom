@@ -46,6 +46,7 @@ import {
   updateUserRequestSchema,
   verifySmtpSchema,
   xrayConnectionInputSchema,
+  setXrayParallelSchema,
 } from "@sbom/shared";
 import type { ZodTypeAny } from "zod";
 
@@ -1265,6 +1266,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Admin: scanning",
     auth: "admin",
   },
+  "PUT /api/v1/admin/vuln/provider/xray/parallel": {
+    summary: "How many requests go to JFrog Xray at the same time (1 to 8, default 2).",
+    tag: "Admin: scanning",
+    auth: "admin",
+    body: setXrayParallelSchema,
+  },
   "PUT /api/v1/admin/vuln/provider/xray": {
     summary: "Save the JFrog Xray connection.",
     tag: "Admin: scanning",
@@ -1298,6 +1305,11 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
   },
   "POST /api/v1/admin/malicious/update": {
     summary: "Fetch the malicious-package feed now.",
+    tag: "Admin: scanning",
+    auth: "admin",
+  },
+  "POST /api/v1/admin/malicious/xray-check": {
+    summary: "Run the JFrog Xray malicious-package check now.",
     tag: "Admin: scanning",
     auth: "admin",
   },

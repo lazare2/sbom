@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
+  XrayMaliciousStatus,
   IngestTokenSummary,
   RolesOverviewResponse,
   SetUserRoles,
@@ -352,6 +353,18 @@ export function useSetXrayConnection() {
   return useMutation({
     mutationFn: (body: XrayConnectionInput) =>
       api.put<XraySettings>("/admin/vuln/provider/xray", body),
+    onSuccess: () => {
+      void invalidateVulnProvider(qc);
+    },
+  });
+}
+
+/** How many requests go to Xray at the same time. */
+export function useSetXrayParallel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (parallelRequests: number) =>
+      api.put<{ xrayParallelRequests: number }>("/admin/vuln/provider/xray/parallel", { parallelRequests }),
     onSuccess: () => {
       void invalidateVulnProvider(qc);
     },
@@ -1290,6 +1303,17 @@ export function useRemoveMaliciousAcknowledgement() {
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/admin/malicious/acknowledgements/${id}`),
     onSuccess: () => invalidateMalicious(qc),
+  });
+}
+
+/** Run the JFrog Xray malicious-package check now. */
+export function useRunXrayMaliciousCheck() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<{ xray: XrayMaliciousStatus }>("/admin/malicious/xray-check", {}),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "malicious"] });
+    },
   });
 }
 

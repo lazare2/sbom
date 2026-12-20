@@ -96,6 +96,7 @@ export function buildVulnerabilityServices(deps: {
                   logger,
                   assessmentEpoch: await settings.xrayAssessmentEpoch(),
                   caDir: config.GRYPE_DB_CA_DIR || null,
+                  parallel: await settings.xrayParallelRequests(),
                 })
               : new UnavailableScanner(
                   config.SECRETS_KEY

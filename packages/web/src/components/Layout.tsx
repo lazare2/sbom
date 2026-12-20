@@ -218,16 +218,16 @@ export function Layout() {
 
           {/* Narrow screens: the same entries in one scrolling row, since there is no room for the side menu. */}
           <nav aria-label="Main (compact)" className="flex w-full items-center gap-1 overflow-x-auto md:hidden">
-            {sections.flatMap((g) => g.items).map((item) => (
-              <NavLink key={item.to} to={item.to} end={item.end} className={linkClass}>
-                {item.label}
-              </NavLink>
-            ))}
             {isAdmin ? (
               <NavLink to="/admin" className={linkClass}>
                 Admin
               </NavLink>
             ) : null}
+            {sections.flatMap((g) => g.items).map((item) => (
+              <NavLink key={item.to} to={item.to} end={item.end} className={linkClass}>
+                {item.label}
+              </NavLink>
+            ))}
           </nav>
 
           <div className="ml-auto flex w-full flex-wrap items-center gap-x-3 gap-y-2 md:w-auto">
@@ -277,16 +277,25 @@ export function Layout() {
 
       <div className="flex gap-3 px-5">
         {/*
-          The side menu, by role: your own work first (My Teams for team leads), then
-          the estate, then reports, then Administration for administrators.
+          The side menu, by role: Administration first for administrators, then your own work
+          (My Teams for team leads), the estate, then reports.
         */}
         <nav
           aria-label="Main"
           className={`sticky top-[57px] z-[15] hidden min-h-[calc(100vh-57px)] shrink-0 self-start border-r py-6 md:flex md:flex-col ${inAdmin ? "border-border-strong" : "border-border-base"} ${collapsed ? "w-14 items-center pr-1" : "w-40 pr-1.5"}`}
         >
+          {/* Administrators only, so it costs nobody else a line: first, where they look for it. */}
+          {isAdmin ? (
+            <div className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
+              <SectionTitle collapsed={collapsed} first>
+                Administration
+              </SectionTitle>
+              <MenuLink to="/admin" end={false} label="Admin" collapsed={collapsed} />
+            </div>
+          ) : null}
           {sections.map((g, i) => (
             <div key={g.section} className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
-              <SectionTitle collapsed={collapsed} first={i === 0}>
+              <SectionTitle collapsed={collapsed} first={i === 0 && !isAdmin}>
                 {inSecrets && g.section === "estate" ? "Secrets" : SECTION_TITLES[g.section]}
               </SectionTitle>
               <div className={`flex flex-col gap-0.5 ${collapsed ? "items-center" : ""}`}>
@@ -297,14 +306,6 @@ export function Layout() {
               </div>
             </div>
           ))}
-          {isAdmin ? (
-            <div className={`mb-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
-              <SectionTitle collapsed={collapsed} first={false}>
-                Administration
-              </SectionTitle>
-              <MenuLink to="/admin" end={false} label="Admin" collapsed={collapsed} />
-            </div>
-          ) : null}
           <button
             type="button"
             onClick={toggleCollapsed}

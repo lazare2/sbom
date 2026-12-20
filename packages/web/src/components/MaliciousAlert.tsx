@@ -146,7 +146,7 @@ export function MaliciousAlert() {
           </p>
 
           <p className="mt-1 text-[11px] text-text-faint">
-            Feed built {formatRelative(summary.feedBuiltAt)}
+            {summary.feedBuiltAt ? `Feed built ${formatRelative(summary.feedBuiltAt)}` : "Reported by JFrog Xray"}
             {summary.pendingComponents > 0
               ? ` · ${formatNumber(summary.pendingComponents)} packages still to check`
               : ""}

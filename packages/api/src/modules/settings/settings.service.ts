@@ -29,6 +29,7 @@ import {
   type XrayConnectionInput,
   type XrayCoverage,
   type XraySettings,
+  XRAY_PARALLEL_LIMITS,
   type PlatformSettings,
   type ReportSettings,
   type SquadSettings,
@@ -149,6 +150,7 @@ export const DEFAULT_MALICIOUS_SETTINGS: MaliciousSettings = {
   feedUrl: MALICIOUS_DEFAULT_FEED_URL,
   alertsEnabled: false,
   alertRecipients: [],
+  useXray: false,
 };
 
 /** The stored shape. `tokenEnvelope` is ciphertext and never leaves this service as-is. */
@@ -209,7 +211,13 @@ interface StoredProviderSettings {
   coverage: XrayCoverage | null;
   /** ISO timestamp standing in for a database build date, which Xray does not publish. */
   assessmentEpoch: string;
+  /** Requests sent to Xray at the same time (graph scans and issue lookups). */
+  xrayParallelRequests: number;
 }
+
+/** Xray is usually shared with CI: two requests at once unless an administrator allows more. */
+export const XRAY_PARALLEL_DEFAULT = XRAY_PARALLEL_LIMITS.default;
+export const XRAY_PARALLEL_MAX = XRAY_PARALLEL_LIMITS.max;
 
 /**
  * Grype, and no connection.
@@ -223,6 +231,7 @@ const DEFAULT_PROVIDER_SETTINGS: StoredProviderSettings = {
   xray: { baseUrl: "", username: "", tokenEnvelope: null, allowSelfSignedCertificate: false },
   coverage: null,
   assessmentEpoch: new Date(0).toISOString(),
+  xrayParallelRequests: XRAY_PARALLEL_DEFAULT,
 };
 
 export interface VulnSettings {
@@ -683,6 +692,9 @@ export class SettingsService {
         value.coverage = raw.coverage as XrayCoverage;
       }
       if (typeof raw.assessmentEpoch === "string") value.assessmentEpoch = raw.assessmentEpoch;
+      if (typeof raw.xrayParallelRequests === "number" && Number.isInteger(raw.xrayParallelRequests)) {
+        value.xrayParallelRequests = Math.min(XRAY_PARALLEL_MAX, Math.max(1, raw.xrayParallelRequests));
+      }
     }
 
     this.providerCache = { value, expiresAt: Date.now() + SettingsService.CACHE_TTL_MS };
@@ -743,6 +755,21 @@ export class SettingsService {
       .insert(setting)
       .values({ key: SETTING_KEYS.vulnWatermark, value: stored })
       .onConflictDoUpdate({ target: setting.key, set: { value: stored, updatedAt: new Date() } });
+  }
+
+  /** How many requests go to Xray at the same time; 1 to XRAY_PARALLEL_MAX, default 2. */
+  async xrayParallelRequests(): Promise<number> {
+    try {
+      return (await this.getProviderSettings()).xrayParallelRequests;
+    } catch {
+      return XRAY_PARALLEL_DEFAULT;
+    }
+  }
+
+  async setXrayParallelRequests(value: number): Promise<void> {
+    const current = await this.getProviderSettings();
+    const next = Math.min(XRAY_PARALLEL_MAX, Math.max(1, Math.round(value)));
+    await this.writeProviderSettings({ ...current, xrayParallelRequests: next });
   }
 
   /** What the admin screen reads back. Never the token - only whether one is stored. */

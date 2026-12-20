@@ -10,6 +10,7 @@ import { MaliciousFeedService } from "./malicious-feed.service.js";
 import { MaliciousMatchService } from "./malicious-match.service.js";
 import { MaliciousService } from "./malicious.service.js";
 import { MaliciousWorker } from "./malicious-worker.js";
+import { XrayMaliciousService } from "./xray-malicious.service.js";
 
 /**
  * The malicious-packages module's services, built here rather than in context.ts so the
@@ -33,6 +34,7 @@ export function buildMaliciousServices(deps: {
    * whether an alert is due lives in one place instead of being re-derived by every trigger.
    */
   const maliciousFeed = new MaliciousFeedService({ db, settings, logger });
+  const xrayMalicious = new XrayMaliciousService({ db, settings, logger, caDir: config.GRYPE_DB_CA_DIR || null });
   const maliciousMatch = new MaliciousMatchService({ db, logger });
   const maliciousAlerts = new MaliciousAlertService({
     db,
@@ -46,6 +48,7 @@ export function buildMaliciousServices(deps: {
     settings,
     feed: maliciousFeed,
     match: maliciousMatch,
+    xray: xrayMalicious,
   });
 
   const maliciousWorker = new MaliciousWorker({
@@ -53,6 +56,7 @@ export function buildMaliciousServices(deps: {
     feed: maliciousFeed,
     match: maliciousMatch,
     alerts: maliciousAlerts,
+    xray: xrayMalicious,
     logger,
   });
 
@@ -64,5 +68,5 @@ export function buildMaliciousServices(deps: {
     worker: maliciousWorker,
   });
 
-  return { maliciousFeed, maliciousMatch, maliciousAlerts, malicious, maliciousWorker, adminMalicious };
+  return { maliciousFeed, maliciousMatch, maliciousAlerts, malicious, maliciousWorker, adminMalicious, xrayMalicious };
 }

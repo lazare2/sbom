@@ -32,6 +32,7 @@ import {
   EmptyState,
   ErrorBanner,
   LoadingBlock,
+  LoadingSection,
   PageHeader,
   PageNumbers,
   Table,
@@ -225,6 +226,9 @@ export function DashboardPage() {
         that prompts action. Rendered only when scanning is on - an empty version of it
         would read as "no vulnerabilities" for an estate nobody has assessed.
       */}
+      {vulnStatus.isLoading || (vulnEnabled && vulns.isLoading) ? (
+        <LoadingSection title="Vulnerabilities" label="Loading vulnerabilities" />
+      ) : null}
       {vulnEnabled && vulns.data ? (
         <section className="mt-5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-3">

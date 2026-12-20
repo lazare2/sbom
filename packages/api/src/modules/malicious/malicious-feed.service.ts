@@ -229,7 +229,7 @@ export class MaliciousFeedService {
     const rows = await this.deps.db.execute<Row<{ built_at: Date | null; n: number }>>(sql`
       SELECT
         max(feed_built_at) AS built_at,
-        (SELECT count(*)::int FROM malicious_package WHERE withdrawn_at IS NULL) AS n
+        (SELECT count(*)::int FROM malicious_package WHERE withdrawn_at IS NULL AND origin = 'ossf') AS n
       FROM malicious_feed_update
       WHERE outcome IN ('updated', 'unchanged')
     `);

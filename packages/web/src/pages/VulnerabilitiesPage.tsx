@@ -34,6 +34,7 @@ import { ExportTableButton, exportDate, exportList, fetchAllPages, type ExportCo
 import { useAuth } from "../auth/AuthProvider.tsx";
 import {
   Badge,
+  MaliciousBadge,
   Button,
   Card,
   CardHeader,
@@ -267,8 +268,9 @@ export function VulnerabilitiesPage() {
                   {data.items.map((advisory) => (
                     <Tr key={advisory.vulnerabilityId}>
                       <Td>
-                        <div className="whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
                           <AdvisoryId id={advisory.vulnerabilityId} aliases={advisory.aliases} />
+                          {advisory.malicious ? <MaliciousBadge /> : null}
                         </div>
                       </Td>
                       <Td className="text-text-muted" title={advisory.description ?? undefined} detail="left">
@@ -380,6 +382,7 @@ export function AdvisoryDetailPage() {
           <span className="flex flex-wrap items-center gap-2">
             <Mono>{shownId(advisory)}</Mono>
             <SeverityBadge severity={advisory.severity} />
+            {advisory.malicious ? <MaliciousBadge /> : null}
             {advisory.knownExploited ? (
               <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
                 used in real attacks
@@ -783,6 +786,12 @@ function AdvisoryAboutCard({ advisory }: { advisory: AdvisoryDetail }) {
           </Field>
         </dl>
 
+        {advisory.malicious ? (
+          <p className="rounded-md border border-danger/40 bg-danger-subtle px-3 py-2 text-xs text-danger">
+            JFrog Xray identifies this as a malicious package. Removing it is not enough: assume
+            any machine that installed it is compromised, and rotate the secrets it could reach.
+          </p>
+        ) : null}
         {advisory.knownExploited ? (
           <p className="rounded-md border border-danger/40 bg-danger-subtle px-3 py-2 text-xs text-danger">
             On CISA's Known Exploited Vulnerabilities catalogue: attackers are already using this in

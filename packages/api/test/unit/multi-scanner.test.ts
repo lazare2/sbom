@@ -551,6 +551,51 @@ describe("CompositeScanner", () => {
     expect(result.findings.map((f) => [f.vulnerabilityId, f.foundBy])).toEqual([["CVE-2020-8203", ["xray"]]]);
   });
 
+  it("runs Xray alongside the local scanners, which still take turns", async () => {
+    const events: string[] = [];
+    const slow = (name: string, ms: number): VulnerabilityScanner => ({
+      ...fake(name, new Date()),
+      match: async (packages) => {
+        events.push(`${name} start`);
+        await new Promise((r) => setTimeout(r, ms));
+        events.push(`${name} end`);
+        return { findings: [], grypeVersion: null, dbBuiltAt: null, unmappedFindings: 0, submittedComponentIds: packages.map((p) => p.componentId) };
+      },
+    });
+    const scanner = composite(() => [
+      { name: "grype", scanner: slow("grype", 30) },
+      { name: "trivy", scanner: slow("trivy", 30) },
+      { name: "xray", scanner: slow("xray", 40) },
+    ]);
+    await scanner.match([{ componentId: 1, name: "p", version: "1", purl: "pkg:npm/p@1", ecosystem: "npm" }]);
+    // Xray starts with Grype; Trivy waits for Grype.
+    expect(events.slice(0, 2).sort()).toEqual(["grype start", "xray start"]);
+    expect(events.indexOf("trivy start")).toBeGreaterThan(events.indexOf("grype end"));
+    // Each scanner's time is kept for the Scanners card.
+    const statuses = await scanner.memberStatuses();
+    expect(statuses.find((s) => s.name === "xray")?.timing?.batches).toBe(1);
+    expect(statuses.find((s) => s.name === "osv")?.timing).toBeNull();
+  });
+
+  it("abandons the batch and suspends only the scanner that failed", async () => {
+    const failing: VulnerabilityScanner = {
+      ...fake("xray", new Date()),
+      match: async () => {
+        throw new Error("Xray answered 503.");
+      },
+    };
+    const scanner = composite(() => [
+      { name: "grype", scanner: fake("grype", new Date()) },
+      { name: "xray", scanner: failing },
+    ]);
+    await expect(
+      scanner.match([{ componentId: 1, name: "p", version: "1", purl: "pkg:npm/p@1", ecosystem: "npm" }]),
+    ).rejects.toThrow("JFrog Xray failed while matching: Xray answered 503.");
+    const statuses = await scanner.memberStatuses();
+    expect(statuses.find((s) => s.name === "xray")?.problem).toContain("sits out");
+    expect(statuses.find((s) => s.name === "grype")?.problem).toBeNull();
+  });
+
   it("runs only the usable scanners and merges what they found", async () => {
     const scanner = composite(() => [
       { name: "grype", scanner: fake("grype", new Date(), [finding({ source: "grype", vulnerabilityId: "GHSA-x", aliases: ["CVE-1"] })]) },

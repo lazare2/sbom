@@ -1,7 +1,7 @@
 # What every page does
 
-The menu on the left has three parts: **Your Work**, **Estate** and **Reports**, with **Admin**
-below them for administrators. The environment is chosen at the top and applies to every page
+For administrators the menu on the left starts with **Admin**; then come **Your Work**, **Estate**
+and **Reports**. The environment is chosen at the top and applies to every page
 except the two that compare environments. The search box beside it finds a project, a package or a
 CVE.
 
@@ -287,8 +287,8 @@ the page but not counted, as they are handled outside Admin or are not a queue.
 | **People** | Users (with a Sign-ins tab: 90 days of attempts), Squads, Tribes, Groups, Roles | Users, squads and tribes each open a **Manage** window; their rows do not open a popup. See [Accounts, roles and access](access.md#the-manage-window) |
 | **Sign-in & Directory** | Sign-in Methods | Local passwords and single sign-on (OpenID Connect) |
 | | Active Directory | Connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA); its parts are listed on the left with their status and the chosen one opens on the right; once a connection is saved, **Search** finds people and groups in AD, 20 per page |
-| **Security** | Vulnerability Scanning | Switch on, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings), update the databases and set how often they are checked. See [scanning](scanning.md) |
-| | Malicious Packages | The feed, its refresh, and email alerts |
+| **Security** | Vulnerability Scanning | Switch on, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings, and how many requests go to Xray at the same time), update the databases and set how often they are checked. Each scanner shows its time per 1,000 packages. See [scanning](scanning.md) |
+| | Malicious Packages | The feed, its refresh, JFrog Xray as a second source (a checkbox, off by default), and email alerts |
 | | Secret Scanning | Switches secret scanning on or off (off by default). Who sees findings (administrators only, or also chosen roles on the projects they can open), which repositories (linked to a project, or every one the token can read), the schedule and time window, how many at once, size and time limits, **Scan all now**, **Detection Rules** (rules turned off, skipped paths, placeholder words, skip test folders, with a count of what a change would hide before saving and a Starter set button), what the GitLab token needs, and the gitleaks and git versions |
 | | Accepted Risks | Findings assessed and excluded from every count, with their review dates |
 | | Fix Rules | Target dates (days to fix), the "needs attention" rules, and which severities tables show |

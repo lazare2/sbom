@@ -11,6 +11,7 @@ import {
   createSuppressionSchema,
   idParamSchema,
   setVulnProviderSchema,
+  setXrayParallelSchema,
   testXrayConnectionSchema,
   updateVulnSettingsSchema,
   updateXrayConnectionSchema,
@@ -24,7 +25,7 @@ import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "../admin/audit.service.js";
 import type { AppContext } from "../../context.js";
 import { XrayScanner } from "../../services/scanner/xray.js";
-import type { XrayCredentials } from "../../services/scanner/xray-client.js";
+import { XrayClient, type XrayCredentials } from "../../services/scanner/xray-client.js";
 
 /** The acting admin, denormalised onto every audit row this request writes. */
 function actorOf(request: FastifyRequest): Actor {
@@ -411,7 +412,25 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
         than after.
       */
       secretsKeyConfigured: config.SECRETS_KEY !== undefined,
+      xrayParallelRequests: await settings.xrayParallelRequests(),
     });
+  });
+
+  /** How many requests go to Xray at the same time (graph scans and issue lookups). */
+  fastify.put("/provider/xray/parallel", async (request, reply) => {
+    const body = parseOrThrow(setXrayParallelSchema, request.body, "Body");
+    const before = await settings.xrayParallelRequests();
+    await settings.setXrayParallelRequests(body.parallelRequests);
+    // The Xray scanner is built with the number; drop the cached one.
+    fastify.ctx.scanner.invalidate?.();
+    await audit.record({
+      actor: actorOf(request),
+      action: "vuln.xray_parallel_change",
+      targetType: "setting",
+      targetId: "vuln.provider",
+      metadata: { parallelRequests: { from: before, to: body.parallelRequests } },
+    });
+    return reply.send({ xrayParallelRequests: await settings.xrayParallelRequests() });
   });
 
   /**
@@ -557,6 +576,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
         detail: null,
         version: null,
         coverage: null,
+        maliciousCheck: null,
       } satisfies XrayDiagnosis);
     }
 
@@ -577,6 +597,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
         detail: reason,
         version: null,
         coverage: null,
+        maliciousCheck: null,
       } satisfies XrayDiagnosis);
     }
 
@@ -589,6 +610,8 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
     } catch (error) {
       probeError = error instanceof Error ? error.message : String(error);
     }
+
+    const maliciousCheck = await checkMaliciousFlag(credentials, config.GRYPE_DB_CA_DIR || null);
 
     await audit.record({
       actor: actorOf(request),
@@ -617,6 +640,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
       detail: probeError,
       version: availability.version,
       coverage,
+      maliciousCheck,
     } satisfies XrayDiagnosis);
   });
 
@@ -627,4 +651,23 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
       batchSize: config.GRYPE_BATCH_SIZE,
     });
   });
+}
+
+/**
+ * Reads JFrog's own example of a malicious package, XRAY-189057 (the hijacked `coa`), as the
+ * malicious-package check will read every issue. It must come back flagged "True".
+ */
+async function checkMaliciousFlag(
+  credentials: XrayCredentials,
+  caDir: string | null,
+): Promise<{ ok: boolean; detail: string | null }> {
+  try {
+    const record = await new XrayClient(credentials, { caDir }).issue("XRAY-189057");
+    if (!record) return { ok: false, detail: "Xray does not know XRAY-189057, so its issue records cannot be checked." };
+    if (!record.malicious) return { ok: false, detail: "XRAY-189057 came back without JFrog's malicious-package flag." };
+    return { ok: true, detail: null };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, detail: `Reading issue records failed: ${message}` };
+  }
 }

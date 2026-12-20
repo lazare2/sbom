@@ -18,6 +18,7 @@ import {
   DEFAULT_SEVERITY_DISPLAY,
   vulnScanners,
   VULN_SCANNER_LABELS,
+  XRAY_PARALLEL_LIMITS,
   requiresJustification,
   xrayUrlIsPlaintext,
   vexJustifications,
@@ -36,6 +37,7 @@ import {
   useClassifySuppression,
   useSetVulnProvider,
   useSetXrayConnection,
+  useSetXrayParallel,
   useTestXrayConnection,
 } from "../../lib/mutations.ts";
 import {
@@ -149,6 +151,8 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
   const setProvider = useSetVulnProvider();
   const saveConnection = useSetXrayConnection();
   const test = useTestXrayConnection();
+  const saveParallel = useSetXrayParallel();
+  const [parallel, setParallel] = useState("");
 
   const [baseUrl, setBaseUrl] = useState("");
   const [username, setUsername] = useState("");
@@ -164,6 +168,7 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
       setBaseUrl(settings.xray.connection?.baseUrl ?? "");
       setUsername(settings.xray.connection?.username ?? "");
       setAllowSelfSigned(settings.xray.connection?.allowSelfSignedCertificate ?? false);
+      setParallel(String(settings.xrayParallelRequests));
       setSeeded(true);
     }
   }, [settings, seeded]);
@@ -263,6 +268,15 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
                             <dt className="text-text-faint">{name === "xray" ? "Server" : "Downloads from"}</dt>
                             <dd>
                               <Mono>{state.updateSource}</Mono>
+                            </dd>
+                          </>
+                        ) : null}
+                        {state.timing ? (
+                          <>
+                            <dt className="text-text-faint">Speed</dt>
+                            <dd title={`Last batch ${formatDateTime(state.timing.at)}; ${formatNumber(state.timing.batches)} batches since the service started.`}>
+                              {state.timing.secondsPer1000} s per 1,000 packages (last batch:{" "}
+                              {formatNumber(state.timing.lastBatchPackages)} in {state.timing.lastBatchSeconds} s)
                             </dd>
                           </>
                         ) : null}
@@ -392,6 +406,32 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
           <FormError error={saveConnection.error ?? test.error} />
           <XrayTestResult diagnosis={test.data ?? null} />
           {!test.data && coverage ? <CoverageSummary coverage={coverage} /> : null}
+
+          {connection ? (
+            <div className="flex flex-wrap items-end gap-3 pt-1">
+              <FormRow
+                label="Requests at the same time"
+                htmlFor="xray-parallel"
+                hint={`${XRAY_PARALLEL_LIMITS.min} to ${XRAY_PARALLEL_LIMITS.max}. Xray is often shared with build pipelines, so start low; ${XRAY_PARALLEL_LIMITS.default} is the default.`}
+              >
+                <TextInput id="xray-parallel" value={parallel} onChange={setParallel} />
+              </FormRow>
+              <Button
+                size="sm"
+                disabled={
+                  saveParallel.isPending ||
+                  !/^\d+$/.test(parallel.trim()) ||
+                  Number(parallel) < XRAY_PARALLEL_LIMITS.min ||
+                  Number(parallel) > XRAY_PARALLEL_LIMITS.max ||
+                  Number(parallel) === settings.xrayParallelRequests
+                }
+                onClick={() => saveParallel.mutate(Number(parallel))}
+              >
+                {saveParallel.isPending ? "Saving…" : "Save"}
+              </Button>
+              <FormError error={saveParallel.error} />
+            </div>
+          ) : null}
         </div>
       </div>
     </Card>
@@ -416,6 +456,13 @@ function XrayTestResult({ diagnosis }: { diagnosis: XrayDiagnosis | null }) {
         <p className="font-mono text-[11px] break-all opacity-75">{diagnosis.detail}</p>
       ) : null}
       {diagnosis.coverage ? <CoverageSummary coverage={diagnosis.coverage} /> : null}
+      {diagnosis.maliciousCheck ? (
+        <p className={diagnosis.maliciousCheck.ok ? "text-ok" : "text-warn"}>
+          {diagnosis.maliciousCheck.ok
+            ? "Malicious-package check: the token can read issue records, and JFrog's example (XRAY-189057) comes back flagged."
+            : `Malicious-package check will not work: ${diagnosis.maliciousCheck.detail ?? "issue records could not be read."}`}
+        </p>
+      ) : null}
     </div>
   );
 }

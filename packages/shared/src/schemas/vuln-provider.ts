@@ -96,6 +96,18 @@ export interface VulnScannerStatus {
   };
   /** Where its database comes from - the address a firewall has to allow. */
   updateSource: string | null;
+  /** How long its matching took, since the API started; null before its first batch. */
+  timing: VulnScannerTiming | null;
+}
+
+export interface VulnScannerTiming {
+  /** The last batch: packages sent and seconds taken. */
+  lastBatchPackages: number;
+  lastBatchSeconds: number;
+  /** Average seconds per 1,000 packages over the recent batches. */
+  secondsPer1000: number;
+  batches: number;
+  at: string;
 }
 
 /**
@@ -235,9 +247,22 @@ export interface XrayDiagnosis {
   version: string | null;
   /** Populated when the probe ran, so an administrator sees coverage before switching. */
   coverage: XrayCoverage | null;
+  /**
+   * Whether the token can read Xray's issue records, which the malicious-package check needs:
+   * JFrog's own example, XRAY-189057 (the hijacked `coa`), must come back flagged. Null when
+   * the connection itself failed.
+   */
+  maliciousCheck: { ok: boolean; detail: string | null } | null;
 }
 
 export const setVulnProviderSchema = z.object({ scanners: vulnScannerSettingsSchema });
+
+/** Requests sent to Xray at the same time: graph scans in the sweep, and issue lookups. */
+export const XRAY_PARALLEL_LIMITS = { min: 1, max: 8, default: 2 } as const;
+export const setXrayParallelSchema = z.object({
+  parallelRequests: z.number().int().min(XRAY_PARALLEL_LIMITS.min).max(XRAY_PARALLEL_LIMITS.max),
+});
+export type SetXrayParallel = z.infer<typeof setXrayParallelSchema>;
 export type SetVulnProvider = z.infer<typeof setVulnProviderSchema>;
 
 /**
@@ -259,4 +284,6 @@ export interface VulnProviderSettings {
   xray: XraySettings;
   /** False when SECRETS_KEY is unset, so the screen can say why a token cannot be saved. */
   secretsKeyConfigured: boolean;
+  /** Requests sent to Xray at the same time, `XRAY_PARALLEL_LIMITS`. */
+  xrayParallelRequests: number;
 }

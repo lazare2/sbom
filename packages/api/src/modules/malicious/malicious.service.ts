@@ -1,3 +1,4 @@
+import type { XrayMaliciousService } from "./xray-malicious.service.js";
 import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
 import { COMPONENT_DEPENDANT_CAP, COMPONENT_LOCATION_PATH_CAP, corroborationOf } from "@sbom/shared";
@@ -109,6 +110,7 @@ export class MaliciousService {
       settings: SettingsService;
       feed: MaliciousFeedService;
       match: MaliciousMatchService;
+      xray: Pick<XrayMaliciousService, "isActive">;
     },
   ) {}
 
@@ -141,6 +143,7 @@ export class MaliciousService {
       // Same rule as coverage: no snapshot, no breakdown. Three zeros would describe a feed
       // that was fetched and found to contain nothing.
       corroboration: snapshot.builtAt ? await this.corroborationBreakdown() : null,
+      xrayActive: await this.deps.xray.isActive(),
     };
   }
 
@@ -159,9 +162,9 @@ export class MaliciousService {
         count(*) FILTER (WHERE ${REPORTER_COUNT} = 1)::int  AS single_source,
         count(*) FILTER (WHERE ${REPORTER_COUNT} = 0)::int  AS unattributed,
         (SELECT count(DISTINCT src)::int FROM malicious_package mp2, unnest(mp2.sources) AS src
-          WHERE mp2.withdrawn_at IS NULL) AS reporters
+          WHERE mp2.withdrawn_at IS NULL AND mp2.origin = 'ossf') AS reporters
       FROM malicious_package mp
-      WHERE mp.withdrawn_at IS NULL
+      WHERE mp.withdrawn_at IS NULL AND mp.origin = 'ossf'
     `);
     const row = rowsOf(rows)[0];
     return {
@@ -184,7 +187,9 @@ export class MaliciousService {
     if (!settings.enabled) return null;
 
     const snapshot = await this.deps.feed.snapshot();
-    if (!snapshot.builtAt) return null;
+    // Without a feed only Xray can have found anything; without either, nothing was checked.
+    const xrayActive = await this.deps.xray.isActive();
+    if (!snapshot.builtAt && !xrayActive) return null;
 
     /*
      * Every count here is of UNACKNOWLEDGED findings only.
@@ -237,7 +242,9 @@ export class MaliciousService {
     `);
 
     const row = rowsOf(rows)[0];
-    const coverage = await this.deps.match.coverage(snapshot.builtAt);
+    const coverage = snapshot.builtAt
+      ? await this.deps.match.coverage(snapshot.builtAt)
+      : { matched: 0, pending: 0 };
 
     return {
       currentPackages: Number(row?.current_packages ?? 0),
@@ -245,9 +252,10 @@ export class MaliciousService {
       everPackages: Number(row?.ever_packages ?? 0),
       everProjects: Number(row?.ever_projects ?? 0),
       acknowledgedPackages: Number(row?.acknowledged_packages ?? 0),
-      feedBuiltAt: snapshot.builtAt.toISOString(),
+      feedBuiltAt: snapshot.builtAt?.toISOString() ?? null,
       matchedComponents: coverage.matched,
       pendingComponents: coverage.pending,
+      xrayActive,
       // Null when nothing is outstanding. There is then no alert to dismiss, and a stored
       // dismissal of `null` must never match and suppress a later real one.
       signature: typeof row?.signature === "string" ? row.signature : null,

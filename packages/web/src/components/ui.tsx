@@ -36,6 +36,15 @@ const BADGE_TONES: Record<BadgeTone, string> = {
   accent: "bg-accent-subtle text-accent",
 };
 
+/** JFrog Xray flags the advisory as a malicious package (the Xray malicious check is on). */
+export function MaliciousBadge() {
+  return (
+    <Badge tone="danger" title="JFrog Xray identifies this as a malicious package: treat it as a compromise, not a flaw to patch. See the Malicious Packages page.">
+      malicious
+    </Badge>
+  );
+}
+
 export function Badge({
   children,
   tone = "neutral",
@@ -1406,6 +1415,21 @@ export function LoadingBlock({ label = "Loading" }: { label?: string }) {
     <div className="flex items-center justify-center px-4 py-12">
       <Spinner label={label} />
     </div>
+  );
+}
+
+/**
+ * Where a section or tile row will appear once its data arrives: a spinner in a bordered box,
+ * so the reader knows more is coming and the page does not jump as much when it lands.
+ */
+export function LoadingSection({ label = "Loading", title }: { label?: string; title?: string }) {
+  return (
+    <section className="mt-5">
+      {title ? <h2 className="mb-2 text-sm font-semibold text-text-base">{title}</h2> : null}
+      <div className="rounded-lg border border-border-base bg-bg-raised">
+        <LoadingBlock label={label} />
+      </div>
+    </section>
   );
 }
 

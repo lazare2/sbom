@@ -39,6 +39,7 @@ import { MaliciousFeedService } from "./modules/malicious/malicious-feed.service
 import { MaliciousMatchService } from "./modules/malicious/malicious-match.service.js";
 import { MaliciousAlertService } from "./modules/malicious/malicious-alert.service.js";
 import { MaliciousWorker } from "./modules/malicious/malicious-worker.js";
+import type { XrayMaliciousService } from "./modules/malicious/xray-malicious.service.js";
 import { GroupsService } from "./modules/groups/groups.service.js";
 import { ProjectAccessService } from "./modules/access/project-access.service.js";
 import { EnvironmentService } from "./modules/environments/environment.service.js";
@@ -164,6 +165,7 @@ export interface AppContext {
   roles: RolesService;
   adminScans: ScansAdminService;
   adminMalicious: MaliciousAdminService;
+  xrayMalicious: XrayMaliciousService;
   /** The organization's directory (Active Directory): connection, test, and a connector. */
   directory: DirectoryService;
   /** Which squad takes its members from which directory group, and the groups waiting for approval. */
@@ -339,7 +341,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const exports = new ExportService({ db, settings });
 
   // Malicious-package detection: built by its module (malicious/services.ts).
-  const { maliciousFeed, maliciousMatch, maliciousAlerts, malicious, maliciousWorker, adminMalicious } =
+  const { maliciousFeed, maliciousMatch, maliciousAlerts, malicious, maliciousWorker, adminMalicious, xrayMalicious } =
     buildMaliciousServices({ db, config, settings, logger, mailer, audit });
 
   // The organization's directory: its module (directory/module.ts) switches and configures it.
@@ -418,6 +420,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     roles,
     adminScans,
     adminMalicious,
+    xrayMalicious,
     directory,
     directoryLinks,
     directorySync,

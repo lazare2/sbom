@@ -3,6 +3,7 @@ import type { SettingsService } from "../settings/settings.service.js";
 import type { MaliciousAlertService } from "./malicious-alert.service.js";
 import type { MaliciousFeedService } from "./malicious-feed.service.js";
 import type { MaliciousMatchService } from "./malicious-match.service.js";
+import type { XrayMaliciousService } from "./xray-malicious.service.js";
 
 /**
  * Background driver for malicious-package detection.
@@ -58,6 +59,7 @@ export class MaliciousWorker {
       feed: MaliciousFeedService;
       match: MaliciousMatchService;
       alerts: MaliciousAlertService;
+      xray: XrayMaliciousService;
       logger: Logger;
     },
   ) {}
@@ -98,6 +100,12 @@ export class MaliciousWorker {
     void this.tick();
   }
 
+  /** Run the Xray check at once: the checkbox was just ticked, or Check now was pressed. */
+  requestXrayCheck(): void {
+    this.deps.xray.request();
+    void this.tick();
+  }
+
   private async tick(): Promise<void> {
     // Re-entrancy guard rather than a lock: ticks are cheap and a skipped one is picked up by
     // the next heartbeat a minute later.
@@ -129,8 +137,22 @@ export class MaliciousWorker {
         }
       }
 
+      /*
+        Xray's flags before the feed: they need no feed, so a server that cannot reach GitHub
+        still gets them. Its own failures are reported on its status, never thrown into the
+        feed's half of the tick.
+      */
+      try {
+        await this.deps.xray.tick();
+      } catch (err) {
+        this.deps.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Xray malicious-package check failed");
+      }
+
       const snapshot = await this.deps.feed.snapshot();
-      if (!snapshot.builtAt) return;
+      if (!snapshot.builtAt) {
+        await this.deps.alerts.dispatch();
+        return;
+      }
 
       const wantSweep = this.sweepRequested;
       this.sweepRequested = false;

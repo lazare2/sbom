@@ -24,8 +24,23 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   Alpine, Ubuntu, RHEL, Node.js and Python releases. PHP 8.1 is out of support; 8.2 ends on
   2026-12-31.
 
+- **JFrog Xray finds malicious packages too** (Admin → Security → Malicious Packages, off by
+  default; needs Xray switched on). Xray issues JFrog flags as a malicious package
+  (`malicious_package`) become malicious-package findings next to the OpenSSF feed's, with the same
+  email alerts, and keep a **malicious** badge in the vulnerability list. Each issue is looked up
+  once and again after a week. Works without the OpenSSF feed (a closed network). The Xray
+  connection test also checks that issue records can be read.
+- **Faster sweeps with Xray**: Xray runs alongside Grype, Trivy and OSV instead of after them, and
+  sends 2 graph scans at a time (**Requests at the same time**, 1 to 8). Packages in current builds
+  are matched first. The Scanners card shows how long each scanner takes per 1,000 packages.
+- **Loading spinners** where the Overview's vulnerability figures arrive after the page.
+- **Admin is at the top of the left menu**, above Your Work (administrators only).
+- The sweep's warning about unmatched findings names the scanner instead of always saying Grype.
+
 ### Upgrading
 
+- Migration 0047 adds only: the `xray_issue` table, and a source column on `malicious_package` and
+  `component_malicious` (existing rows are the OpenSSF feed's).
 - Migration 0046 changes data only: PHP components become runtimes, builds that hold PHP list it
   among their runtimes, and programs found as files are queued to be checked again (only those,
   not the whole estate).

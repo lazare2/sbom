@@ -30,6 +30,7 @@ import type { AttackVectorFilter } from "@sbom/shared";
 import { SEVERITY_ORDER, SeverityBadge, SeverityBar } from "./Severity.tsx";
 import {
   Badge,
+  MaliciousBadge,
   Button,
   Card,
   CardHeader,
@@ -378,6 +379,7 @@ export function FindingsTable({
                 <Td>
                   <span className="flex flex-wrap items-center gap-1.5">
                     <AdvisoryId id={finding.vulnerabilityId} aliases={finding.aliases} link={false} />
+                    {finding.malicious ? <MaliciousBadge /> : null}
                     {finding.knownExploited ? (
                       <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
                         used in attacks
@@ -492,6 +494,7 @@ function FindingDetailModal({
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <SeverityBadge severity={finding.severity} />
+          {finding.malicious ? <MaliciousBadge /> : null}
           {finding.knownExploited ? (
             <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
               used in real attacks

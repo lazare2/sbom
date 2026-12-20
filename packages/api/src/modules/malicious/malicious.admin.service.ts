@@ -173,6 +173,7 @@ export class MaliciousAdminService {
         intervalHours: { from: before.intervalHours, to: after.intervalHours },
         feedUrl: { from: before.feedUrl, to: after.feedUrl },
         alertsEnabled: { from: before.alertsEnabled, to: after.alertsEnabled },
+        useXray: { from: before.useXray, to: after.useXray },
         // Counts, never addresses. The trail must show the distribution list changed without
         // becoming a second, unpruned copy of people's email addresses.
         alertRecipientCount: {
@@ -183,6 +184,7 @@ export class MaliciousAdminService {
     });
 
     if (!before.enabled && after.enabled) this.deps.worker.requestRefresh("enable");
+    else if (after.enabled && !before.useXray && after.useXray) this.deps.worker.requestXrayCheck();
 
     return after;
   }

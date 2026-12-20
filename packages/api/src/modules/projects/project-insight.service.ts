@@ -17,7 +17,7 @@ import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import type { DiffService } from "../diff/diff.service.js";
 import { comparePromotion, type EnvironmentService, type ReadAccess } from "../environments/environment.service.js";
-import { BASE_IMAGE_PREDICATE, NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
+import { BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, XRAY_MALICIOUS_ADVISORY } from "../vulnerabilities/scope.js";
 
 interface FindingRow {
   instance_id: string;
@@ -27,6 +27,7 @@ interface FindingRow {
   severity: VulnSeverity;
   summary: string | null;
   known_exploited: boolean;
+  malicious: boolean;
   side: "app" | "os";
   package_name: string;
   package_version: string | null;
@@ -149,7 +150,7 @@ export class ProjectInsightService {
     return rowsOf(
       await this.deps.db.execute<Row<FindingRow>>(sql`
         SELECT DISTINCT a.id AS instance_id, a.environment_id, v.id AS vulnerability_id, v.aliases, v.severity, v.summary,
-               v.known_exploited,
+               v.known_exploited, ${XRAY_MALICIOUS_ADVISORY} AS malicious,
                CASE WHEN ${BASE_IMAGE_PREDICATE} THEN 'os' ELSE 'app' END AS side,
                c.name AS package_name, c.version AS package_version
           FROM project_instance a
@@ -182,6 +183,7 @@ export class ProjectInsightService {
           severity: r.severity,
           summary: r.summary,
           knownExploited: r.known_exploited === true,
+          malicious: r.malicious === true,
           side: r.side,
           presentIn: [],
           packages: [],

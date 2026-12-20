@@ -293,7 +293,7 @@ export class SweepService {
           // count on every dashboard.
           this.deps.logger.warn(
             { unmapped: result.unmappedFindings, batch: packages.length },
-            "grype reported findings for ids that were not submitted",
+            "scanners reported findings that could not be tied to a package in the batch (see the scanner warnings above)",
           );
         }
 
@@ -398,6 +398,11 @@ export class SweepService {
    * `FOR UPDATE SKIP LOCKED` so concurrent workers partition the set rather than
    * fighting over the same rows. Ordered by id for a stable, resumable walk.
    *
+   * Packages in some project's current build come first, then the rest (packages only older
+   * builds still hold). After a database update re-queues the estate, what people look at is
+   * up to date long before the sweep reaches 100%. Two queries rather than one sort: each is
+   * an index walk that stops at the limit, where sorting would test every waiting package.
+   *
    * Only `kind`-agnostic: OS and runtime packages are matched too. They are reported
    * separately from application dependencies everywhere, but they are genuinely
    * vulnerable and excluding them from matching would make the base-image figure
@@ -408,25 +413,36 @@ export class SweepService {
     provider: string,
     limit: number,
   ): Promise<ScannablePackage[]> {
-    const rows = await this.deps.db.execute<
-      Row<{
-        id: number | string;
-        name: string;
-        version: string | null;
-        purl: string | null;
-        ecosystem: string;
-        cpe: string | null;
-      }>
-    >(sql`
-      SELECT c.id, c.name, c.version, c.purl, c.ecosystem, c.cpe
-      FROM component c
-      WHERE ${this.pendingPredicate(watermark, provider)}
-      ORDER BY c.id
-      LIMIT ${limit}
-      FOR UPDATE SKIP LOCKED
-    `);
+    type ClaimRow = {
+      id: number | string;
+      name: string;
+      version: string | null;
+      purl: string | null;
+      ecosystem: string;
+      cpe: string | null;
+    };
+    const inCurrentBuild = sql`EXISTS (
+      SELECT 1 FROM scan_component sc
+      JOIN project_instance a ON a.latest_scan_id = sc.scan_id AND a.id = sc.instance_id
+      WHERE sc.component_id = c.id
+    )`;
+    const claim = async (current: boolean, n: number) =>
+      rowsOf(
+        await this.deps.db.execute<Row<ClaimRow>>(sql`
+          SELECT c.id, c.name, c.version, c.purl, c.ecosystem, c.cpe
+          FROM component c
+          WHERE ${this.pendingPredicate(watermark, provider)}
+            AND ${current ? inCurrentBuild : sql`NOT ${inCurrentBuild}`}
+          ORDER BY c.id
+          LIMIT ${n}
+          FOR UPDATE SKIP LOCKED
+        `),
+      );
 
-    return rowsOf(rows).map((row) => ({
+    const rows = await claim(true, limit);
+    if (rows.length < limit) rows.push(...(await claim(false, limit - rows.length)));
+
+    return rows.map((row) => ({
       componentId: Number(row.id),
       name: row.name,
       version: row.version,

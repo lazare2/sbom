@@ -158,3 +158,14 @@ export function instanceScopePredicate(
     WHERE gm.project_id = ${sql.raw(alias)}.project_id AND gm.group_id = ${groupId}::uuid
   )`;
 }
+
+/**
+ * Whether JFrog Xray flags the advisory `v` as a malicious package: a live Xray report under
+ * its id or one of its aliases. Reports are withdrawn when JFrog drops the flag or the check
+ * is switched off, so the badge goes with them.
+ */
+export const XRAY_MALICIOUS_ADVISORY = sql`EXISTS (
+  SELECT 1 FROM malicious_package xmp
+  WHERE xmp.origin = 'xray' AND xmp.withdrawn_at IS NULL
+    AND (xmp.id = v.id OR xmp.id = ANY(v.aliases))
+)`;

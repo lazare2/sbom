@@ -82,6 +82,59 @@ export interface XrayScanResult {
   vulnerabilities: XrayVulnerability[];
 }
 
+/** The full issue record, `GET /xray/api/v2/events/{XRAY-id}`, trimmed to what is used. */
+export interface XrayIssueRecord {
+  id: string;
+  /**
+   * JFrog's documented verdict. A string, "True" or "False", not a JSON boolean: only the exact
+   * string "True" counts as malicious.
+   */
+  malicious: boolean;
+  issueKind: number | null;
+  summary: string | null;
+  description: string | null;
+  severity: string | null;
+  packageType: string | null;
+  packageNames: string[];
+  vulnerableVersions: string[];
+  references: string[];
+  sourceIds: string[];
+  createdAt: Date | null;
+  modifiedAt: Date | null;
+}
+
+/** Reads Xray's issue record into `XrayIssueRecord`; tolerant of missing fields. */
+export function parseIssueRecord(id: string, raw: unknown): XrayIssueRecord {
+  const body = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const str = (v: unknown, max = 4000): string | null =>
+    typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, max) : null;
+  const strings = (v: unknown, max = 200): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()).slice(0, max) : [];
+  const date = (v: unknown): Date | null => {
+    if (typeof v !== "string") return null;
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const components = Array.isArray(body.components) ? (body.components as Array<Record<string, unknown>>) : [];
+  const sources = Array.isArray(body.sources) ? (body.sources as Array<Record<string, unknown>>) : [];
+  const kind = typeof body.issue_kind === "number" ? body.issue_kind : Number.parseInt(String(body.issue_kind ?? ""), 10);
+  return {
+    id: str(body.id, 64) ?? id,
+    malicious: body.malicious_package === "True" || body.malicious_package === true,
+    issueKind: Number.isFinite(kind) ? kind : null,
+    summary: str(body.summary, 1000),
+    description: str(body.description),
+    severity: str(body.severity, 32),
+    packageType: str(body.package_type, 32),
+    packageNames: [...new Set(components.map((c) => str(c.id, 300)).filter((x): x is string => x !== null))],
+    vulnerableVersions: [...new Set(components.flatMap((c) => strings(c.vulnerable_versions)))].slice(0, 200),
+    references: strings(body.references, 32),
+    sourceIds: [...new Set(sources.map((x) => str(x.source_id, 100)).filter((x): x is string => x !== null))],
+    createdAt: date(body.created),
+    modifiedAt: date(body.modified),
+  };
+}
+
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /**
@@ -233,6 +286,22 @@ export class XrayClient {
       if (payload) req.write(payload);
       req.end();
     });
+  }
+
+  /**
+   * One issue's full record, which alone carries JFrog's `malicious_package` flag. Null when
+   * Xray does not know the id (404); any other failure throws, so the caller can tell "not an
+   * issue" from "could not ask".
+   */
+  async issue(id: string): Promise<XrayIssueRecord | null> {
+    if (!/^XRAY-\d+$/.test(id)) return null;
+    try {
+      const body = await this.send<unknown>("GET", `xray/api/v2/events/${encodeURIComponent(id)}`);
+      return parseIssueRecord(id, body);
+    } catch (err) {
+      if (err instanceof XrayError && err.code === "not_found") return null;
+      throw err;
+    }
   }
 
   /** Xray's own version, which doubles as proof that the thing answering really is Xray. */

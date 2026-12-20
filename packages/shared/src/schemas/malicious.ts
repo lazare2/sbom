@@ -78,6 +78,11 @@ export interface MaliciousStatus {
    * would describe a feed that was downloaded and found to contain nothing.
    */
   corroboration: MaliciousCorroborationBreakdown | null;
+  /**
+   * The JFrog Xray check is ticked and can run. Its findings are shown even before the
+   * OpenSSF feed was ever downloaded (a closed network may never reach GitHub).
+   */
+  xrayActive: boolean;
 }
 
 export interface MaliciousFeedAttempt {
@@ -381,10 +386,12 @@ export interface MaliciousSummary {
    * would leave a reader unable to tell a handled estate from an unexamined one.
    */
   acknowledgedPackages: number;
-  feedBuiltAt: string;
-  /** Components matched against the current feed, and how many are still queued. */
+  /** Null when only JFrog Xray has checked: the OpenSSF feed was never downloaded. */
+  feedBuiltAt: string | null;
+  /** Components matched against the current feed, and how many are still queued (0 without a feed). */
   matchedComponents: number;
   pendingComponents: number;
+  xrayActive: boolean;
   /**
    * Digest of the unacknowledged package ids, or null when there are none.
    *
@@ -431,6 +438,12 @@ export interface MaliciousSettings {
   /** Email alerting for newly discovered findings. */
   alertsEnabled: boolean;
   alertRecipients: string[];
+  /**
+   * Also report packages JFrog Xray flags as malicious (its `malicious_package` field), for the
+   * packages the vulnerability sweep sends to Xray. Off until an administrator ticks it; needs
+   * Xray switched on under Vulnerability Scanning.
+   */
+  useXray: boolean;
 }
 
 export const MALICIOUS_DEFAULT_FEED_URL =
@@ -444,6 +457,7 @@ export const updateMaliciousSettingsSchema = z
     feedUrl: z.string().trim().url().max(2048).optional(),
     alertsEnabled: z.boolean().optional(),
     alertRecipients: z.array(z.string().trim().email().max(320)).max(50).optional(),
+    useXray: z.boolean().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), {
     message: "provide at least one field",
@@ -468,3 +482,24 @@ export const MALICIOUS_ACK_LABELS: Record<MaliciousAckState, string> = {
   not_affected: "Not affected",
   false_positive: "False positive",
 };
+
+/** The JFrog Xray malicious-package check, for the admin page. */
+export interface XrayMaliciousStatus {
+  /** The checkbox. */
+  enabled: boolean;
+  /** Why it cannot run although ticked, in plain words; null when it can. */
+  blockedBy: string | null;
+  issuesKnown: number;
+  issuesFlagged: number;
+  /** Issue ids the sweep stored that have not been looked up (or are due again). */
+  issuesWaiting: number;
+  findings: number;
+  lastRun: {
+    at: string;
+    looked: number;
+    flagged: number;
+    findingsAdded: number;
+    findingsRemoved: number;
+    error: string | null;
+  } | null;
+}

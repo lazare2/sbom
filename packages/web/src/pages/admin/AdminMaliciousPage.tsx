@@ -1,9 +1,9 @@
 import { ExportTableButton, exportDate } from "../../components/ExportTable.tsx";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { MaliciousFeedAttempt, MaliciousSettings, MaliciousStatus } from "@sbom/shared";
+import type { MaliciousFeedAttempt, MaliciousSettings, MaliciousStatus, XrayMaliciousStatus } from "@sbom/shared";
 import { api } from "../../lib/api.ts";
-import { useUpdateMaliciousFeed, useUpdateMaliciousSettings } from "../../lib/mutations.ts";
+import { useRunXrayMaliciousCheck, useUpdateMaliciousFeed, useUpdateMaliciousSettings } from "../../lib/mutations.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../../lib/format.ts";
 import {
   Badge,
@@ -37,6 +37,7 @@ import {
 interface SettingsResponse {
   settings: MaliciousSettings;
   status: MaliciousStatus;
+  xray: XrayMaliciousStatus;
 }
 
 /**
@@ -59,7 +60,11 @@ export function AdminMaliciousPage() {
     refetchInterval: (query) =>
       // Polled only while something is actually moving, so an idle admin page is not a
       // permanent source of requests.
-      query.state.data?.status.refreshing || query.state.data?.status.sweeping ? 3000 : false,
+      query.state.data?.status.refreshing || query.state.data?.status.sweeping
+        ? 3000
+        : query.state.data?.xray.enabled && (query.state.data.xray.issuesWaiting ?? 0) > 0
+          ? 5000
+          : false,
   });
   const historyQuery = useQuery({
     queryKey: ["admin", "malicious", "history"],
@@ -69,6 +74,7 @@ export function AdminMaliciousPage() {
 
   const update = useUpdateMaliciousSettings();
   const refresh = useUpdateMaliciousFeed();
+  const xrayCheck = useRunXrayMaliciousCheck();
 
   const [intervalHours, setIntervalHours] = useState("6");
   const [feedUrl, setFeedUrl] = useState("");
@@ -76,6 +82,7 @@ export function AdminMaliciousPage() {
 
   const settings = settingsQuery.data?.settings;
   const status = settingsQuery.data?.status;
+  const xray = settingsQuery.data?.xray;
 
   useEffect(() => {
     if (!settings) return;
@@ -88,7 +95,7 @@ export function AdminMaliciousPage() {
   if (settingsQuery.error) {
     return <ErrorBanner error={settingsQuery.error} onRetry={() => void settingsQuery.refetch()} />;
   }
-  if (!settings || !status) return null;
+  if (!settings || !status || !xray) return null;
 
   const parsedRecipients = recipients
     .split(/[,\n]/)
@@ -245,6 +252,71 @@ export function AdminMaliciousPage() {
               Save
             </Button>
           </div>
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="JFrog Xray"
+          subtitle="Also report packages JFrog Xray identifies as malicious. Xray already checks every package during vulnerability scanning; this reads JFrog's malicious-package flag on the issues it returns."
+          actions={
+            settings.useXray && !xray.blockedBy ? (
+              <Button
+                disabled={xrayCheck.isPending || !settings.enabled}
+                onClick={() => xrayCheck.mutate()}
+              >
+                {xrayCheck.isPending ? "Starting…" : "Check now"}
+              </Button>
+            ) : undefined
+          }
+        />
+        <div className="space-y-3 p-4">
+          <Checkbox
+            checked={settings.useXray}
+            disabled={update.isPending || !settings.enabled || (!settings.useXray && xray.blockedBy !== null)}
+            onChange={(useXray) => update.mutate({ useXray })}
+            label="Use JFrog Xray to find malicious packages"
+          />
+          {!settings.useXray && xray.blockedBy ? (
+            <p className="text-xs text-text-faint">{xray.blockedBy} Switch it on under Admin → Vulnerability Scanning first.</p>
+          ) : null}
+          {settings.useXray && xray.blockedBy ? (
+            <p className="text-xs text-warn">Ticked, but not running: {xray.blockedBy}</p>
+          ) : null}
+          <FormError error={xrayCheck.error} />
+          {settings.useXray && !xray.blockedBy ? (
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
+              <div>
+                <dt className="text-text-faint">Xray issues checked</dt>
+                <dd className="text-text-base">{formatNumber(xray.issuesKnown)}</dd>
+              </div>
+              <div>
+                <dt className="text-text-faint">Waiting to be checked</dt>
+                <dd className="text-text-base">{formatNumber(xray.issuesWaiting)}</dd>
+              </div>
+              <div>
+                <dt className="text-text-faint">Flagged malicious</dt>
+                <dd className="text-text-base">{formatNumber(xray.issuesFlagged)}</dd>
+              </div>
+              <div>
+                <dt className="text-text-faint">Packages found</dt>
+                <dd className="text-text-base">{formatNumber(xray.findings)}</dd>
+              </div>
+            </dl>
+          ) : null}
+          {settings.useXray && xray.lastRun ? (
+            <p className={`text-xs ${xray.lastRun.error ? "text-warn" : "text-text-muted"}`}>
+              Last check {formatRelative(xray.lastRun.at)}
+              {xray.lastRun.error
+                ? `: stopped. ${xray.lastRun.error} Findings from earlier checks are kept.`
+                : `: ${formatNumber(xray.lastRun.looked)} issues looked up.`}
+            </p>
+          ) : null}
+          <p className="text-xs text-text-faint">
+            Each Xray issue is looked up once and again after a week, a few at a time. Findings
+            appear on the Malicious Packages page and in the email alerts, marked as reported by
+            JFrog Xray, and the issue keeps a Malicious badge in the vulnerability list.
+          </p>
         </div>
       </Card>
 

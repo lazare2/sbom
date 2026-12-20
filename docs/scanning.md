@@ -456,6 +456,16 @@ would fail it. `GRYPE_DB_VALIDATE_AGE=false` because Grype refuses to match agai
 database older than five days, and a stale database still produces useful findings; the
 age is reported prominently instead.
 
+### Speed of a sweep
+
+Packages are matched in batches (`GRYPE_BATCH_SIZE`, default 5,000). Grype, Trivy and OSV run one
+after another, because each holds its whole database in memory; JFrog Xray is a remote service and
+runs alongside them. Xray gets each batch as graph scans of at most 1,000 packages, sent a few at a
+time: **Requests at the same time** under the Xray connection, 1 to 8, default 2 (Xray is often
+shared with build pipelines). Packages in some project's current build are matched before packages
+only older builds hold, so after a database update what people look at is current first. The
+Scanners card shows, per scanner, the seconds per 1,000 packages over its recent batches.
+
 ### Database updates
 
 Automatic on a schedule (**default 3 hours**, editable in the panel, bounded 30 minutes to
@@ -665,6 +675,29 @@ Reports specify versions three ways, and all three are matched exactly:
 
 Withdrawn reports stop producing findings immediately - roughly 350 are retracted at any time - but
 the row is retained, because somebody may already have acted on it.
+
+### JFrog Xray as a second source
+
+When JFrog Xray is switched on under Vulnerability Scanning, an administrator can also tick
+**Use JFrog Xray to find malicious packages** (Admin → Security → Malicious Packages; off by
+default). Xray already checks every package during the vulnerability sweep, and a malicious package
+comes back like any other issue: an `XRAY-` id, no marker. JFrog's documented marker is the
+`malicious_package` field of the full issue record (`GET /xray/api/v2/events/{id}`), so:
+
+- every Xray issue id the sweep stored (the scanner's own id, and `XRAY-` aliases of an advisory
+  with a CVE) is looked up **once**, a few at a time (the parallel-requests setting), and again
+  after 7 days because JFrog can re-classify an issue. Nothing is asked per package;
+- only `malicious_package == "True"` counts. The words in a summary never do;
+- a flagged issue becomes a report (id `XRAY-...`, reported by `jfrog-xray`) and a finding on each
+  package Xray reported it for. An issue reached through an alias must also name the package;
+- the issue stays in the vulnerability list with a **malicious** badge.
+
+Each source keeps only its own rows (`malicious_package.origin`, `component_malicious.source`): the
+feed matcher never touches Xray's, and the reverse. Xray findings show, and alert, even when the
+OpenSSF feed has never been downloaded; the page then says only Xray looked. When Xray cannot be
+reached nothing is removed. Unticking the box withdraws Xray's reports and removes its findings;
+the looked-up verdicts are kept, so ticking it again needs no new lookups. The connection test also
+reads JFrog's own example, XRAY-189057 (the hijacked `coa`), and says whether it comes back flagged.
 
 ### Acknowledging a finding
 

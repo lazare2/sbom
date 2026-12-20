@@ -26,7 +26,7 @@ function actorOf(request: FastifyRequest): Actor {
  * admin.routes.ts.
  */
 export async function maliciousAdminRoutes(fastify: FastifyInstance): Promise<void> {
-  const { adminMalicious, malicious, maliciousFeed } = fastify.ctx;
+  const { adminMalicious, malicious, maliciousFeed, xrayMalicious, maliciousWorker } = fastify.ctx;
 
   /*
     Settings and status are readable here as well as on the public status route, because the
@@ -37,7 +37,14 @@ export async function maliciousAdminRoutes(fastify: FastifyInstance): Promise<vo
     return reply.send({
       settings: await adminMalicious.getSettings(),
       status: await malicious.status(),
+      xray: await xrayMalicious.status(),
     });
+  });
+
+  /** Run the Xray check at the next moment instead of waiting for its half-hourly turn. */
+  fastify.post("/xray-check", async (_request, reply) => {
+    maliciousWorker.requestXrayCheck();
+    return reply.status(202).send({ xray: await xrayMalicious.status() });
   });
 
   fastify.patch("/settings", async (request, reply) => {

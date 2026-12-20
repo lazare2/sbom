@@ -1,7 +1,7 @@
 import { open } from "node:fs/promises";
 import { XRAY_NAMING } from "./xray-coordinates.js";
 import type { FastifyBaseLogger } from "fastify";
-import type { VulnScanner, VulnScannerSettings, VulnScannerStatus, VulnDbUpdateOutcome } from "@sbom/shared";
+import type { VulnScanner, VulnScannerSettings, VulnScannerStatus, VulnScannerTiming, VulnDbUpdateOutcome } from "@sbom/shared";
 import { vulnScanners, VULN_SCANNER_LABELS } from "@sbom/shared";
 import type { ParsedFinding } from "./grype-output.js";
 import { mergeFindings } from "./merge.js";
@@ -86,6 +86,8 @@ export class CompositeScanner implements VulnerabilityScanner {
   private readonly suspended = new Map<VulnScanner, { until: number; reason: string }>();
   /** Consecutive failed matches per scanner, for the back-off. Cleared by a successful match. */
   private readonly failures = new Map<VulnScanner, number>();
+  /** Recent batch times per scanner, for the Scanners card: [packages, ms] pairs. */
+  private readonly timings = new Map<VulnScanner, { recent: Array<[number, number]>; batches: number; at: number }>();
 
   constructor(
     private readonly deps: {
@@ -159,6 +161,7 @@ export class CompositeScanner implements VulnerabilityScanner {
             path: state?.db.path ?? null,
           },
           updateSource: await this.deps.updateSources[name]().catch(() => null),
+          timing: this.timingOf(name),
         };
       }),
     );
@@ -328,6 +331,30 @@ export class CompositeScanner implements VulnerabilityScanner {
     return { ...result, message: `${VULN_SCANNER_LABELS[target]}: ${result.message}` };
   }
 
+  private recordTiming(name: VulnScanner, packages: number, ms: number): void {
+    const entry = this.timings.get(name) ?? { recent: [], batches: 0, at: 0 };
+    entry.recent.push([packages, ms]);
+    if (entry.recent.length > 20) entry.recent.shift();
+    entry.batches++;
+    entry.at = Date.now();
+    this.timings.set(name, entry);
+  }
+
+  private timingOf(name: VulnScanner): VulnScannerTiming | null {
+    const entry = this.timings.get(name);
+    const last = entry?.recent.at(-1);
+    if (!entry || !last) return null;
+    const packages = entry.recent.reduce((n, [p]) => n + p, 0);
+    const ms = entry.recent.reduce((n, [, m]) => n + m, 0);
+    return {
+      lastBatchPackages: last[0],
+      lastBatchSeconds: Math.round(last[1] / 100) / 10,
+      secondsPer1000: packages > 0 ? Math.round((ms / packages) * 10) / 10 : 0,
+      batches: entry.batches,
+      at: new Date(entry.at).toISOString(),
+    };
+  }
+
   async match(packages: readonly ScannablePackage[]): Promise<MatchResult> {
     const submittedComponentIds = packages.map((p) => p.componentId);
     const usable = await this.usable();
@@ -338,23 +365,70 @@ export class CompositeScanner implements VulnerabilityScanner {
 
     const collected: ParsedFinding[] = [];
     let unmappedFindings = 0;
-    // One after another rather than in parallel: each holds its whole database in memory.
-    for (const state of usable) {
-      try {
-        const result = await state.scanner.match(packages);
-        collected.push(...result.findings.map((f) => ({ ...f, source: state.name })));
-        unmappedFindings += result.unmappedFindings;
-        this.failures.delete(state.name);
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        const failures = (this.failures.get(state.name) ?? 0) + 1;
-        this.failures.set(state.name, failures);
-        const pause = Math.min(SUSPEND_MAX_MS, SUSPEND_MS * 2 ** (failures - 1));
-        this.suspended.set(state.name, { until: Date.now() + pause, reason: reason.slice(0, 300) });
-        this.invalidate();
-        this.deps.logger.warn({ scanner: state.name, err }, "scanner failed during a match; suspended, batch abandoned");
-        throw new Error(`${VULN_SCANNER_LABELS[state.name]} failed while matching: ${reason}`);
+    const runOne = async (state: MemberState) => {
+      const started = Date.now();
+      const result = await state.scanner.match(packages);
+      this.recordTiming(state.name, packages.length, Date.now() - started);
+      if (result.unmappedFindings > 0) {
+        this.deps.logger.warn(
+          { scanner: state.name, unmapped: result.unmappedFindings, batch: packages.length },
+          `${VULN_SCANNER_LABELS[state.name]} reported findings that could not be tied to a package in the batch`,
+        );
       }
+      return result;
+    };
+    /*
+      The local scanners one after another: each holds its whole database in memory. Xray is a
+      remote service holding nothing here, so it runs alongside them; the batch takes as long
+      as the slower of the two instead of their sum.
+    */
+    const local = usable.filter((s) => s.name !== "xray");
+    const remote = usable.filter((s) => s.name === "xray");
+    const outcomes: Array<{ state: MemberState; result?: MatchResult; error?: unknown }> = [];
+    let localFailed = false;
+    const localChain = (async () => {
+      for (const state of local) {
+        if (localFailed) break;
+        try {
+          outcomes.push({ state, result: await runOne(state) });
+        } catch (error) {
+          localFailed = true;
+          outcomes.push({ state, error });
+        }
+      }
+    })();
+    const remoteRuns = remote.map(async (state) => {
+      try {
+        outcomes.push({ state, result: await runOne(state) });
+      } catch (error) {
+        outcomes.push({ state, error });
+      }
+    });
+    await Promise.all([localChain, ...remoteRuns]);
+
+    // In the order the scanners are listed, so merging does not depend on which finished first.
+    outcomes.sort((a, b) => usable.indexOf(a.state) - usable.indexOf(b.state));
+    const failed = outcomes.filter((o) => o.error !== undefined);
+    for (const { state, error } of failed) {
+      const reason = error instanceof Error ? error.message : String(error);
+      const failures = (this.failures.get(state.name) ?? 0) + 1;
+      this.failures.set(state.name, failures);
+      const pause = Math.min(SUSPEND_MAX_MS, SUSPEND_MS * 2 ** (failures - 1));
+      this.suspended.set(state.name, { until: Date.now() + pause, reason: reason.slice(0, 300) });
+      this.deps.logger.warn({ scanner: state.name, err: error }, "scanner failed during a match; suspended, batch abandoned");
+    }
+    for (const { state, result } of outcomes) {
+      if (!result) continue;
+      // A scanner that answered is cleared even when another failed: its own back-off restarts.
+      this.failures.delete(state.name);
+      collected.push(...result.findings.map((f) => ({ ...f, source: state.name })));
+      unmappedFindings += result.unmappedFindings;
+    }
+    if (failed.length > 0) {
+      this.invalidate();
+      const first = failed[0]!;
+      const reason = first.error instanceof Error ? first.error.message : String(first.error);
+      throw new Error(`${VULN_SCANNER_LABELS[first.state.name]} failed while matching: ${reason}`);
     }
 
     const names = [...new Set(collected.flatMap((f) => [f.vulnerabilityId, ...f.aliases]))];

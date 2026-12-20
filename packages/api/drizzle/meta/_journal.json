@@ -330,6 +330,13 @@
       "when": 1797796950164,
       "tag": "0046_compiled_programs",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797798430356,
+      "tag": "0047_xray_malicious",
+      "breakpoints": true
     }
   ]
 }

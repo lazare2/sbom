@@ -243,6 +243,54 @@ describe("large batches", () => {
     expect(result.submittedComponentIds).toHaveLength(2 * XRAY_CHUNK + 500);
   });
 
+  it("sends the administrator's number of scans at a time, never more", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const scanner = new XrayScanner(
+      { baseUrl: "https://xray.example.org", username: "u", token: "t", allowSelfSigned: false },
+      {
+        logger,
+        parallel: 2,
+        assessmentEpoch: EPOCH,
+        client: {
+          version: async () => "3",
+          scanGraph: async () => {
+            inFlight++;
+            most = Math.max(most, inFlight);
+            await new Promise((r) => setTimeout(r, 10));
+            inFlight--;
+            return EMPTY;
+          },
+        } as unknown as XrayClient,
+      },
+    );
+    const result = await scanner.match(many(5 * XRAY_CHUNK));
+    expect(most).toBe(2);
+    expect(result.submittedComponentIds).toHaveLength(5 * XRAY_CHUNK);
+  });
+
+  it("stops sending the rest once a parallel scan fails", async () => {
+    let calls = 0;
+    const scanner = new XrayScanner(
+      { baseUrl: "https://xray.example.org", username: "u", token: "t", allowSelfSigned: false },
+      {
+        logger,
+        parallel: 2,
+        assessmentEpoch: EPOCH,
+        client: {
+          version: async () => "3",
+          scanGraph: async () => {
+            calls++;
+            await new Promise((r) => setTimeout(r, 5));
+            throw new XrayError("denied", "auth", 403);
+          },
+        } as unknown as XrayClient,
+      },
+    );
+    await expect(scanner.match(many(6 * XRAY_CHUNK))).rejects.toThrow("denied");
+    expect(calls).toBe(2);
+  });
+
   it("splits a scan that times out and keeps every finding", async () => {
     const sizes: number[] = [];
     const scanner = scannerWithClient(async (coords) => {

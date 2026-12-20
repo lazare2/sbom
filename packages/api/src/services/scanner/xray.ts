@@ -55,6 +55,8 @@ export class XrayScanner implements VulnerabilityScanner {
     private readonly deps: {
       logger: FastifyBaseLogger;
       client?: XrayClient;
+      /** Graph scans sent at the same time; the administrator's setting, default 2. */
+      parallel?: number;
       /**
        * The data set this scanner is matching against, as a timestamp.
        *
@@ -255,8 +257,9 @@ export class XrayScanner implements VulnerabilityScanner {
   }
 
   /**
-   * Sends the coordinates as several graph scans of at most `XRAY_CHUNK` each, one after
-   * another, and gathers what they report.
+   * Sends the coordinates as several graph scans of at most `XRAY_CHUNK` each, `parallel` at
+   * a time (the administrator's setting, default 2: Xray is usually shared with CI), and
+   * gathers what they report.
    *
    * The sweep hands over thousands of packages at once (its batch is sized for Grype). One
    * graph scan of all of them can outlast the client's wait on a busy Xray, or one returning
@@ -266,10 +269,25 @@ export class XrayScanner implements VulnerabilityScanner {
    * joined without double counting.
    */
   private async scanInChunks(coordinates: readonly string[]): Promise<XrayVulnerability[]> {
+    const chunks: string[][] = [];
+    for (let i = 0; i < coordinates.length; i += XRAY_CHUNK) chunks.push(coordinates.slice(i, i + XRAY_CHUNK));
     const out: XrayVulnerability[] = [];
-    for (let i = 0; i < coordinates.length; i += XRAY_CHUNK) {
-      out.push(...(await this.scanOrSplit(coordinates.slice(i, i + XRAY_CHUNK))));
-    }
+    let next = 0;
+    let failed = false;
+    const worker = async () => {
+      // A failed chunk abandons the batch: the other worker stops rather than send the rest.
+      while (!failed && next < chunks.length) {
+        const chunk = chunks[next++]!;
+        try {
+          out.push(...(await this.scanOrSplit(chunk)));
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
+      }
+    };
+    const parallel = Math.max(1, Math.min(chunks.length, this.deps.parallel ?? 1));
+    await Promise.all(Array.from({ length: parallel }, worker));
     return out;
   }
 

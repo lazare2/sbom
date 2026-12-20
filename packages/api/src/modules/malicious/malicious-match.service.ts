@@ -206,6 +206,7 @@ export class MaliciousMatchService {
       SELECT id, ecosystem, normalized_name, match_mode, affected_versions, version_ranges
       FROM malicious_package
       WHERE withdrawn_at IS NULL
+        AND origin = 'ossf'
         AND (ecosystem, normalized_name) IN (${sql.join(pairs, sql`, `)})
     `);
 
@@ -270,6 +271,7 @@ export class MaliciousMatchService {
       const gone = await this.deps.db.execute<Row<{ component_id: number }>>(sql`
         DELETE FROM component_malicious
         WHERE component_id = ANY(${sql.param(ids)}::bigint[])
+          AND source = 'ossf'
         RETURNING component_id
       `);
       return rowsOf(gone).length;
@@ -281,6 +283,7 @@ export class MaliciousMatchService {
       )
       DELETE FROM component_malicious cm
       WHERE cm.component_id = ANY(${sql.param(ids)}::bigint[])
+        AND cm.source = 'ossf'
         AND NOT EXISTS (
           SELECT 1 FROM survivor s
           WHERE s.component_id = cm.component_id

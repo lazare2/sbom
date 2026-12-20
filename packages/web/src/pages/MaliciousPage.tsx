@@ -141,8 +141,13 @@ export function MaliciousPage() {
     );
   }
 
-  /* Enabled but nothing downloaded yet is also not a clean bill of health. */
-  if (status.data?.feedBuiltAt === null) {
+  /*
+    Enabled but nothing downloaded yet is also not a clean bill of health -- unless JFrog Xray
+    is checking, in which case its findings are shown and the subtitle says only Xray looked.
+  */
+  const feedBuiltAt = status.data?.feedBuiltAt ?? null;
+  const xrayActive = status.data?.xrayActive === true;
+  if (feedBuiltAt === null && !xrayActive) {
     return (
       <>
         <PageHeader title="Malicious Packages" subtitle="Awaiting the first feed download." />
@@ -164,8 +169,18 @@ export function MaliciousPage() {
         title="Malicious Packages"
         subtitle={
           <>
-            Matched against {formatNumber(status.data?.reportCount ?? 0)} reports from the OpenSSF
-            malicious-packages feed, built {formatRelative(status.data!.feedBuiltAt!)}.{" "}
+            {feedBuiltAt ? (
+              <>
+                Matched against {formatNumber(status.data?.reportCount ?? 0)} reports from the OpenSSF
+                malicious-packages feed, built {formatRelative(feedBuiltAt)}
+                {xrayActive ? ", and checked by JFrog Xray" : ""}.{" "}
+              </>
+            ) : (
+              <>
+                Checked by JFrog Xray only: the OpenSSF feed has not been downloaded yet, so its
+                reports are not included.{" "}
+              </>
+            )}
             {status.data?.coverage && status.data.coverage.pending > 0 ? (
               <strong className="text-warn">
                 {formatNumber(status.data.coverage.pending)} packages still to check.
@@ -263,7 +278,9 @@ export function MaliciousPage() {
             }
             hint={
               state.presence === "all" && !debounced
-                ? `Nothing in the estate matches the ${formatNumber(status.data?.reportCount ?? 0)} reports in the feed as of ${formatDateTime(status.data!.feedBuiltAt!)}. These feeds are reactive, so a package published in the last few hours may not be in them yet.`
+                ? feedBuiltAt
+                  ? `Nothing in the estate matches the ${formatNumber(status.data?.reportCount ?? 0)} reports in the feed as of ${formatDateTime(feedBuiltAt)}${xrayActive ? ", and JFrog Xray flags nothing" : ""}. These feeds are reactive, so a package published in the last few hours may not be in them yet.`
+                  : "JFrog Xray flags nothing in the estate. The OpenSSF feed has not been downloaded, so its reports were not checked."
                 : "Try widening the filter."
             }
           />
@@ -406,7 +423,8 @@ export function MaliciousPage() {
         >
           OpenSSF malicious-packages
         </a>{" "}
-        feed (Apache-2.0), pooled from GitHub, Amazon Inspector, Checkmarx and others. Coverage is
+        feed (Apache-2.0), pooled from GitHub, Amazon Inspector, Checkmarx and others
+        {xrayActive ? ", and from JFrog Xray (reported by jfrog-xray)" : ""}. Coverage is
         reactive: a package published in the last few hours may not be reported yet, so an empty
         result is not proof of safety.{" "}
         <Link to="/vulnerabilities" className="text-accent hover:underline">
