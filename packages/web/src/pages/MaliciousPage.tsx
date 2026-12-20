@@ -331,7 +331,7 @@ export function MaliciousPage() {
                 <tbody>
                   {findings.data?.items.map((finding) => (
                     <Tr key={finding.id}>
-                      <Td>
+                      <Td stacked>
                         <button
                           type="button"
                           onClick={() => setOpenFinding(finding.id)}
@@ -339,10 +339,10 @@ export function MaliciousPage() {
                         >
                           {finding.packageName}
                         </button>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs text-text-faint"><Mono>{finding.id}</Mono></span>
+                        <div className="mt-0.5 text-[11px] text-text-faint">
+                          <Mono>{finding.id}</Mono>
                           {finding.observedVersions.length > 0 ? (
-                            <span className="text-xs text-text-faint">
+                            <span className="ml-1.5">
                               {finding.observedVersions.slice(0, 3).join(", ")}
                               {finding.observedVersions.length > 3
                                 ? ` +${finding.observedVersions.length - 3}`
@@ -352,7 +352,7 @@ export function MaliciousPage() {
                         </div>
                       </Td>
                       <Td className="text-text-muted">{finding.ecosystem}</Td>
-                      <Td>
+                      <Td stacked>
                         <CorroborationBadge
                           corroboration={finding.corroboration}
                           sources={finding.sources}

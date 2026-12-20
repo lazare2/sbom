@@ -1268,6 +1268,10 @@ const ONE_LINE_CELL =
   "[&_:is(div,p,ul,ol,li):not(.flex,.inline-flex,[hidden])]:inline [&_.flex:not([hidden])]:inline-flex [&_.flex-col]:!flex-row [&_.flex-col]:!items-center [&_.flex-wrap]:flex-nowrap " +
   "[&_:is(div,p,li)+:is(div,p,ul,li)]:ml-1.5 [&_:is(div,p,ul,li)]:!mt-0 [&_:is(div,p)]:align-middle";
 
+/** Two or more lines, each one line long and cut with "..." where the column is narrower. */
+const STACKED_CELL =
+  "max-w-0 [[data-measuring]_&]:max-w-none overflow-hidden [&>*]:block [&>*]:max-w-full [&>*]:truncate";
+
 /** Sets a hover title with the cell's full text, only when the cell is actually cut. */
 function showFullTextWhenCut(e: React.MouseEvent<HTMLElement>) {
   const el = e.currentTarget;
@@ -1338,8 +1342,14 @@ export function Td({
   detail,
   detailLabel,
   rowSpan,
+  stacked = false,
 }: {
   children: ReactNode;
+  /**
+   * A name with a smaller line under it (an id, versions). Each line is still cut with "...",
+   * but the lines stay stacked instead of being pulled onto one line.
+   */
+  stacked?: boolean;
   align?: "left" | "right" | "center";
   className?: string;
   title?: string;
@@ -1359,7 +1369,7 @@ export function Td({
       data-detail-label={detailLabel}
       onMouseEnter={title || fullText ? undefined : showFullTextWhenCut}
       rowSpan={rowSpan}
-      className={`border-b border-border-base px-3 py-2 ${rowSpan && rowSpan > 1 ? "align-middle" : ""} ${fullText ? "[overflow-wrap:anywhere]" : `h-10 ${ONE_LINE_CELL}`} ${alignClass} ${className}`}
+      className={`border-b border-border-base px-3 py-2 ${rowSpan && rowSpan > 1 ? "align-middle" : ""} ${fullText ? "[overflow-wrap:anywhere]" : stacked ? STACKED_CELL : `h-10 ${ONE_LINE_CELL}`} ${alignClass} ${className}`}
     >
       {children}
     </td>
