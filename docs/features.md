@@ -334,6 +334,10 @@ Two things this deliberately does not claim:
   reporting `busybox` and `bash` as "the runtime" would bury the one fact worth
   surfacing. A library merely *named* `node` is not the interpreter either - only
   binary-cataloged components are considered.
+- **PHP is found under several names.** The official images hold `php-cli`, `php-fpm` and the
+  Apache module `libphp`; all three are the PHP runtime.
+- **Programs found as files count with the runtime image** (curl, openssl or a PHP extension
+  compiled into the image), never with the application's dependencies.
 
 `component.kind` records whether a row is a `library`, the `os`, or a `runtime`.
 All three stay searchable - "which images carry nginx" is a real question - but

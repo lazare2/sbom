@@ -91,6 +91,12 @@ describe("detectPlatform", () => {
     expect(detectPlatform([binary("nodejs", "22.11.0")]).runtimes[0]?.name).toBe("node");
   });
 
+  it("reports PHP under each name Syft gives it in the official images", () => {
+    // php:8.3-apache holds php-cli and libphp, php:8.3-fpm php-cli and php-fpm: one runtime.
+    const result = detectPlatform([binary("php-cli", "8.3.35"), binary("libphp", "8.3.35"), binary("php-fpm", "8.3.35")]);
+    expect(result.runtimes).toEqual([{ name: "php", version: "8.3.35" }]);
+  });
+
   it("ignores a LIBRARY named like a runtime", () => {
     // An npm package literally called "node" is a dependency in someone's tree,
     // not the interpreter. Treating it as the runtime would report a Java

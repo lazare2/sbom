@@ -122,6 +122,24 @@ const BINARY_NAMES: Record<string, string> = {
   sqlite: "sqlite",
   zlib: "zlib",
   openssl: "openssl",
+  /*
+    Added 2026-12-20 (probe round 3 on the owner's Xray 3.150, names checked against Syft 1.57
+    on the official images). PHP is found as php-cli, php-fpm and libphp (whose purl names it
+    php); Xray knows it only as php. Not added: perl, mysql and mariadb (their official images
+    install them as OS packages, so Syft's file names could not be confirmed), bash, glibc and
+    git (OS packages in practice), and .NET (Xray matched it under no name).
+    No XRAY_NAMING bump: only programs found as files are affected, and migration 0046 queues
+    exactly those again instead of the whole estate.
+  */
+  php: "php",
+  "php-cli": "php",
+  "php-fpm": "php",
+  libphp: "php",
+  httpd: "httpd",
+  haproxy: "haproxy",
+  memcached: "memcached",
+  ruby: "ruby",
+  erlang: "erlang",
 };
 
 /** `ubuntu-22.04` -> { id: "ubuntu", release: "22.04" }. */

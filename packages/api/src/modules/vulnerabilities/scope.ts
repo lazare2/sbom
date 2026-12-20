@@ -2,6 +2,7 @@ import { instanceInScope, type ReadScope } from "../environments/environment.ser
 import { sql, type SQL } from "drizzle-orm";
 import {
   osPackageEcosystems,
+  programFileEcosystems,
   severitiesForBuckets,
   type DashboardSeverityBucket,
   type VulnScope,
@@ -32,7 +33,7 @@ import {
 /** Expression assumed to be available as `c` (the component table alias). */
 export const BASE_IMAGE_PREDICATE: SQL = sql`(
   c.kind IN ('os', 'runtime')
-  OR lower(c.ecosystem) = ANY(${sql.param([...osPackageEcosystems])}::text[])
+  OR lower(c.ecosystem) = ANY(${sql.param([...osPackageEcosystems, ...programFileEcosystems])}::text[])
 )`;
 
 export const APP_DEPENDENCY_PREDICATE: SQL = sql`NOT ${BASE_IMAGE_PREDICATE}`;

@@ -151,6 +151,23 @@ describe("the action plan", () => {
     expect(base.title).toBe("Move to a newer release of the runtime image (Debian GNU/Linux 12 (bookworm))");
     expect(base.urgency).toBe("now"); // used in real attacks
     expect(base.where).toContain("registry/payments:1.4");
+    // Only distribution packages here: no program version to name.
+    expect(base.reason).not.toContain("or newer");
+  });
+
+  it("names the version a compiled-in program must reach in the new image", () => {
+    // PHP compiled into php:8.3-apache, as Grype reports it by CPE: fixes on every PHP line.
+    const php = (fixVersions: string[], name = "php-cli") =>
+      finding({ name, version: "8.3.35", ecosystem: "generic", purl: `pkg:generic/${name}@8.3.35`, origin: "os", fixVersions });
+    const rows = [
+      php(["8.3.37", "8.4.28", "8.5.13"]),
+      php(["8.3.36", "8.4.27"]),
+      php(["8.3.37"], "libphp"),
+      finding({ name: "openssl", version: "3.0.13-1", ecosystem: "deb", origin: "os", fixVersions: ["3.0.15-1"] }),
+    ];
+    const base = buildActionPlan(rows, { osPretty: "Debian GNU/Linux 12 (bookworm)", imageRef: null }).find((i) => i.key === "base-image")!;
+    expect(base.clears).toBe(4);
+    expect(base.reason).toContain("The new image must have PHP 8.3.37 (now 8.3.35) or newer.");
   });
 
   it("ends with what has no fix yet, which is never urgent", () => {

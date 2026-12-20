@@ -71,6 +71,17 @@ How it works:
 | OSV.dev | `osv-vulnerabilities.storage.googleapis.com` (one archive per ecosystem; not the malicious-package feed's address, which is GitHub) | `/data/osv-db`, ~1 GB |
 | JFrog Xray | your Xray server | none |
 
+**Programs compiled into an image** (the official PHP, Node, Python and httpd images build them
+from source) have no package manager entry. Syft finds them as files and records them as
+`pkg:generic/php-cli@8.3.35` with a CPE (`cpe:2.3:a:php:php:8.3.35:...`). Grype matches such a
+program only by its CPE, so the CPE is sent for these and only these (`cpeForGrype` in
+`grype-output.ts`): packages with a real ecosystem match exactly by package address, and a
+guessed CPE there brings false matches. Trivy and OSV cannot match them at all; Xray can for the
+names it knows. CPE matching uses NVD's data inside Grype's own database (no extra download), and
+waits for NVD: a new flaw appears once NVD has recorded which versions it affects, days to weeks
+after it is published. PHP installed from Debian or Alpine packages is matched by the
+distribution's advisories at once. These programs count with the runtime image.
+
 Two measured exclusions keep the merged set fast and honest:
 
 - **Ubuntu is not sent to OSV** (`OSV_SKIP_DISTROS`). OSV's Ubuntu archive is about 800 MB,
@@ -111,10 +122,10 @@ named stay **not checked** by Xray.
 | Python, Ruby | `pypi://flask-cors:v`, `rubygems://rack:v` | underscores become dashes |
 | Go standard library | `go://github.com/golang/go:1.20.0` | |
 | Conan, Dart, Swift | `conan://name:v`, `pub://name:v`, `swift://github.com/owner/name:v` | |
-| Programs found as files | `cpp://nodejs:16.13.0` | Node, Java (OpenJDK), Python, curl, nginx, busybox, redis, PostgreSQL, SQLite, zlib, OpenSSL |
+| Programs found as files | `cpp://nodejs:16.13.0`, `cpp://php:8.3.35` | Node, Java (OpenJDK), Python, PHP (`php-cli`, `php-fpm`, `libphp`), Apache httpd, HAProxy, memcached, Ruby, Erlang, curl, nginx, busybox, redis, PostgreSQL, SQLite, zlib, OpenSSL |
 
 **Not checked by Xray:** Fedora, Photon and Mariner packages, Conda, CocoaPods, Hex, CRAN and
-Bower, and other programs found as files; they matched nothing in any form. The epoch matters:
+Bower, .NET, and other programs found as files; they matched nothing in any form. The epoch matters:
 without it Xray compares against epoch 0 and reports fixed versions as affected.
 
 `scripts/xray-probe.py` repeats the test against any Xray: it sends only public, known-vulnerable

@@ -411,4 +411,24 @@ describe("buildScanDocument", () => {
     const doc = JSON.parse(buildScanDocument([]));
     expect(doc.components).toEqual([]);
   });
+
+  it("sends the CPE for a program found as a file, and only for one", () => {
+    // PHP compiled into php:8.3-cli: Grype found nothing without the CPE, 15 CVEs with it.
+    const cpe = "cpe:2.3:a:php:php:8.3.35:*:*:*:*:*:*:*";
+    const doc = JSON.parse(
+      buildScanDocument([
+        { componentId: 1, name: "php-cli", version: "8.3.35", purl: "pkg:generic/php-cli@8.3.35", ecosystem: "generic", cpe },
+        { componentId: 2, name: "node", version: "22.1.0", purl: null, ecosystem: "binary", cpe: "cpe:2.3:a:nodejs:node.js:22.1.0:*:*:*:*:*:*:*" },
+        // A real ecosystem matches exactly by purl; a guessed CPE would only add false matches.
+        { componentId: 3, name: "lodash", version: "4.17.21", purl: "pkg:npm/lodash@4.17.21", ecosystem: "npm", cpe: "cpe:2.3:a:lodash:lodash:4.17.21:*:*:*:*:*:*:*" },
+        { componentId: 4, name: "libc6", version: "2.36-9", purl: "pkg:deb/debian/libc6@2.36-9?distro=debian-12", ecosystem: "deb", cpe: "cpe:2.3:a:libc6:libc6:2.36-9:*:*:*:*:*:*:*" },
+        // A program with no CPE, or something that is not one, sends nothing.
+        { componentId: 5, name: "tool", version: "1.0", purl: "pkg:generic/tool@1.0", ecosystem: "generic", cpe: null },
+        { componentId: 6, name: "tool2", version: "1.0", purl: "pkg:generic/tool2@1.0", ecosystem: "generic", cpe: "  " },
+      ]),
+    );
+    expect(doc.components[0].cpe).toBe(cpe);
+    expect(doc.components[1].cpe).toBe("cpe:2.3:a:nodejs:node.js:22.1.0:*:*:*:*:*:*:*");
+    for (const i of [2, 3, 4, 5]) expect(doc.components[i]).not.toHaveProperty("cpe");
+  });
 });

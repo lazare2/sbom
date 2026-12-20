@@ -22,6 +22,7 @@ Usage:
     python xray-probe.py --url https://artifactory.example.com --user svc-sbom
     python xray-probe.py --url https://... --ca-file corp-root.pem --report xray-probe.json
     python xray-probe.py --url https://... --round 1     # the first round again
+    python xray-probe.py --url https://... --round 3     # PHP and other compiled-in programs
 
 Round 2 is the default. It also sends two large scan requests (1,000 and 5,000 made-up
 package names that cannot exist) to see how much one request may hold; --skip-batch leaves
@@ -293,6 +294,58 @@ ROUND2 = {
     ],
 }
 
+# Round 3: programs compiled into images that the platform does not send to Xray yet (PHP
+# above all), each under the names Syft gives them and the names Xray might use. Old versions
+# with many published advisories, so "0" means "name not recognised".
+ROUND3 = {
+    "php (old version)": [
+        ("cpp://php:7.4.3", "php"),
+        ("cpp://php:php:7.4.3", "vendor:name"),
+        ("cpp://php-cli:7.4.3", "Syft's name for the php program"),
+        ("cpp://php-fpm:7.4.3", "Syft's name for php-fpm"),
+        ("cpp://libphp:7.4.3", "Syft's name for the Apache module"),
+        ("generic://php:7.4.3", "generic"),
+    ],
+    "apache httpd": [
+        ("cpp://httpd:2.4.41", "Syft's name"),
+        ("cpp://apache:http_server:2.4.41", "vendor:name as in NVD"),
+        ("cpp://http_server:2.4.41", "NVD product name"),
+        ("cpp://apache2:2.4.41", "Debian's name"),
+    ],
+    "ruby runtime": [("cpp://ruby:2.7.0", "ruby")],
+    "perl runtime": [("cpp://perl:5.30.0", "perl")],
+    "haproxy": [("cpp://haproxy:2.0.0", "haproxy")],
+    "memcached": [("cpp://memcached:1.5.0", "memcached")],
+    "mysql / mariadb": [
+        ("cpp://mysql:8.0.20", "mysql"),
+        ("cpp://mariadb:10.4.0", "mariadb"),
+    ],
+    "erlang/otp": [
+        ("cpp://erlang:23.0", "erlang"),
+        ("cpp://erlang/otp:23.0", "erlang/otp"),
+        ("cpp://otp:23.0", "otp"),
+    ],
+    ".net runtime": [
+        ("cpp://dotnet:6.0.0", "dotnet"),
+        ("cpp://.net:6.0.0", ".net"),
+        ("nuget://Microsoft.NETCore.App:6.0.0", "runtime as a NuGet name"),
+        ("cpp://aspnetcore:6.0.0", "aspnetcore"),
+    ],
+    "bash / glibc / git": [
+        ("cpp://bash:4.4", "bash"),
+        ("cpp://glibc:2.31", "glibc"),
+        ("cpp://git:2.25.0", "git"),
+    ],
+}
+
+# Round 3, part two: does Xray already know the PHP flaws fixed on 17 December 2026? PHP
+# versions just below the fixes, under every name, and the five critical CVEs to look for.
+FRESH_PHP = [
+    "cpp://php:8.3.35", "cpp://php:php:8.3.35", "cpp://php-cli:8.3.35",
+    "cpp://php:8.4.11", "cpp://php:php:8.4.11",
+]
+FRESH_PHP_CVES = ["CVE-2026-151070", "CVE-2026-128988", "CVE-2026-151113", "CVE-2026-150630", "CVE-2026-150691"]
+
 # Packages for the request-size test: names that cannot exist, so they find nothing and say
 # nothing about anyone. Two known-vulnerable packages ride along to show the scan still works.
 BATCH_SIZES = (1000, 5000)
@@ -397,6 +450,42 @@ def graph_scan(x, ids):
         time.sleep(POLL_S)
 
 
+def fresh_php(x, out):
+    """Which CVEs Xray reports for PHP versions just below the December 2026 fixes."""
+    print("\n== Does Xray know the PHP flaws fixed on 17 December 2026? ==")
+    body = {"component_id": "xray-probe://fresh-php", "nodes": [{"component_id": c} for c in FRESH_PHP]}
+    status, started = x.call("POST", "xray/api/v1/scan/graph?scan_type=dependency", body)
+    if status not in (200, 201, 202) or not isinstance(started, dict) or not started.get("scan_id"):
+        print("  graph scan refused (HTTP %d): %s" % (status, short(started)))
+        out["fresh_php"] = {"error": status}
+        return
+    deadline = time.time() + SCAN_TIMEOUT_S
+    while True:
+        status, result = x.call("GET", f"xray/api/v1/scan/graph/{started['scan_id']}?include_vulnerabilities=true")
+        state = (result.get("status") or "").lower() if isinstance(result, dict) else ""
+        if status in (200, 202) and state in ("", "completed", "done"):
+            break
+        if status not in (200, 202) or state not in ("pending", "scanning", "in_progress") or time.time() > deadline:
+            print("  graph scan failed (HTTP %d, %r)" % (status, state))
+            out["fresh_php"] = {"error": status}
+            return
+        time.sleep(POLL_S)
+    found = {c: set() for c in FRESH_PHP}
+    for vuln in result.get("vulnerabilities") or []:
+        ids = {(cve.get("cve") or "") for cve in vuln.get("cves") or []} - {""}
+        ids.add(vuln.get("issue_id") or "")
+        for comp in (vuln.get("components") or {}):
+            if comp in found:
+                found[comp] |= ids - {""}
+    rows = {}
+    for comp, ids in found.items():
+        december = [c for c in FRESH_PHP_CVES if c in ids]
+        print(f"  {comp:<24} {len([i for i in ids if i.startswith('CVE-')]):>3} CVEs; "
+              f"December criticals known: {len(december)}/5 {december}")
+        rows[comp] = {"cves": len(ids), "december_criticals": december}
+    out["fresh_php"] = rows
+
+
 def cves_by_component(x, ids):
     """JFrog's 'Find CVEs by Component'. Returns {id: number of CVEs or error text}."""
     status, body = x.call("POST", "xray/api/v1/component/searchCvesByComponents", {"components_id": ids})
@@ -474,8 +563,9 @@ def main():
     p.add_argument("--insecure", action="store_true", help="Do not check the server's certificate. Avoid; prefer --ca-file.")
     p.add_argument("--report", help="Also write the results to this JSON file (no address, no token).")
     p.add_argument("--only", help="Test only these package types, comma-separated (e.g. debian,ubuntu,rpm).")
-    p.add_argument("--round", type=int, choices=(1, 2), default=2,
-                   help="1 = the basic formats (already run), 2 = releases, names, runtimes, request size (default).")
+    p.add_argument("--round", type=int, choices=(1, 2, 3), default=2,
+                   help="1 = the basic formats (already run), 2 = releases, names, runtimes, request size (default), "
+                        "3 = PHP and other programs compiled into images, and the December 2026 PHP flaws.")
     p.add_argument("--skip-batch", action="store_true", help="Skip the request-size test (round 2).")
     args = p.parse_args()
 
@@ -492,7 +582,7 @@ def main():
     if args.round == 1:
         discover(x, out)
 
-    pool = CANDIDATES if args.round == 1 else ROUND2
+    pool = {1: CANDIDATES, 2: ROUND2, 3: ROUND3}[args.round]
     types = pool
     if args.only:
         wanted = [w.strip().lower() for w in args.only.split(",")]
@@ -540,6 +630,9 @@ def main():
 
     if args.round == 2 and not args.skip_batch and not args.only:
         batch_test(x, out)
+
+    if args.round == 3:
+        fresh_php(x, out)
 
     if args.report:
         with open(args.report, "w", encoding="utf-8") as fh:

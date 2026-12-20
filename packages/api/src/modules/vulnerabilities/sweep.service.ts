@@ -415,9 +415,10 @@ export class SweepService {
         version: string | null;
         purl: string | null;
         ecosystem: string;
+        cpe: string | null;
       }>
     >(sql`
-      SELECT c.id, c.name, c.version, c.purl, c.ecosystem
+      SELECT c.id, c.name, c.version, c.purl, c.ecosystem, c.cpe
       FROM component c
       WHERE ${this.pendingPredicate(watermark, provider)}
       ORDER BY c.id
@@ -431,6 +432,7 @@ export class SweepService {
       version: row.version,
       purl: row.purl,
       ecosystem: row.ecosystem,
+      cpe: row.cpe,
     }));
   }
 

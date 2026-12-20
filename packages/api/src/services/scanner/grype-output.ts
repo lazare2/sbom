@@ -485,6 +485,29 @@ export interface ScannablePackage {
   version: string | null;
   purl: string | null;
   ecosystem: string;
+  /**
+   * The CPE Syft recorded, if any. Sent to Grype only for programs found as plain files (see
+   * `cpeForGrype`); optional so callers that build packages by hand need not supply it.
+   */
+  cpe?: string | null;
+}
+
+/**
+ * The CPE to hand Grype for a package, or undefined.
+ *
+ * Only for programs Syft found as plain files (`pkg:generic/...`, ecosystem `generic` or
+ * `binary`): PHP, Node, nginx and the like compiled into an image. Grype matches those by CPE
+ * alone, and without one it reported nothing (PHP 8.3.35: 0 findings, 15 with the CPE).
+ * Packages with a real ecosystem (npm, Maven, deb, apk...) match exactly by purl, and adding a
+ * guessed CPE to them would only bring false matches, so they never get one.
+ */
+export function cpeForGrype(pkg: ScannablePackage): string | undefined {
+  const cpe = pkg.cpe?.trim();
+  if (!cpe || !cpe.startsWith("cpe:")) return undefined;
+  const ecosystem = pkg.ecosystem.toLowerCase();
+  const purlType = pkg.purl?.toLowerCase().startsWith("pkg:") ? pkg.purl.slice(4).split("/")[0]!.toLowerCase() : null;
+  const isProgramFile = ecosystem === "generic" || ecosystem === "binary" || purlType === "generic";
+  return isProgramFile ? cpe : undefined;
 }
 
 /**
@@ -519,6 +542,7 @@ export function buildScanDocument(packages: readonly ScannablePackage[]): string
       name: pkg.name,
       ...(pkg.version === null ? {} : { version: pkg.version }),
       ...(pkg.purl === null ? {} : { purl: pkg.purl }),
+      ...(cpeForGrype(pkg) === undefined ? {} : { cpe: cpeForGrype(pkg) }),
     })),
   });
 }

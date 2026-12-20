@@ -62,6 +62,10 @@ const RUNTIME_ALIASES: Record<string, string> = {
 
   ruby: "ruby",
   php: "php",
+  // Syft's names for PHP compiled into the official images: the CLI, FPM and the Apache module.
+  "php-cli": "php",
+  "php-fpm": "php",
+  libphp: "php",
   perl: "perl",
 
   go: "go",

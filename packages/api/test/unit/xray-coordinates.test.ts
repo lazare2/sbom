@@ -259,6 +259,23 @@ describe("mapping a package to an Xray coordinate", () => {
     expect(
       toXrayCoordinate(pkg({ ecosystem: "generic", name: "busybox", version: "1.36.1", purl: "pkg:generic/busybox@1.36.1" })),
     ).toBe("cpp://busybox:1.36.1");
+    // PHP under every name Syft gives it (libphp's purl says php), and the 2026-12-20 additions.
+    for (const [name, purl] of [
+      ["php-cli", "pkg:generic/php-cli@8.3.35"],
+      ["php-fpm", "pkg:generic/php-fpm@8.3.35"],
+      ["libphp", "pkg:generic/php@8.3.35"],
+    ]) {
+      expect(toXrayCoordinate(pkg({ ecosystem: "generic", name, version: "8.3.35", purl }))).toBe("cpp://php:8.3.35");
+    }
+    for (const name of ["httpd", "haproxy", "memcached", "ruby", "erlang"]) {
+      expect(toXrayCoordinate(pkg({ ecosystem: "generic", name, version: "2.4.41", purl: `pkg:generic/${name}@2.4.41` }))).toBe(
+        `cpp://${name}:2.4.41`,
+      );
+    }
+    // Names Xray matched under no form, or that Syft does not report as files.
+    for (const name of ["dotnet", "glibc", "git"]) {
+      expect(toXrayCoordinate(pkg({ ecosystem: "generic", name, version: "6.0.0", purl: `pkg:generic/${name}@6.0.0` }))).toBeNull();
+    }
     // Unproven name, and a commit hash instead of a version.
     expect(toXrayCoordinate(pkg({ ecosystem: "generic", name: "brotli", version: "1.1.0", purl: "pkg:generic/brotli@1.1.0" }))).toBeNull();
     expect(

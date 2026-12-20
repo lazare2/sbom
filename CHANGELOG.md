@@ -2,6 +2,34 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Unreleased (0.11.0)
+
+### Changed
+
+- **Programs compiled into images are checked for vulnerabilities.** PHP, Node.js, Python, Java,
+  nginx, Apache httpd and other programs that the official images build from source (rather than
+  install as packages) reached Grype without their CPE, so Grype found nothing: PHP 8.3.35 in
+  `php:8.3-cli` showed 0 vulnerabilities instead of 15. Grype now gets the CPE Syft recorded, for
+  programs found as files only (packages with a real ecosystem still match by package address).
+- **Xray checks more programs found as files**: PHP (sent as `php`, whether Syft found the CLI,
+  FPM or the Apache module), Apache httpd, HAProxy, memcached, Ruby and Erlang, as a probe of a
+  live Xray 3.150 proved. `scripts/xray-probe.py --round 3` repeats that test.
+- **PHP is a runtime**: under the names Syft gives it in the official images (`php-cli`,
+  `php-fpm`, `libphp`). It shows in Inventory, Language Runtimes, and in "Runs on".
+- **Programs found as files count with the runtime image**, not with the application's
+  dependencies: they come with the image, they are not in a dependency file. Their fix advice is
+  the runtime image line, which now names the version needed ("the new image must have PHP 8.3.37
+  (now 8.3.35) or newer").
+- **The support list** has PHP, Java (Eclipse Temurin's dates), Ruby, Go and .NET, and newer
+  Alpine, Ubuntu, RHEL, Node.js and Python releases. PHP 8.1 is out of support; 8.2 ends on
+  2026-12-31.
+
+### Upgrading
+
+- Migration 0046 changes data only: PHP components become runtimes, builds that hold PHP list it
+  among their runtimes, and programs found as files are queued to be checked again (only those,
+  not the whole estate).
+
 ## 0.10.0 (2026-12-18)
 
 ### Changed

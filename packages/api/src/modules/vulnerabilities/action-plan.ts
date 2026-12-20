@@ -1,6 +1,7 @@
 import {
   EMPTY_SEVERITY_COUNTS,
   findingUrgency,
+  programFileEcosystems,
   targetFor,
   type ActionPlanItem,
   type TargetDates,
@@ -277,11 +278,14 @@ export function buildActionPlan(
     const urgency = mostUrgent(osFixable);
     const packages = new Set(osFixable.map((f) => `${f.ecosystem}:${f.name}`)).size;
     const base = context.osPretty ?? "base image";
+    const programs = programUpgrades(osFixable);
     items.push({
       key: "base-image",
       kind: "base-image",
       title: `Move to a newer release of the runtime image (${base})`,
-      reason: `Clears ${plural(osFixable.length, "vulnerability", "vulnerabilities")} in ${plural(packages, "package")} that come with the runtime image: ${describeFindings(osFixable)}. Do not upgrade these packages one by one: take the newer release of the image the application is built on, and rebuild the application on it.`,
+      reason: `Clears ${plural(osFixable.length, "vulnerability", "vulnerabilities")} in ${plural(packages, "package")} that come with the runtime image: ${describeFindings(osFixable)}. Do not upgrade these packages one by one: take the newer release of the image the application is built on, and rebuild the application on it.${
+        programs.length > 0 ? ` The new image must have ${programs.join(", ")} or newer.` : ""
+      }`,
       urgency,
       priority: URGENCY_RANK[urgency] * 100_000 - osFixable.length,
       clears: osFixable.length,
@@ -316,6 +320,41 @@ export function buildActionPlan(
   }
 
   return items;
+}
+
+/**
+ * Programs compiled into the image (PHP, Node, nginx found as files) and the version each must
+ * reach: "PHP 8.3.38 (now 8.3.35)". An image tag names them, so this is what to look for when
+ * choosing the new one. Distribution packages are left out: the image release fixes those.
+ */
+function programUpgrades(rows: readonly PlanFinding[]): string[] {
+  const byProgram = new Map<string, PlanFinding[]>();
+  for (const f of rows) {
+    if (!(programFileEcosystems as readonly string[]).includes(f.ecosystem.toLowerCase())) continue;
+    const key = runtimeLabel(f.name);
+    const list = byProgram.get(key);
+    if (list) list.push(f);
+    else byProgram.set(key, [f]);
+  }
+  const out: string[] = [];
+  for (const [label, list] of byProgram) {
+    const plan = planPackages(list.map(toFindingInput))[0];
+    const to = plan?.minimumVersion;
+    if (!to) continue;
+    const from = plan.installedVersions[plan.installedVersions.length - 1] ?? list[0]!.version;
+    out.push(`${label} ${to}${from ? ` (now ${from})` : ""}`);
+  }
+  return out.sort();
+}
+
+/** "php-cli" and "libphp" read as PHP, "node" as Node.js; other programs keep their name. */
+function runtimeLabel(name: string): string {
+  const n = name.toLowerCase();
+  if (n === "php" || n === "php-cli" || n === "php-fpm" || n === "libphp") return "PHP";
+  if (n === "node" || n === "nodejs") return "Node.js";
+  if (n === "python" || n === "python3") return "Python";
+  if (n === "openjdk" || n === "java") return "Java";
+  return name;
 }
 
 function toFindingInput(f: PlanFinding): FindingInput {

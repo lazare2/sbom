@@ -323,6 +323,13 @@
       "when": 1797620667355,
       "tag": "0045_secret_scanning",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797796950164,
+      "tag": "0046_compiled_programs",
+      "breakpoints": true
     }
   ]
 }

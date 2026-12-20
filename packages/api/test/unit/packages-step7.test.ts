@@ -15,8 +15,27 @@ describe("the support list shipped with the release", () => {
     ["node", "22.11.0", "Node.js 22"],
     ["node", "v18.20.1", "Node.js 18"],
     ["python", "3.10.12", "Python 3.10"],
+    ["php", "8.3.35", "PHP 8.3"],
+    ["php", "8.1.31", "PHP 8.1"],
+    ["java", "21.0.5", "Java 21"],
+    ["java", "1.8.0_392", "Java 1.8"],
+    ["ruby", "3.3.6", "Ruby 3.3"],
+    ["go", "go1.24.2", "Go 1.24"],
+    ["go", "1.25.3", "Go 1.25"],
+    ["dotnet", "8.0.11", ".NET 8"],
+    ["alpine", "3.23.1", "Alpine Linux 3.23"],
   ])("%s %s is %s", (product, version, label) => {
     expect(findCycle(product, version)?.label).toBe(label);
+  });
+
+  it("warns about PHP 8.1 now and 8.2 from 2027", () => {
+    const php = (version: string, day: string) =>
+      supportStatus({ osName: null, osVersion: null, runtimes: [{ name: "php", version }] }, new Date(day))[0];
+    expect(php("8.1.31", "2026-12-21T00:00:00Z")).toMatchObject({ label: "PHP 8.1", ended: true });
+    expect(php("8.2.30", "2026-12-21T00:00:00Z")).toMatchObject({ label: "PHP 8.2", ended: false, endsSoon: true });
+    expect(php("8.2.30", "2027-01-01T00:00:00Z")).toMatchObject({ ended: true });
+    // Go 1.27 is supported with no end date yet: not listed, so not claimed either way.
+    expect(findCycle("go", "1.27.0")).toBeNull();
   });
 
   it("does not confuse 3.1 with 3.10", () => {
