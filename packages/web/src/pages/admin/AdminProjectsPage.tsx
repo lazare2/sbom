@@ -1,3 +1,4 @@
+import { ScanDate } from "../../components/ScanDate.tsx";
 import { environmentApi, projectPath } from "../../lib/projectPaths.ts";
 import { useState } from "react";
 import { Link } from "react-router";
@@ -287,7 +288,7 @@ export function AdminProjectsPage() {
                           >
                             {there?.lastScanAt ? (
                               <Link to={projectPath(app.id, e.id)} className="hover:text-accent hover:underline">
-                                {formatDayMonthYear(there.lastScanAt)}
+                                <ScanDate iso={there.lastScanAt} />
                               </Link>
                             ) : (
                               <span className="text-text-faint">{scans.isLoading ? "…" : "never"}</span>

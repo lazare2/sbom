@@ -8,7 +8,7 @@ import {
   type Urgency,
 } from "@sbom/shared";
 import { useActionPlan } from "../lib/queries.ts";
-import { formatDayMonthYear, formatRelative } from "../lib/format.ts";
+import { formatDayMonthYear, formatRelative, formatDayMonthYearTime } from "../lib/format.ts";
 
 function formatDate(iso: string | undefined): string {
   return iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
@@ -102,7 +102,7 @@ export function ActionPlanPanel({ projectId, onShowAll }: { projectId: string; o
         }
         hint={
           data.reason +
-          (data.lastBuildAt ? ` Last build ${formatDayMonthYear(data.lastBuildAt)}.` : "") +
+          (data.lastBuildAt ? ` Last build ${formatDayMonthYearTime(data.lastBuildAt)}.` : "") +
           (data.counts.newSinceVisit > 0
             ? ` ${data.counts.newSinceVisit} new since your last visit (${formatRelative(data.previousVisitAt!)}).`
             : "") +

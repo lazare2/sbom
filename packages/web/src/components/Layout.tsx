@@ -35,8 +35,38 @@ const SECRETS_NAV: NavItem[] = [
   { to: "/secrets", label: "Overview", end: true, section: "estate" },
   { to: "/secrets/findings", label: "Findings", end: false, section: "estate" },
   { to: "/secrets/projects", label: "Projects", end: false, section: "estate" },
-  { to: "/secrets/repositories", label: "Repositories", end: false, section: "estate" },
 ];
+
+/** Which area this browser tab was last in, for the pages both areas share. */
+const AREA_KEY = "sbom.area";
+
+/**
+ * Pages that belong to neither area: Administration, API Tokens, Change password. They keep the
+ * area they were opened from (its switch, its folded menu), since their address cannot say it.
+ */
+function isShared(pathname: string): boolean {
+  return ["/admin", "/api-access", "/change-password"].some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
+function readArea(): string | null {
+  try {
+    return window.sessionStorage.getItem(AREA_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Where the environment picker sits in SBOM: Secrets belong to repositories, in every environment. */
+function AllEnvironments() {
+  return (
+    <div className="flex items-center gap-1.5" title="Secrets belong to repositories, which are the same in every environment.">
+      <span className="text-xs uppercase tracking-wide text-text-faint">Environment</span>
+      <span className="flex h-[30px] w-[220px] items-center rounded-md border border-border-base bg-bg-subtle px-2.5 text-sm text-text-muted">
+        All environments
+      </span>
+    </div>
+  );
+}
 
 /** SBOM | Secrets: which half of the platform the menu and pages are about. */
 function AreaSwitch({ inSecrets }: { inSecrets: boolean }) {
@@ -175,9 +205,22 @@ function SectionTitle({ collapsed, first, children }: { collapsed: boolean; firs
 export function Layout() {
   const pathname = useLocation().pathname;
   const inAdmin = pathname.startsWith("/admin");
-  const inSecrets = pathname === "/secrets" || pathname.startsWith("/secrets/");
+  const pathInSecrets = pathname === "/secrets" || pathname.startsWith("/secrets/");
+  const shared = isShared(pathname);
   const secretsAccess = useSecretsAccess();
   const showAreaSwitch = secretsAccess.data?.canSee === true;
+  const [lastArea, setLastArea] = useState(readArea);
+  useEffect(() => {
+    if (shared) return;
+    const area = pathInSecrets ? "secrets" : "sbom";
+    setLastArea(area);
+    try {
+      window.sessionStorage.setItem(AREA_KEY, area);
+    } catch {
+      // Not remembered: shared pages then show SBOM.
+    }
+  }, [shared, pathInSecrets]);
+  const inSecrets = pathInSecrets || (shared && showAreaSwitch && lastArea === "secrets");
   const [collapsed, toggleCollapsed] = useCollapsedMenu(inAdmin);
   const { user, logout, isAdmin } = useAuth();
   const navigate = useNavigate();
@@ -253,7 +296,8 @@ export function Layout() {
               Beside the account rather than in the navigation, because it is not a place to
               go -- it changes what every other item in the navigation means.
             */}
-            {inSecrets ? null : <EnvironmentSwitcher />}
+            {/* Administration keeps the picker from either area: some of its pages use it. */}
+            {inSecrets && !inAdmin ? <AllEnvironments /> : <EnvironmentSwitcher />}
             {user ? (
               <>
                 <span className="hidden items-center gap-2 sm:flex">

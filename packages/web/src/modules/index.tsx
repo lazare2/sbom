@@ -37,13 +37,12 @@ const AdminRepositoriesPage = lazy(() =>
 const AdminSecretScanningPage = lazy(() =>
   import("../pages/admin/AdminSecretScanningPage.tsx").then((m) => ({ default: m.AdminSecretScanningPage })),
 );
-const secretsPage = (name: "SecretsFindingsPage" | "SecretsProjectsPage" | "SecretsProjectPage" | "SecretsRepositoriesPage") =>
+const secretsPage = (name: "SecretsFindingsPage" | "SecretsProjectsPage" | "SecretsProjectPage") =>
   lazy(() => import("../pages/SecretsPages.tsx").then((m) => ({ default: m[name] })));
 const SecretsOverviewPage = lazy(() => import("../pages/SecretsPages.tsx").then((m) => ({ default: m.SecretsOverviewPage })));
 const SecretsFindingsPage = secretsPage("SecretsFindingsPage");
 const SecretsProjectsPage = secretsPage("SecretsProjectsPage");
 const SecretsProjectPage = secretsPage("SecretsProjectPage");
-const SecretsRepositoriesPage = secretsPage("SecretsRepositoriesPage");
 const GroupDetailPage = lazy(() => import("../pages/GroupDetailPage.tsx").then((m) => ({ default: m.GroupDetailPage })));
 
 /**
@@ -130,7 +129,8 @@ export const WEB_MODULES: readonly WebModule[] = [
       { path: "/secrets/findings", element: <SecretsFindingsPage /> },
       { path: "/secrets/projects", element: <SecretsProjectsPage /> },
       { path: "/secrets/projects/:id", element: <SecretsProjectPage /> },
-      { path: "/secrets/repositories", element: <SecretsRepositoriesPage /> },
+      // The Repositories page was folded into Projects (0.12.0); old links land there.
+      { path: "/secrets/repositories", element: <Navigate to="/secrets/projects" replace /> },
     ],
     // The switch lives on this page, so it is reachable while the module is off.
     adminPages: [

@@ -1,3 +1,4 @@
+import { ScanDate } from "../../components/ScanDate.tsx";
 import { ExportTableButton, exportDate } from "../../components/ExportTable.tsx";
 import { useState } from "react";
 import type { Environment, EnvironmentComparisonRow } from "@sbom/shared";
@@ -440,7 +441,7 @@ function ComparisonCard() {
               {rows.map((row) => (
                 <Td key={row.id} align="right">
                   <span className="text-xs text-text-muted" title={row.scans.latestAt ? formatDateTime(row.scans.latestAt) : undefined}>
-                    {row.scans.latestAt ? formatDayMonthYear(row.scans.latestAt) : "Never"}
+                    <ScanDate iso={row.scans.latestAt} never="Never" />
                   </span>
                 </Td>
               ))}

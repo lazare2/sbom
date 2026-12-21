@@ -1,3 +1,4 @@
+import { ScanDate } from "../components/ScanDate.tsx";
 import { AdvisoryId } from "../components/AdvisoryId.tsx";
 import { otherIds, shownId } from "@sbom/shared";
 import { projectPath } from "../lib/projectPaths.ts";
@@ -258,7 +259,7 @@ export function GroupDetailPage() {
                     ) : null}
                     <Td className="text-text-muted">
                       {member.lastScanAt ? (
-                        formatDayMonthYear(member.lastScanAt)
+                        <ScanDate iso={member.lastScanAt} />
                       ) : (
                         <span className="text-text-faint">never</span>
                       )}

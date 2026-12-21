@@ -1,3 +1,4 @@
+import { ScanDate } from "../components/ScanDate.tsx";
 import { projectHref } from "../lib/projectPaths.ts";
 import { api, toQueryString } from "../lib/api.ts";
 import { Link } from "react-router";
@@ -17,7 +18,7 @@ import {
 } from "../components/VulnFilter.tsx";
 import { useUrlState } from "../lib/useUrlState.ts";
 import { ExportTableButton, exportDate, FullListsProvider } from "../components/ExportTable.tsx";
-import { formatDate, formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
+import { formatDate, formatDateTime, formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import {
   useCoverageGaps,
   useDashboardStats,
@@ -154,7 +155,7 @@ export function DashboardPage() {
         title="Overview"
         subtitle={
           s.scans.latestAt
-            ? `Last scan received ${formatDayMonthYear(s.scans.latestAt)}`
+            ? `Last scan received ${formatDayMonthYearTime(s.scans.latestAt)}`
             : "No scans have been received yet"
         }
       />
@@ -342,7 +343,7 @@ export function DashboardPage() {
                     {/* The time opens the scan: it is the one thing that tells two builds of a project apart. */}
                     <Td title={formatDateTime(scan.createdAt)}>
                       <Link to={`/scans/${scan.id}`} className="text-accent hover:underline">
-                        {formatDayMonthYear(scan.createdAt)}
+                        <ScanDate iso={scan.createdAt} />
                       </Link>
                     </Td>
                   </Tr>
@@ -434,7 +435,7 @@ function NeedsAttentionCard() {
                     </Link>
                   </Td>
                   <Td>
-                    {a.lastScanAt ? formatDate(a.lastScanAt) : <Badge tone="danger">never</Badge>}
+                    <ScanDate iso={a.lastScanAt} never={<Badge tone="danger">never</Badge>} />
                   </Td>
                   <Td align="right" className="nums">
                     {a.daysSinceScan === null ? " - " : `${formatNumber(a.daysSinceScan)}d`}

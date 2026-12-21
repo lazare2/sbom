@@ -1,3 +1,4 @@
+import { ScanDate } from "./ScanDate.tsx";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { ProjectInEnvironment, ProjectRepositoryRef } from "@sbom/shared";
@@ -114,7 +115,7 @@ export function ProjectSidesTable({
               <HalfCells row={row} half="app" severities={severities} />
               <HalfCells row={row} half="os" severities={severities} />
               <Td className="border-l text-text-muted" title={formatDateTime(row.lastScanAt)}>
-                {row.lastScanAt ? formatDayMonthYear(row.lastScanAt) : <span className="text-text-faint">never</span>}
+                <ScanDate iso={row.lastScanAt} />
               </Td>
             </Tr>
           ))}

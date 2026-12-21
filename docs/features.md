@@ -235,7 +235,9 @@ into a ticket and opens the same way for the next person.
 
 Shown once an administrator switches secret scanning on, to the people its settings allow.
 **SBOM | Secrets** at the top switches between the two areas; in Secrets the environment picker is
-hidden (repositories are the same in every environment). Pages show no title; the menu names them.
+replaced by a fixed **All environments** (repositories are the same in every environment). Admin,
+API Tokens and Change password keep the area they were opened from (its switch and its folded
+menu), remembered per browser tab; Admin shows the environment picker from either area. Pages show no title; the menu names them.
 How scans work: [scanning.md](scanning.md#secret-scanning).
 
 | Page | What it shows |
@@ -243,9 +245,10 @@ How scans work: [scanning.md](scanning.md#secret-scanning).
 | My Teams | The Overview for the projects of your own squads and tribes |
 | Overview | Open findings, in current code, known formats, projects affected, allowed in code (each opens the findings behind it); New and Closed per month and in the last 30 days; Scan Coverage (in scope, scanned, waiting, failed, too large: not scanned is never counted as clean); the projects ranked by open findings in the current code, numbered, 10 per page, with Last Scan. A project opens its own page |
 | Findings | One row per secret, file and rule: rule (known format or generic match, allowed in code), project and repository, folder and file with the masked hint, line, current code or history only, who introduced it and when, state. Filters, search, and **Export N rows** (Excel, every row matching the filters, with the full file path and a link to the line in GitLab; never the secret). The filters live in the address |
-| Projects | Every project with scanned repositories, searchable, 25 per page, exportable |
-| A project | Its repositories and how their scans went, **Scan now**, and its findings |
-| Repositories | Every repository in scope: projects, open and closed findings, last scan, state, why a scan failed or was skipped, **Scan now** |
+| Projects | Every project with scanned repositories, with Squad and Tribe, searchable, 25 per page, exportable. Last Scan holds the date and time, and a red badge when the scan failed or was skipped (the reason on hover). While every repository is in scope, **Repositories Without a Project** lists those linked to no project |
+| A project | **Repositories and Last Scans**: one card per repository (full path, open and closed findings, last scan, what went wrong), and its findings |
+
+**Scan now** (a project, a repository) is for administrators only.
 
 **A finding's popup**: *Where in the Code* (repository, folder, file, full path, line and columns,
 commit, links to the line at that commit and in the default branch, the masked hint); *Introduced
@@ -268,7 +271,8 @@ Visible only to administrators, at `/admin`. Opening Admin folds the main menu t
 opened again there; that choice is remembered apart from the rest of the platform), with a darker line
 before the admin menu. The admin menu lists the pages by group; a group folds with a click, and a
 folded group shows the sum of its pages' counts in the color of the most urgent one (red broken,
-amber waiting on a decision, blue information). The group holding the page on screen stays open.
+amber waiting on a decision, blue information). The first time, every group is folded except the one
+holding the page on screen; after that the folded groups are remembered.
 **Find a setting** at the top searches settings by name ("smtp", "target dates") and opens the page
 that has them. Admin pages show no title: the highlighted menu entry says where you are.
 

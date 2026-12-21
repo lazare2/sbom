@@ -1,3 +1,4 @@
+import { ScanDate } from "../components/ScanDate.tsx";
 import { projectApi } from "../lib/projectPaths.ts";
 import { SupportMarks } from "../components/SupportMarks.tsx";
 import { ActionPlanPanel } from "../components/ActionPlan.tsx";
@@ -16,7 +17,7 @@ import {
   useAttributeDefinitions,
   useRemovedComponents,
 } from "../lib/queries.ts";
-import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
+import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import { readBool, readEnum, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
 import {
   ExportTableButton,
@@ -177,7 +178,7 @@ export function ProjectDetailPage() {
             <span>
               Last scan{" "}
               <span title={formatDateTime(app.lastScanAt)}>
-                {app.lastScanAt ? formatDayMonthYear(app.lastScanAt) : "never"}
+                {app.lastScanAt ? formatDayMonthYearTime(app.lastScanAt) : "never"}
               </span>
             </span>
             {/* Singular matters now that a freshly registered project reaches
@@ -1152,7 +1153,7 @@ function HistoryTab({
                           to={`/scans/${scan.id}`}
                           className="block whitespace-nowrap text-accent hover:underline"
                         >
-                          {formatDateTime(scan.createdAt)}
+                          <ScanDate iso={scan.createdAt} />
                         </Link>
                         {/* The row popup: the image, the vulnerabilities of both sides, the SBOM. */}
                         <span data-detail-part="left" data-detail-label="Image" hidden>

@@ -116,7 +116,13 @@ export function secretsRoutes(service: () => SecretScanningService, read: () => 
       return reply.send(await read().project(await reader(request), id));
     });
 
+    /** Scanning on demand is for administrators: a scan reads the whole repository from GitLab. */
+    function adminOnly(request: FastifyRequest): void {
+      if (getUser(request).role !== "admin") throw new ForbiddenError("Only administrators can start a scan.");
+    }
+
     fastify.post("/projects/:id/scan", async (request, reply) => {
+      adminOnly(request);
       const { id } = parseOrThrow(idParams, request.params);
       const queued = await read().scanProject(await reader(request), id, actorOf(request));
       return reply.code(202).send({ queued });
@@ -128,6 +134,7 @@ export function secretsRoutes(service: () => SecretScanningService, read: () => 
     });
 
     fastify.post("/repositories/:id/scan", async (request, reply) => {
+      adminOnly(request);
       const { id } = parseOrThrow(idParams, request.params);
       const queued = await read().scanRepository(await reader(request), id, actorOf(request));
       return reply.code(202).send({ queued });

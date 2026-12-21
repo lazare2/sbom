@@ -1,3 +1,5 @@
+import { ScanDate } from "../components/ScanDate.tsx";
+import { useAuth } from "../auth/AuthProvider.tsx";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
@@ -33,7 +35,7 @@ import {
   Th,
   Tr,
 } from "../components/ui.tsx";
-import { formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
+import { formatDateTime, formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import { useDecideSecret, useScanSecrets } from "../lib/mutations.ts";
 import {
   useSecretFinding,
@@ -123,6 +125,45 @@ function ScanStateBadge({ state, problem }: { state: SecretScanState; problem: s
     <Badge tone={s.tone} {...(problem ? { title: problem } : {})}>
       {s.label}
     </Badge>
+  );
+}
+
+/**
+ * The last scan: its date and time, and under them what went wrong, if anything. A failed or
+ * skipped scan is never shown as a clean one.
+ */
+function LastScan({ at, state, problem }: { at: string | null; state: SecretScanState; problem: string | null }) {
+  return (
+    <span className="inline-block align-middle">
+      {at ? <ScanDate iso={at} /> : state === "ok" ? <span className="text-text-faint">never</span> : null}
+      {state !== "ok" ? (
+        <span className="block">
+          <ScanStateBadge state={state} problem={problem} />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** "Scan now" for one repository or a project's repositories; administrators only. */
+function ScanButton({ target, running = false }: { target: { repositoryId: string } | { projectId: string }; running?: boolean }) {
+  const scan = useScanSecrets();
+  const [asked, setAsked] = useState(false);
+  return (
+    // The span keeps the click from also opening the table row.
+    <span className="inline-flex flex-col items-start gap-0.5" onClick={(e) => e.stopPropagation()}>
+      <Button
+        size="sm"
+        disabled={running || asked || scan.isPending}
+        onClick={() => {
+          setAsked(true);
+          scan.mutate(target, { onError: () => setAsked(false) });
+        }}
+      >
+        {running ? "Scanning…" : asked ? "In the queue" : "Scan now"}
+      </Button>
+      {scan.error ? <span className="text-[11px] text-danger">{scan.error instanceof Error ? scan.error.message : "Could not start"}</span> : null}
+    </span>
   );
 }
 
@@ -248,8 +289,8 @@ function CoverageCard({
   const rows: { label: string; value: number; tone?: "danger" | "warn"; to?: string }[] = [
     { label: "Scanned", value: coverage.scanned },
     { label: "Waiting for first scan", value: coverage.waiting },
-    { label: "Failed", value: coverage.failed, tone: "danger", to: "/secrets/repositories" },
-    { label: "Too large", value: coverage.tooLarge, tone: "warn", to: "/secrets/repositories" },
+    { label: "Failed", value: coverage.failed, tone: "danger", to: "/secrets/projects" },
+    { label: "Too large", value: coverage.tooLarge, tone: "warn", to: "/secrets/projects" },
   ];
   return (
     <Card>
@@ -257,7 +298,7 @@ function CoverageCard({
       <div className="px-4 py-3">
         <p className="text-sm text-text-muted">
           <span className="nums text-2xl font-semibold text-text-base">{formatNumber(coverage.inScope)}</span> repositories in scope
-          {lastScanAt ? <span className="ml-2">· last scan {formatDateTime(lastScanAt)}</span> : null}
+          {lastScanAt ? <span className="ml-2">· last scan {formatDayMonthYearTime(lastScanAt)}</span> : null}
         </p>
         <ul className="mt-3 divide-y divide-border-base text-sm">
           {rows.map((r) => (
@@ -283,6 +324,7 @@ function CoverageCard({
 // ---- Projects ------------------------------------------------------------------------------------
 
 function ProjectsCard({ mine, pageSize, title, search = false }: { mine: boolean; pageSize: number; title: string; search?: boolean }) {
+  const { isAdmin } = useAuth();
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const navigate = useNavigate();
@@ -316,6 +358,8 @@ function ProjectsCard({ mine, pageSize, title, search = false }: { mine: boolean
               fetchRows={(progress) => fetchAllPages<SecretProjectRow>("/secrets/projects", { ...(mine ? { mine: "1" } : {}), ...(q.trim() ? { q: q.trim() } : {}) }, progress)}
               columns={[
                 { header: "Project", value: (p) => p.name, width: 32 },
+                { header: "Squad", value: (p) => exportList(p.squads), width: 20 },
+                { header: "Tribe", value: (p) => exportList(p.tribes), width: 20 },
                 { header: "Repositories", value: (p) => exportList(p.repositories.map((r) => r.webUrl)), width: 50 },
                 { header: "Open", value: (p) => p.open, width: 8 },
                 { header: "In Current Code", value: (p) => p.inCurrent, width: 10 },
@@ -324,7 +368,7 @@ function ProjectsCard({ mine, pageSize, title, search = false }: { mine: boolean
                 { header: "Allowed in Code", value: (p) => p.allowed, width: 10 },
                 { header: "Closed", value: (p) => p.closed, width: 8 },
                 { header: "Last Scan", value: (p) => exportDate(p.lastScanAt), width: 16 },
-                { header: "Scan", value: (p) => SCAN_STATE[p.scanState].label, width: 16 },
+                { header: "Scan Problem", value: (p) => (p.scanState === "ok" ? "" : SCAN_STATE[p.scanState].label), width: 16 },
               ]}
             />
           </>
@@ -348,6 +392,8 @@ function ProjectsCard({ mine, pageSize, title, search = false }: { mine: boolean
                   #
                 </Th>
                 <Th wide>Project</Th>
+                <Th>Squad</Th>
+                <Th>Tribe</Th>
                 <Th align="right">Open</Th>
                 <Th align="right">In Current Code</Th>
                 <Th align="right">Known Format</Th>
@@ -355,7 +401,7 @@ function ProjectsCard({ mine, pageSize, title, search = false }: { mine: boolean
                 <Th align="right">Allowed in Code</Th>
                 <Th align="right">Closed</Th>
                 <Th>Last Scan</Th>
-                <Th>Scan</Th>
+                {isAdmin ? <Th /> : null}
               </tr>
             </thead>
             <tbody>
@@ -375,6 +421,12 @@ function ProjectsCard({ mine, pageSize, title, search = false }: { mine: boolean
                       </span>
                     ) : null}
                   </Td>
+                  <Td title={p.squads.join(", ") || undefined}>
+                    {p.squads.length > 0 ? p.squads.join(", ") : <span className="text-text-faint">Not set</span>}
+                  </Td>
+                  <Td title={p.tribes.join(", ") || undefined}>
+                    {p.tribes.length > 0 ? p.tribes.join(", ") : <span className="text-text-faint">Not set</span>}
+                  </Td>
                   <Td align="right" className={`nums ${p.open > 0 ? "font-semibold text-danger" : ""}`}>
                     {formatNumber(p.open)}
                   </Td>
@@ -393,10 +445,14 @@ function ProjectsCard({ mine, pageSize, title, search = false }: { mine: boolean
                   <Td align="right" className="nums text-text-muted">
                     {formatNumber(p.closed)}
                   </Td>
-                  <Td title={formatDateTime(p.lastScanAt)}>{p.lastScanAt ? formatDayMonthYear(p.lastScanAt) : "never"}</Td>
                   <Td>
-                    <ScanStateBadge state={p.scanState} problem={p.scanProblem} />
+                    <LastScan at={p.lastScanAt} state={p.scanState} problem={p.scanProblem} />
                   </Td>
+                  {isAdmin ? (
+                    <Td>
+                      <ScanButton target={{ projectId: p.id }} running={p.scanState === "running"} />
+                    </Td>
+                  ) : null}
                 </Tr>
               ))}
             </tbody>
@@ -413,6 +469,7 @@ export function SecretsProjectsPage() {
     <div className="flex flex-col gap-5">
       <HiddenTitle>Secrets by Project</HiddenTitle>
       <ProjectsCard mine={false} pageSize={25} title="Projects" search />
+      <UnlinkedRepositoriesCard />
     </div>
   );
 }
@@ -439,13 +496,15 @@ export function SecretsProjectPage() {
             </div>
             <div className="flex items-center gap-2">
               {scan.data ? <span className="text-xs text-text-muted">{scan.data.queued} in the queue</span> : null}
-              <Button variant="primary" disabled={scan.isPending || p.repositories.length === 0} onClick={() => scan.mutate({ projectId: p.project.id })}>
-                {scan.isPending ? "Starting…" : "Scan now"}
-              </Button>
+              {p.canScan ? (
+                <Button variant="primary" disabled={scan.isPending || p.repositories.length === 0} onClick={() => scan.mutate({ projectId: p.project.id })}>
+                  {scan.isPending ? "Starting…" : "Scan now"}
+                </Button>
+              ) : null}
             </div>
           </div>
           {scan.error ? <ErrorBanner error={scan.error} /> : null}
-          <RepositoriesTable rows={p.repositories} title="Repositories" />
+          <RepositoryCards rows={p.repositories} canScan={p.canScan} />
           <FindingsCard fixed={{ project: p.project.id }} title="Findings" />
         </>
       ) : null}
@@ -455,31 +514,117 @@ export function SecretsProjectPage() {
 
 // ---- Repositories --------------------------------------------------------------------------------
 
-function RepositoriesTable({ rows, title, footer, actions }: { rows: SecretRepositoryRow[]; title: string; footer?: ReactNode; actions?: ReactNode }) {
-  const scan = useScanSecrets();
-  const [asked, setAsked] = useState<Set<string>>(new Set());
+/**
+ * A project's repositories as cards, so a long path is shown in full: where it is, its findings,
+ * its last scan and what went wrong.
+ */
+function RepositoryCards({ rows, canScan }: { rows: SecretRepositoryRow[]; canScan: boolean }) {
   return (
     <Card>
-      <CardHeader title={title} subtitle="Each repository's last scan. A failed or skipped repository is never counted as clean." actions={actions} />
+      <CardHeader title="Repositories and Last Scans" subtitle="Each repository's last scan. A failed or skipped repository is never counted as clean." />
       {rows.length === 0 ? (
         <EmptyState title="No repository" hint="Link GitLab repositories to projects in Admin > Integrations > GitLab." />
+      ) : (
+        <div className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
+          {rows.map((r) => (
+            <div key={r.id} className="flex flex-col gap-2 rounded-md border border-border-base p-3">
+              <div>
+                <a href={r.webUrl} target="_blank" rel="noreferrer" className="break-all text-sm font-medium text-accent hover:underline">
+                  {r.path}
+                </a>
+                <span className="block text-[11px] text-text-faint">
+                  {r.serverName}
+                  {r.defaultBranch ? ` · default branch ${r.defaultBranch}` : ""}
+                </span>
+              </div>
+              <dl className="grid grid-cols-3 gap-2 text-xs">
+                <div>
+                  <dt className="text-[11px] uppercase tracking-wide text-text-faint">Open</dt>
+                  <dd className={`nums text-sm ${r.open > 0 ? "font-semibold text-danger" : ""}`}>
+                    {r.lastScanAt || r.open > 0 ? (
+                      <Link to={`/secrets/findings?repository=${r.id}`} className="hover:underline">
+                        {formatNumber(r.open)}
+                      </Link>
+                    ) : (
+                      " - "
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] uppercase tracking-wide text-text-faint">Closed</dt>
+                  <dd className="nums text-sm text-text-muted">{r.lastScanAt || r.closed > 0 ? formatNumber(r.closed) : " - "}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] uppercase tracking-wide text-text-faint">Last Scan</dt>
+                  <dd className="text-sm">
+                    <LastScan at={r.lastScanAt} state={r.scanState} problem={r.scanProblem} />
+                  </dd>
+                </div>
+              </dl>
+              {r.scanProblem ? <p className="text-xs text-text-muted">{r.scanProblem}</p> : null}
+              {r.ignoreFiles.length > 0 ? <p className="text-xs text-warn">{ignoreNote(r.ignoreFiles)}</p> : null}
+              {canScan ? (
+                <div>
+                  <ScanButton target={{ repositoryId: r.id }} running={r.scanState === "running"} />
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Repositories linked to no project, shown while every repository of the GitLab servers is in
+ * scope: their findings belong to no project, so this is the one place they are listed.
+ */
+function UnlinkedRepositoriesCard() {
+  const { isAdmin } = useAuth();
+  const [page, setPage] = useState(1);
+  const [q, setQ] = useState("");
+  const pageSize = 25;
+  const repos = useSecretRepositories({ page, pageSize, unlinked: "1", ...(q.trim() ? { q: q.trim() } : {}) });
+  const data = repos.data;
+  if (repos.error) return <ErrorBanner error={repos.error} onRetry={() => void repos.refetch()} />;
+  if (!data || !data.scopeAll) return null;
+  return (
+    <Card>
+      <CardHeader
+        title="Repositories Without a Project"
+        subtitle="Every repository of the GitLab servers is scanned. These are linked to no project; link them in Admin > Integrations > GitLab."
+        actions={
+          <div className="w-56">
+            <TextInput
+              value={q}
+              onChange={(v) => {
+                setQ(v);
+                setPage(1);
+              }}
+              placeholder="Find a repository…"
+              ariaLabel="Find a repository without a project"
+            />
+          </div>
+        }
+      />
+      {data.items.length === 0 ? (
+        <EmptyState title={q ? "No repository matches" : "Every repository is linked to a project"} />
       ) : (
         <TableWrap>
           <Table rowPopup={false}>
             <thead>
               <tr>
                 <Th wide>Repository</Th>
-                <Th>Projects</Th>
                 <Th align="right">Open</Th>
                 <Th align="right">Closed</Th>
                 <Th>Last Scan</Th>
-                <Th>Scan</Th>
                 <Th wide>Problem</Th>
-                <Th />
+                {isAdmin ? <Th /> : null}
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {data.items.map((r) => (
                 <Tr key={r.id}>
                   <Td>
                     <a href={r.webUrl} target="_blank" rel="noreferrer" className="font-medium text-accent hover:underline" title={r.webUrl}>
@@ -489,20 +634,6 @@ function RepositoriesTable({ rows, title, footer, actions }: { rows: SecretRepos
                       {r.serverName}
                       {r.defaultBranch ? ` · ${r.defaultBranch}` : ""}
                     </span>
-                  </Td>
-                  <Td title={projectNames(r.projects)}>
-                    {r.projects.length === 0 ? (
-                      <span className="text-text-faint">No project</span>
-                    ) : (
-                      r.projects.map((p, i) => (
-                        <span key={p.id}>
-                          {i > 0 ? ", " : ""}
-                          <Link to={`/secrets/projects/${p.id}`} className="text-accent hover:underline">
-                            {p.name}
-                          </Link>
-                        </span>
-                      ))
-                    )}
                   </Td>
                   <Td align="right" className={`nums ${r.open > 0 ? "font-semibold text-danger" : ""}`}>
                     {r.lastScanAt || r.open > 0 ? (
@@ -516,74 +647,26 @@ function RepositoriesTable({ rows, title, footer, actions }: { rows: SecretRepos
                   <Td align="right" className="nums text-text-muted">
                     {r.lastScanAt || r.closed > 0 ? formatNumber(r.closed) : " - "}
                   </Td>
-                  <Td title={formatDateTime(r.lastScanAt)}>{r.lastScanAt ? formatDayMonthYear(r.lastScanAt) : "never"}</Td>
                   <Td>
-                    <ScanStateBadge state={r.scanState} problem={r.scanProblem} />
+                    <LastScan at={r.lastScanAt} state={r.scanState} problem={r.scanProblem} />
                   </Td>
                   <Td title={[r.scanProblem, ignoreNote(r.ignoreFiles)].filter(Boolean).join(" ") || undefined} className="text-xs text-text-muted">
                     {r.scanProblem ?? ""}
                     {r.ignoreFiles.length > 0 ? <span className="block text-warn">{ignoreNote(r.ignoreFiles)}</span> : null}
                   </Td>
-                  <Td>
-                    <Button
-                      size="sm"
-                      disabled={r.scanState === "running" || asked.has(r.id)}
-                      onClick={() => {
-                        setAsked((s) => new Set(s).add(r.id));
-                        scan.mutate({ repositoryId: r.id });
-                      }}
-                    >
-                      {r.scanState === "running" ? "Scanning…" : asked.has(r.id) ? "In the queue" : "Scan now"}
-                    </Button>
-                  </Td>
+                  {isAdmin ? (
+                    <Td>
+                      <ScanButton target={{ repositoryId: r.id }} running={r.scanState === "running"} />
+                    </Td>
+                  ) : null}
                 </Tr>
               ))}
             </tbody>
           </Table>
         </TableWrap>
       )}
-      {scan.error ? <ErrorBanner error={scan.error} /> : null}
-      {footer}
+      <Pagination page={page} pageSize={pageSize} total={data.total} totalPages={data.totalPages} onPageChange={setPage} isFetching={repos.isFetching} />
     </Card>
-  );
-}
-
-export function SecretsRepositoriesPage() {
-  const [page, setPage] = useState(1);
-  const [q, setQ] = useState("");
-  const pageSize = 50;
-  const repos = useSecretRepositories({ page, pageSize, ...(q.trim() ? { q: q.trim() } : {}) });
-  const data = repos.data;
-  return (
-    <div className="flex flex-col gap-5">
-      <HiddenTitle>Repositories</HiddenTitle>
-      {repos.error ? (
-        <ErrorBanner error={repos.error} onRetry={() => void repos.refetch()} />
-      ) : !data ? (
-        <LoadingBlock />
-      ) : (
-        <RepositoriesTable
-          rows={data.items}
-          title="Repositories"
-          actions={
-            <div className="w-56">
-              <TextInput
-                value={q}
-                onChange={(v) => {
-                  setQ(v);
-                  setPage(1);
-                }}
-                placeholder="Find a repository…"
-                ariaLabel="Find a repository"
-              />
-            </div>
-          }
-          footer={
-            <Pagination page={page} pageSize={pageSize} total={data.total} totalPages={data.totalPages} onPageChange={setPage} isFetching={repos.isFetching} />
-          }
-        />
-      )}
-    </div>
   );
 }
 

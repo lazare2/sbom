@@ -6,7 +6,7 @@ import { ExportMenu } from "../components/ExportMenu.tsx";
 import { componentListSort, type ScanComponentEntry } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
 import { useScan, useScanComponents } from "../lib/queries.ts";
-import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
+import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import { readEnum, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
 import { useDebounced } from "../lib/useDebounced.ts";
 import { ComponentLocationCell } from "../components/ComponentLocationCell.tsx";
@@ -141,7 +141,7 @@ export function ScanDetailPage() {
         }
         subtitle={
           <span title={formatDateTime(scan.createdAt)}>
-            Scanned {formatDayMonthYear(scan.createdAt)} · {formatNumber(scan.componentCount)} components
+            Scanned {formatDayMonthYearTime(scan.createdAt)} · {formatNumber(scan.componentCount)} components
           </span>
         }
         actions={
@@ -244,7 +244,7 @@ export function ScanDetailPage() {
               <PlatformChips platform={scan.platform} emptyLabel="Not detected" />
             </Field>
           </div>
-          <Field label="Scanned at">{formatDateTime(scan.createdAt)}</Field>
+          <Field label="Scanned at">{formatDayMonthYearTime(scan.createdAt)}</Field>
           <Field label="Build number">{scan.buildNumber ?? " - "}</Field>
           <Field label="Pipeline">{scan.pipelineId ?? " - "}</Field>
           <Field label="Branch">{scan.branch ?? " - "}</Field>

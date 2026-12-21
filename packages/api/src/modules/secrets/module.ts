@@ -150,10 +150,10 @@ export const secretsModule: PlatformModule = {
       summary: "Scans every repository of the project now (to the front of the queue). 202.",
       tag: "Secret scanning",
       auth: "session",
-      notes: "Audited as secret_scan.request.",
+      notes: "Administrators only. Audited as secret_scan.request.",
     },
     "GET /api/v1/secrets/repositories": {
-      summary: "Repositories in scope with their findings and last scan.",
+      summary: "Repositories in scope with their findings and last scan. ?unlinked=1: only those linked to no project, while every repository is in scope.",
       tag: "Secret scanning",
       auth: "session",
     },
@@ -161,7 +161,7 @@ export const secretsModule: PlatformModule = {
       summary: "Scans one repository now (to the front of the queue). 202.",
       tag: "Secret scanning",
       auth: "session",
-      notes: "Audited as secret_scan.request.",
+      notes: "Administrators only. Audited as secret_scan.request.",
     },
   },
 };

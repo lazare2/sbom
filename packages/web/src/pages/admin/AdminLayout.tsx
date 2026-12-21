@@ -154,12 +154,22 @@ const SETTINGS: Array<[label: string, to: string]> = [
 
 const CLOSED_KEY = "sbom.admin.closedGroups";
 
-function readClosed(): string[] {
+/**
+ * The folded groups. The first time, every group is folded except the one holding the page
+ * being opened; from then on, whatever was last folded or opened.
+ */
+function readClosed(openTitle: string | undefined): string[] {
   try {
-    const value = JSON.parse(window.localStorage.getItem(CLOSED_KEY) ?? "[]");
-    return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+    const stored = window.localStorage.getItem(CLOSED_KEY);
+    if (stored !== null) {
+      const value = JSON.parse(stored);
+      return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+    }
+    const first = GROUPS.map((g) => g.title).filter((t) => t !== openTitle);
+    window.localStorage.setItem(CLOSED_KEY, JSON.stringify(first));
+    return first;
   } catch {
-    return [];
+    return GROUPS.map((g) => g.title).filter((t) => t !== openTitle);
   }
 }
 
@@ -209,7 +219,9 @@ const COUNT_TITLE: Record<CountKey, string> = {
 export function AdminLayout() {
   const counts = useAdminCounts();
   const { pathname } = useLocation();
-  const [closed, setClosed] = useState(readClosed);
+  const [closed, setClosed] = useState(() =>
+    readClosed(GROUPS.find((g) => g.links.some((l) => pathname === l.to || pathname.startsWith(`${l.to}/`)))?.title),
+  );
   const [query, setQuery] = useState("");
 
   const matches = useCallback(

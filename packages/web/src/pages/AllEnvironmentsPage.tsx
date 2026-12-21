@@ -17,7 +17,7 @@ import {
   Th,
 } from "../components/ui.tsx";
 import { useEnvironment } from "../environments/EnvironmentProvider.tsx";
-import { formatDayMonthYear, formatNumber } from "../lib/format.ts";
+import { formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import { useAttributeDefinitions, useProjectMatrix } from "../lib/queries.ts";
 import { MultiSelect } from "../components/MultiSelect.tsx";
 import { FilterBar, FilterField, PanelSection, TogglePills, type FilterChip } from "../components/FilterBar.tsx";
@@ -472,11 +472,11 @@ function CoveragePanel({
           <CoverageList
             label="Stale builds"
             tone="warn"
-            items={opened.stale.map((s) => ({ key: s.name, text: s.name, detail: s.at ? formatDayMonthYear(s.at) : "never scanned" }))}
+            items={opened.stale.map((s) => ({ key: s.name, text: s.name, detail: s.at ? formatDayMonthYearTime(s.at) : "never scanned" }))}
             none="None"
           />
           <div className="flex flex-col items-start gap-1.5 text-text-muted md:items-end">
-            <span className="nums">{opened.last ? `Last build ${formatDayMonthYear(opened.last)}` : "No builds yet"}</span>
+            <span className="nums">{opened.last ? `Last build ${formatDayMonthYearTime(opened.last)}` : "No builds yet"}</span>
             {opened.missing.length > 0 ? (
               <button type="button" onClick={() => onShowMissing(opened.env.id)} className="text-accent hover:underline">
                 Show only the missing projects in the table

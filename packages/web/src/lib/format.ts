@@ -35,6 +35,22 @@ export function formatDayMonthYear(iso: string | null): string {
   return `${two(d.getDate())}-${two(d.getMonth() + 1)}-${d.getFullYear()}`;
 }
 
+/** hh:mm:ss in local time, 24-hour: the time that goes with `formatDayMonthYear`. */
+export function formatTimeOfDay(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+/** dd-mm-yyyy hh:mm:ss, for a scan date in running text (in a table the time goes under it: `ScanDate`). */
+export function formatDayMonthYearTime(iso: string | null): string {
+  const day = formatDayMonthYear(iso);
+  const time = formatTimeOfDay(iso);
+  return time ? `${day} ${time}` : day;
+}
+
 /**
  * Coarse relative time ("3 days ago").
  *

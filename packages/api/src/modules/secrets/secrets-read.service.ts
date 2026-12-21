@@ -410,6 +410,8 @@ export class SecretsReadService {
         id: string;
         name: string;
         repos: { path: string; webUrl: string }[];
+        squads: string[] | null;
+        tribes: string[] | null;
         last_scan_at: string | Date | null;
         failed: boolean;
         too_large: boolean;
@@ -425,7 +427,12 @@ export class SecretsReadService {
         total: number;
       }>
     >(sql`
-      SELECT p.id, p.name, x.repos, x.last_scan_at, x.failed, x.too_large, x.waiting, x.running, x.problem,
+      SELECT p.id, p.name, x.repos,
+             COALESCE((SELECT array_agg(s.name ORDER BY lower(s.name)) FROM squad_project sp JOIN squad s ON s.id = sp.squad_id
+                        WHERE sp.project_id = p.id), ARRAY[]::text[]) AS squads,
+             COALESCE((SELECT array_agg(t.name ORDER BY lower(t.name)) FROM tribe_project tp JOIN tribe t ON t.id = tp.tribe_id
+                        WHERE tp.project_id = p.id), ARRAY[]::text[]) AS tribes,
+             x.last_scan_at, x.failed, x.too_large, x.waiting, x.running, x.problem,
              c.open, c.in_current, c.known, c.generic, c.allowed, c.closed, count(*) OVER ()::int AS total
         FROM project p
         JOIN LATERAL (
@@ -461,6 +468,8 @@ export class SecretsReadService {
           id: r.id,
           name: r.name,
           repositories: r.repos ?? [],
+          squads: r.squads ?? [],
+          tribes: r.tribes ?? [],
           open: r.open,
           inCurrent: r.in_current,
           known: r.known,
@@ -486,17 +495,23 @@ export class SecretsReadService {
     if (!p) throw new NotFoundError("Project");
     const repos = await this.repositoryRows(reader, sql`EXISTS (SELECT 1 FROM project_repository l WHERE l.project_id = ${projectId}::uuid
       AND l.server_id = sr.server_id AND l.repo_id = sr.repo_id)`, 100, 0);
-    return { project: { id: p.id, name: p.name }, repositories: repos.rows, canScan: true };
+    return { project: { id: p.id, name: p.name }, repositories: repos.rows, canScan: reader.viewer.role === "admin" };
   }
 
   // ---- repositories -------------------------------------------------------------------------------
 
   async repositories(reader: SecretReader, q: SecretListQuery): Promise<SecretRepositoriesPage> {
+    const scopeAll = (await this.deps.scanning.config()).scope === "all";
     const filters: SQL[] = [sql`(sr.in_scope OR EXISTS (SELECT 1 FROM secret_finding f WHERE f.repository_id = sr.id))`];
     if (q.mine === "1") filters.push(this.mineRepo(reader));
+    if (q.unlinked === "1") {
+      // Only while every repository is in scope: otherwise a repository without a project is not scanned.
+      if (!scopeAll) return { items: [], total: 0, page: q.page, pageSize: q.pageSize, totalPages: 1, scopeAll };
+      filters.push(sql`NOT EXISTS (SELECT 1 FROM project_repository l WHERE l.server_id = sr.server_id AND l.repo_id = sr.repo_id)`);
+    }
     if (q.q) filters.push(sql`sr.path ILIKE ${`%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`);
     const page = await this.repositoryRows(reader, sql.join(filters, sql` AND `), q.pageSize, (q.page - 1) * q.pageSize);
-    return { items: page.rows, total: page.total, page: q.page, pageSize: q.pageSize, totalPages: Math.max(1, Math.ceil(page.total / q.pageSize)) };
+    return { items: page.rows, total: page.total, page: q.page, pageSize: q.pageSize, totalPages: Math.max(1, Math.ceil(page.total / q.pageSize)), scopeAll };
   }
 
   private async repositoryRows(reader: SecretReader, where: SQL, limit: number, offset: number): Promise<{ rows: SecretRepositoryRow[]; total: number }> {

@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { ScanDiff } from "@sbom/shared";
-import { formatDateTime, formatDayMonthYear, formatNumber, shortSha } from "../lib/format.ts";
+import { formatDateTime, formatDayMonthYear, formatNumber, shortSha, formatDayMonthYearTime } from "../lib/format.ts";
 import { useClientSort } from "../lib/useSort.ts";
 
 import { ExportTableButton, exportDate } from "./ExportTable.tsx";
@@ -309,7 +309,7 @@ function ScanChip({ label, scan }: { label: string; scan: ScanDiff["fromScan"] }
       </Link>
       {scan.commitSha ? <Mono title={scan.commitSha}>{shortSha(scan.commitSha)}</Mono> : null}
       <span className="text-text-faint" title={formatDateTime(scan.createdAt)}>
-        {formatDayMonthYear(scan.createdAt)}
+        {formatDayMonthYearTime(scan.createdAt)}
       </span>
     </span>
   );
@@ -348,7 +348,7 @@ export function LastSeen({
         {buildNumber ? `build ${buildNumber}` : "that build"}
       </Link>
       <span className="text-text-muted" title={formatDateTime(at)}>
-        {formatDayMonthYear(at)}
+        {formatDayMonthYearTime(at)}
       </span>
     </span>
   );

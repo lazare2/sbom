@@ -313,6 +313,8 @@ export type SecretDecision = z.infer<typeof secretDecisionSchema>;
 export const secretListQuerySchema = z.object({
   q: z.string().trim().max(200).optional(),
   mine: z.enum(["1", "0"]).optional(),
+  /** Repositories only: those linked to no project (listed while every repository is in scope). */
+  unlinked: z.enum(["1", "0"]).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(10),
 });
@@ -321,6 +323,9 @@ export type SecretListQuery = z.infer<typeof secretListQuerySchema>;
 export interface SecretProjectRow {
   id: string;
   name: string;
+  /** Squad and tribe names the project is given to, in name order. */
+  squads: string[];
+  tribes: string[];
   repositories: { path: string; webUrl: string }[];
   open: number;
   inCurrent: number;
@@ -367,7 +372,10 @@ export interface SecretRepositoryRow extends SecretRepositoryRef {
   ignoreFiles: string[];
 }
 
-export type SecretRepositoriesPage = Paginated<SecretRepositoryRow>;
+export type SecretRepositoriesPage = Paginated<SecretRepositoryRow> & {
+  /** Every repository of the GitLab servers is in scope, not only linked ones. */
+  scopeAll: boolean;
+};
 
 export interface SecretProjectDetail {
   project: SecretProjectRef;

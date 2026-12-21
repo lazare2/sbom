@@ -2,6 +2,23 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## 0.12.0 (not released yet)
+
+### Changed
+
+- **Admin keeps the area it was opened from.** Opened from Secrets, Admin (and API Tokens, Change
+  password) keeps the Secrets switch and menu; remembered per browser tab. Admin shows the
+  environment picker from either area; Secrets shows a fixed "All environments".
+- **Admin menu groups start folded** the first time (except the open page's group), then remembered.
+- **Scan and build times.** Tables show the time (hh:mm:ss) under the date; elsewhere it follows the
+  date ("21-12-2026 14:03:22").
+- **Secrets projects** show Squad and Tribe. The Scan column is gone: a failed or skipped scan is a
+  red badge under Last Scan, with the reason on hover. A project's repositories are cards
+  ("Repositories and Last Scans") with the full path.
+- **The Secrets Repositories page is removed** (its links open Projects). While every repository is
+  in scope, Projects lists the repositories linked to no project.
+- **Scanning on demand in Secrets is for administrators only** (the API refuses others).
+
 ## 0.11.0 (2026-12-21)
 
 ### Changed

@@ -18,7 +18,7 @@ import {
   Th,
   Tr,
 } from "../components/ui.tsx";
-import { formatDateTime, formatDayMonthYear, formatNumber, shortSha } from "../lib/format.ts";
+import { formatDateTime, formatDayMonthYear, formatNumber, shortSha, formatDayMonthYearTime } from "../lib/format.ts";
 import { useProjectDetail, usePromotionDiff } from "../lib/queries.ts";
 
 /**
@@ -149,7 +149,7 @@ function SideCard({ label, side }: { label: string; side: PromotionSide }) {
       </div>
       <div className="mt-1 font-mono text-base font-medium text-text-base">{versionLabel(side)}</div>
       <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-text-muted">
-        <span title={formatDateTime(side.scan.createdAt)}>built {formatDayMonthYear(side.scan.createdAt)}</span>
+        <span title={formatDateTime(side.scan.createdAt)}>built {formatDayMonthYearTime(side.scan.createdAt)}</span>
         {side.scan.commitSha ? <span className="font-mono">{shortSha(side.scan.commitSha)}</span> : null}
         <Link to={`/scans/${side.scan.id}`} className="text-accent hover:underline">
           Open the build

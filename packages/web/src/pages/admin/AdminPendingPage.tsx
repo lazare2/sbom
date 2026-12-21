@@ -1,3 +1,4 @@
+import { ScanDate } from "../../components/ScanDate.tsx";
 import { environmentApi, projectPath } from "../../lib/projectPaths.ts";
 import { ExportTableButton, exportDate, fetchAllPages } from "../../components/ExportTable.tsx";
 import { useEffect, useMemo, useState } from "react";
@@ -154,7 +155,7 @@ export function AdminPendingPage() {
                       {formatNumber(app.latestComponentCount)}
                     </Td>
                     <Td title={app.createdAt}>{formatRelative(app.createdAt)}</Td>
-                    <Td title={app.lastScanAt ? formatDateTime(app.lastScanAt) : ""}>{app.lastScanAt ? formatDayMonthYear(app.lastScanAt) : "never"}</Td>
+                    <Td title={app.lastScanAt ? formatDateTime(app.lastScanAt) : ""}><ScanDate iso={app.lastScanAt} /></Td>
                     <Td align="right">
                       <div className="flex flex-wrap justify-end gap-1.5">
                         <Button
