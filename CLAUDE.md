@@ -15,11 +15,11 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Latest release **0.11.1** (2026-12-21): fixes 0.11.0's check of recommended upgrade versions,
-  which could borrow or overwrite another package's stored scanner answer (the upgrade clears those
-  caches and re-checks every package once). 0.11.0: malware from every scanner under Malicious
-  Packages, re-checks only with the scanner whose data changed, programs compiled into images
-  checked, scanners built from source with a fixed Go. GitHub `lazare2/sbom`.
+- Latest release **0.12.0** (2026-12-21): Admin keeps its area, Secrets project pages, secret
+  scanning by branches per environment, hints of 4 + 4 characters (one full re-scan after the
+  upgrade), GitLab suggestions scored locally from a daily repository list, and the "One Project,
+  Two Repositories" card. 0.11.1 fixed 0.11.0's check of recommended upgrade versions. GitHub
+  `lazare2/sbom`.
 - The owner runs it on a **Windows Server with Hyper-V** (a Debian VM, installed from the offline
   bundle). Its Group Policy allows only signed scripts, so the bundle carries `windows\*-paste.txt`
   versions to paste into PowerShell. It signs in through Active Directory over LDAPS (the domain's CA
