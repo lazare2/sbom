@@ -15,8 +15,9 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Latest release **0.10.0** (2026-12-18): secret scanning with gitleaks. GitHub `lazare2/sbom`.
-  The first 0.10.0 (without scanning) was published and withdrawn the same day.
+- Latest release **0.11.0** (2026-12-21): malware from every scanner under Malicious Packages
+  (one switch), re-checks only with the scanner whose data changed, programs compiled into images
+  checked, scanners built from source with a fixed Go. GitHub `lazare2/sbom`.
 - The owner runs it on a **Windows Server with Hyper-V** (a Debian VM, installed from the offline
   bundle). Its Group Policy allows only signed scripts, so the bundle carries `windows\*-paste.txt`
   versions to paste into PowerShell. It signs in through Active Directory over LDAPS (the domain's CA
