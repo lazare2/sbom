@@ -490,6 +490,11 @@ export interface ScannablePackage {
    * `cpeForGrype`); optional so callers that build packages by hand need not supply it.
    */
   cpe?: string | null;
+  /**
+   * Set when the package itself must be checked again by every scanner (never checked, or
+   * reset because what is sent for it changed), so no stored answer is reused.
+   */
+  recheckAll?: boolean;
 }
 
 /**

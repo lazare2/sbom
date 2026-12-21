@@ -3,9 +3,9 @@ import type { VulnScanner } from "@sbom/shared";
 import type { ParsedFinding } from "../../src/services/scanner/grype-output.js";
 import { compareVersions, upgradeFixes } from "../../src/services/scanner/versions.js";
 import { buildTrivyDocuments, parseDistro, parseTrivyReport, sourcePackage, trivyFixState } from "../../src/services/scanner/trivy-output.js";
-import { buildOsvDocument, osvFix, osvPurl, parseOsvReport } from "../../src/services/scanner/osv-output.js";
+import { buildOsvDocument, osvFix, osvPurl, parseOsvReport, purlIdentity } from "../../src/services/scanner/osv-output.js";
 import { linkNames, mergeFindings } from "../../src/services/scanner/merge.js";
-import { CompositeScanner, type ScannerMember } from "../../src/services/scanner/composite.js";
+import { CompositeScanner, type ScannerMember, type StoredScanResult } from "../../src/services/scanner/composite.js";
 import type { VulnerabilityScanner } from "../../src/services/scanner/types.js";
 import { XrayScanner } from "../../src/services/scanner/xray.js";
 import type { XrayClient } from "../../src/services/scanner/xray-client.js";
@@ -438,6 +438,22 @@ describe("mergeFindings", () => {
   });
 });
 
+describe("OSV purls echoed back rewritten", () => {
+  it("ties a Debian source package OSV re-wrote back to the packages sent", () => {
+    // Seen with zlib: sent with the epoch encoded and a point release, echoed without either.
+    const sent = "pkg:deb/debian/zlib@1%3A1.2.11.dfsg-2%2Bdeb11u1?arch=amd64&distro=debian-11.3";
+    const echoed = "pkg:deb/debian/zlib@1:1.2.11.dfsg-2%2Bdeb11u1?arch=amd64&distro=debian-11";
+    expect(purlIdentity(echoed)).toBe(purlIdentity(sent));
+    expect(purlIdentity("pkg:deb/debian/zlib@1:1.2.13.dfsg-1?distro=debian-12")).not.toBe(purlIdentity(sent));
+    const report = JSON.stringify({
+      results: [{ packages: [{ package: { purl: echoed }, vulnerabilities: [{ id: "DSA-5218-1", aliases: ["CVE-2022-37434"] }] }] }],
+    });
+    const parsed = parseOsvReport(report, new Map([[sent, [7, 8]]]));
+    expect(parsed.unmappedFindings).toBe(0);
+    expect(parsed.findings.map((f) => f.componentId).sort()).toEqual([7, 8]);
+  });
+});
+
 describe("CompositeScanner", () => {
   function fake(name: string, builtAt: Date | null, findings: ParsedFinding[] = []): VulnerabilityScanner {
     return {
@@ -453,12 +469,23 @@ describe("CompositeScanner", () => {
     };
   }
 
-  function composite(members: () => ScannerMember[], initial: { fingerprint: string; at: Date } | null = null) {
+  function composite(
+    members: () => ScannerMember[],
+    initial: { fingerprint: string; at: Date } | null = null,
+    answers: Map<string, StoredScanResult> = new Map(),
+  ) {
     let stored: { fingerprint: string; at: Date } | null = initial;
     const scanner = new CompositeScanner({
       members: async () => members(),
       settings: async () => ({ grype: true, trivy: true, osv: true, xray: false }),
       watermarkStore: { read: async () => stored, write: async (v) => void (stored = v) },
+      results: {
+        read: async (ids, scanners) =>
+          [...answers.values()].filter((r) => ids.includes(r.componentId) && scanners.includes(r.scanner)),
+        write: async (rows) => {
+          for (const r of rows) answers.set(`${r.scanner}:${r.componentId}`, r);
+        },
+      },
       knownAdvisories: async () => new Map(),
       acceptedAdvisories: async () => new Set(),
       updateSources: { grype: async () => null, trivy: async () => null, osv: async () => null, xray: async () => null },
@@ -500,10 +527,58 @@ describe("CompositeScanner", () => {
 
     // Without Xray nothing is re-queued.
     const grypeOnly = composite(() => [{ name: "grype", scanner: fake("grype", built) }], {
-      fingerprint: `grype@${built.toISOString()}|merge@2`,
+      fingerprint: `grype@${built.toISOString()}@1|merge@3`,
       at: built,
     });
     expect(await grypeOnly.watermark()).toEqual(built);
+  });
+
+  it("runs again only the scanner whose database changed, and merges the others' stored answers", async () => {
+    const found = (id: string, componentId: number, source: VulnScanner): ParsedFinding =>
+      finding({ componentId, vulnerabilityId: id, source });
+    const counting = (name: string, builtAt: () => Date, id: string) => {
+      const asked: number[][] = [];
+      const scanner = fake(name, builtAt());
+      scanner.dbStatus = async () => ({ present: true, builtAt: builtAt(), schemaVersion: null, valid: true, error: null, path: null });
+      scanner.match = async (packages) => {
+        asked.push(packages.map((p) => p.componentId));
+        return {
+          findings: packages.map((p) => found(id, p.componentId, name as VulnScanner)),
+          grypeVersion: null,
+          dbBuiltAt: builtAt(),
+          unmappedFindings: 0,
+          submittedComponentIds: packages.map((p) => p.componentId),
+        };
+      };
+      return { scanner, asked };
+    };
+    let trivyBuilt = new Date("2026-11-01T00:00:00Z");
+    const grype = counting("grype", () => new Date("2026-11-01T00:00:00Z"), "CVE-2026-1");
+    const trivy = counting("trivy", () => trivyBuilt, "CVE-2026-2");
+    const answers = new Map<string, StoredScanResult>();
+    const members = () => [
+      { name: "grype" as const, scanner: grype.scanner },
+      { name: "trivy" as const, scanner: trivy.scanner },
+    ];
+    const pkgs = [1, 2].map((componentId) => ({ componentId, name: "p", version: "1", purl: null, ecosystem: "npm" }));
+
+    const first = await composite(members, null, answers).match(pkgs);
+    expect(grype.asked).toEqual([[1, 2]]);
+    expect(trivy.asked).toEqual([[1, 2]]);
+    expect(first.findings).toHaveLength(4);
+
+    // A new Trivy database: Trivy runs, Grype's stored answer is merged in.
+    trivyBuilt = new Date("2026-11-02T00:00:00Z");
+    const second = await composite(members, null, answers).match(pkgs);
+    expect(grype.asked).toHaveLength(1);
+    expect(trivy.asked).toEqual([[1, 2], [1, 2]]);
+    expect(second.findings.map((f) => f.vulnerabilityId).sort()).toEqual(["CVE-2026-1", "CVE-2026-1", "CVE-2026-2", "CVE-2026-2"]);
+    expect(second.findings.find((f) => f.vulnerabilityId === "CVE-2026-1")?.foundBy ?? ["grype"]).toEqual(["grype"]);
+
+    // A package that must be checked afresh is asked of every scanner.
+    await composite(members, null, answers).match([{ ...pkgs[0]!, recheckAll: true }]);
+    expect(grype.asked.at(-1)).toEqual([1]);
+    expect(trivy.asked.at(-1)).toEqual([1]);
   });
 
   it("asks the real Xray scanner, not only a stand-in with a database date", async () => {

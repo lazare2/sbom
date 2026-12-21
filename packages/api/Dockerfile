@@ -1,51 +1,61 @@
 # Build context is the repo root, so the workspace packages resolve.
 
-# Grype comes from its own published image.
+# The scanners (Grype, Trivy, osv-scanner, gitleaks) are built here from their release source,
+# with a newer Go and newer Go libraries than their own releases used: their releases carried
+# critical and high advisories in Go's standard library (fixed in Go 1.27.5, 8 December 2026) and
+# in libraries (golang.org/x/net, x/crypto, klauspost/compress), and a scanner shipped with them is
+# itself flagged by the scanners. Each is the release tag's source, checked against the tag's
+# commit, built the way the project's own release build does (same version stamp, same build
+# tags), statically, with paths trimmed; `go get` raises only the named libraries, to a version
+# with the fix. GOTOOLCHAIN=local keeps the build on this Go rather than one go.mod asks for.
 #
-# Pinned by tag so the binary, and therefore the findings, are reproducible: results
-# shift between Grype releases, and the database schema is tied to the binary version
-# (0.124.0 supports schema 6). Upgrading is an edit here, not a drift.
+# Pinned so the binaries, and therefore the findings, are reproducible: results shift between
+# releases, and Grype's database schema is tied to its version (0.124.0 reads schema 6). The
+# vulnerability DATABASES are not included: they are large and rebuilt daily, so they live on a
+# volume and are fetched at runtime.
 #
-# Copied from the official image rather than fetched by a script: the image digest is
-# the integrity check, so there is no checksum list to keep current and no network call
-# inside the build. The vulnerability DATABASE is deliberately not included - it is
-# 1.9 GB expanded and Anchore rebuilds it daily, so a baked copy would be stale before
-# anyone pulled the image. It lives on a volume and is fetched at runtime.
-FROM anchore/grype:v0.124.0 AS grype
+# Upgrading a scanner is an edit of its tag and commit here (gitleaks: also
+# GITLEAKS_PINNED_VERSION in packages/shared/src/schemas/secrets.ts; also scripts/install-*.mjs
+# for development); upgrading Go, of the FROM line. When a scanner's own release already has a
+# library at or past the version named, drop that `go get`.
+FROM golang:1.27.5-alpine AS gobuild
+RUN apk add --no-cache git
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath
 
-# Trivy, the second scanner, the same way: from its official image, pinned by tag.
-FROM aquasec/trivy:0.77.0 AS trivy
-
-# osv-scanner, the third. Its image keeps the binary at no stable path, so the release
-# binary is fetched instead and checked against the SHA-256 the project publishes in
-# osv-scanner_SHA256SUMS - a build that downloads something else stops here.
-FROM alpine:3.25 AS osv
-ARG TARGETARCH
+FROM gobuild AS grype
 RUN set -eu; \
-    case "${TARGETARCH:-amd64}" in \
-      amd64) sum=8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494 ;; \
-      arm64) sum=ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63 ;; \
-      *) echo "no pinned osv-scanner for ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    wget -qO /osv-scanner "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_${TARGETARCH:-amd64}"; \
-    echo "${sum}  /osv-scanner" | sha256sum -c -; \
-    chmod 0755 /osv-scanner
+    git clone -q --depth 1 --branch v0.124.0 https://github.com/anchore/grype /src; \
+    test "$(git -C /src rev-parse HEAD)" = f28c64817b91de352e6ecc6e90303b644c627b70; \
+    cd /src; \
+    go get golang.org/x/net@v0.64.0; \
+    go build -ldflags "-s -w -X main.version=0.124.0" -o /grype ./cmd/grype; \
+    rm -rf /src /root/.cache /go/pkg
 
-# gitleaks, for secret scanning: the release archive, checked against the SHA-256 the project
-# publishes in gitleaks_<version>_checksums.txt, as osv-scanner is. Upgrading is an edit here
-# and of GITLEAKS_PINNED_VERSION in packages/shared/src/schemas/secrets.ts.
-FROM alpine:3.25 AS gitleaks
-ARG TARGETARCH
+FROM gobuild AS trivy
 RUN set -eu; \
-    case "${TARGETARCH:-amd64}" in \
-      amd64) arch=x64; sum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;; \
-      arm64) arch=arm64; sum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;; \
-      *) echo "no pinned gitleaks for ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    wget -qO /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_${arch}.tar.gz"; \
-    echo "${sum}  /tmp/gitleaks.tar.gz" | sha256sum -c -; \
-    tar -xzf /tmp/gitleaks.tar.gz -C / gitleaks; \
-    chmod 0755 /gitleaks
+    git clone -q --depth 1 --branch v0.77.0 https://github.com/aquasecurity/trivy /src; \
+    test "$(git -C /src rev-parse HEAD)" = 4443afacf0ed5869ea54462418ba06d9aaecdc0d; \
+    cd /src; \
+    go get golang.org/x/net@v0.64.0; \
+    go build -ldflags "-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=0.77.0" -o /trivy ./cmd/trivy; \
+    rm -rf /src /root/.cache /go/pkg
+
+FROM gobuild AS osv
+RUN set -eu; \
+    git clone -q --depth 1 --branch v2.8.0 https://github.com/google/osv-scanner /src; \
+    test "$(git -C /src rev-parse HEAD)" = 5c1b03db0f3b2748c69987dccbe5b360ed0135f7; \
+    cd /src; \
+    go build -ldflags "-s -w -X github.com/google/osv-scanner/v2/internal/version.OSVVersion=2.8.0" -o /osv-scanner ./cmd/osv-scanner; \
+    rm -rf /src /root/.cache /go/pkg
+
+FROM gobuild AS gitleaks
+RUN set -eu; \
+    git clone -q --depth 1 --branch v8.30.1 https://github.com/gitleaks/gitleaks /src; \
+    test "$(git -C /src rev-parse HEAD)" = 83d9cd684c87d95d656c1458ef04895a7f1cbd8e; \
+    cd /src; \
+    go get golang.org/x/crypto@v0.55.0 github.com/klauspost/compress@v1.20.2; \
+    go build -tags gore2regex -ldflags "-s -w -X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" -o /gitleaks .; \
+    rm -rf /src /root/.cache /go/pkg
 
 FROM node:26-alpine AS base
 WORKDIR /app
@@ -101,7 +111,7 @@ COPY --from=build /app/packages/api/drizzle ./packages/api/drizzle
 # The scanners. On PATH, so binary resolution finds them without configuration. Their
 # findings are merged; see packages/api/src/services/scanner/merge.ts.
 COPY --from=grype /grype /usr/local/bin/grype
-COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
+COPY --from=trivy /trivy /usr/local/bin/trivy
 COPY --from=osv /osv-scanner /usr/local/bin/osv-scanner
 COPY --from=gitleaks /gitleaks /usr/local/bin/gitleaks
 

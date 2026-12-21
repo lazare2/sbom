@@ -43,6 +43,20 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   detection is off; the Vulnerabilities tab shows its count. The **action plan** puts "Remove X: it
   is malware" first, and such a project is **Fix now**. The Vulnerabilities page says how many
   malicious packages are in current builds and links there.
+- **Only the scanner whose database changed runs again.** Each scanner's own answer per package
+  is now stored, with the database build and scanner version it came from. A new Trivy database
+  runs Trivy over the estate and merges its answer with Grype's, OSV's and Xray's stored ones,
+  instead of running all four again. Switching a scanner off or on, or a change in how findings are
+  merged, only merges again. A newer scanner version runs that scanner again.
+- **The image has no critical or high finding left** (0.10.0 had about 60, all inside the scanner
+  programs). Grype 0.124.0, Trivy 0.77.0, osv-scanner 2.8.0 and gitleaks 8.30.1, each its newest
+  release, are now built from their release source with Go 1.27.5 and with the Go libraries the
+  advisories named raised to fixed versions (golang.org/x/net, x/crypto, klauspost/compress).
+  Their own releases were built with Go 1.24 to 1.27.4. nodemailer 10.6.8 and vite 8.4.4.
+- **OSV findings on some Debian packages were dropped**: OSV echoes a few package addresses
+  rewritten (a version epoch written `1:`, `debian-11` for `debian-11.3`), so its findings could
+  not be tied back and were left out (zlib in the demo). They are now matched by package.
+- **Malicious Packages on a phone**: the filters wrap and the table sizes its columns.
 - **Faster sweeps with Xray**: Xray runs alongside Grype, Trivy and OSV instead of after them, and
   sends 2 graph scans at a time (**Requests at the same time**, 1 to 8). Packages in current builds
   are matched first. The Scanners card shows how long each scanner takes per 1,000 packages.
@@ -51,6 +65,13 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - The sweep's warning about unmatched findings names the scanner instead of always saying Grype.
 
 ### Upgrading
+
+- **One full sweep after the upgrade.** Migration 0049 adds the table of each scanner's answers
+  (`component_scan_result`, and `scanner_advisory_text` for each advisory's text once), empty;
+  the first sweep fills them, which takes as long as a full sweep did in 0.10.0. Findings stay
+  visible meanwhile. From then on, a database update runs only its scanner. In the demo (2,660
+  packages, 24,657 findings) they took 14 MB, and a Trivy-only re-check took under a third of the
+  time of a full sweep.
 
 - Migration 0048 adds the advisories a malware finding came under (`component_malicious.vulnerability_ids`)
   and makes the source part of its key. Existing rows are kept. The scanners' malware is filed after

@@ -14,6 +14,7 @@ import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { FixAdvisorService } from "./fix-advisor.js";
 import { checkAllRecommendations } from "./recommend.js";
+import { scanResultStore } from "./scan-results.js";
 import { SweepService } from "./sweep.service.js";
 import { VulnDbService } from "./vuln-db.service.js";
 import { VulnWorker } from "./vuln-worker.js";
@@ -81,6 +82,7 @@ export function buildVulnerabilityServices(deps: {
         read: () => settings.readVulnWatermark(),
         write: (value) => settings.writeVulnWatermark(value),
       },
+      results: scanResultStore(db),
       members: async () => {
         const enabled = await settings.vulnScanners();
         const members: ScannerMember[] = [];

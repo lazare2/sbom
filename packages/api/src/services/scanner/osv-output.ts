@@ -72,6 +72,29 @@ export function osvPurl(pkg: ScannablePackage): string | null {
   return `pkg:deb/${namespace}/${encodeURIComponent(src.name)}@${encodeURIComponent(src.version)}${qualifiers ? `?${qualifiers}` : ""}`;
 }
 
+/**
+ * A purl reduced to what identifies the package, for when OSV echoes one rewritten: it was
+ * seen to write a Debian epoch as `1:` where `1%3A` was sent, and `distro=debian-11` for
+ * `debian-11.3`. Type, namespace and name, the decoded version, and the distro's major release.
+ */
+export function purlIdentity(purl: string): string {
+  const body = purl.split("#")[0] ?? "";
+  const q = body.indexOf("?");
+  const head = q < 0 ? body : body.slice(0, q);
+  const at = head.lastIndexOf("@");
+  const decode = (v: string) => {
+    try {
+      return decodeURIComponent(v);
+    } catch {
+      return v;
+    }
+  };
+  const path = decode(at > 0 ? head.slice(0, at) : head).toLowerCase();
+  const version = at > 0 ? decode(head.slice(at + 1)) : "";
+  const distro = (qualifier(purl, "distro") ?? "").toLowerCase().replace(/^([a-z]+-\d+)\..*$/, "$1");
+  return `${path}@${version}|${distro}`;
+}
+
 /** The distribution an OS package purl names: its namespace, `pkg:deb/ubuntu/...` -> `ubuntu`. */
 function distroOf(purl: string): string | null {
   const [type, namespace] = purl.slice(4).split("/");
@@ -256,6 +279,17 @@ export function parseOsvReport(raw: string, byPurl: ReadonlyMap<string, number[]
 
   const findings: ParsedFinding[] = [];
   let unmappedFindings = 0;
+  // Built only when OSV echoes a purl other than the one sent.
+  let identities: Map<string, number[]> | null = null;
+  const byIdentity = () => {
+    if (identities) return identities;
+    identities = new Map();
+    for (const [purl, ids] of byPurl) {
+      const key = purlIdentity(purl);
+      identities.set(key, [...(identities.get(key) ?? []), ...ids]);
+    }
+    return identities;
+  };
 
   for (const result of Array.isArray(results) ? results : []) {
     for (const entry of ((result as { packages?: unknown }).packages as unknown[]) ?? []) {
@@ -271,7 +305,7 @@ export function parseOsvReport(raw: string, byPurl: ReadonlyMap<string, number[]
       }
       if (records.size === 0) continue;
 
-      const componentIds = p.package?.purl ? byPurl.get(p.package.purl) : undefined;
+      const componentIds = p.package?.purl ? (byPurl.get(p.package.purl) ?? byIdentity().get(purlIdentity(p.package.purl))) : undefined;
       if (!componentIds || componentIds.length === 0) {
         unmappedFindings += records.size;
         continue;

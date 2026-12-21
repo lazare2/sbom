@@ -43,6 +43,14 @@ import type {
  * A scanner that fails during a match is suspended for a while and the batch is abandoned
  * rather than stored without it; the next tick runs without it, under a new fingerprint, and
  * its return produces another.
+ *
+ * ## Only the scanner that changed runs again
+ *
+ * Each scanner's own answer per package is stored (`component_scan_result`) with the database
+ * build and scanner version it came from. When the watermark re-queues the estate, a scanner
+ * runs only for the packages whose stored answer is out of date for it; the others' stored
+ * answers are merged with it unchanged. So a new Trivy database runs Trivy over the estate,
+ * not Grype, OSV and Xray as well, and switching a scanner off or on only merges again.
  */
 
 /**
@@ -61,7 +69,28 @@ const STATE_TTL_MS = 10_000;
  * Part of the watermark fingerprint. Raise it when `mergeFindings` changes what counts as one
  * finding, so every stored package is matched again under the new rule.
  */
-const MERGE_RULES = 2;
+const MERGE_RULES = 3;
+
+/**
+ * Part of each stored answer's rules. Raise it when `ParsedFinding` changes shape, so answers
+ * stored in the old shape are not merged as if they were current.
+ */
+const STORED_FORMAT = 2;
+
+/** One scanner's stored answer for one package; see `component_scan_result`. */
+export interface StoredScanResult {
+  componentId: number;
+  scanner: VulnScanner;
+  dbBuiltAt: Date;
+  rules: string;
+  findings: ParsedFinding[];
+}
+
+export interface ScanResultStore {
+  /** The stored answers of these scanners for these packages, findings with `componentId` and `source` set. */
+  read(componentIds: readonly number[], scanners: readonly VulnScanner[]): Promise<StoredScanResult[]>;
+  write(results: readonly StoredScanResult[]): Promise<void>;
+}
 
 export interface ScannerMember {
   name: VulnScanner;
@@ -80,6 +109,13 @@ export interface WatermarkStore {
   write(value: { fingerprint: string; at: Date }): Promise<void>;
 }
 
+/** What, besides the database build, a stored answer depends on: the scanner's version and naming rules. */
+function rulesOf(state: { name: VulnScanner; availability: ScannerAvailability }): string {
+  const parts = [`v${state.availability.version ?? ""}`, `format@${STORED_FORMAT}`];
+  if (state.name === "xray") parts.push(`names@${XRAY_NAMING}`);
+  return parts.join(" ");
+}
+
 export class CompositeScanner implements VulnerabilityScanner {
   readonly name = "composite";
   private cache: { at: number; states: MemberState[] } | null = null;
@@ -95,6 +131,8 @@ export class CompositeScanner implements VulnerabilityScanner {
       members: () => Promise<ScannerMember[]>;
       settings: () => Promise<VulnScannerSettings>;
       watermarkStore: WatermarkStore;
+      /** Each scanner's stored answers per package. */
+      results: ScanResultStore;
       /**
        * For these advisory names (as reported), the stored advisory carrying each one - as
        * its id or an alias - keyed by the upper-cased name.
@@ -200,7 +238,10 @@ export class CompositeScanner implements VulnerabilityScanner {
 
   /** Which scanners and which database builds the current findings come from. */
   private fingerprint(usable: MemberState[]): string {
-    const parts = [...usable.map((s) => `${s.name}@${s.db.builtAt!.toISOString()}`).sort(), `merge@${MERGE_RULES}`];
+    const parts = [
+      ...usable.map((s) => `${s.name}@${s.db.builtAt!.toISOString()}@${s.availability.version ?? ""}`).sort(),
+      `merge@${MERGE_RULES}`,
+    ];
     // Packages sent to Xray under names it did not know came back "nothing found"; a change
     // in how names are written must match them all again.
     if (usable.some((s) => s.name === "xray")) parts.push(`xray-names@${XRAY_NAMING}`);
@@ -363,12 +404,38 @@ export class CompositeScanner implements VulnerabilityScanner {
       return { findings: [], grypeVersion: null, dbBuiltAt: watermark, unmappedFindings: 0, submittedComponentIds };
     }
 
+    /*
+      Which packages each scanner has to answer for: those with no stored answer from it, or
+      one from another database build or scanner version, or that must be checked afresh.
+    */
+    const stored = new Map<string, StoredScanResult>();
+    for (const r of await this.deps.results.read(submittedComponentIds, usable.map((s) => s.name))) {
+      stored.set(`${r.scanner}:${r.componentId}`, r);
+    }
+    const todoOf = new Map<VulnScanner, ScannablePackage[]>();
+    for (const state of usable) {
+      const builtAt = state.db.builtAt!.getTime();
+      const rules = rulesOf(state);
+      todoOf.set(
+        state.name,
+        packages.filter((p) => {
+          if (p.recheckAll) return true;
+          const answer = stored.get(`${state.name}:${p.componentId}`);
+          return !answer || answer.dbBuiltAt.getTime() !== builtAt || answer.rules !== rules;
+        }),
+      );
+    }
+
     const collected: ParsedFinding[] = [];
     let unmappedFindings = 0;
-    const runOne = async (state: MemberState) => {
+    const runOne = async (state: MemberState): Promise<MatchResult> => {
+      const todo = todoOf.get(state.name)!;
+      if (todo.length === 0) {
+        return { findings: [], grypeVersion: null, dbBuiltAt: null, unmappedFindings: 0, submittedComponentIds: [] };
+      }
       const started = Date.now();
-      const result = await state.scanner.match(packages);
-      this.recordTiming(state.name, packages.length, Date.now() - started);
+      const result = await state.scanner.match(todo);
+      this.recordTiming(state.name, todo.length, Date.now() - started);
       if (result.unmappedFindings > 0) {
         this.deps.logger.warn(
           { scanner: state.name, unmapped: result.unmappedFindings, batch: packages.length },
@@ -409,6 +476,20 @@ export class CompositeScanner implements VulnerabilityScanner {
     // In the order the scanners are listed, so merging does not depend on which finished first.
     outcomes.sort((a, b) => usable.indexOf(a.state) - usable.indexOf(b.state));
     const failed = outcomes.filter((o) => o.error !== undefined);
+    // Store what answered, even when another scanner failed: that answer stays good.
+    const fresh: StoredScanResult[] = [];
+    for (const { state, result } of outcomes) {
+      if (!result) continue;
+      const todo = todoOf.get(state.name)!;
+      if (todo.length === 0) continue;
+      const byComponent = new Map<number, ParsedFinding[]>(todo.map((p) => [p.componentId, []]));
+      for (const f of result.findings) byComponent.get(f.componentId)?.push({ ...f, source: state.name });
+      for (const [componentId, findings] of byComponent) {
+        fresh.push({ componentId, scanner: state.name, dbBuiltAt: state.db.builtAt!, rules: rulesOf(state), findings });
+      }
+    }
+    if (fresh.length > 0) await this.deps.results.write(fresh);
+
     for (const { state, error } of failed) {
       const reason = error instanceof Error ? error.message : String(error);
       const failures = (this.failures.get(state.name) ?? 0) + 1;
@@ -423,6 +504,13 @@ export class CompositeScanner implements VulnerabilityScanner {
       this.failures.delete(state.name);
       collected.push(...result.findings.map((f) => ({ ...f, source: state.name })));
       unmappedFindings += result.unmappedFindings;
+      // The packages it did not have to answer for again: its stored answer.
+      const asked = new Set(todoOf.get(state.name)!.map((p) => p.componentId));
+      for (const p of packages) {
+        if (asked.has(p.componentId)) continue;
+        const answer = stored.get(`${state.name}:${p.componentId}`);
+        if (answer) collected.push(...answer.findings.map((f) => ({ ...f, componentId: p.componentId, source: state.name })));
+      }
     }
     if (failed.length > 0) {
       this.invalidate();

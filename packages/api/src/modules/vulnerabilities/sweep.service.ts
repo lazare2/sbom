@@ -429,6 +429,7 @@ export class SweepService {
       purl: string | null;
       ecosystem: string;
       cpe: string | null;
+      recheck: boolean;
     };
     const inCurrentBuild = sql`EXISTS (
       SELECT 1 FROM scan_component sc
@@ -438,7 +439,7 @@ export class SweepService {
     const claim = async (current: boolean, n: number) =>
       rowsOf(
         await this.deps.db.execute<Row<ClaimRow>>(sql`
-          SELECT c.id, c.name, c.version, c.purl, c.ecosystem, c.cpe
+          SELECT c.id, c.name, c.version, c.purl, c.ecosystem, c.cpe, (c.vuln_scanned_at IS NULL) AS recheck
           FROM component c
           WHERE ${this.pendingPredicate(watermark, provider)}
             AND ${current ? inCurrentBuild : sql`NOT ${inCurrentBuild}`}
@@ -458,6 +459,7 @@ export class SweepService {
       purl: row.purl,
       ecosystem: row.ecosystem,
       cpe: row.cpe,
+      recheckAll: row.recheck === true,
     }));
   }
 

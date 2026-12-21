@@ -302,14 +302,13 @@ export function MaliciousPage() {
               <Table>
                 <thead>
                   <tr>
-                    <Th onSort={() => sort.toggle("packageName")} sorted={sort.stateOf("packageName")}>
+                    <Th wide onSort={() => sort.toggle("packageName")} sorted={sort.stateOf("packageName")}>
                       Package
                     </Th>
-                    <Th width="110px">Ecosystem</Th>
+                    <Th>Ecosystem</Th>
                     <Th
                       onSort={() => sort.toggle("corroboration")}
                       sorted={sort.stateOf("corroboration")}
-                      width="150px"
                     >
                       Evidence
                     </Th>
@@ -317,7 +316,6 @@ export function MaliciousPage() {
                       onSort={() => sort.toggle("currentProjects")}
                       sorted={sort.stateOf("currentProjects")}
                       align="right"
-                      width="140px"
                     >
                       In Current Builds
                     </Th>
@@ -325,19 +323,17 @@ export function MaliciousPage() {
                       onSort={() => sort.toggle("affectedProjects")}
                       sorted={sort.stateOf("affectedProjects")}
                       align="right"
-                      width="130px"
                     >
                       Ever Shipped
                     </Th>
                     <Th
                       onSort={() => sort.toggle("firstShippedAt")}
                       sorted={sort.stateOf("firstShippedAt")}
-                      width="150px"
                     >
                       First Shipped
                     </Th>
-                    <Th width="150px">Status</Th>
-                    {isAdmin ? <Th width="120px" /> : null}
+                    <Th>Status</Th>
+                    {isAdmin ? <Th /> : null}
                   </tr>
                 </thead>
                 <tbody>

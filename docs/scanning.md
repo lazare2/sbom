@@ -60,6 +60,11 @@ How it works:
   usable scanners or any of their databases last changed, so a database update, a scanner
   switched on or off, or one that comes back all re-queue the estate. A scanner that fails
   mid-match sits out for 30 minutes rather than blocking everything.
+- **Only the scanner that changed runs again.** Each scanner's own answer per package is stored
+  (`component_scan_result`) with the database build and scanner version it came from. When the
+  estate is re-queued, a scanner runs only for packages whose stored answer is from another build
+  or version; the other scanners' stored answers are merged with it as they are. A new package, or
+  one reset because what is sent for it changed, is asked of every scanner.
 - **Everything matches locally.** Each scanner downloads its database through the service's
   proxy settings and matches offline. Nothing about the estate leaves the network except,
   for OSV, the names of the ecosystems in use. Firewall openings needed:

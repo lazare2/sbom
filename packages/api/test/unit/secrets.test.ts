@@ -145,7 +145,8 @@ describe("secret scanning", () => {
   it("pins the same gitleaks version the server image installs", async () => {
     const { readFile } = await import("node:fs/promises");
     const dockerfile = await readFile(new URL("../../Dockerfile", import.meta.url), "utf8");
-    expect(dockerfile).toContain(`gitleaks/releases/download/v${GITLEAKS_PINNED_VERSION}/`);
+    expect(dockerfile).toContain(`--branch v${GITLEAKS_PINNED_VERSION} https://github.com/gitleaks/gitleaks`);
+    expect(dockerfile).toContain(`gitleaks/v8/version.Version=${GITLEAKS_PINNED_VERSION}`);
   });
 });
 

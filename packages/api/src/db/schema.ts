@@ -1796,6 +1796,51 @@ export const componentVulnerability = pgTable(
 );
 
 /**
+ * What one scanner answered for one package, before merging: its findings as it reported
+ * them, and which database build and scanner version produced them.
+ *
+ * Kept so a change on one scanner's side (a new database, a new scanner version) re-runs only
+ * that scanner: the sweep merges its fresh answer with the others' stored ones. Before 0.11.0 a
+ * new Trivy database re-ran Grype, OSV and Xray over the whole estate as well.
+ *
+ * `findings` holds the scanner's findings without `componentId` and `source`, which the key
+ * gives, and without the advisory's text (description, summary, links), which is the same on
+ * every package and kept once in `scanner_advisory_text`. A package with no findings has an
+ * empty array, which is an answer too: "checked, nothing found" is not the same as "not checked".
+ */
+export const componentScanResult = pgTable(
+  "component_scan_result",
+  {
+    componentId: bigint("component_id", { mode: "number" })
+      .notNull()
+      .references(() => component.id, { onDelete: "cascade" }),
+    /** `grype`, `trivy`, `osv` or `xray`. */
+    scanner: text("scanner").notNull(),
+    /** The database build the answer came from (Xray: its assessment epoch). */
+    dbBuiltAt: timestamp("db_built_at", { withTimezone: true }).notNull(),
+    /** The scanner's version and naming rules; a change means its answers are matched again. */
+    rules: text("rules").notNull().default(""),
+    findings: jsonb("findings").$type<unknown[]>().notNull().default([]),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "component_scan_result_pkey", columns: [t.componentId, t.scanner] })],
+);
+
+/** One scanner's text for one advisory, as it last reported it; shared by its stored answers. */
+export const scannerAdvisoryText = pgTable(
+  "scanner_advisory_text",
+  {
+    scanner: text("scanner").notNull(),
+    vulnerabilityId: text("vulnerability_id").notNull(),
+    description: text("description"),
+    summary: text("summary"),
+    urls: text("urls").array().notNull().default([]),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "scanner_advisory_text_pkey", columns: [t.scanner, t.vulnerabilityId] })],
+);
+
+/**
  * Per-scan severity counts, frozen when the scan was matched.
  *
  * Serves two purposes that the live findings table cannot:

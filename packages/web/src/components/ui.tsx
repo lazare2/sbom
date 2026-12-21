@@ -153,7 +153,7 @@ export function CardHeader({
   const fullText = useContext(FullTextContext);
   if (!fullText && subtitle) {
     return (
-      <div className="flex items-center justify-between gap-3 border-b border-border-base px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-base px-4 py-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <h2 className="truncate text-sm font-semibold text-text-base" title={typeof title === "string" ? title : undefined}>
             {title}
@@ -161,7 +161,7 @@ export function CardHeader({
           <InfoTip>{subtitle}</InfoTip>
         </div>
         {actions ? (
-          <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-2 [&_button]:h-8 [&_button]:px-3 [&_button]:text-xs [&_input:not([type=checkbox])]:h-8 [&_input:not([type=checkbox])]:py-0 [&_input:not([type=checkbox])]:text-xs [&_select]:h-8 [&_select]:py-0 [&_select]:text-xs">
+          <div className="ml-auto flex max-w-full shrink-0 flex-nowrap items-center justify-end gap-2 [&_button]:h-8 [&_button]:px-3 [&_button]:text-xs [&_input:not([type=checkbox])]:h-8 [&_input:not([type=checkbox])]:py-0 [&_input:not([type=checkbox])]:text-xs [&_select]:h-8 [&_select]:py-0 [&_select]:text-xs">
             {actions}
           </div>
         ) : null}
