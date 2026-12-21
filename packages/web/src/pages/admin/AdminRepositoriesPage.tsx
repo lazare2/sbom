@@ -16,6 +16,7 @@ import {
   useRepositoryServers,
   useRepositorySuggestions,
   useStartSuggestionScan,
+  useTwoRepositoryProjects,
   useTestRepositoryServer,
   useUpdateRepositoryServer,
 } from "../../lib/repositories.ts";
@@ -44,6 +45,7 @@ import {
 import { Part, PartsLayout } from "../../components/PartsLayout.tsx";
 import { RepositoryFinder, RepositoryStateBadge } from "../../components/RepositoryFinder.tsx";
 import { SuggestionReasonBadge } from "../../components/ProjectRepositoriesModal.tsx";
+import { ScanDate } from "../../components/ScanDate.tsx";
 
 /**
  * Administration > Integrations > Repositories: GitLab servers the platform reads repositories
@@ -56,7 +58,7 @@ export function AdminRepositoriesPage() {
   const [params, setParams] = useSearchParams();
   const list = servers.data ?? [];
   const asked = params.get("part");
-  const known = asked === "search" || asked === "suggestions" || asked === "check" || asked === "add" || list.some((s) => `server:${s.id}` === asked);
+  const known = asked === "search" || asked === "suggestions" || asked === "two-repositories" || asked === "check" || asked === "add" || list.some((s) => `server:${s.id}` === asked);
   const selected = known ? asked! : list.length > 0 ? "search" : "add";
   const select = (id: string) =>
     setParams(
@@ -86,6 +88,7 @@ export function AdminRepositoriesPage() {
           ) : (
             <Part id="check" order={2} title="Scheduled Check" subtitle="Checks linked repositories in GitLab." unavailable="Add a GitLab server first" />
           )}
+          {list.length > 0 ? <TwoRepositoriesPart /> : null}
           {list.length > 0 ? (
             <SuggestionsPart />
           ) : (
@@ -536,6 +539,83 @@ function CheckPart() {
 }
 
 /** What the platform proposes to link: from what pipelines send, or a same-name repository with the last built commit. */
+/**
+ * Projects whose builds named more than one repository: usually two pipelines uploading under one
+ * name. Shown only when there is one, which needs pipelines that send repository_id or repository_url.
+ */
+/** What a pipeline sent, as path and server: "https://host/group/name.git" or a bare id. */
+function sentPath(sent: string): { path: string; host: string | null } {
+  try {
+    const u = new URL(sent.replace(/^git@([^:]+):/i, "https://$1/"));
+    return { path: u.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "") || sent, host: u.host };
+  } catch {
+    return { path: /^\d+$/.test(sent) ? `Repository id ${sent}` : sent, host: null };
+  }
+}
+
+function TwoRepositoriesPart() {
+  const found = useTwoRepositoryProjects();
+  const list = found.data ?? [];
+  if (list.length === 0) return null;
+  return (
+    <Part
+      id="two-repositories"
+      order={1}
+      title="One Project, Two Repositories"
+      subtitle="Builds of one project named more than one repository in the last 90 days."
+      summary={<Badge tone="warn">{list.length}</Badge>}
+    >
+      <div className="space-y-3 p-4 pt-0">
+        <p className="text-xs text-text-muted">
+          Usually two pipelines upload under the same project name, so their packages and findings mix. Rename the
+          app_name in one of the pipelines, or link the project to the right repository.
+        </p>
+        <TableWrap>
+          <Table rowPopup={false}>
+            <thead>
+              <tr>
+                <Th wide>Project</Th>
+                <Th wide>Repository Sent</Th>
+                <Th>Environments</Th>
+                <Th>Last Build</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.flatMap((p) =>
+                p.repositories.map((r, i) => (
+                  <Tr key={`${p.projectId}|${r.repository}`}>
+                    <Td>
+                      {i === 0 ? (
+                        <Link to={`/projects/${p.projectId}`} className="font-medium text-accent hover:underline">
+                          {p.projectName}
+                        </Link>
+                      ) : (
+                        <span className="text-xs text-text-faint">and</span>
+                      )}
+                    </Td>
+                    <Td>
+                      <span className="block" title={r.repository}>
+                        {sentPath(r.repository).path}
+                      </span>
+                      {sentPath(r.repository).host ? (
+                        <span className="block text-[11px] text-text-faint">{sentPath(r.repository).host}</span>
+                      ) : null}
+                    </Td>
+                    <Td>{r.environments.join(", ")}</Td>
+                    <Td>
+                      <ScanDate iso={r.lastBuildAt} />
+                    </Td>
+                  </Tr>
+                )),
+              )}
+            </tbody>
+          </Table>
+        </TableWrap>
+      </div>
+    </Part>
+  );
+}
+
 function SuggestionsPart() {
   const suggestions = useRepositorySuggestions();
   const start = useStartSuggestionScan();
@@ -559,10 +639,11 @@ function SuggestionsPart() {
     >
       <div className="space-y-3 p-4 pt-0">
         <p className="text-xs text-text-muted">
-          Looks at every project without a repository, one request to GitLab at a time: first the repository its pipeline
-          sends (repository_id or repository_url), then a repository with the project&apos;s name that holds the
-          project&apos;s last built commit. A name alone is proposed only when one repository has it. Point at a
-          reason to read it in full.
+          Looks at every project without a repository. First the repository its pipeline sends (repository_id or
+          repository_url). Otherwise the project&apos;s name and aliases are compared with every repository GitLab lists
+          (the list is fetched once a day): up to three per project, the same name first, then a name that contains
+          the other, then one a letter or two apart. When a build sent a commit, only repositories holding it are
+          kept. Point at a reason to read it in full.
         </p>
         {scan?.running ? (
           <p className="nums text-sm text-text-muted">
@@ -591,12 +672,16 @@ function SuggestionsPart() {
                 </tr>
               </thead>
               <tbody>
-                {list.map((s) => (
+                {list.map((s, i) => (
                   <Tr key={s.id}>
                     <Td>
-                      <Link to={`/projects/${s.projectId}`} className="font-medium text-accent hover:underline">
-                        {s.projectName}
-                      </Link>
+                      {i > 0 && list[i - 1]!.projectId === s.projectId ? (
+                        <span className="text-xs text-text-faint">or</span>
+                      ) : (
+                        <Link to={`/projects/${s.projectId}`} className="font-medium text-accent hover:underline">
+                          {s.projectName}
+                        </Link>
+                      )}
                     </Td>
                     <Td>
                       <a href={s.webUrl} target="_blank" rel="noreferrer" className="text-text-base hover:text-accent hover:underline">

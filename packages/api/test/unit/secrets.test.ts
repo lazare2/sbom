@@ -62,17 +62,23 @@ describe("secret scanning", () => {
     expect(f).toBeDefined();
     expect(JSON.stringify(f)).not.toContain("aB3dE5fG7hJ9kL1mN2pQ");
     expect(f?.secretHash).toBe(secretHash(FAKE_TOKEN));
-    expect(f?.hint).toBe("glpat-••••••••pQ".replace("glpat-", "glpa"));
+    expect(f?.hint).toBe("glpa••••••••N2pQ");
     expect(f?.commitMessage).toBe("add publish");
     expect(f?.file).toBe("ci/publish.sh");
   });
 
-  it("masks short secrets completely and never shows more than a sixth", () => {
+  it("shows 4 + 4 characters of a long secret, 2 of a medium one, none of a short one", () => {
     expect(maskSecret("abc")).toBe("••••••••");
-    expect(maskSecret("password1")).toBe("p••••••••");
-    const long = "AKIAIOSFODNN7EXAMPLEKEY123";
-    const hint = maskSecret(long);
-    expect(hint.replace(/•/g, "").length).toBeLessThanOrEqual(Math.ceil(long.length / 6) + 2);
+    expect(maskSecret("abcdefg")).toBe("••••••••");
+    expect(maskSecret("password1")).toBe("pa••••••••");
+    expect(maskSecret("abcdefghijklmno")).toBe("ab••••••••");
+    expect(maskSecret("abcdefghijklmnop")).toBe("abcd••••••••mnop");
+    expect(maskSecret("AKIAIOSFODNN7EXAMPLEKEY123")).toBe("AKIA••••••••Y123");
+    // Never more than half of a secret, whatever its length.
+    for (let n = 1; n <= 64; n++) {
+      const s = "x".repeat(n);
+      expect(maskSecret(s).replace(/•/g, "").length).toBeLessThanOrEqual(Math.floor(n / 2));
+    }
   });
 
   it("makes paths of the current files relative to the download folder", () => {

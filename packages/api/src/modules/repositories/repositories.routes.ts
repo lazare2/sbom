@@ -109,6 +109,8 @@ export function repositoryAdminRoutes(
       return reply.send({ suggestions: await links().suggestions(project), scan: links().scanStatus() });
     });
 
+    fastify.get("/two-repositories", async (_request, reply) => reply.send({ projects: await links().twoRepositories() }));
+
     // ---- the scheduled check --------------------------------------------------------------------
 
     fastify.get("/check", async (_request, reply) =>

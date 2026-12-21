@@ -111,16 +111,17 @@ export function secretHash(secret: string): string {
 }
 
 /**
- * Enough of a secret to recognize it, never enough to use it: at most a sixth of it from the
- * start (six characters at most, which is the token's prefix such as "glpat-" or "AKIA"), and the
- * last two of a long one. Short secrets show nothing.
+ * Enough of a secret to recognize it, never enough to use it. 16 characters or more: the first
+ * four and the last four. 8 to 15: the first two. Shorter: nothing. Always eight dots between,
+ * so the hint does not tell the length. The full value is only ever seen in GitLab, through the
+ * link to the line.
  */
 export function maskSecret(secret: string): string {
   const s = secret.replace(/\s+/g, " ").trim();
-  if (s.length < 8) return "••••••••";
-  const head = s.slice(0, Math.min(6, Math.floor(s.length / 6)));
-  const tail = s.length >= 20 ? s.slice(-2) : "";
-  return `${head}••••••••${tail}`;
+  const dots = "••••••••";
+  if (s.length < 8) return dots;
+  if (s.length < 16) return `${s.slice(0, 2)}${dots}`;
+  return `${s.slice(0, 4)}${dots}${s.slice(-4)}`;
 }
 
 interface GitleaksFinding {

@@ -203,7 +203,8 @@ where each branch's last scan stopped (`last_commit`), and whether the last scan
 5. `gitleaks git --ignore-gitleaks-allow` reads the branch's commits since its last scan
    (`--log-opts last..refs/remotes/origin/<branch>`), or all of them. `gitleaks dir` reads its
    current files.
-6. In memory, each secret becomes a SHA-256 and a masked hint. `git cat-file --batch` reads each
+6. In memory, each secret becomes a SHA-256 and a masked hint (16 characters or more: first and
+   last four; 8 to 15: first two; shorter: none). A later scan updates a stored hint. `git cat-file --batch` reads each
    finding's lines at its commit to see `gitleaks:allow`; `git log -G` finds who added an allow to
    a current file. A finding the `.gitleaksignore` lists (`commit:file:rule:line` or
    `file:rule:line`) is marked allowed the same way, with who listed it (`git log -S`).

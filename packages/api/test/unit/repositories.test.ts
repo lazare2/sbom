@@ -163,6 +163,34 @@ describe("linking projects to repositories", () => {
     expect(sameName("billing-service", "billing-services")).toBe(false);
   });
 
+  it("scores names: exact before contains before a letter or two apart, and nothing for unrelated ones", async () => {
+    const { nameScore, plainName } = await import("../../src/modules/repositories/links.service.js");
+    const score = (project: string, repo: string) => nameScore([plainName(project)], [plainName(repo)]);
+    expect(score("Billing-Service", "billing_service")?.match).toBe("exact");
+    expect(score("billing", "billing-service-api")?.match).toBe("contains");
+    expect(score("billing-service", "billing-servise")?.match).toBe("similar");
+    expect(score("payments-gateway", "payment-gatway")?.match).toBe("similar");
+    expect(score("billing", "ledger")).toBeNull();
+    // Short names do not match loosely: "api" is in too many names.
+    expect(score("api", "payments-api")).toBeNull();
+    expect(score("abcd", "abce")).toBeNull();
+    const exact = score("billing", "billing")!.score;
+    const contains = score("billing", "billing-service")!.score;
+    const similar = score("billing", "bliling")?.score ?? 0;
+    expect(exact).toBeGreaterThan(contains);
+    expect(contains).toBeGreaterThan(similar);
+    // An alias counts like the name.
+    expect(nameScore([plainName("checkout"), plainName("shop-web")], [plainName("shop-web")])?.match).toBe("exact");
+  });
+
+  it("measures edit distance and gives up past the limit", async () => {
+    const { editDistance } = await import("../../src/modules/repositories/links.service.js");
+    expect(editDistance("kitten", "sitting", 3)).toBe(3);
+    expect(editDistance("kitten", "sitting", 1)).toBe(2);
+    expect(editDistance("same", "same", 0)).toBe(0);
+    expect(editDistance("a", "abcdef", 2)).toBe(3);
+  });
+
   it("reads a repository's state: archived, being deleted, or fine", async () => {
     const { stateOf } = await import("../../src/modules/repositories/links.service.js");
     const hit = { id: 1, name: "a", path: "g/a", webUrl: "u", description: null, defaultBranch: null, lastActivityAt: null };

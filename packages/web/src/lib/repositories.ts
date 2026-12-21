@@ -6,6 +6,7 @@ import {
   type RepositoryCheckStatus,
   type RepositoryDiagnosis,
   type RepositoryProblem,
+  type ProjectWithTwoRepositories,
   type RepositoryLinkSuggestion,
   type RepositorySuggestionScan,
   type RepositorySearchResult,
@@ -144,6 +145,15 @@ export function useRepositorySuggestions(projectId?: string) {
         `/admin/repositories/suggestions${projectId ? `?project=${projectId}` : ""}`,
       ),
     refetchInterval: (query) => (query.state.data?.scan.running ? 2000 : false),
+  });
+}
+
+/** Projects whose builds named more than one repository lately. */
+export function useTwoRepositoryProjects() {
+  return useQuery({
+    queryKey: ["admin", "repositories", "two-repositories"],
+    queryFn: async () => (await api.get<{ projects: ProjectWithTwoRepositories[] }>("/admin/repositories/two-repositories")).projects,
+    staleTime: 60_000,
   });
 }
 

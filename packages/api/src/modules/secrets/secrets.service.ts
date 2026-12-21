@@ -778,6 +778,8 @@ async function upsertFindings(db: Database, repositoryId: string, rows: StoredFi
     [
       "last_seen_at = now()",
       "description = EXCLUDED.description",
+      // The hint follows the masking rule in force, so a later scan brings old hints up to date.
+      "hint = EXCLUDED.hint",
       ...allowCols.map(
         (c) =>
           `${c} = CASE WHEN EXCLUDED.allowed_in_code AND (NOT secret_finding.allowed_in_code OR secret_finding.allowed_commit IS NULL) AND EXCLUDED.allowed_commit IS NOT NULL THEN EXCLUDED.${c} ELSE secret_finding.${c} END`,

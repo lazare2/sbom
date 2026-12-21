@@ -15,22 +15,30 @@ import { Badge, Button, ErrorBanner, FormError, LoadingBlock, Modal } from "./ui
 
 const ORIGIN: Record<string, string> = { manual: "Linked", suggestion: "Suggestion accepted", ci: "From the pipeline" };
 
-export function suggestionReason(s: Pick<RepositoryLinkSuggestion, "reason" | "commitSha">): string {
-  return s.reason === "ci"
-    ? "Its pipeline sends this repository with each build."
-    : s.reason === "name_and_commit"
-      ? `Same name, and it holds the last built commit${s.commitSha ? ` (${s.commitSha.slice(0, 8)})` : ""}.`
-      : "Same name. No build has sent a commit to confirm it.";
+type ReasonOf = Pick<RepositoryLinkSuggestion, "reason" | "commitSha" | "match">;
+
+const MATCH_WORDS: Record<string, string> = {
+  exact: "Same name",
+  contains: "One name contains the other",
+  similar: "Similar name (a letter or two apart)",
+};
+
+export function suggestionReason(s: ReasonOf): string {
+  if (s.reason === "ci") return "Its pipeline sends this repository with each build.";
+  const name = MATCH_WORDS[s.match ?? "exact"] ?? MATCH_WORDS.exact;
+  return s.reason === "name_and_commit"
+    ? `${name}, and it holds the last built commit${s.commitSha ? ` (${s.commitSha.slice(0, 8)})` : ""}.`
+    : `${name}. No build has sent a commit to confirm it.`;
 }
 
 /** The reason in two or three words, strongest first: for a table column. */
-export function SuggestionReasonBadge({ s }: { s: Pick<RepositoryLinkSuggestion, "reason" | "commitSha"> }) {
-  return s.reason === "ci" ? (
-    <Badge tone="ok" title={suggestionReason(s)}>Sent by pipeline</Badge>
-  ) : s.reason === "name_and_commit" ? (
-    <Badge tone="info" title={suggestionReason(s)}>Name and commit</Badge>
+export function SuggestionReasonBadge({ s }: { s: ReasonOf }) {
+  if (s.reason === "ci") return <Badge tone="ok" title={suggestionReason(s)}>Sent by pipeline</Badge>;
+  const name = s.match === "contains" ? "Name contains" : s.match === "similar" ? "Similar name" : "Same name";
+  return s.reason === "name_and_commit" ? (
+    <Badge tone="info" title={suggestionReason(s)}>{name} + commit</Badge>
   ) : (
-    <Badge tone="neutral" title={suggestionReason(s)}>Name only</Badge>
+    <Badge tone="neutral" title={suggestionReason(s)}>{name}</Badge>
   );
 }
 

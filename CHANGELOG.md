@@ -26,6 +26,22 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   repository's default branch; nothing is read twice.
 - **A recommended upgrade's popup** shows the vulnerabilities and their severities in one tile (top
   right), and the version to take with what its check found in one tile, under Installed.
+- **Secret hints show more of a long secret**: the first and last four characters of a secret of
+  16 or more (`glpa••••••••Y9pL`), the first two of one of 8 to 15, nothing of a shorter one. The
+  secret is still never stored. The upgrade queues every repository for one full scan (all its
+  history and current files, on each scanned branch) so existing findings get the new hint;
+  scheduled scans keep to the time window. Findings, decisions and branches are kept.
+- **GitLab suggestions compare names locally.** Every repository a server lists is fetched at most
+  once a day; each project without a repository gets up to three candidates with their full paths:
+  the same name, then a name that contains the other, then one a letter or two apart, aliases
+  included. A build's commit, when sent, still rules out repositories without it. Nothing is
+  linked until an administrator accepts. Fewer requests to GitLab than one search per project.
+
+### Added
+
+- **One Project, Two Repositories** (Administration > GitLab): projects whose builds named more
+  than one repository in the last 90 days, usually two pipelines uploading under one name. Hidden
+  until pipelines send `repository_url` or `repository_id`.
 
 ## 0.11.1 (2026-12-21)
 

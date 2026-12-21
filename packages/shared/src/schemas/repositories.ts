@@ -193,6 +193,10 @@ export interface RepositoryHitWithLinks extends RepositoryHit {
 export const repositorySuggestionReasons = ["ci", "name_and_commit", "name"] as const;
 export type RepositorySuggestionReason = (typeof repositorySuggestionReasons)[number];
 
+/** How a suggested repository's name matched the project's name or one of its aliases. */
+export const repositoryNameMatches = ["exact", "contains", "similar"] as const;
+export type RepositoryNameMatch = (typeof repositoryNameMatches)[number];
+
 export interface RepositoryLinkSuggestion {
   id: string;
   projectId: string;
@@ -205,8 +209,23 @@ export interface RepositoryLinkSuggestion {
   webUrl: string;
   /** ci: the pipeline named it. name_and_commit: same name, and it holds the last built commit. name: same name only. */
   reason: RepositorySuggestionReason;
+  /** For name and name_and_commit: exact (same name), contains (one holds the other) or similar (a letter or two apart). */
+  match: RepositoryNameMatch | null;
   commitSha: string | null;
   createdAt: string;
+}
+
+/** A project whose builds named more than one repository (repository_id or repository_url) in the last 90 days. */
+export interface ProjectWithTwoRepositories {
+  projectId: string;
+  projectName: string;
+  repositories: Array<{
+    /** The address or id the pipeline sent, as last sent. */
+    repository: string;
+    /** Environments whose builds named it. */
+    environments: string[];
+    lastBuildAt: string;
+  }>;
 }
 
 /** The background look for suggestions: one at a time, paced so GitLab hardly notices. */

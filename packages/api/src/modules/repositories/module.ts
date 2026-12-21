@@ -122,8 +122,16 @@ export const repositoriesModule: PlatformModule = {
       tag: "Repositories",
       auth: "admin",
       notes:
-        "reason: ci (the pipeline sent repository_id or repository_url), name_and_commit (same name, and the " +
-        "repository holds the project's last built commit), name (same name; no commit known).",
+        "reason: ci (the pipeline sent repository_id or repository_url), name_and_commit (the name matches, and the " +
+        "repository holds the project's last built commit), name (the name matches; no commit known). match: exact, " +
+        "contains or similar. Up to three per project, scored locally against every repository the servers list " +
+        "(listed in full at most once a day). Nothing is linked until accepted.",
+    },
+    "GET /api/v1/admin/repositories/two-repositories": {
+      summary: "Projects whose builds named more than one repository (repository_id or repository_url) in the last 90 days.",
+      tag: "Repositories",
+      auth: "admin",
+      notes: "Usually two pipelines uploading under one project name. Empty while pipelines send neither field.",
     },
     "POST /api/v1/admin/repositories/suggestions/scan": {
       summary: "Starts looking for suggestions in the background, one GitLab request at a time.",

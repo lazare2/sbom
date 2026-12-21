@@ -1384,11 +1384,32 @@ export const repositoryServer = pgTable(
     caCertificate: text("ca_certificate"),
     /** The last connection test: kept for the screen, cleared by any change to the connection. */
     lastTest: jsonb("last_test"),
+    /** When `repository_list` was last filled from this server in full (at most once a day). */
+    listedAt: timestamp("listed_at", { withTimezone: true }),
     createdByUserId: uuid("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("repository_server_name_uniq").on(sql`lower(${t.name})`)],
+);
+
+/**
+ * Every repository a server lists (not archived), refreshed at most once a day: suggestions are
+ * scored against it locally instead of asking GitLab one search per project. Names and paths only.
+ */
+export const repositoryList = pgTable(
+  "repository_list",
+  {
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    path: text("path").notNull(),
+    name: text("name").notNull(),
+    webUrl: text("web_url").notNull(),
+    listedAt: timestamp("listed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.serverId, t.repoId] })],
 );
 
 /**
@@ -1448,6 +1469,8 @@ export const repositoryLinkSuggestion = pgTable(
     webUrl: text("web_url").notNull(),
     /** ci, name_and_commit or name: why it is proposed, strongest first. */
     reason: text("reason").notNull(),
+    /** How the name matched: exact, contains or similar. Null for ci (since 0.12.0). */
+    match: text("match"),
     commitSha: text("commit_sha"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     dismissedAt: timestamp("dismissed_at", { withTimezone: true }),

@@ -117,8 +117,11 @@ everything that implies for access and backups. With thousands of repositories, 
 commit on a given night, so the check costs one small request each.
 
 **The secret is never stored.** A SHA-256 of it recognizes the same value in other repositories (and
-lets one decision cover them all); a masked hint (a prefix such as `glpa`, then dots, then two
-characters) lets a person recognize which key it is. The Excel export carries the same, never the
+lets one decision cover them all); a masked hint lets a person recognize which key it is: 16
+characters or more show the first and last four (`glpa••••••••N2pQ`), 8 to 15 the first two,
+shorter ones nothing; always eight dots, so the hint does not tell the length (0.12.0; before, a
+sixth from the start and two at the end). The full value is only seen in GitLab, through the link
+to the line. The Excel export carries the same, never the
 value.
 
 **Nothing in a repository can hide a secret.** gitleaks honors `gitleaks:allow` comments, a

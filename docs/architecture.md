@@ -176,7 +176,9 @@ applies a sync; `links.service.ts` links squads to groups. Test against a real d
 the load low (one page at a time, at most 4 requests per server at once, a pause after 429);
 `repositories.service.ts` stores servers (tokens sealed with SECRETS_KEY), tests them and searches.
 `links.service.ts` links projects to repositories (`project_repository`, by GitLab's numeric id, which
-survives moves) and makes suggestions (`repository_link_suggestion`). Project answers carry
+survives moves) and makes suggestions (`repository_link_suggestion`), scored locally against
+`repository_list` (every repository a server lists, refreshed at most once a day); `twoRepositories()`
+finds projects whose builds named more than one repository. Project answers carry
 `repositories` from the same table; the search finder and the project's window are
 `components/RepositoryFinder.tsx` and `components/ProjectRepositoriesModal.tsx`. `check.service.ts` is
 the scheduled check (the module's job, a timer that looks once a minute whether it is due; settings and

@@ -365,6 +365,20 @@
       "when": 1797844636323,
       "tag": "0051_secret_branches",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797847419401,
+      "tag": "0052_secret_hints_rescan",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797847505836,
+      "tag": "0053_repository_list",
+      "breakpoints": true
     }
   ]
 }
