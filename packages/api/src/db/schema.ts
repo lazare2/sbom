@@ -1488,6 +1488,28 @@ export const secretRepository = pgTable(
   (t) => [uniqueIndex("secret_repository_uniq").on(t.serverId, t.repoId)],
 );
 
+/**
+ * A branch a repository's scans read: its default branch, and each branch listed for an
+ * environment that it has. Holds where the last scan of that branch stopped, so the next one
+ * reads only newer commits.
+ */
+export const secretRepositoryBranch = pgTable(
+  "secret_repository_branch",
+  {
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => secretRepository.id, { onDelete: "cascade" }),
+    branch: text("branch").notNull(),
+    /** The newest commit of the branch the last good scan read. */
+    lastCommit: text("last_commit"),
+    lastCommitAt: timestamp("last_commit_at", { withTimezone: true }),
+    lastScanAt: timestamp("last_scan_at", { withTimezone: true }),
+    /** Read by the last scan of the repository: false once unlisted or gone (its findings are kept). */
+    scanned: boolean("scanned").notNull().default(true),
+  },
+  (t) => [primaryKey({ name: "secret_repository_branch_pkey", columns: [t.repositoryId, t.branch] })],
+);
+
 /** One scan of one repository: waiting, running, done or failed. The queue is the waiting rows. */
 export const secretScanRun = pgTable(
   "secret_scan_run",
@@ -1540,7 +1562,7 @@ export const secretFinding = pgTable(
     secretHash: text("secret_hash").notNull(),
     hint: text("hint").notNull(),
     entropy: doublePrecision("entropy"),
-    /** Still in the default branch's current code at the last scan; null before one checked. */
+    /** Still in the current code of a scanned branch at the last scan; null before one checked. */
     inCurrent: boolean("in_current"),
     allowedInCode: boolean("allowed_in_code").notNull().default(false),
     allowedCommit: text("allowed_commit"),
@@ -1566,6 +1588,25 @@ export const secretFinding = pgTable(
     uniqueIndex("secret_finding_uniq").on(t.repositoryId, t.ruleId, t.file, t.secretHash),
     index("secret_finding_hash_idx").on(t.secretHash),
     index("secret_finding_status_idx").on(t.status),
+  ],
+);
+
+/** The branches a finding was seen on; through the branch lists, its environments. */
+export const secretFindingBranch = pgTable(
+  "secret_finding_branch",
+  {
+    findingId: uuid("finding_id")
+      .notNull()
+      .references(() => secretFinding.id, { onDelete: "cascade" }),
+    branch: text("branch").notNull(),
+    /** In this branch's current files at its last scan; null when only its history was read so far. */
+    inCurrent: boolean("in_current"),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "secret_finding_branch_pkey", columns: [t.findingId, t.branch] }),
+    index("secret_finding_branch_branch_idx").on(t.branch),
   ],
 );
 

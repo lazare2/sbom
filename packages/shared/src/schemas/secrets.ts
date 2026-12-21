@@ -32,6 +32,28 @@ export type SecretViewerRole = (typeof SECRET_VIEWER_ROLES)[number];
 
 export const SECRET_SCAN_EVERY_HOURS = [6, 12, 24, 48, 168] as const;
 
+/**
+ * A branch name as Administration may list it: letters, digits and . _ / - only, not starting
+ * with "-" or ".", no "..", "//", trailing "/" or ".lock". Stricter than git, so a name can never
+ * be read as an option or a range.
+ */
+export const secretBranchNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/, "Letters, digits and . _ / - only")
+  .refine((b) => !b.includes("..") && !b.includes("//") && !b.endsWith("/") && !b.endsWith(".lock"), "Not a branch name git allows");
+
+/** The branches scanned per environment (by environment id), besides each repository's default branch. */
+export const secretEnvironmentBranchesSchema = z.record(z.string().uuid(), z.array(secretBranchNameSchema).max(30));
+export type SecretEnvironmentBranches = z.infer<typeof secretEnvironmentBranchesSchema>;
+
+/** Every branch listed for any environment, once, in the order first listed. */
+export function listedBranches(byEnvironment: SecretEnvironmentBranches): string[] {
+  return [...new Set(Object.values(byEnvironment).flat())];
+}
+
 export const secretScanningConfigSchema = z.object({
   /** admins: only administrators see findings. roles: also the chosen roles, on projects they can open. */
   visibility: z.enum(["admins", "roles"]),
@@ -50,6 +72,11 @@ export const secretScanningConfigSchema = z.object({
   maxRepositoryMb: z.number().int().min(10).max(50_000),
   /** One repository's download and scan give up after this long. */
   timeoutMinutes: z.number().int().min(1).max(240),
+  /**
+   * Branches scanned besides the default branch, by environment: exact names (Production: main,
+   * master). A repository is scanned on its default branch and on each listed branch it has.
+   */
+  environmentBranches: secretEnvironmentBranchesSchema.default({}),
 });
 export type SecretScanningConfig = z.infer<typeof secretScanningConfigSchema>;
 
@@ -64,6 +91,7 @@ export const DEFAULT_SECRET_SCANNING_CONFIG: SecretScanningConfig = {
   parallel: 2,
   maxRepositoryMb: 2_000,
   timeoutMinutes: 30,
+  environmentBranches: {},
 };
 
 export type SecretScanState = "ok" | "waiting" | "running" | "failed" | "too_large";
@@ -231,8 +259,13 @@ export interface SecretFindingRow {
   authorEmail: string | null;
   /** A masked hint: never the secret. */
   hint: string;
-  /** Still in the current code of the default branch; null before a scan has checked. */
+  /** Still in the current code of a scanned branch; null before a scan has checked. */
   inCurrent: boolean | null;
+  /**
+   * The branches it was found on, and through them its environments (those listing the branch).
+   * inCurrent: in that branch's current files at its last scan; false when only in its history.
+   */
+  branches: SecretFindingBranch[];
   allowedInCode: boolean;
   /** How it was allowed: a gitleaks:allow comment, or listed in the repository's .gitleaksignore. */
   allowedHow: "comment" | "ignore_file" | null;
@@ -241,6 +274,15 @@ export interface SecretFindingRow {
   firstSeenAt: string;
   /** Link to the line at the commit that added it (or in the default branch). */
   lineUrl: string;
+}
+
+export interface SecretFindingBranch {
+  name: string;
+  inCurrent: boolean | null;
+  /** Names of the environments that list this branch; empty when none does. */
+  environments: string[];
+  /** No longer scanned: removed from the lists, or gone from the repository. */
+  stale: boolean;
 }
 
 export interface SecretFindingDetail extends SecretFindingRow {
@@ -286,6 +328,13 @@ export const secretFindingsQuerySchema = z.object({
   allowed: z.enum(["yes", "no"]).optional(),
   project: z.string().uuid().optional(),
   repository: z.string().uuid().optional(),
+  /** Found on this branch (exact name). */
+  branch: z.string().trim().max(200).optional(),
+  /**
+   * Found on a branch this environment lists (by id). Not named "environment": that name in an
+   * address belongs to the SBOM area's environment picker.
+   */
+  environmentId: z.string().uuid().optional(),
   /** Only projects of the viewer's own squads and tribes. */
   mine: z.enum(["1", "0"]).optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -296,6 +345,8 @@ export type SecretFindingsQuery = z.infer<typeof secretFindingsQuerySchema>;
 export interface SecretFindingsPage extends Paginated<SecretFindingRow> {
   /** Every rule among the findings this person can see, for the filter. */
   rules: string[];
+  /** Every branch among the findings this person can see, for the filter. */
+  branches: string[];
 }
 
 export const secretDecisionSchema = z
@@ -368,6 +419,8 @@ export interface SecretRepositoryRow extends SecretRepositoryRef {
   scanState: SecretScanState;
   scanProblem: string | null;
   lastCommit: string | null;
+  /** The branches its scans read (the default branch and the listed ones it has), with their last scan. */
+  branches: { name: string; lastScanAt: string | null }[];
   /** Its own .gitleaks.toml or .gitleaksignore, seen at the last scan; the platform does not use them. */
   ignoreFiles: string[];
 }

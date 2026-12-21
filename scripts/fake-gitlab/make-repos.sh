@@ -47,6 +47,15 @@ git add .; commit "Marco Rossi" "marco.rossi@corp.example" "2026-12-01T11:20:00Z
 printf 'export const analytics = {\n  endpoint: "https://collect.example",\n};\n' > src/config/analytics.ts
 printf 'TWILIO_API_KEY=@TWILIO@3f8c1a9e7b2d4f6a8c0e1b3d5f7a903d\n' > .env.example
 git add .; commit "Priya Shah" "priya.shah@corp.example" "2026-12-18T10:00:00Z" "move analytics key out; twilio example"
+# A dev branch with a key of its own (for branches per environment), and a release branch listed nowhere.
+git checkout -q -b dev
+mkdir -p src/payments
+printf 'export const stripeKey = "@SKLIVE@_4eC39HqLyjWDarjtT1zdp7dc";\n' > src/payments/stripe.ts
+git add .; commit "Giorgi Kapanadze" "giorgi.k@corp.example" "2026-12-19T15:30:00Z" "stripe checkout (wip)"
+git checkout -q -b release-9 main
+printf 'NPM_TOKEN=@NPM@_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5\n' > .npmrc
+git add .; commit "Giorgi Kapanadze" "giorgi.k@corp.example" "2026-12-19T16:00:00Z" "publish config"
+git checkout -q main
 publish storefront/checkout-web
 
 # payments-api: a GitLab token in a script, and a generic key silenced with gitleaks:allow later.

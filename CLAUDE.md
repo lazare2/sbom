@@ -61,8 +61,9 @@ figures appear only when an environment is named.
 - Both can be renamed; the secret stays.
 
 **Secrets.** Since 0.10.0 a second area, switched with **SBOM | Secrets** at the top: findings of
-gitleaks in GitLab repositories linked to projects. Not tied to an environment (the picker is hidden
-there). The secret is never stored, only a hash and a masked hint, and no code is kept. Nothing in a
+gitleaks in GitLab repositories linked to projects. Not tied to an environment (the header shows a
+fixed "All environments"); since 0.12.0 a finding's environments come from its branches, through
+the branch lists per environment in Administration (default branch plus the listed ones). The secret is never stored, only a hash and a masked hint, and no code is kept. Nothing in a
 repository can hide a finding (`gitleaks:allow`, its `.gitleaksignore` and `.gitleaks.toml` are
 reported or ignored). Detection rules hide false positives reversibly (`hidden_by`); hidden findings
 count nowhere.

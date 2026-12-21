@@ -61,8 +61,15 @@ type FindingDbRow = Row<{
   default_branch: string | null;
   server_name: string;
   projects: { id: string; name: string }[] | null;
+  branches: { name: string; inCurrent: boolean | null; stale: boolean }[] | null;
   total?: number;
 }>;
+
+/** Which environments list each branch, and which branches each environment lists. */
+interface BranchEnvironments {
+  ofBranch: Map<string, string[]>;
+  ofEnvironment: Map<string, string[]>;
+}
 
 function iso(v: string | Date | null | undefined): string | null {
   if (v === null || v === undefined) return null;
@@ -140,7 +147,23 @@ export class SecretsReadService {
 
   // ---- findings -----------------------------------------------------------------------------------
 
-  private findingFilters(reader: SecretReader, q: SecretFindingsQuery): SQL {
+  /** The environments' branch lists, with the environments' names. */
+  private async branchEnvironments(): Promise<BranchEnvironments> {
+    const [config, envs] = await Promise.all([
+      this.deps.scanning.config(),
+      this.deps.db.execute<Row<{ id: string; name: string }>>(sql`SELECT id, name FROM environment ORDER BY lower(name)`),
+    ]);
+    const ofBranch = new Map<string, string[]>();
+    const ofEnvironment = new Map<string, string[]>();
+    for (const env of rowsOf(envs)) {
+      const list = config.environmentBranches[env.id] ?? [];
+      ofEnvironment.set(env.id, list);
+      for (const b of list) ofBranch.set(b, [...(ofBranch.get(b) ?? []), env.name]);
+    }
+    return { ofBranch, ofEnvironment };
+  }
+
+  private findingFilters(reader: SecretReader, q: SecretFindingsQuery, envs: BranchEnvironments): SQL {
     const parts: SQL[] = [this.visibleRepo(reader)];
     // What the detection rules hide is only listed when asked for.
     if (q.status === "hidden") parts.push(sql`f.hidden_by IS NOT NULL`);
@@ -155,6 +178,13 @@ export class SecretsReadService {
     if (q.allowed === "yes") parts.push(sql`f.allowed_in_code`);
     if (q.allowed === "no") parts.push(sql`NOT f.allowed_in_code`);
     if (q.repository) parts.push(sql`sr.id = ${q.repository}::uuid`);
+    if (q.branch) parts.push(sql`EXISTS (SELECT 1 FROM secret_finding_branch qb WHERE qb.finding_id = f.id AND qb.branch = ${q.branch})`);
+    if (q.environmentId) {
+      // Found on a branch the environment lists; an environment listing none matches nothing.
+      const list = JSON.stringify(envs.ofEnvironment.get(q.environmentId) ?? []);
+      parts.push(sql`EXISTS (SELECT 1 FROM secret_finding_branch eb WHERE eb.finding_id = f.id
+        AND eb.branch IN (SELECT json_array_elements_text(${list}::json)))`);
+    }
     if (q.project) {
       parts.push(sql`EXISTS (SELECT 1 FROM project_repository fpr WHERE fpr.server_id = sr.server_id AND fpr.repo_id = sr.repo_id AND fpr.project_id = ${q.project}::uuid)`);
     }
@@ -169,7 +199,7 @@ export class SecretsReadService {
     return sql.join(parts, sql` AND `);
   }
 
-  private toRow(r: FindingDbRow): SecretFindingRow {
+  private toRow(r: FindingDbRow, envs: BranchEnvironments): SecretFindingRow {
     const ref = r.commit ?? r.default_branch ?? "HEAD";
     return {
       id: r.id,
@@ -189,6 +219,7 @@ export class SecretsReadService {
       authorEmail: r.author_email,
       hint: r.hint,
       inCurrent: r.in_current,
+      branches: (r.branches ?? []).map((b) => ({ ...b, environments: envs.ofBranch.get(b.name) ?? [] })),
       allowedInCode: r.allowed_in_code,
       allowedHow: r.allowed_in_code ? (r.allowed_how ?? "comment") : null,
       hiddenBy: r.hidden_by,
@@ -201,13 +232,19 @@ export class SecretsReadService {
     return sql`f.id, f.rule_id, f.status, f.file, f.start_line, f.end_line, f.start_column, f.end_column, f.commit, f.committed_at,
       f.author_name, f.author_email, f.hint, f.in_current, f.allowed_in_code, f.allowed_how, f.hidden_by, f.first_seen_at,
       sr.id AS repository_id, sr.path,
-      sr.web_url, sr.default_branch, rs.name AS server_name, ${this.projectsOf(reader)} AS projects`;
+      sr.web_url, sr.default_branch, rs.name AS server_name, ${this.projectsOf(reader)} AS projects,
+      (SELECT json_agg(json_build_object('name', fb.branch, 'inCurrent', fb.in_current, 'stale', NOT COALESCE(rb.scanned, FALSE))
+                       ORDER BY (fb.branch = sr.default_branch) DESC, fb.branch)
+         FROM secret_finding_branch fb
+         LEFT JOIN secret_repository_branch rb ON rb.repository_id = f.repository_id AND rb.branch = fb.branch
+        WHERE fb.finding_id = f.id) AS branches`;
   }
 
   async findings(reader: SecretReader, q: SecretFindingsQuery): Promise<SecretFindingsPage> {
-    const where = this.findingFilters(reader, q);
+    const envs = await this.branchEnvironments();
+    const where = this.findingFilters(reader, q, envs);
     const offset = (q.page - 1) * q.pageSize;
-    const [rows, rules] = await Promise.all([
+    const [rows, rules, branches] = await Promise.all([
       this.deps.db.execute<FindingDbRow>(sql`
         SELECT ${this.findingColumns(reader)}, count(*) OVER ()::int AS total
           FROM secret_finding f JOIN secret_repository sr ON sr.id = f.repository_id JOIN repository_server rs ON rs.id = sr.server_id
@@ -217,6 +254,10 @@ export class SecretsReadService {
       this.deps.db.execute<Row<{ rule_id: string }>>(sql`
         SELECT DISTINCT f.rule_id FROM secret_finding f JOIN secret_repository sr ON sr.id = f.repository_id
          WHERE ${this.visibleRepo(reader)} ORDER BY f.rule_id`),
+      this.deps.db.execute<Row<{ branch: string }>>(sql`
+        SELECT DISTINCT fb.branch FROM secret_finding_branch fb JOIN secret_finding f ON f.id = fb.finding_id
+          JOIN secret_repository sr ON sr.id = f.repository_id
+         WHERE ${this.visibleRepo(reader)} ORDER BY fb.branch`),
     ]);
     const list = rowsOf(rows);
     let total = list[0]?.total ?? 0;
@@ -226,12 +267,13 @@ export class SecretsReadService {
       total = rowsOf(c)[0]?.n ?? 0;
     }
     return {
-      items: list.map((r) => this.toRow(r)),
+      items: list.map((r) => this.toRow(r, envs)),
       total,
       page: q.page,
       pageSize: q.pageSize,
       totalPages: Math.max(1, Math.ceil(total / q.pageSize)),
       rules: rowsOf(rules).map((r) => r.rule_id),
+      branches: rowsOf(branches).map((r) => r.branch),
     };
   }
 
@@ -269,14 +311,16 @@ export class SecretsReadService {
         FROM secret_finding f JOIN secret_repository sr ON sr.id = f.repository_id
        WHERE f.secret_hash = ${r.secret_hash} AND f.id <> ${id}::uuid AND ${this.visibleRepo(reader)}
        ORDER BY sr.path, f.file LIMIT 50`);
-    const base = this.toRow(r);
+    const base = this.toRow(r, await this.branchEnvironments());
+    // The current code's link opens the first branch that still has it (the default one first).
+    const currentBranch = base.branches.find((b) => b.inCurrent && !b.stale)?.name ?? r.default_branch ?? "HEAD";
     const commitUrl = (sha: string | null) => (sha ? `${r.web_url}/-/commit/${sha}` : null);
     return {
       ...base,
       description: r.description,
       commitMessage: r.commit_message,
       commitUrl: commitUrl(r.commit),
-      currentUrl: r.in_current ? lineUrl(r.web_url, r.default_branch ?? "HEAD", r.file, r.start_line, r.end_line).replace(/#L.*$/, "") : null,
+      currentUrl: r.in_current ? lineUrl(r.web_url, currentBranch, r.file, r.start_line, r.end_line).replace(/#L.*$/, "") : null,
       committerName: r.committer_name,
       committerEmail: r.committer_email,
       authorHasAccount: r.has_account,
@@ -291,7 +335,7 @@ export class SecretsReadService {
       repositoryIgnoreFiles: splitList(r.ignore_files),
       canDecide: await this.leadsRepository(reader, r.repository_id),
       canDecideEverywhere: reader.viewer.role === "admin",
-      canScan: true,
+      canScan: reader.viewer.role === "admin",
     };
   }
 
@@ -532,6 +576,7 @@ export class SecretsReadService {
         ignore_files: string | null;
         running: boolean;
         in_scope: boolean;
+        branches: { name: string; lastScanAt: string | null }[] | null;
         total: number;
       }>
     >(sql`
@@ -540,6 +585,9 @@ export class SecretsReadService {
              (SELECT count(*)::int FROM secret_finding f WHERE f.repository_id = sr.id AND f.status <> 'open' AND f.hidden_by IS NULL) AS closed,
              sr.last_scan_at, sr.last_status, sr.last_error, sr.last_commit, sr.in_scope, sr.ignore_files,
              EXISTS (SELECT 1 FROM secret_scan_run r WHERE r.repository_id = sr.id AND r.status = 'running') AS running,
+             (SELECT json_agg(json_build_object('name', rb.branch, 'lastScanAt', rb.last_scan_at)
+                              ORDER BY (rb.branch = sr.default_branch) DESC, rb.branch)
+                FROM secret_repository_branch rb WHERE rb.repository_id = sr.id AND rb.scanned) AS branches,
              count(*) OVER ()::int AS total
         FROM secret_repository sr JOIN repository_server rs ON rs.id = sr.server_id
        WHERE ${this.visibleRepo(reader)} AND ${where}
@@ -560,6 +608,7 @@ export class SecretsReadService {
         scanState: r.running ? "running" : stateOf(r.last_status),
         scanProblem: !r.in_scope ? "No longer in scope: not scanned, findings kept." : r.last_error,
         lastCommit: r.last_commit,
+        branches: (r.branches ?? []).map((b) => ({ name: b.name, lastScanAt: iso(b.lastScanAt) })),
         ignoreFiles: splitList(r.ignore_files),
       })),
       total: list[0]?.total ?? 0,

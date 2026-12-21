@@ -4,6 +4,7 @@ import {
   DEFAULT_SECRET_RULES,
   SECRET_HIDDEN_LABELS,
   SECRET_SCAN_EVERY_HOURS,
+  secretBranchNameSchema,
   type SecretRules,
   type SecretScanningConfig,
   type SecretViewerRole,
@@ -11,7 +12,7 @@ import {
 import { Badge, Button, Card, CardHeader, Checkbox, ErrorBanner, FormError, FormRow, LoadingBlock, Mono, Select, Textarea, TextInput } from "../../components/ui.tsx";
 import { formatDateTime, formatNumber } from "../../lib/format.ts";
 import { usePreviewSecretRules, useScanAllSecrets, useSetModuleEnabled, useSetSecretRules, useSetSecretScanningConfig } from "../../lib/mutations.ts";
-import { useRoleLabels, useSecretRules, useSecretScanning } from "../../lib/queries.ts";
+import { useEnvironments, useRoleLabels, useSecretRules, useSecretScanning } from "../../lib/queries.ts";
 
 const ROLE_ORDER: SecretViewerRole[] = ["tribe_manager", "squad_lead", "member"];
 const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }));
@@ -27,6 +28,10 @@ export function AdminSecretScanningPage() {
   const scanAll = useScanAllSecrets();
   const roles = useRoleLabels();
   const [draft, setDraft] = useState<SecretScanningConfig | null>(null);
+  /** Branch names that are not allowed, per environment: saving waits until they are fixed. */
+  const [badBranches, setBadBranches] = useState<Record<string, string[]>>({});
+  /** Bumped by Undo, so the branch boxes show the saved lists again. */
+  const [undone, setUndone] = useState(0);
 
   useEffect(() => {
     if (settings.data && !draft) setDraft(settings.data.config);
@@ -38,6 +43,7 @@ export function AdminSecretScanningPage() {
   const { enabled, gitleaks, git, coverage, queue, servers } = settings.data;
   const config = draft ?? settings.data.config;
   const changed = JSON.stringify(config) !== JSON.stringify(settings.data.config);
+  const blocked = Object.values(badBranches).some((list) => list.length > 0);
   const otherVersion = gitleaks.version !== null && gitleaks.version !== gitleaks.pinnedVersion;
   const set = (patch: Partial<SecretScanningConfig>) => setDraft({ ...config, ...patch });
   const roleName = (r: SecretViewerRole) => roles.data?.roles.find((l) => l.key === r)?.name ?? r;
@@ -109,11 +115,19 @@ export function AdminSecretScanningPage() {
           actions={
             <>
               {changed ? (
-                <Button size="sm" variant="ghost" onClick={() => setDraft(settings.data.config)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setDraft(settings.data.config);
+                    setBadBranches({});
+                    setUndone((n) => n + 1);
+                  }}
+                >
                   Undo
                 </Button>
               ) : null}
-              <Button size="sm" variant="primary" disabled={!changed || save.isPending} onClick={() => save.mutate(config, { onSuccess: (d) => setDraft(d.config) })}>
+              <Button size="sm" variant="primary" disabled={!changed || blocked || save.isPending} onClick={() => save.mutate(config, { onSuccess: (d) => setDraft(d.config) })}>
                 {save.isPending ? "Saving…" : "Save"}
               </Button>
             </>
@@ -214,6 +228,15 @@ export function AdminSecretScanningPage() {
               </div>
             </FormRow>
           </fieldset>
+
+          <BranchLists
+            key={`${undone}:${JSON.stringify(settings.data.config.environmentBranches)}`}
+            value={config.environmentBranches}
+            onChange={(environmentBranches, bad) => {
+              set({ environmentBranches });
+              setBadBranches(bad);
+            }}
+          />
         </div>
         {save.error ? (
           <div className="px-4 pb-3">
@@ -272,6 +295,70 @@ export function AdminSecretScanningPage() {
         </div>
       </Card>
     </div>
+  );
+}
+
+/**
+ * Branches per environment: exact names, comma-separated. A repository is scanned on its default
+ * branch and on each listed branch it has; its findings say which branches, and so which
+ * environments, they are on.
+ */
+function BranchLists({
+  value,
+  onChange,
+}: {
+  value: SecretScanningConfig["environmentBranches"];
+  onChange: (next: SecretScanningConfig["environmentBranches"], bad: Record<string, string[]>) => void;
+}) {
+  const environments = useEnvironments();
+  const [texts, setTexts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(value).map(([id, list]) => [id, list.join(", ")])),
+  );
+  const [bad, setBad] = useState<Record<string, string[]>>({});
+  const list = environments.data?.environments ?? [];
+  const change = (id: string, text: string) => {
+    const names = linesOf(text, true);
+    const wrong = names.filter((n) => !secretBranchNameSchema.safeParse(n).success);
+    const nextBad = { ...bad, [id]: wrong };
+    const next = { ...value };
+    const good = [...new Set(names.filter((n) => !wrong.includes(n)))];
+    if (good.length > 0) next[id] = good;
+    else delete next[id];
+    setTexts({ ...texts, [id]: text });
+    setBad(nextBad);
+    onChange(next, nextBad);
+  };
+  return (
+    <fieldset className="flex flex-col gap-3 md:col-span-2">
+      <legend className="mb-1 text-xs font-medium text-text-muted">Branches per environment</legend>
+      <p className="text-xs text-text-muted">
+        Each repository is scanned on its default branch, and on each branch listed here that it has: its history and its current files.
+        Exact names, separated by commas. A finding shows its branches, and so its environments.
+      </p>
+      {environments.isLoading ? (
+        <LoadingBlock />
+      ) : list.length === 0 ? (
+        <p className="text-xs text-text-faint">No environments yet.</p>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2">
+          {list.map((env) => (
+            <FormRow
+              key={env.id}
+              label={env.name}
+              hint="For example: main, master"
+              error={(bad[env.id] ?? []).length > 0 ? `Not a branch name: ${(bad[env.id] ?? []).join(", ")}. Letters, digits and . _ / - only.` : undefined}
+            >
+              <TextInput
+                value={texts[env.id] ?? ""}
+                onChange={(v) => change(env.id, v)}
+                placeholder="No branch besides the default one"
+                ariaLabel={`Branches for ${env.name}`}
+              />
+            </FormRow>
+          ))}
+        </div>
+      )}
+    </fieldset>
   );
 }
 

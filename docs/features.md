@@ -244,14 +244,14 @@ How scans work: [scanning.md](scanning.md#secret-scanning).
 |---|---|
 | My Teams | The Overview for the projects of your own squads and tribes |
 | Overview | Open findings, in current code, known formats, projects affected, allowed in code (each opens the findings behind it); New and Closed per month and in the last 30 days; Scan Coverage (in scope, scanned, waiting, failed, too large: not scanned is never counted as clean); the projects ranked by open findings in the current code, numbered, 10 per page, with Last Scan. A project opens its own page |
-| Findings | One row per secret, file and rule: rule (known format or generic match, allowed in code), project and repository, folder and file with the masked hint, line, current code or history only, who introduced it and when, state. Filters, search, and **Export N rows** (Excel, every row matching the filters, with the full file path and a link to the line in GitLab; never the secret). The filters live in the address |
+| Findings | One row per secret, file and rule: rule (known format or generic match, allowed in code), project and repository, branch (and its environments), folder and file with the masked hint, line, current code or history only, who introduced it and when, state. Filters, search, and **Export N rows** (Excel, every row matching the filters, with the full file path and a link to the line in GitLab; never the secret). The filters live in the address |
 | Projects | Every project with scanned repositories, with Squad and Tribe, searchable, 25 per page, exportable. Last Scan holds the date and time, and a red badge when the scan failed or was skipped (the reason on hover). While every repository is in scope, **Repositories Without a Project** lists those linked to no project |
-| A project | **Repositories and Last Scans**: one card per repository (full path, open and closed findings, last scan, what went wrong), and its findings |
+| A project | **Repositories and Last Scans**: one card per repository (full path, the branches scanned, open and closed findings, last scan, what went wrong), and its findings |
 
 **Scan now** (a project, a repository) is for administrators only.
 
 **A finding's popup**: *Where in the Code* (repository, folder, file, full path, line and columns,
-commit, links to the line at that commit and in the default branch, the masked hint); *Introduced
+commit, each branch it is on with its environments and whether it is in that branch's current code, links to the line at that commit and in the default branch, the masked hint); *Introduced
 By* (author and email, commit, date and message; "Platform account" when the email belongs to an
 account; a note when someone else committed it); *Allowed in Code* (who added the gitleaks:allow,
 in which commit); *Same Secret Elsewhere*; *Decision*. Administrators and the leads of the

@@ -4,6 +4,7 @@ import {
   DEFAULT_SECRET_RULES,
   DEFAULT_SECRET_SCANNING_CONFIG,
   GITLEAKS_PINNED_VERSION,
+  listedBranches,
   SECRET_TEST_PATH_PATTERN,
   secretRulesSchema,
   secretScanningConfigSchema,
@@ -28,7 +29,7 @@ import { lastLine, runProcess } from "../../services/scanner/process.js";
 import { gitlabGet, GitlabError, headerNumber, refusal } from "../repositories/gitlab-client.js";
 import type { RepositoryServersService } from "../repositories/repositories.service.js";
 import { ValidationError } from "../../lib/errors.js";
-import { gitVersion, rulesToml, ScanError, scanRepository, type AllowInfo, type FoundSecret, type ScanTools } from "./git-scan.js";
+import { gitVersion, rulesToml, ScanError, scanRepository, type BranchScan, type FoundSecret, type ScanTools } from "./git-scan.js";
 
 /** The setting that switches secret scanning. Off on a fresh install and after an upgrade. */
 export const SECRETS_ENABLED_KEY = "secrets.enabled";
@@ -561,20 +562,30 @@ export class SecretScanningService {
       }
 
       const rules = await this.rules();
+      const defaultBranch = info.default_branch ?? null;
+      const known = await this.knownBranches(repo, defaultBranch);
       const outcome = await scanRepository(tools, {
         target,
         path,
-        lastCommit: repo.last_commit,
-        lastCommitAt: repo.last_commit_at ? new Date(repo.last_commit_at).toISOString() : null,
+        defaultBranch,
+        listed: listedBranches(config.environmentBranches),
+        known,
         force: false,
         timeoutMs: config.timeoutMinutes * 60_000,
         rulesToml: rulesToml(rules.placeholderWords),
       });
+      if (outcome.defaultBranch !== defaultBranch) {
+        // GitLab named a branch the repository does not have; HEAD's branch was scanned instead.
+        await db.execute(sql`UPDATE secret_repository SET default_branch = ${outcome.defaultBranch} WHERE id = ${repo.id}::uuid`);
+      }
       if (outcome.kind === "unchanged") {
+        // No new commits, but the lists may have changed: which branches count is kept current.
+        await this.settleBranches(repo.id, outcome.branches, []);
         await finish("unchanged", { head: outcome.head, newFindings: 0 });
         return;
       }
-      const added = await this.store(repo.id, outcome.history, outcome.current, outcome.allowedBy);
+      const added = await this.store(repo.id, outcome.scanned);
+      await this.settleBranches(repo.id, outcome.branches, outcome.scanned);
       await this.applyRules(rules, repo.id);
       await this.applyEverywhereDecisions(repo.id);
       await db.execute(sql`
@@ -592,43 +603,126 @@ export class SecretScanningService {
   }
 
   /**
-   * Stores what a scan found. One row per rule, file and secret: a secret seen again keeps its
-   * first commit (an older one wins), and a gitleaks:allow seen once stays recorded. The current
-   * files decide which findings are still in the code. Returns how many findings are new.
+   * Where each branch's last good scan stopped. A repository scanned before branches were kept
+   * (or whose default branch was unknown then) continues from its own last commit, and its
+   * findings are put on its default branch, so nothing is read twice or left without a branch.
    */
-  async store(repositoryId: string, history: FoundSecret[], current: FoundSecret[], allowedBy: Map<string, AllowInfo>): Promise<number> {
+  private async knownBranches(repo: RepoRow, defaultBranch: string | null): Promise<Map<string, { lastCommit: string | null; lastCommitAt: string | null }>> {
+    const db = this.deps.db;
+    const rows = rowsOf(
+      await db.execute<Row<{ branch: string; last_commit: string | null; last_commit_at: string | Date | null }>>(sql`
+        SELECT branch, last_commit, last_commit_at FROM secret_repository_branch WHERE repository_id = ${repo.id}::uuid`),
+    );
+    const at = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
+    const known = new Map(rows.map((r) => [r.branch, { lastCommit: r.last_commit, lastCommitAt: at(r.last_commit_at) }]));
+    if (defaultBranch && !known.has(defaultBranch) && repo.last_commit && rows.length === 0) {
+      known.set(defaultBranch, { lastCommit: repo.last_commit, lastCommitAt: at(repo.last_commit_at) });
+      await db.execute(sql`
+        INSERT INTO secret_repository_branch (repository_id, branch, last_commit, last_commit_at, scanned)
+        VALUES (${repo.id}::uuid, ${defaultBranch}, ${repo.last_commit}, ${at(repo.last_commit_at)}::timestamptz, TRUE)
+        ON CONFLICT DO NOTHING`);
+      await db.execute(sql`
+        INSERT INTO secret_finding_branch (finding_id, branch, in_current, first_seen_at, last_seen_at)
+        SELECT f.id, ${defaultBranch}, f.in_current, f.first_seen_at, f.last_seen_at
+          FROM secret_finding f
+         WHERE f.repository_id = ${repo.id}::uuid AND NOT EXISTS (SELECT 1 FROM secret_finding_branch b WHERE b.finding_id = f.id)
+        ON CONFLICT DO NOTHING`);
+    }
+    return known;
+  }
+
+  /**
+   * After a scan: each branch read records where it stopped; the branches this scan covers are
+   * marked scanned and the others not (their findings are kept); and a finding is in the current
+   * code when it is in the current files of a branch still scanned.
+   */
+  async settleBranches(repositoryId: string, branches: string[], scanned: BranchScan[]): Promise<void> {
+    await this.deps.db.transaction(async (tx) => {
+      for (const b of scanned) {
+        await tx.execute(sql`
+          INSERT INTO secret_repository_branch (repository_id, branch, last_commit, last_commit_at, last_scan_at, scanned)
+          VALUES (${repositoryId}::uuid, ${b.branch}, ${b.head}, ${b.headAt}::timestamptz, now(), TRUE)
+          ON CONFLICT (repository_id, branch) DO UPDATE SET last_commit = EXCLUDED.last_commit,
+            last_commit_at = EXCLUDED.last_commit_at, last_scan_at = now(), scanned = TRUE`);
+      }
+      const names = JSON.stringify(branches);
+      await tx.execute(sql`
+        UPDATE secret_repository_branch SET scanned = (branch IN (SELECT json_array_elements_text(${names}::json))),
+               last_scan_at = CASE WHEN branch IN (SELECT json_array_elements_text(${names}::json)) THEN now() ELSE last_scan_at END
+         WHERE repository_id = ${repositoryId}::uuid`);
+      await tx.execute(sql`
+        UPDATE secret_finding f SET in_current = EXISTS (
+                 SELECT 1 FROM secret_finding_branch fb
+                   JOIN secret_repository_branch rb ON rb.repository_id = f.repository_id AND rb.branch = fb.branch AND rb.scanned
+                  WHERE fb.finding_id = f.id AND fb.in_current IS TRUE)
+         WHERE f.repository_id = ${repositoryId}::uuid
+           AND EXISTS (SELECT 1 FROM secret_finding_branch fb WHERE fb.finding_id = f.id)`);
+    });
+  }
+
+  /**
+   * Stores what a scan found, branch by branch. One row per rule, file and secret: a secret seen
+   * again keeps its first commit (an older one wins), and a gitleaks:allow seen once stays
+   * recorded. Each finding records the branches it was seen on; a branch's current files decide
+   * which of its findings are still in its code. Returns how many findings are new.
+   */
+  async store(repositoryId: string, branches: BranchScan[]): Promise<number> {
     let added = 0;
     await this.deps.db.transaction(async (tx) => {
-      for (let i = 0; i < history.length; i += 200) {
-        const chunk = history.slice(i, i + 200).map((f) => ({
-          ...f,
-          allowedCommit: f.allowedFrom?.commit ?? null,
-          allowedAuthorName: f.allowedFrom?.authorName ?? null,
-          allowedAt: f.allowedFrom?.at || null,
-          allowedMessage: f.allowedFrom?.message ?? null,
-          allowedHow: f.allowedHow ?? null,
-          inCurrent: null,
-        }));
-        added += await upsertFindings(tx as unknown as Database, repositoryId, chunk);
-      }
-      await tx.execute(sql`UPDATE secret_finding SET in_current = FALSE WHERE repository_id = ${repositoryId}::uuid`);
-      for (let i = 0; i < current.length; i += 200) {
-        const chunk = current.slice(i, i + 200).map((f) => {
-          const by = f.allowedFrom ?? (f.allowedInCode ? allowedBy.get(f.file) : undefined);
-          return {
+      const db = tx as unknown as Database;
+      for (const b of branches) {
+        const historyIds: string[] = [];
+        for (let i = 0; i < b.history.length; i += 200) {
+          const chunk = b.history.slice(i, i + 200).map((f) => ({
             ...f,
-            allowedCommit: by?.commit ?? null,
-            allowedAuthorName: by?.authorName ?? null,
-            allowedAt: by?.at || null,
-            allowedMessage: by?.message ?? null,
+            allowedCommit: f.allowedFrom?.commit ?? null,
+            allowedAuthorName: f.allowedFrom?.authorName ?? null,
+            allowedAt: f.allowedFrom?.at || null,
+            allowedMessage: f.allowedFrom?.message ?? null,
             allowedHow: f.allowedHow ?? null,
-            inCurrent: true,
-          };
-        });
-        added += await upsertFindings(tx as unknown as Database, repositoryId, chunk);
+          }));
+          const done = await upsertFindings(db, repositoryId, chunk);
+          added += done.added;
+          historyIds.push(...done.ids);
+        }
+        await linkBranch(db, historyIds, b.branch, null);
+        // Everything of this repository on this branch is out of its current files, until they say otherwise.
+        await tx.execute(sql`
+          UPDATE secret_finding_branch fb SET in_current = FALSE
+            FROM secret_finding f WHERE f.id = fb.finding_id AND f.repository_id = ${repositoryId}::uuid AND fb.branch = ${b.branch}`);
+        const currentIds: string[] = [];
+        for (let i = 0; i < b.current.length; i += 200) {
+          const chunk = b.current.slice(i, i + 200).map((f) => {
+            const by = f.allowedFrom ?? (f.allowedInCode ? b.allowedBy.get(f.file) : undefined);
+            return {
+              ...f,
+              allowedCommit: by?.commit ?? null,
+              allowedAuthorName: by?.authorName ?? null,
+              allowedAt: by?.at || null,
+              allowedMessage: by?.message ?? null,
+              allowedHow: f.allowedHow ?? null,
+            };
+          });
+          const done = await upsertFindings(db, repositoryId, chunk);
+          added += done.added;
+          currentIds.push(...done.ids);
+        }
+        await linkBranch(db, currentIds, b.branch, true);
       }
     });
     return added;
+  }
+}
+
+/** Records that these findings were seen on a branch; inCurrent true: in its current files. */
+async function linkBranch(db: Database, findingIds: string[], branch: string, inCurrent: true | null): Promise<void> {
+  for (let i = 0; i < findingIds.length; i += 1000) {
+    const ids = JSON.stringify(findingIds.slice(i, i + 1000));
+    await db.execute(sql`
+      INSERT INTO secret_finding_branch (finding_id, branch, in_current)
+      SELECT x::uuid, ${branch}, ${inCurrent}::boolean FROM json_array_elements_text(${ids}::json) AS t(x)
+      ON CONFLICT (finding_id, branch) DO UPDATE SET last_seen_at = now(),
+        in_current = COALESCE(EXCLUDED.in_current, secret_finding_branch.in_current)`);
   }
 }
 
@@ -638,12 +732,14 @@ type StoredFinding = FoundSecret & {
   allowedAt: string | null;
   allowedMessage: string | null;
   allowedHow: "comment" | "ignore_file" | null;
-  inCurrent: boolean | null;
 };
 
-/** Inserts findings, or updates the stored ones with the same key. Returns how many were new. */
-async function upsertFindings(db: Database, repositoryId: string, rows: StoredFinding[]): Promise<number> {
-  if (rows.length === 0) return 0;
+/**
+ * Inserts findings, or updates the stored ones with the same key. Returns how many were new and
+ * the ids of all of them. Whether a finding is in the current code is settled per branch after.
+ */
+async function upsertFindings(db: Database, repositoryId: string, rows: StoredFinding[]): Promise<{ added: number; ids: string[] }> {
+  if (rows.length === 0) return { added: 0, ids: [] };
   const json = JSON.stringify(
     rows.map((f) => ({
       rule_id: f.ruleId,
@@ -663,7 +759,7 @@ async function upsertFindings(db: Database, repositoryId: string, rows: StoredFi
       secret_hash: f.secretHash,
       hint: f.hint,
       entropy: f.entropy,
-      in_current: f.inCurrent,
+      in_current: null,
       allowed_in_code: f.allowedInCode,
       allowed_commit: f.allowedCommit,
       allowed_author_name: f.allowedAuthorName,
@@ -682,7 +778,6 @@ async function upsertFindings(db: Database, repositoryId: string, rows: StoredFi
     [
       "last_seen_at = now()",
       "description = EXCLUDED.description",
-      "in_current = COALESCE(EXCLUDED.in_current, secret_finding.in_current)",
       ...allowCols.map(
         (c) =>
           `${c} = CASE WHEN EXCLUDED.allowed_in_code AND (NOT secret_finding.allowed_in_code OR secret_finding.allowed_commit IS NULL) AND EXCLUDED.allowed_commit IS NOT NULL THEN EXCLUDED.${c} ELSE secret_finding.${c} END`,
@@ -692,7 +787,7 @@ async function upsertFindings(db: Database, repositoryId: string, rows: StoredFi
       ...commitCols.map((c) => `${c} = CASE WHEN ${older} THEN EXCLUDED.${c} ELSE secret_finding.${c} END`),
     ].join(", "),
   );
-  const result = await db.execute<Row<{ inserted: boolean }>>(sql`
+  const result = await db.execute<Row<{ id: string; inserted: boolean }>>(sql`
     INSERT INTO secret_finding (repository_id, rule_id, description, file, start_line, end_line, start_column, end_column,
       commit, commit_message, committed_at, author_name, author_email, committer_name, committer_email, secret_hash, hint,
       entropy, in_current, allowed_in_code, allowed_commit, allowed_author_name, allowed_at, allowed_message, allowed_how)
@@ -705,8 +800,9 @@ async function upsertFindings(db: Database, repositoryId: string, rows: StoredFi
         in_current boolean, allowed_in_code boolean, allowed_commit text, allowed_author_name text, allowed_at timestamptz,
         allowed_message text, allowed_how text)
     ON CONFLICT (repository_id, rule_id, file, secret_hash) DO UPDATE SET ${set}
-    RETURNING (xmax = 0) AS inserted`);
-  return rowsOf(result).filter((r) => r.inserted).length;
+    RETURNING id, (xmax = 0) AS inserted`);
+  const list = rowsOf(result);
+  return { added: list.filter((r) => r.inserted).length, ids: list.map((r) => r.id) };
 }
 
 /**

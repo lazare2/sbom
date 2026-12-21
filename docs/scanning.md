@@ -176,22 +176,33 @@ each scheduled round. A repository that falls out of scope keeps its findings an
 only in the time window, if one is set. 1 to 4 at once. A server restart puts running scans back
 to waiting.
 
+**Which branches.** The default branch, plus each branch listed for an environment (Administration
+-> Security -> Secret Scanning, Branches per environment; exact names, stored in `secrets.config`
+as `environmentBranches`) that the repository has. Not every branch. Names are checked
+(`secretBranchNameSchema`: letters, digits and `. _ / -`, no leading `-` or `.`, no `..`), and
+reach git only behind `refs/heads/` or `refs/remotes/origin/`. `secret_repository_branch` keeps
+where each branch's last scan stopped (`last_commit`), and whether the last scan still covered it
+(`scanned`).
+
 **One scan** (`scanRepository`):
 
 1. GitLab's API gives the repository's current path, default branch and size; past the size limit
    it is skipped as too large.
-2. `git ls-remote` asks for the newest commit. Unchanged since the last scan: done, nothing
-   downloaded.
-3. `git clone --single-branch` into a fresh temporary folder: the whole history the first time,
-   then `--shallow-since` the last scanned commit's date (less a day).
+2. `git ls-remote --symref` gives every branch's newest commit. The branches to scan whose commit
+   is the one read last time are skipped; none changed: done, nothing downloaded. If GitLab names
+   a default branch the repository does not have, the branch HEAD points to is used.
+3. `git init` and `git fetch` of the changed branches into a fresh temporary folder: the whole
+   history the first time, then `--shallow-since` the oldest of their last scanned commits' dates
+   (less a day). Then, branch by branch (checked out in turn), steps 4 to 6.
 4. The repository's own `.gitleaks.toml` and `.gitleaksignore` are noted (shown on the
    repository and in each finding's popup), the ignore list is kept for step 5, and both are
    deleted from the download. gitleaks gets the platform's rules file (`--config`) and an empty
    ignore folder (`--gitleaks-ignore-path`); `GITLEAKS_CONFIG` is removed from its environment.
    Without this, a developer could hide every finding by committing either file (tested: a
    `.gitleaksignore` still works against `--config`, only deleting it stops it).
-5. `gitleaks git --ignore-gitleaks-allow` reads the commits since the last scan
-   (`--log-opts last..HEAD`), or all of them. `gitleaks dir` reads the current files.
+5. `gitleaks git --ignore-gitleaks-allow` reads the branch's commits since its last scan
+   (`--log-opts last..refs/remotes/origin/<branch>`), or all of them. `gitleaks dir` reads its
+   current files.
 6. In memory, each secret becomes a SHA-256 and a masked hint. `git cat-file --batch` reads each
    finding's lines at its commit to see `gitleaks:allow`; `git log -G` finds who added an allow to
    a current file. A finding the `.gitleaksignore` lists (`commit:file:rule:line` or
@@ -224,8 +235,14 @@ are off. The server's CA certificate (Integrations > GitLab) is written to the t
 
 **Findings.** `secret_finding` keeps one row per repository, rule, file and secret hash, however
 many commits touch it. The commit is the oldest one seen (the one that added it); a gitleaks:allow
-seen once stays recorded, with who added it. Each scan sets `in_current` from the current files:
-true is still in the code, false only in history. Decisions (`status`: open, revoked,
+seen once stays recorded, with who added it. `secret_finding_branch` records each branch a
+finding was seen on, with `in_current` for that branch (true: in its current files at its last
+scan). A finding's own `in_current` is true when a branch still scanned has it in its current
+files, false when it is only in history. A branch dropped from the lists (or deleted) keeps its
+findings, shown as no longer scanned; they stop counting as current code. A finding's environments
+are those whose lists hold one of its branches (worked out when read, so changing the lists needs
+no scan); Findings filters by branch and by environment (`environmentId`). 0.12.0 put every
+existing finding and repository on its default branch. Decisions (`status`: open, revoked,
 false_positive, test_data) need a reason and are audited as `secret_finding.decision`. An
 administrator can decide **for every repository with this value** (`status_everywhere`): every
 copy with the same hash gets the decision, and so do copies found later that were never decided

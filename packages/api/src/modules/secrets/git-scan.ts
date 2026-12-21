@@ -8,12 +8,14 @@ import type { GitlabTarget } from "../repositories/gitlab-client.js";
 /**
  * One secret scan of one repository, start to finish, without keeping anything of the code.
  *
- * 1. `git ls-remote` asks for the newest commit of the default branch. Unchanged since the last
- *    scan: nothing is downloaded.
- * 2. The repository is downloaded into a fresh temporary folder: the whole history the first
- *    time, afterwards only commits since the last scan (`--shallow-since`).
- * 3. gitleaks reads the new commits (`gitleaks git`, `gitleaks:allow` lines included), then the
- *    current files of the default branch (`gitleaks dir`), which says what is still in the code.
+ * 1. `git ls-remote` asks for the newest commit of each branch. The branches scanned are the
+ *    default branch and each branch listed for an environment that the repository has. A branch
+ *    unchanged since its last scan is not downloaded; none changed: nothing is.
+ * 2. The changed branches are downloaded into a fresh temporary folder: their whole history the
+ *    first time, afterwards only commits since their last scan (`--shallow-since`).
+ * 3. For each changed branch, gitleaks reads its new commits (`gitleaks git`, `gitleaks:allow`
+ *    lines included), then its current files (`gitleaks dir`), which says what is still in the
+ *    code on that branch.
  * 4. Each secret becomes a SHA-256 and a masked hint here, in memory. The folder is deleted
  *    whatever happened.
  *
@@ -62,18 +64,36 @@ export interface AllowInfo {
   message: string;
 }
 
+/** What one branch's scan found. */
+export interface BranchScan {
+  branch: string;
+  head: string;
+  headAt: string | null;
+  /** Secrets added by the commits read. */
+  history: FoundSecret[];
+  /** Secrets in the branch's current files. */
+  current: FoundSecret[];
+  /** Who last added a gitleaks:allow to a file, for current findings that carry one. */
+  allowedBy: Map<string, AllowInfo>;
+}
+
 export type ScanOutcome =
-  | { kind: "unchanged"; head: string }
+  | {
+      kind: "unchanged";
+      /** The default branch's newest commit. */
+      head: string;
+      defaultBranch: string;
+      /** Every branch this scan covers, the default one first. */
+      branches: string[];
+    }
   | {
       kind: "scanned";
       head: string;
       headAt: string | null;
-      /** Secrets added by the commits read. */
-      history: FoundSecret[];
-      /** Secrets in the default branch's current files. */
-      current: FoundSecret[];
-      /** Who last added a gitleaks:allow to a file, for current findings that carry one. */
-      allowedBy: Map<string, AllowInfo>;
+      defaultBranch: string;
+      branches: string[];
+      /** The branches read this time (those with new commits). */
+      scanned: BranchScan[];
       /** The repository's own gitleaks files (.gitleaks.toml, .gitleaksignore): seen, not used. */
       ignoreFiles: string[];
     };
@@ -372,14 +392,48 @@ export function cloneUrl(serverUrl: string, path: string): string {
 export interface ScanRequest {
   target: GitlabTarget;
   path: string;
-  lastCommit: string | null;
-  lastCommitAt: string | null;
+  /** The default branch GitLab names; null: the one the repository's HEAD points to. */
+  defaultBranch: string | null;
+  /** Branches listed for environments (checked names); scanned where the repository has them. */
+  listed: readonly string[];
+  /** Where each branch's last good scan stopped. */
+  known: ReadonlyMap<string, { lastCommit: string | null; lastCommitAt: string | null }>;
   /** Scan even when the newest commit is the one read last time. */
   force: boolean;
   timeoutMs: number;
   /** The platform's gitleaks rules (TOML), always used in place of anything in the repository. */
   rulesToml: string;
 }
+
+/**
+ * `git ls-remote --symref <url> HEAD refs/heads/*`: each branch's newest commit, and the branch
+ * HEAD points to.
+ */
+export function parseLsRemote(stdout: string): { heads: Map<string, string>; headBranch: string | null; head: string | null } {
+  const heads = new Map<string, string>();
+  let headBranch: string | null = null;
+  let head: string | null = null;
+  for (const line of stdout.split("\n")) {
+    const symref = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line.trim());
+    if (symref) {
+      headBranch = symref[1] ?? null;
+      continue;
+    }
+    const [sha, ref] = line.trim().split(/\s+/);
+    if (!sha || !ref || !/^[0-9a-f]{7,64}$/.test(sha)) continue;
+    if (ref === "HEAD") head = sha;
+    else if (ref.startsWith("refs/heads/")) heads.set(ref.slice("refs/heads/".length), sha);
+  }
+  return { heads, headBranch, head };
+}
+
+/** The branches to scan: the default one first, then each listed one the repository has. */
+export function branchesToScan(defaultBranch: string, listed: readonly string[], heads: ReadonlyMap<string, string>): string[] {
+  return [...new Set([defaultBranch, ...listed.filter((b) => heads.has(b))])];
+}
+
+/** Where a branch's download is kept in the temporary repository. */
+const remoteRef = (branch: string) => `refs/remotes/origin/${branch}`;
 
 export async function scanRepository(tools: ScanTools, req: ScanRequest): Promise<ScanOutcome> {
   const deadline = Date.now() + req.timeoutMs;
@@ -398,141 +452,169 @@ export async function scanRepository(tools: ScanTools, req: ScanRequest): Promis
     const env = gitEnv(req.target.token, caFile);
     const url = cloneUrl(req.target.url, req.path);
 
-    // 1. The newest commit, without downloading anything.
-    const remote = await run(tools.git, ["ls-remote", url, "HEAD"], { env, timeoutMs: Math.min(left(), 60_000) });
+    // 1. Each branch's newest commit, without downloading anything.
+    const remote = await run(tools.git, ["ls-remote", "--symref", url, "HEAD", "refs/heads/*"], { env, timeoutMs: Math.min(left(), 60_000) });
     if (remote.error || remote.code !== 0) throw new ScanError(explainGitFailure(remote.stderr || String(remote.error)), cleanError(remote.stderr));
-    const head = remote.stdout.toString("utf8").trim().split(/\s+/)[0] ?? "";
-    if (!/^[0-9a-f]{7,64}$/.test(head)) throw new ScanError("The repository has no commits yet.");
-    if (!req.force && req.lastCommit === head) return { kind: "unchanged", head };
+    const listing = parseLsRemote(remote.stdout.toString("utf8"));
+    const defaultBranch =
+      req.defaultBranch && listing.heads.has(req.defaultBranch) ? req.defaultBranch : (listing.headBranch ?? req.defaultBranch);
+    const defaultHead = defaultBranch ? listing.heads.get(defaultBranch) : undefined;
+    if (!defaultBranch || !defaultHead) throw new ScanError("The repository has no commits yet.");
+    const branches = branchesToScan(defaultBranch, req.listed, listing.heads);
+    const changed = branches.filter((b) => req.force || req.known.get(b)?.lastCommit !== listing.heads.get(b));
+    if (changed.length === 0) return { kind: "unchanged", head: defaultHead, defaultBranch, branches };
 
-    // 2. Download: everything the first time, then only commits since the last scan.
+    // 2. Download the changed branches: everything the first time, then only commits since the
+    //    oldest of their last scans.
     const work = join(dir, "repo");
-    const cloneArgs = ["clone", "--quiet", "--no-tags", "--single-branch"];
-    if (req.lastCommit && req.lastCommitAt && !req.force) {
-      const since = new Date(new Date(req.lastCommitAt).getTime() - 24 * 3600 * 1000).toISOString();
-      cloneArgs.push(`--shallow-since=${since}`);
-    }
-    cloneArgs.push(url, work);
-    let clone = await run(tools.git, cloneArgs, { env, timeoutMs: left() });
-    if (clone.code !== 0 && cloneArgs.some((a) => a.startsWith("--shallow-since"))) {
-      // A server that cannot cut history by date: the whole of it, once.
-      await rm(work, { recursive: true, force: true });
-      clone = await run(tools.git, ["clone", "--quiet", "--no-tags", "--single-branch", url, work], { env, timeoutMs: left() });
-    }
-    if (clone.error || clone.code !== 0) {
-      if (clone.error?.message === "timed out") left();
-      throw new ScanError(explainGitFailure(clone.stderr || String(clone.error)), cleanError(clone.stderr));
-    }
+    const init = await run(tools.git, ["init", "--quiet", work], { env, timeoutMs: Math.min(left(), 60_000) });
+    if (init.error || init.code !== 0) throw new ScanError("git could not prepare a working folder.", cleanError(init.stderr));
     const git = (args: string[], input?: string) =>
       run(tools.git, ["-C", work, ...args], { env, timeoutMs: left(), ...(input !== undefined ? { input } : {}) });
-
-    const headAtRun = await git(["log", "-1", "--format=%cI", "HEAD"]);
-    const headAt = headAtRun.code === 0 ? headAtRun.stdout.toString("utf8").trim() || null : null;
-
-    // The repository's own gitleaks files: noted, the ignore list kept for marking findings, and
-    // removed from the download so gitleaks cannot read them. Our rules and an empty ignore folder
-    // go in their place.
-    const ignoreFiles: string[] = [];
-    let ignoreEntries: IgnoreEntry[] = [];
-    for (const name of REPOSITORY_IGNORE_FILES) {
-      const path = join(work, name);
-      if (!(await stat(path).then((s) => s.isFile()).catch(() => false))) continue;
-      ignoreFiles.push(name);
-      if (name === ".gitleaksignore") ignoreEntries = parseIgnoreFile(await readFile(path, "utf8").catch(() => ""));
-      await rm(path, { force: true });
+    const refspecs = changed.map((b) => `+refs/heads/${b}:${remoteRef(b)}`);
+    const stops = changed.map((b) => req.known.get(b)?.lastCommitAt ?? null);
+    const fetchArgs = ["fetch", "--quiet", "--no-tags"];
+    if (!req.force && stops.every((at) => at !== null)) {
+      const oldest = Math.min(...stops.map((at) => new Date(at as string).getTime()));
+      fetchArgs.push(`--shallow-since=${new Date(oldest - 24 * 3600 * 1000).toISOString()}`);
     }
+    let fetch = await git([...fetchArgs, url, ...refspecs]);
+    if (fetch.code !== 0 && fetchArgs.some((a) => a.startsWith("--shallow-since"))) {
+      // A server that cannot cut history by date: the whole of it, once.
+      await rm(work, { recursive: true, force: true });
+      await run(tools.git, ["init", "--quiet", work], { env, timeoutMs: Math.min(left(), 60_000) });
+      fetch = await git(["fetch", "--quiet", "--no-tags", url, ...refspecs]);
+    }
+    if (fetch.error || fetch.code !== 0) {
+      if (fetch.error?.message === "timed out") left();
+      throw new ScanError(explainGitFailure(fetch.stderr || String(fetch.error)), cleanError(fetch.stderr));
+    }
+
     const rulesFile = join(dir, "rules.toml");
     await writeFile(rulesFile, req.rulesToml, { mode: 0o600 });
     const noIgnore = join(dir, "no-ignore");
     await mkdir(noIgnore);
-
-    // 3a. History: the commits since the last scan, or all of them.
-    let range: string | null = null;
-    if (req.lastCommit && !req.force) {
-      const known = await git(["cat-file", "-e", `${req.lastCommit}^{commit}`]);
-      if (known.code === 0) range = `${req.lastCommit}..HEAD`;
-    }
     const leaksArgs = ["--config", rulesFile, "--gitleaks-ignore-path", noIgnore, "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", "-", "--no-banner", "--log-level", "error", "--exit-code", "0", "--max-target-megabytes", "20"];
-    const historyRun = await run(tools.gitleaks, ["git", work, ...leaksArgs, ...(range ? ["--log-opts", range] : [])], {
-      env: gitleaksEnv(),
-      timeoutMs: left(),
-    });
-    if (historyRun.error || historyRun.code !== 0) {
-      if (historyRun.error?.message === "timed out") left();
-      throw new ScanError("gitleaks could not read the repository's history.", cleanError(historyRun.stderr));
-    }
-    const history = parseGitleaksReport(historyRun.stdout.toString("utf8"), null);
 
-    // 3b. The current files of the default branch.
-    const currentRun = await run(tools.gitleaks, ["dir", work, ...leaksArgs], { env: gitleaksEnv(), timeoutMs: left() });
-    if (currentRun.error || currentRun.code !== 0) {
-      if (currentRun.error?.message === "timed out") left();
-      throw new ScanError("gitleaks could not read the current files.", cleanError(currentRun.stderr));
-    }
-    const current = parseGitleaksReport(currentRun.stdout.toString("utf8"), work).filter((f) => !f.file.startsWith(".git/"));
+    // 3. Each changed branch: its files on disk, its new commits, then its current files.
+    const ignoreFiles = new Set<string>();
+    const scanned: BranchScan[] = [];
+    for (const branch of changed) {
+      const ref = remoteRef(branch);
+      const checkout = await git(["-c", "advice.detachedHead=false", "checkout", "--quiet", "--force", ref]);
+      if (checkout.error || checkout.code !== 0) throw new ScanError(`git could not read the branch ${branch}.`, cleanError(checkout.stderr));
+      const headAtRun = await git(["log", "-1", "--format=%cI", ref]);
+      const headAt = headAtRun.code === 0 ? headAtRun.stdout.toString("utf8").trim() || null : null;
 
-    // Who committed each commit, when it differs from the author.
-    const shas = [...new Set(history.map((f) => f.commit).filter((c): c is string => !!c))];
-    const committers = new Map<string, { name: string; email: string }>();
-    for (let i = 0; i < shas.length; i += 200) {
-      const log = await git(["log", "--no-walk=unsorted", "--format=%H%x1f%cn%x1f%ce", ...shas.slice(i, i + 200)]);
-      if (log.code !== 0) break;
-      for (const line of log.stdout.toString("utf8").split("\n")) {
-        const [sha, name, email] = line.split("\x1f");
-        if (sha && name !== undefined) committers.set(sha, { name, email: email ?? "" });
+      // The repository's own gitleaks files: noted, the ignore list kept for marking findings,
+      // and removed from the files so gitleaks cannot read them.
+      let ignoreEntries: IgnoreEntry[] = [];
+      for (const name of REPOSITORY_IGNORE_FILES) {
+        const path = join(work, name);
+        if (!(await stat(path).then((st) => st.isFile()).catch(() => false))) continue;
+        ignoreFiles.add(name);
+        if (name === ".gitleaksignore") ignoreEntries = parseIgnoreFile(await readFile(path, "utf8").catch(() => ""));
+        await rm(path, { force: true });
       }
-    }
-    for (const f of history) {
-      const c = f.commit ? committers.get(f.commit) : undefined;
-      if (c) {
-        f.committerName = c.name || null;
-        f.committerEmail = c.email || null;
+
+      // 3a. History: the branch's commits since its last scan, or all of them.
+      let range = ref;
+      const last = req.known.get(branch)?.lastCommit;
+      if (last && !req.force) {
+        const known = await git(["cat-file", "-e", `${last}^{commit}`]);
+        if (known.code === 0) range = `${last}..${ref}`;
       }
-    }
+      const historyRun = await run(tools.gitleaks, ["git", work, ...leaksArgs, "--log-opts", range], { env: gitleaksEnv(), timeoutMs: left() });
+      if (historyRun.error || historyRun.code !== 0) {
+        if (historyRun.error?.message === "timed out") left();
+        throw new ScanError(`gitleaks could not read the history of ${branch}.`, cleanError(historyRun.stderr));
+      }
+      const history = parseGitleaksReport(historyRun.stdout.toString("utf8"), null);
 
-    // gitleaks:allow, read from the lines themselves: history from git, current from the files.
-    await markAllowedInHistory(history, git);
-    for (const f of current) {
-      const content = await readFile(join(work, ...f.file.split("/")), "utf8").catch(() => "");
-      f.allowedInCode = linesCarryAllow(content, f.startLine, f.endLine);
-      if (f.allowedInCode) f.allowedHow = "comment";
-    }
+      // 3b. The branch's current files.
+      const currentRun = await run(tools.gitleaks, ["dir", work, ...leaksArgs], { env: gitleaksEnv(), timeoutMs: left() });
+      if (currentRun.error || currentRun.code !== 0) {
+        if (currentRun.error?.message === "timed out") left();
+        throw new ScanError(`gitleaks could not read the current files of ${branch}.`, cleanError(currentRun.stderr));
+      }
+      const current = parseGitleaksReport(currentRun.stdout.toString("utf8"), work).filter((f) => !f.file.startsWith(".git/"));
 
-    // Findings the repository's .gitleaksignore lists: reported anyway, with who listed them.
-    if (ignoreEntries.length > 0) {
-      const listedBy = new Map<string, AllowInfo | null>();
-      for (const f of [...history, ...current]) {
-        const entry = ignoreEntryFor(f, ignoreEntries);
-        if (!entry) continue;
-        if (!listedBy.has(entry.raw)) {
-          const log = await git(["log", "-1", `-S${entry.raw}`, "--format=%H%x1f%an%x1f%cI%x1f%s", "HEAD", "--", ".gitleaksignore"]);
-          const [commit, authorName, at, message] = log.stdout.toString("utf8").trim().split("\x1f");
-          listedBy.set(
-            entry.raw,
-            log.code === 0 && commit && authorName !== undefined && at ? { commit, authorName, at, message: (message ?? "").slice(0, 200) } : null,
-          );
-        }
-        if (!f.allowedInCode) {
-          f.allowedInCode = true;
-          f.allowedHow = "ignore_file";
-          f.allowedFrom = listedBy.get(entry.raw) ?? null;
+      await describeFindings(history, current, ignoreEntries, ref, work, git);
+
+      // Who last added an allow to each file with an allowed current finding.
+      const allowedBy = new Map<string, AllowInfo>();
+      for (const file of new Set(current.filter((f) => f.allowedInCode).map((f) => f.file))) {
+        const log = await git(["log", "-1", `-G${ALLOW_MARK}`, "--format=%H%x1f%an%x1f%cI%x1f%s", ref, "--", file]);
+        const [commit, authorName, at, message] = log.stdout.toString("utf8").trim().split("\x1f");
+        if (log.code === 0 && commit && authorName !== undefined && at) {
+          allowedBy.set(file, { commit, authorName, at, message: (message ?? "").slice(0, 200) });
         }
       }
+      scanned.push({ branch, head: listing.heads.get(branch) ?? "", headAt, history: earliestPerKey(history), current: earliestPerKey(current), allowedBy });
     }
 
-    // Who last added an allow to each file with an allowed current finding.
-    const allowedBy = new Map<string, AllowInfo>();
-    for (const file of new Set(current.filter((f) => f.allowedInCode).map((f) => f.file))) {
-      const log = await git(["log", "-1", `-G${ALLOW_MARK}`, "--format=%H%x1f%an%x1f%cI%x1f%s", "HEAD", "--", file]);
-      const [commit, authorName, at, message] = log.stdout.toString("utf8").trim().split("\x1f");
-      if (log.code === 0 && commit && authorName !== undefined && at) {
-        allowedBy.set(file, { commit, authorName, at, message: (message ?? "").slice(0, 200) });
-      }
-    }
-
-    return { kind: "scanned", head, headAt, history: earliestPerKey(history), current: earliestPerKey(current), allowedBy, ignoreFiles };
+    const headAt = scanned.find((b) => b.branch === defaultBranch)?.headAt ?? req.known.get(defaultBranch)?.lastCommitAt ?? null;
+    return { kind: "scanned", head: defaultHead, headAt, defaultBranch, branches, scanned, ignoreFiles: [...ignoreFiles] };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** Committers, gitleaks:allow lines and .gitleaksignore entries, added to one branch's findings. */
+async function describeFindings(
+  history: FoundSecret[],
+  current: FoundSecret[],
+  ignoreEntries: IgnoreEntry[],
+  ref: string,
+  work: string,
+  git: (args: string[], input?: string) => Promise<Run>,
+): Promise<void> {
+  // Who committed each commit, when it differs from the author.
+  const shas = [...new Set(history.map((f) => f.commit).filter((c): c is string => !!c))];
+  const committers = new Map<string, { name: string; email: string }>();
+  for (let i = 0; i < shas.length; i += 200) {
+    const log = await git(["log", "--no-walk=unsorted", "--format=%H%x1f%cn%x1f%ce", ...shas.slice(i, i + 200)]);
+    if (log.code !== 0) break;
+    for (const line of log.stdout.toString("utf8").split("\n")) {
+      const [sha, name, email] = line.split("\x1f");
+      if (sha && name !== undefined) committers.set(sha, { name, email: email ?? "" });
+    }
+  }
+  for (const f of history) {
+    const c = f.commit ? committers.get(f.commit) : undefined;
+    if (c) {
+      f.committerName = c.name || null;
+      f.committerEmail = c.email || null;
+    }
+  }
+
+  // gitleaks:allow, read from the lines themselves: history from git, current from the files.
+  await markAllowedInHistory(history, git);
+  for (const f of current) {
+    const content = await readFile(join(work, ...f.file.split("/")), "utf8").catch(() => "");
+    f.allowedInCode = linesCarryAllow(content, f.startLine, f.endLine);
+    if (f.allowedInCode) f.allowedHow = "comment";
+  }
+
+  // Findings the repository's .gitleaksignore lists: reported anyway, with who listed them.
+  if (ignoreEntries.length === 0) return;
+  const listedBy = new Map<string, AllowInfo | null>();
+  for (const f of [...history, ...current]) {
+    const entry = ignoreEntryFor(f, ignoreEntries);
+    if (!entry) continue;
+    if (!listedBy.has(entry.raw)) {
+      const log = await git(["log", "-1", `-S${entry.raw}`, "--format=%H%x1f%an%x1f%cI%x1f%s", ref, "--", ".gitleaksignore"]);
+      const [commit, authorName, at, message] = log.stdout.toString("utf8").trim().split("\x1f");
+      listedBy.set(
+        entry.raw,
+        log.code === 0 && commit && authorName !== undefined && at ? { commit, authorName, at, message: (message ?? "").slice(0, 200) } : null,
+      );
+    }
+    if (!f.allowedInCode) {
+      f.allowedInCode = true;
+      f.allowedHow = "ignore_file";
+      f.allowedFrom = listedBy.get(entry.raw) ?? null;
+    }
   }
 }
 

@@ -18,6 +18,12 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - **The Secrets Repositories page is removed** (its links open Projects). While every repository is
   in scope, Projects lists the repositories linked to no project.
 - **Scanning on demand in Secrets is for administrators only** (the API refuses others).
+- **Secret scanning reads branches per environment.** Administration > Secret Scanning lists exact
+  branch names per environment (Production: main, master). Each repository is scanned on its
+  default branch and on each listed branch it has, each branch's history and current files, and
+  each from where its last scan stopped. Findings show their branches and environments, with a
+  Branch column and Branch and Environment filters. Existing findings are put on their
+  repository's default branch; nothing is read twice.
 - **A recommended upgrade's popup** shows the vulnerabilities and their severities in one tile (top
   right), and the version to take with what its check found in one tile, under Installed.
 

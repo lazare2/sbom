@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import {
   SECRET_HIDDEN_LABELS,
   SECRET_STATUS_LABELS,
+  type SecretFindingBranch,
   type SecretFindingRow,
   type SecretHiddenBy,
   type SecretFindingStatus,
@@ -42,6 +43,7 @@ import {
   useSecretFindings,
   useSecretProject,
   useSecretProjects,
+  useEnvironments,
   useSecretRepositories,
   useSecretsOverview,
 } from "../lib/queries.ts";
@@ -165,6 +167,23 @@ function ScanButton({ target, running = false }: { target: { repositoryId: strin
       {scan.error ? <span className="text-[11px] text-danger">{scan.error instanceof Error ? scan.error.message : "Could not start"}</span> : null}
     </span>
   );
+}
+
+/** The environments a finding's branches belong to, each once. */
+function environmentsOf(branches: SecretFindingBranch[]): string[] {
+  return [...new Set(branches.flatMap((b) => b.environments))];
+}
+
+/** Where a finding is on one branch, in words. */
+function branchWhere(b: SecretFindingBranch): string {
+  if (b.stale) return "no longer scanned";
+  return b.inCurrent ? "current code" : b.inCurrent === false ? "history only" : "not checked yet";
+}
+
+/** Hover text for the Branch column: each branch with its environments and where it is. */
+function branchesTitle(branches: SecretFindingBranch[]): string | undefined {
+  if (branches.length === 0) return undefined;
+  return branches.map((b) => `${b.name} (${b.environments.join(", ") || "no environment"}): ${branchWhere(b)}`).join("\n");
 }
 
 /** "src/config/" in grey and "client.ts" in bold, for the file column. */
@@ -536,6 +555,11 @@ function RepositoryCards({ rows, canScan }: { rows: SecretRepositoryRow[]; canSc
                   {r.serverName}
                   {r.defaultBranch ? ` · default branch ${r.defaultBranch}` : ""}
                 </span>
+                {r.branches.length > 0 ? (
+                  <span className="mt-0.5 block text-[11px] text-text-muted">
+                    Branches scanned: <span className="font-mono">{r.branches.map((b) => b.name).join(", ")}</span>
+                  </span>
+                ) : null}
               </div>
               <dl className="grid grid-cols-3 gap-2 text-xs">
                 <div>
@@ -681,10 +705,12 @@ type FindingFilters = {
   allowed: string;
   mine: string;
   repository: string;
+  branch: string;
+  environmentId: string;
   page: number;
 };
 
-const FILTER_DEFAULTS: FindingFilters = { status: "open", q: "", rule: "", kind: "", where: "", allowed: "", mine: "", repository: "", page: 1 };
+const FILTER_DEFAULTS: FindingFilters = { status: "open", q: "", rule: "", kind: "", where: "", allowed: "", mine: "", repository: "", branch: "", environmentId: "", page: 1 };
 
 const FILTER_SPEC = {
   defaults: FILTER_DEFAULTS,
@@ -697,6 +723,8 @@ const FILTER_SPEC = {
     allowed: readString(p, "allowed"),
     mine: readString(p, "mine"),
     repository: readString(p, "repository"),
+    branch: readString(p, "branch"),
+    environmentId: readString(p, "environmentId"),
     page: readNumber(p, "page", 1),
   }),
 };
@@ -731,13 +759,16 @@ function FindingsCard({ title, fixed, inUrl = false }: { title: string; fixed?: 
     if (f.allowed) out.allowed = f.allowed as "yes" | "no";
     if (f.mine === "1") out.mine = "1";
     if (f.repository) out.repository = f.repository;
+    if (f.branch) out.branch = f.branch;
+    if (f.environmentId) out.environmentId = f.environmentId;
     if (fixed?.project) out.project = fixed.project;
     return out;
-  }, [f.status, f.q, f.rule, f.kind, f.where, f.allowed, f.mine, f.repository, fixed?.project]);
+  }, [f.status, f.q, f.rule, f.kind, f.where, f.allowed, f.mine, f.repository, f.branch, f.environmentId, fixed?.project]);
+  const environments = useEnvironments();
 
   const findings = useSecretFindings({ ...params, page: f.page, pageSize });
   const data = findings.data;
-  const filtered = f.q || f.rule || f.kind || f.where || f.allowed || f.mine || f.repository || f.status !== "open";
+  const filtered = f.q || f.rule || f.kind || f.where || f.allowed || f.mine || f.repository || f.branch || f.environmentId || f.status !== "open";
 
   return (
     <Card>
@@ -756,6 +787,8 @@ function FindingsCard({ title, fixed, inUrl = false }: { title: string; fixed?: 
               { header: "State", value: (r) => SECRET_STATUS_LABELS[r.status], width: 14 },
               { header: "Projects", value: (r) => projectNames(r.projects), width: 28 },
               { header: "Repository", value: (r) => r.repository.webUrl, width: 44 },
+              { header: "Branches", value: (r) => exportList(r.branches.map((b) => b.name)), width: 24 },
+              { header: "Environments", value: (r) => exportList(environmentsOf(r.branches)), width: 24 },
               { header: "File Path", value: (r) => r.file, width: 44 },
               { header: "Line", value: (r) => r.startLine, width: 8 },
               { header: "Link to the Line in GitLab", value: (r) => r.lineUrl, width: 60 },
@@ -816,6 +849,21 @@ function FindingsCard({ title, fixed, inUrl = false }: { title: string; fixed?: 
           options={[{ value: "", label: "Every rule" }, ...(data?.rules ?? []).map((r) => ({ value: r, label: r }))]}
         />
         <Select
+          ariaLabel="Branch"
+          value={f.branch}
+          onChange={(v) => set({ branch: v })}
+          options={[{ value: "", label: "Every branch" }, ...(data?.branches ?? []).map((b) => ({ value: b, label: b }))]}
+        />
+        <Select
+          ariaLabel="Environment"
+          value={f.environmentId}
+          onChange={(v) => set({ environmentId: v })}
+          options={[
+            { value: "", label: "Every environment" },
+            ...(environments.data?.environments ?? []).map((e) => ({ value: e.id, label: e.name })),
+          ]}
+        />
+        <Select
           ariaLabel="Allowed in code"
           value={f.allowed}
           onChange={(v) => set({ allowed: v })}
@@ -855,6 +903,7 @@ function FindingsCard({ title, fixed, inUrl = false }: { title: string; fixed?: 
               <tr>
                 <Th>Rule</Th>
                 <Th wide>Project</Th>
+                <Th>Branch</Th>
                 <Th wide>File</Th>
                 <Th align="right">Line</Th>
                 <Th>Where</Th>
@@ -877,6 +926,19 @@ function FindingsCard({ title, fixed, inUrl = false }: { title: string; fixed?: 
                     <span className="font-medium">{projectNames(r.projects)}</span>
                     <span data-no-fit="" className="block truncate text-[11px] leading-[13px] text-text-faint">
                       {r.repository.path}
+                    </span>
+                  </Td>
+                  <Td title={branchesTitle(r.branches)}>
+                    {r.branches.length === 0 ? (
+                      <span className="text-text-faint">Not known</span>
+                    ) : (
+                      <span className="font-mono text-xs">
+                        {r.branches[0]!.name}
+                        {r.branches.length > 1 ? <span className="text-text-faint"> +{r.branches.length - 1}</span> : null}
+                      </span>
+                    )}
+                    <span data-no-fit="" className="block truncate text-[11px] leading-[13px] text-text-faint">
+                      {environmentsOf(r.branches).join(", ") || "No environment"}
                     </span>
                   </Td>
                   <Td>
@@ -1055,13 +1117,30 @@ function FindingDialog({ id, onClose }: { id: string; onClose: () => void }) {
               <Row label="Commit">
                 <span className="font-mono text-xs">{f.commit ?? "Not known (found in the current code only)"}</span>
               </Row>
+              <Row label="Branches">
+                {f.branches.length === 0 ? (
+                  <span className="text-text-faint">Not known</span>
+                ) : (
+                  <span className="flex flex-col gap-0.5">
+                    {f.branches.map((b) => (
+                      <span key={b.name}>
+                        <span className="font-mono text-xs font-semibold">{b.name}</span>
+                        <span className="text-xs text-text-muted">
+                          {" "}
+                          · {b.environments.length > 0 ? b.environments.join(", ") : "no environment"} · {branchWhere(b)}
+                        </span>
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </Row>
               <div className="mt-2 flex flex-wrap gap-2">
                 <a href={f.lineUrl} target="_blank" rel="noreferrer" className="rounded-md border border-border-strong px-2.5 py-1 text-xs hover:bg-bg-subtle">
                   Open line {f.startLine} {f.commit ? `at commit ${shortSha(f.commit)}` : "in the default branch"} ↗
                 </a>
                 {f.currentUrl ? (
                   <a href={f.currentUrl} target="_blank" rel="noreferrer" className="rounded-md border border-border-strong px-2.5 py-1 text-xs hover:bg-bg-subtle">
-                    Open in {f.repository.defaultBranch ?? "the default branch"} ↗
+                    Open in {f.branches.find((b) => b.inCurrent && !b.stale)?.name ?? f.repository.defaultBranch ?? "the default branch"} ↗
                   </a>
                 ) : null}
               </div>
