@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Unreleased (0.11.0)
+## 0.11.0 (2026-12-21)
 
 ### Changed
 
