@@ -27,7 +27,7 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - **A recommended upgrade's popup** shows the vulnerabilities and their severities in one tile (top
   right), and the version to take with what its check found in one tile, under Installed.
 
-## 0.11.1 (not released yet)
+## 0.11.1 (2026-12-21)
 
 ### Fixed
 
