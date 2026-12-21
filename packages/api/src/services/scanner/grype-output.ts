@@ -495,6 +495,11 @@ export interface ScannablePackage {
    * reset because what is sent for it changed), so no stored answer is reused.
    */
   recheckAll?: boolean;
+  /**
+   * Not a stored package: a version checked on the side (a recommended upgrade), with an id that
+   * only means something inside this one call. No stored answer is read or written for it.
+   */
+  transient?: boolean;
 }
 
 /**
