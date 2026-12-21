@@ -875,7 +875,9 @@ export class FixAdvisorService {
     }
 
     // bom-ref ids are local to this batch; they only have to map an answer back to its purl.
+    // Transient: the scanner keeps no answer for them, and reads none by these ids.
     const packages: ScannablePackage[] = missing.map((w, index) => ({
+      transient: true,
       componentId: index + 1,
       name: w.plan.name,
       version: w.version,

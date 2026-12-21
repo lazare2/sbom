@@ -579,6 +579,18 @@ describe("CompositeScanner", () => {
     await composite(members, null, answers).match([{ ...pkgs[0]!, recheckAll: true }]);
     expect(grype.asked.at(-1)).toEqual([1]);
     expect(trivy.asked.at(-1)).toEqual([1]);
+
+    /*
+      A recommended version checked on the side carries an id that only means something in its
+      own call. 0.11.0 read and wrote stored answers by that id: a candidate got the answer of
+      whatever stored package had the same number, and overwrote it with its own.
+    */
+    const before = JSON.stringify([...answers.entries()]);
+    const askedBefore = [grype.asked.length, trivy.asked.length];
+    const candidate = await composite(members, null, answers).match([{ ...pkgs[0]!, version: "9", transient: true }]);
+    expect([grype.asked.length, trivy.asked.length]).toEqual([askedBefore[0]! + 1, askedBefore[1]! + 1]);
+    expect(candidate.findings).toHaveLength(2);
+    expect(JSON.stringify([...answers.entries()])).toBe(before);
   });
 
   it("asks the real Xray scanner, not only a stand-in with a database date", async () => {

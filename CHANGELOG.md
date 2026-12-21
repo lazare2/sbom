@@ -2,6 +2,19 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## 0.11.1 (2026-12-21)
+
+### Fixed
+
+- **Checking recommended upgrade versions (0.11.0) could borrow or overwrite another package's
+  answer.** The versions checked on the side used ids that only meant something in that check,
+  and 0.11.0 read and wrote the stored per-scanner answers by them: a candidate could be judged by
+  an unrelated package's answer (a wrong "upgrade to"), and that package's stored answer replaced
+  by the candidate's, or the whole check failed ("could not check candidate fix versions"). They
+  no longer touch stored answers. The upgrade clears the stored answers and checked candidates
+  once (caches only) and re-checks every package with every scanner; findings stay on screen
+  until the sweep replaces them.
+
 ## 0.11.0 (2026-12-21)
 
 ### Changed

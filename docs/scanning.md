@@ -64,7 +64,11 @@ How it works:
   (`component_scan_result`) with the database build and scanner version it came from. When the
   estate is re-queued, a scanner runs only for packages whose stored answer is from another build
   or version; the other scanners' stored answers are merged with it as they are. A new package, or
-  one reset because what is sent for it changed, is asked of every scanner.
+  one reset because what is sent for it changed, is asked of every scanner. A version checked on
+  the side (a recommended upgrade, `transient`) has an id that means nothing outside its call: no
+  stored answer is read or written for it. (0.11.0 did both, so a candidate could take an
+  unrelated package's answer and overwrite it; 0.11.1 clears those caches once and re-checks
+  every package.)
 - **Everything matches locally.** Each scanner downloads its database through the service's
   proxy settings and matches offline. Nothing about the estate leaves the network except,
   for OSV, the names of the ecosystems in use. Firewall openings needed:

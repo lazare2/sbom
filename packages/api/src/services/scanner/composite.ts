@@ -409,7 +409,9 @@ export class CompositeScanner implements VulnerabilityScanner {
       one from another database build or scanner version, or that must be checked afresh.
     */
     const stored = new Map<string, StoredScanResult>();
-    for (const r of await this.deps.results.read(submittedComponentIds, usable.map((s) => s.name))) {
+    // A transient package's id is not a stored package's: reading by it would borrow a stranger's answer.
+    const storedIds = packages.filter((p) => !p.transient).map((p) => p.componentId);
+    for (const r of storedIds.length > 0 ? await this.deps.results.read(storedIds, usable.map((s) => s.name)) : []) {
       stored.set(`${r.scanner}:${r.componentId}`, r);
     }
     const todoOf = new Map<VulnScanner, ScannablePackage[]>();
@@ -419,7 +421,7 @@ export class CompositeScanner implements VulnerabilityScanner {
       todoOf.set(
         state.name,
         packages.filter((p) => {
-          if (p.recheckAll) return true;
+          if (p.recheckAll || p.transient) return true;
           const answer = stored.get(`${state.name}:${p.componentId}`);
           return !answer || answer.dbBuiltAt.getTime() !== builtAt || answer.rules !== rules;
         }),
@@ -480,7 +482,7 @@ export class CompositeScanner implements VulnerabilityScanner {
     const fresh: StoredScanResult[] = [];
     for (const { state, result } of outcomes) {
       if (!result) continue;
-      const todo = todoOf.get(state.name)!;
+      const todo = todoOf.get(state.name)!.filter((p) => !p.transient);
       if (todo.length === 0) continue;
       const byComponent = new Map<number, ParsedFinding[]>(todo.map((p) => [p.componentId, []]));
       for (const f of result.findings) byComponent.get(f.componentId)?.push({ ...f, source: state.name });
