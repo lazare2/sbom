@@ -7,7 +7,7 @@ import type { FixRecommendation, FixRecommendationReport } from "@sbom/shared";
 import { useFixRecommendations } from "../lib/queries.ts";
 import { formatDate, formatNumber } from "../lib/format.ts";
 import { FINDINGS_SCOPE_OPTIONS, type FindingsFilters } from "./Findings.tsx";
-import { SeverityBadge, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "./Severity.tsx";
+import { SeverityBadge, SeverityBreakdown, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "./Severity.tsx";
 import {
   Badge,
   Card,
@@ -291,48 +291,36 @@ function RecommendationRow({
           ))}
         </div>
       </Td>
-      <Td>
+      <Td detail="skip">
         <span className="flex items-center gap-1.5">
           <SeverityBadge severity={rec.highestSeverity} />
           <span className="nums text-xs text-text-muted">{formatNumber(rec.findings)}</span>
         </span>
       </Td>
-      <SeverityCells severities={severities} counts={rec.counts} />
-      <Td>
-        {rec.recommendedVersion === null ? (
-          <span className="text-xs text-text-faint">no fix available</span>
-        ) : rec.origin === "os" ? (
-          /* Not a version to install by hand: it arrives with a newer release of the runtime image. */
-          <span
-            className="flex flex-col gap-0.5"
-            title={`Fixed in ${rec.recommendedVersion}. Take a newer release of the runtime image and rebuild the application on it; do not upgrade this package inside the image.`}
-          >
-            <span className="text-xs font-medium text-text-base">Newer runtime image</span>
-            <span className="text-[11px] text-text-faint">with {rec.recommendedVersion} or later</span>
-          </span>
-        ) : (
-          <div className="flex flex-col gap-0.5">
-            <Mono>{rec.recommendedVersion}</Mono>
-            {/*
-              The case this view exists for: the version that clears today's findings is
-              itself affected, so the answer is a later one. Said on the row, because a
-              reader who stops at the minimum is the one this protects.
-            */}
-            {moved ? (
-              <span className="text-[11px] text-warn">
-                not {rec.minimumVersion} - it is affected too
-              </span>
-            ) : null}
-            {rec.resolvedByMinimum < rec.findings ? (
-              <span className="text-[11px] text-text-faint">
-                clears {rec.resolvedByMinimum} of {rec.findings}
-              </span>
-            ) : null}
-          </div>
-        )}
+      <SeverityCells severities={severities} counts={rec.counts} detail="skip" />
+      <Td detail="skip">
+        <UpgradeTo rec={rec} moved={moved} />
       </Td>
-      <Td>
+      <Td detail="skip">
         <StatusBadge rec={rec} verifying={verifying} />
+        {/*
+          Popup only: the findings with their severities in one tile at the top right; the
+          version to take, with what its check found, on the left under Installed.
+        */}
+        <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
+          <span className="mb-2 flex items-center gap-1.5">
+            <SeverityBadge severity={rec.highestSeverity} />
+            <span className="text-xs font-normal text-text-muted">highest</span>
+          </span>
+          <SeverityBreakdown counts={rec.counts} total={{ findings: rec.findings, fixable: 0 }} />
+        </span>
+        <span data-detail-part="left" data-detail-label="Upgrade To" hidden>
+          <UpgradeTo rec={rec} moved={moved} />
+          <span className="mt-2 block">
+            <StatusBadge rec={rec} verifying={verifying} />
+          </span>
+          <span className="mt-1 block text-xs font-normal text-text-muted">{checkedInWords(rec, verifying)}</span>
+        </span>
       </Td>
       <Td align="right">
         <button
@@ -346,6 +334,55 @@ function RecommendationRow({
       </Td>
     </Tr>
   );
+}
+
+/** The version to take: a version, a newer runtime image, or no fix yet. */
+function UpgradeTo({ rec, moved }: { rec: FixRecommendation; moved: boolean }) {
+  return rec.recommendedVersion === null ? (
+      <span className="text-xs text-text-faint">no fix available</span>
+    ) : rec.origin === "os" ? (
+      /* Not a version to install by hand: it arrives with a newer release of the runtime image. */
+      <span
+        className="flex flex-col gap-0.5"
+        title={`Fixed in ${rec.recommendedVersion}. Take a newer release of the runtime image and rebuild the application on it; do not upgrade this package inside the image.`}
+      >
+        <span className="text-xs font-medium text-text-base">Newer runtime image</span>
+        <span className="text-[11px] text-text-faint">with {rec.recommendedVersion} or later</span>
+      </span>
+    ) : (
+      <div className="flex flex-col gap-0.5">
+        <Mono>{rec.recommendedVersion}</Mono>
+        {/*
+          The case this view exists for: the version that clears today's findings is
+          itself affected, so the answer is a later one. Said on the row, because a
+          reader who stops at the minimum is the one this protects.
+        */}
+        {moved ? (
+          <span className="text-[11px] text-warn">
+            not {rec.minimumVersion} - it is affected too
+          </span>
+        ) : null}
+        {rec.resolvedByMinimum < rec.findings ? (
+          <span className="text-[11px] text-text-faint">
+            clears {rec.resolvedByMinimum} of {rec.findings}
+          </span>
+        ) : null}
+      </div>
+    );
+}
+
+/** What the check of the recommended version found, in a sentence, for the popup. */
+function checkedInWords(rec: FixRecommendation, verifying: boolean): string {
+  switch (rec.status) {
+    case "clean":
+      return "Checked: the scanners report nothing against this version.";
+    case "residual":
+      return "Checked: the best version available still has advisories with no fix yet.";
+    case "no_fix":
+      return "No version fixes these yet.";
+    default:
+      return verifying ? "Being checked now." : "Not checked: it clears what is reported today, but was not itself checked.";
+  }
 }
 
 function StatusBadge({ rec, verifying }: { rec: FixRecommendation; verifying: boolean }) {
