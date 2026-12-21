@@ -21,13 +21,15 @@
 FROM golang:1.27.5-alpine AS gobuild
 RUN apk add --no-cache git
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath
+# Module downloads are retried (below): four builds fetch at once, and one dropped connection to
+# the Go module proxy must not fail a release build.
 
 FROM gobuild AS grype
 RUN set -eu; \
     git clone -q --depth 1 --branch v0.124.0 https://github.com/anchore/grype /src; \
     test "$(git -C /src rev-parse HEAD)" = f28c64817b91de352e6ecc6e90303b644c627b70; \
     cd /src; \
-    go get golang.org/x/net@v0.64.0; \
+    for i in 1 2 3 4 5; do go get golang.org/x/net@v0.64.0 && go mod download && break; [ $i -lt 5 ] || exit 1; sleep 15; done; \
     go build -ldflags "-s -w -X main.version=0.124.0" -o /grype ./cmd/grype; \
     rm -rf /src /root/.cache /go/pkg
 
@@ -36,7 +38,7 @@ RUN set -eu; \
     git clone -q --depth 1 --branch v0.77.0 https://github.com/aquasecurity/trivy /src; \
     test "$(git -C /src rev-parse HEAD)" = 4443afacf0ed5869ea54462418ba06d9aaecdc0d; \
     cd /src; \
-    go get golang.org/x/net@v0.64.0; \
+    for i in 1 2 3 4 5; do go get golang.org/x/net@v0.64.0 && go mod download && break; [ $i -lt 5 ] || exit 1; sleep 15; done; \
     go build -ldflags "-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=0.77.0" -o /trivy ./cmd/trivy; \
     rm -rf /src /root/.cache /go/pkg
 
@@ -45,6 +47,7 @@ RUN set -eu; \
     git clone -q --depth 1 --branch v2.8.0 https://github.com/google/osv-scanner /src; \
     test "$(git -C /src rev-parse HEAD)" = 5c1b03db0f3b2748c69987dccbe5b360ed0135f7; \
     cd /src; \
+    for i in 1 2 3 4 5; do go mod download && break; [ $i -lt 5 ] || exit 1; sleep 15; done; \
     go build -ldflags "-s -w -X github.com/google/osv-scanner/v2/internal/version.OSVVersion=2.8.0" -o /osv-scanner ./cmd/osv-scanner; \
     rm -rf /src /root/.cache /go/pkg
 
@@ -53,7 +56,7 @@ RUN set -eu; \
     git clone -q --depth 1 --branch v8.30.1 https://github.com/gitleaks/gitleaks /src; \
     test "$(git -C /src rev-parse HEAD)" = 83d9cd684c87d95d656c1458ef04895a7f1cbd8e; \
     cd /src; \
-    go get golang.org/x/crypto@v0.55.0 github.com/klauspost/compress@v1.20.2; \
+    for i in 1 2 3 4 5; do go get golang.org/x/crypto@v0.55.0 github.com/klauspost/compress@v1.20.2 && go mod download && break; [ $i -lt 5 ] || exit 1; sleep 15; done; \
     go build -tags gore2regex -ldflags "-s -w -X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" -o /gitleaks .; \
     rm -rf /src /root/.cache /go/pkg
 
