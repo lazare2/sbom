@@ -15,7 +15,8 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Latest release **0.12.0** (2026-12-21): Admin keeps its area, Secrets project pages, secret
+- Latest release **0.12.1** (2026-12-22): email works through an internal relay with a self-signed
+  certificate (Encryption "Automatic"). 0.12.0 (2026-12-21): Admin keeps its area, Secrets project pages, secret
   scanning by branches per environment, hints of 4 + 4 characters (one full re-scan after the
   upgrade), GitLab suggestions scored locally from a daily repository list, and the "One Project,
   Two Repositories" card. 0.11.1 fixed 0.11.0's check of recommended upgrade versions. GitHub
