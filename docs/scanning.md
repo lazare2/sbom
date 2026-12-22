@@ -166,7 +166,7 @@ updates never wait for it:
 Up to 0.12.1 Xray answered inside every batch and re-queued the whole estate once per update
 interval, so with many packages a re-check never ended and uploads waited behind it.
 
-Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.8.0, SHA-256-checked) ship in the API
+Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.8.1, SHA-256-checked) ship in the API
 image beside Grype. On a native install, `npm run scanners:install` fetches both into
 `var/bin/`, checksum-verified. **Import from file** accepts Grype's `.tar.zst` or Trivy's
 `db.tar.gz`. OSV's databases can only be downloaded.

@@ -44,11 +44,11 @@ RUN set -eu; \
 
 FROM gobuild AS osv
 RUN set -eu; \
-    git clone -q --depth 1 --branch v2.8.0 https://github.com/google/osv-scanner /src; \
-    test "$(git -C /src rev-parse HEAD)" = 5c1b03db0f3b2748c69987dccbe5b360ed0135f7; \
+    git clone -q --depth 1 --branch v2.8.1 https://github.com/google/osv-scanner /src; \
+    test "$(git -C /src rev-parse HEAD)" = 1ee9155198d8701459969e99cf07c9520a7f2111; \
     cd /src; \
     for i in 1 2 3 4 5; do go mod download && break; [ $i -lt 5 ] || exit 1; sleep 15; done; \
-    go build -ldflags "-s -w -X github.com/google/osv-scanner/v2/internal/version.OSVVersion=2.8.0" -o /osv-scanner ./cmd/osv-scanner; \
+    go build -ldflags "-s -w -X github.com/google/osv-scanner/v2/internal/version.OSVVersion=2.8.1" -o /osv-scanner ./cmd/osv-scanner; \
     rm -rf /src /root/.cache /go/pkg
 
 FROM gobuild AS gitleaks

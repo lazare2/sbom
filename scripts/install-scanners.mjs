@@ -25,14 +25,14 @@ const TRIVY_CHECKSUMS = {
   "windows-amd64": ["windows-64bit.zip", "a9edb7f1fa8cc1617368dc9012a949448f37e0649f3995028bf15d0915115ceb"],
 };
 
-const OSV_VERSION = "2.8.0";
+const OSV_VERSION = "2.8.1";
 const OSV_CHECKSUMS = {
-  "linux-amd64": ["linux_amd64", "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494"],
-  "linux-arm64": ["linux_arm64", "ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63"],
-  "darwin-amd64": ["darwin_amd64", "50661472be93586c427e9bcb285663570e1498f1fa6524e3de539cf6fe23b784"],
-  "darwin-arm64": ["darwin_arm64", "43dae2cfd45e3ccddeef50218a098a89b35e6f72aad500b94095cea58fad3ee8"],
-  "windows-amd64": ["windows_amd64.exe", "ab2fb619a98d3288f99d275e4076054abf70d0acdc79b27a88c083533d2aed47"],
-  "windows-arm64": ["windows_arm64.exe", "ad51a823ef7550f29cd6d7d31167ee4943e1f97d8acfdcc6864334381aa4fd1e"],
+  "linux-amd64": ["linux_amd64", "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f"],
+  "linux-arm64": ["linux_arm64", "883a9bd165b837e92a745ec87d7a307d663420009f553d1a78415a399a7d63fc"],
+  "darwin-amd64": ["darwin_amd64", "a4c9f489224ef5e0696fb7bb4d85bacdf24b668107af0c072f91298d68662c45"],
+  "darwin-arm64": ["darwin_arm64", "93c32a5854767fe0d99a5065ee082d9d9f62a20499b3dae2d0d7d21e62d84fe5"],
+  "windows-amd64": ["windows_amd64.exe", "aa70d283726977941ff7a0f227601f763b359b68d81f24e8514e7fe7b90809af"],
+  "windows-arm64": ["windows_arm64.exe", "b69ad6146847a06e01047dd1f67512745fd725289b67394235608943f6a087d9"],
 };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

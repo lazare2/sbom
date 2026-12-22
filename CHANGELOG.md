@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## 0.13.0 (not released yet)
+## 0.13.0 (2026-12-22)
 
 ### Changed
 
@@ -37,6 +37,17 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
   report. Both are now quick.
 - A Grype download that was cut off left several gigabytes in its database folder for good.
 - A scanner whose first database download keeps failing was tried again every minute.
+
+### Upgrading
+
+- One migration (0054): it adds a column and an index. Nothing is removed.
+- A database update now needs room for a second copy of the database while it runs, about 4 GB for
+  Grype's.
+- Every package is matched once more after the upgrade, in the background; new uploads go first.
+
+### Packages
+
+- osv-scanner 2.8.1, nodemailer 10.6.10, Vite 8.4.5 and @fastify/rate-limit 11.3.1.
 
 ## 0.12.1 (2026-12-22)
 
