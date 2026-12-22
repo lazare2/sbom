@@ -15,7 +15,9 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Latest release **0.14.0** (2026-12-22): Secrets Trends page, secret scanning of chosen GitLab groups,
+- Latest release **0.14.1** (2026-12-22): fix versions never older than the installed one (`fix-versions.ts`),
+  Package Search "Check a version", a warning when Xray's data is outdated (`xray-lane.ts`), grouped
+  columns resized as one. 0.14.0 (2026-12-22): Secrets Trends page, secret scanning of chosen GitLab groups,
   one-off scans (`one-off.service.ts`, own tables). 0.13.0 (2026-12-22): new uploads are checked first, Xray works at its own pace
   (`xray-lane.ts`), database updates are swapped in beside running scans (`local-gate.ts`), GitLab
   suggestions by project, the malicious feed survives bad reports. 0.12.1 (2026-12-22): email works through an internal relay with a self-signed
