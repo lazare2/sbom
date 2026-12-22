@@ -2,6 +2,22 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## 0.14.1 (not released yet)
+
+### Fixed
+
+- **Fixed In** never names a version older than the installed one. An advisory lists one fix per release
+  line, and for tomcat-embed-core 11.0.29 the page showed "9.0.125" instead of 11.0.30.
+- A finding no scanner states a fix for, but whose description says "upgrade to version ...", shows that
+  version, marked "from the description". It used to say "fix unknown". New advisories are often like
+  this for some days.
+- Fix versions over several packages are sorted as versions, not as text.
+
+### Upgrading
+
+- One migration (0056): every package's findings are put together again from the stored scanner answers,
+  in the background. Nothing is scanned again and nothing is removed.
+
 ## 0.14.0 (2026-12-22)
 
 ### Added

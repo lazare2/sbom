@@ -473,6 +473,7 @@ describe("CompositeScanner", () => {
     members: () => ScannerMember[],
     initial: { fingerprint: string; at: Date } | null = null,
     answers: Map<string, StoredScanResult> = new Map(),
+    installed: Map<number, { version: string | null; purl: string | null }> = new Map(),
   ) {
     let stored: { fingerprint: string; at: Date } | null = initial;
     const scanner = new CompositeScanner({
@@ -488,6 +489,7 @@ describe("CompositeScanner", () => {
       },
       knownAdvisories: async () => new Map(),
       acceptedAdvisories: async () => new Set(),
+      installed: async () => installed,
       updateSources: { grype: async () => null, trivy: async () => null, osv: async () => null, xray: async () => null },
       logger: { info: () => undefined, warn: () => undefined } as never,
     });
@@ -591,6 +593,44 @@ describe("CompositeScanner", () => {
     expect([grype.asked.length, trivy.asked.length]).toEqual([askedBefore[0]! + 1, askedBefore[1]! + 1]);
     expect(candidate.findings).toHaveLength(2);
     expect(JSON.stringify([...answers.entries()])).toBe(before);
+  });
+
+  it("takes the fix from Xray's text when Xray states none, and for 11.0.30 reports nothing", async () => {
+    // As a live Xray answered in December 2026 for Tomcat 11.0.29: the flaw, no fixed_versions.
+    const vulnerable = "gav://org.apache.tomcat.embed:tomcat-embed-core:11.0.29";
+    const client = {
+      version: async () => "3.150.36",
+      scanGraph: async (coordinates: readonly string[]) => ({
+        status: "completed",
+        vulnerabilities: coordinates.includes(vulnerable)
+          ? [{
+              issue_id: "XRAY-2",
+              severity: "Critical",
+              summary: "This issue affects Apache Tomcat: 11.0.28-11.0.29, 10.1.62, 9.0.124. Users are recommended to switch to TLS 1.2 and TLS-PSK or upgrade to version 11.0.30, 10.1.63 or 9.0.125 (when released), which fix the issue.",
+              cves: [{ cve: "CVE-2026-133325" }],
+              components: { [vulnerable]: { fixed_versions: [] } },
+            }]
+          : [],
+      }),
+    } as unknown as XrayClient;
+    const xray = new XrayScanner(
+      { baseUrl: "https://xray.example.org", username: "u", token: "t", allowSelfSigned: false },
+      { logger: { info: () => undefined, warn: () => undefined, debug: () => undefined } as never, client, assessmentEpoch: new Date("2026-12-22T08:00:00Z") },
+    );
+    const tomcat = (componentId: number, version: string) => ({
+      componentId, name: "tomcat-embed-core", version, ecosystem: "maven", purl: `pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@${version}`,
+    });
+    const scanner = composite(
+      () => [{ name: "grype", scanner: fake("grype", new Date()) }, { name: "xray", scanner: xray }],
+      null, new Map(), new Map([[1, tomcat(1, "11.0.29")]]),
+    );
+    await scanner.askXray([tomcat(1, "11.0.29")]);
+    expect((await scanner.merge([1])).map((f) => [f.vulnerabilityId, f.fixState, f.fixVersions, f.sources?.[0]?.fixState])).toEqual([
+      ["CVE-2026-133325", "fixed", ["11.0.30"], "unknown"],
+    ]);
+    // The recommended version is put to Xray too, before it is recommended.
+    expect((await scanner.match([{ ...tomcat(2, "11.0.30"), transient: true }])).findings).toEqual([]);
+    expect((await scanner.match([{ ...tomcat(3, "11.0.29"), transient: true }])).findings[0]?.fixVersions).toEqual(["11.0.30"]);
   });
 
   it("asks the real Xray scanner, not only a stand-in with a database date", async () => {

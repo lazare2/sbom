@@ -62,6 +62,8 @@ export function FixCell({
   sources: readonly FindingSourceDetail[];
 }) {
   const detail = sources.length > 0 ? sources.map(describeSource).join("\n") : undefined;
+  // No scanner named this version: it was read from the advisory's own text.
+  const fromText = sources.length > 0 && sources.every((s) => s.fixVersions.length === 0);
 
   if (fixVersions.length > 0) {
     const first = fixVersions[0]!;
@@ -69,6 +71,11 @@ export function FixCell({
     return (
       <span className="flex flex-col gap-0.5" title={detail ?? fixVersions.join(", ")}>
         <Mono>{first}</Mono>
+        {fromText ? (
+          <span className="text-[10px] text-text-faint" title="No scanner states a fix. The advisory's description says to upgrade to this version.">
+            from the description
+          </span>
+        ) : null}
         {laterLine ? <span className="text-[10px] text-warn">newer release line</span> : null}
         {fixVersions.length > 1 ? (
           <span className="text-[10px] text-text-faint">or {fixVersions.slice(1, 3).join(", ")}</span>

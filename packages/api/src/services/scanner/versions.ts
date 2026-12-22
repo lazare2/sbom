@@ -83,6 +83,10 @@ export function compareVersions(a: string, b: string): number {
  */
 export function upgradeFixes(fixVersions: readonly string[], installed: string | null): string[] {
   const unique = [...new Set(fixVersions.map((v) => v.trim()).filter((v) => v !== ""))];
-  const newer = installed ? unique.filter((v) => compareVersions(v, installed) > 0) : unique;
+  // An epoch only one of the two states says nothing about which is newer.
+  const epoch = /^\d+:/;
+  const isNewer = (v: string, than: string) =>
+    epoch.test(v) === epoch.test(than) ? compareVersions(v, than) > 0 : compareVersions(v.replace(epoch, ""), than.replace(epoch, "")) > 0;
+  const newer = installed ? unique.filter((v) => isNewer(v, installed)) : unique;
   return newer.sort(compareVersions);
 }

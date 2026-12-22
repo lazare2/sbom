@@ -52,6 +52,12 @@ How it works:
   aliases, CWEs and references are combined. `component_vulnerability.found_by` records
   which scanners reported it, and `source_details` records what each one said: its own
   id, severity, fix state and versions, and the version range it matched.
+- **Only fixes for the installed version** (`fix-versions.ts`). Each scanner's fix versions that are not
+  newer than the installed one are dropped before merging; when none is left the finding says "no fix
+  yet". When no scanner names a fix, the version after "upgrade to" in the description is used if it is
+  newer and of the same major version, and shown as "from the description"; never for "won't fix" or
+  sentences about paid releases. Operating system packages are left out of both: the distribution
+  states the one fix for its release.
 - **"No fix yet", "fix unknown" and "won't fix" are three different answers** and are shown
   as such. They used to render identically.
 - **Run the ones that work.** A scanner that is switched on but cannot run (binary missing,

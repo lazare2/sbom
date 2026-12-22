@@ -1,3 +1,4 @@
+import { compareVersions } from "../../services/scanner/versions.js";
 import { listCapSql } from "../../lib/list-detail.js";
 import type { ReadScope } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
@@ -717,7 +718,7 @@ export class VulnReportService {
       knownExploited: Number(row.kev),
       projects: Number(row.projects),
       fixAvailable: row.fix_available === true,
-      fixVersions: (row.fix_versions ?? []).slice(0, 5),
+      fixVersions: [...(row.fix_versions ?? [])].sort(compareVersions).slice(0, 5),
     }));
   }
 

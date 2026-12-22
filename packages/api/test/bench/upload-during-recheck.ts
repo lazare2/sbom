@@ -128,6 +128,7 @@ async function main() {
     members: async () => [grype.member, trivy.member, osv.member, xray.member],
     knownAdvisories: async () => new Map(),
     acceptedAdvisories: async () => new Set(),
+    installed: async () => new Map(),
     updateSources: { grype: async () => null, trivy: async () => null, osv: async () => null, xray: async () => null },
   });
   const services = buildVulnerabilityServices({ db, config, settings, logger: quiet, scanner, speedup: SPEEDUP });

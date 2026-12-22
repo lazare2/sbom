@@ -146,6 +146,13 @@ export function buildVulnerabilityServices(deps: {
         `);
         return new Set(rowsOf(rows).map((r) => r.id.toUpperCase()));
       },
+      installed: async (componentIds) => {
+        if (componentIds.length === 0) return new Map();
+        const rows = await db.execute<Row<{ id: string | number; version: string | null; purl: string | null }>>(sql`
+          SELECT id, version, purl FROM component WHERE id = ANY(${sql.param(componentIds)}::bigint[])
+        `);
+        return new Map(rowsOf(rows).map((r) => [Number(r.id), { version: r.version, purl: r.purl }]));
+      },
       updateSources: {
         grype: async () => config.GRYPE_DB_UPDATE_URL,
         trivy: async () => config.TRIVY_DB_REPOSITORY,

@@ -5,6 +5,7 @@ import type { VulnScanner, VulnScannerSettings, VulnScannerStatus, VulnScannerTi
 import { vulnScanners, VULN_SCANNER_LABELS } from "@sbom/shared";
 import type { ParsedFinding } from "./grype-output.js";
 import { LocalGate, type GatePriority } from "./local-gate.js";
+import { completeFromText, forInstalled } from "./fix-versions.js";
 import { mergeFindings } from "./merge.js";
 import type {
   DbUpdateResult,
@@ -133,6 +134,11 @@ const FORMAT_RULE = `format@${STORED_FORMAT}`;
  */
 export const XRAY_RULES = `${FORMAT_RULE} names@${XRAY_NAMING}`;
 
+export interface InstalledPackage {
+  version: string | null;
+  purl: string | null;
+}
+
 /** Two answers' findings compared by content, whatever order the keys and rows are in. */
 function sameFindings(a: readonly ParsedFinding[], b: readonly ParsedFinding[]): boolean {
   const canonical = (value: unknown): unknown =>
@@ -175,6 +181,8 @@ export class CompositeScanner implements VulnerabilityScanner {
       knownAdvisories: (names: string[]) => Promise<Map<string, string>>;
       /** Which of these ids carry an accepted risk in force, upper-cased. */
       acceptedAdvisories: (ids: string[]) => Promise<Set<string>>;
+      /** The installed version and purl of these packages, for leaving out fixes that are older. */
+      installed: (componentIds: number[]) => Promise<Map<number, InstalledPackage>>;
       /** Where each scanner's database comes from, for the admin screen. */
       updateSources: Record<VulnScanner, () => Promise<string | null>>;
       logger: FastifyBaseLogger;
@@ -593,7 +601,8 @@ export class CompositeScanner implements VulnerabilityScanner {
     const answers = (await this.deps.results.read(componentIds, names)).filter((a) => !a.skipped && a.rules.includes(FORMAT_RULE));
     // In the order the scanners are listed, so merging does not depend on which answered first.
     answers.sort((a, b) => names.indexOf(a.scanner) - names.indexOf(b.scanner));
-    return this.combine(answers.flatMap((a) => a.findings.map((f) => ({ ...f, componentId: a.componentId, source: a.scanner }))));
+    const collected = answers.flatMap((a) => a.findings.map((f) => ({ ...f, componentId: a.componentId, source: a.scanner })));
+    return this.combine(collected, await this.deps.installed([...new Set(collected.map((f) => f.componentId))]));
   }
 
   /**
@@ -647,7 +656,10 @@ export class CompositeScanner implements VulnerabilityScanner {
     if (failure) throw failure as Error;
     outcomes.sort((a, b) => usable.indexOf(a.state) - usable.indexOf(b.state));
     return {
-      findings: await this.combine(outcomes.flatMap((o) => o.result.findings.map((f) => ({ ...f, source: o.state.name })))),
+      findings: await this.combine(
+        outcomes.flatMap((o) => o.result.findings.map((f) => ({ ...f, source: o.state.name }))),
+        new Map(packages.map((p) => [p.componentId, { version: p.version, purl: p.purl }])),
+      ),
       grypeVersion: null,
       dbBuiltAt: watermark,
       unmappedFindings: outcomes.reduce((n, o) => n + o.result.unmappedFindings, 0),
@@ -655,12 +667,19 @@ export class CompositeScanner implements VulnerabilityScanner {
     };
   }
 
-  private async combine(collected: ParsedFinding[]): Promise<ParsedFinding[]> {
+  private async combine(answers: ParsedFinding[], installed: ReadonlyMap<number, InstalledPackage>): Promise<ParsedFinding[]> {
+    const collected = answers.map((f) => {
+      const pkg = installed.get(f.componentId);
+      return forInstalled(f, pkg?.version ?? null, pkg?.purl ?? null);
+    });
     const names = [...new Set(collected.flatMap((f) => [f.vulnerabilityId, ...f.aliases]))];
     const [known, accepted] = await Promise.all([
       this.deps.knownAdvisories(names),
       this.deps.acceptedAdvisories([...new Set(collected.map((f) => f.vulnerabilityId))]),
     ]);
-    return mergeFindings(collected, known, accepted);
+    return mergeFindings(collected, known, accepted).map((f) => {
+      const pkg = installed.get(f.componentId);
+      return completeFromText(f, pkg?.version ?? null, pkg?.purl ?? null);
+    });
   }
 }
