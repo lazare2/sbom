@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## 0.14.0 (not released yet)
+## 0.14.0 (2026-12-22)
 
 ### Added
 
@@ -25,7 +25,7 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Packages
 
-- Vite 8.4.5.
+- nodemailer 10.6.11, Vite 8.4.5 and @vitejs/plugin-react 6.4.0.
 
 ## 0.13.0 (2026-12-22)
 

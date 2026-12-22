@@ -15,7 +15,8 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Latest release **0.13.0** (2026-12-22): new uploads are checked first, Xray works at its own pace
+- Latest release **0.14.0** (2026-12-22): Secrets Trends page, secret scanning of chosen GitLab groups,
+  one-off scans (`one-off.service.ts`, own tables). 0.13.0 (2026-12-22): new uploads are checked first, Xray works at its own pace
   (`xray-lane.ts`), database updates are swapped in beside running scans (`local-gate.ts`), GitLab
   suggestions by project, the malicious feed survives bad reports. 0.12.1 (2026-12-22): email works through an internal relay with a self-signed
   certificate (Encryption "Automatic"). 0.12.0 (2026-12-21): Admin keeps its area, Secrets project pages, secret
