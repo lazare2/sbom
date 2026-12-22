@@ -8,7 +8,7 @@ export type SidesRow = ProjectInEnvironment & { projectId?: string };
 import { formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
 import { projectPath } from "../lib/projectPaths.ts";
 import { SeverityCells, SeverityHeads, type ColumnSeverity } from "./Severity.tsx";
-import { Table, TableWrap, Td, Th, Tr } from "./ui.tsx";
+import { GroupTh, Table, TableWrap, Td, Th, Tr } from "./ui.tsx";
 import { exportDate, type ExportColumn } from "./ExportTable.tsx";
 import { RepositoryStateBadge } from "./RepositoryFinder.tsx";
 
@@ -24,9 +24,6 @@ export interface SidesSort {
   toggle: (field: SidesSortField) => void;
   stateOf: (field: SidesSortField) => "asc" | "desc" | false;
 }
-
-const GROUP_HEAD =
-  "border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase";
 
 const cap = (s: string) => `${s[0]!.toUpperCase()}${s.slice(1)}`;
 
@@ -77,12 +74,12 @@ export function ProjectSidesTable({
         <thead>
           <tr>
             <th colSpan={4} className="border-b border-border-base bg-bg-subtle" />
-            <th colSpan={2 + severities.length} className={GROUP_HEAD} title="The application's own dependencies">
+            <GroupTh span={2 + severities.length} title="The application's own dependencies">
               App
-            </th>
-            <th colSpan={2 + severities.length} className={GROUP_HEAD} title="The runtime (base) image the application is built on">
+            </GroupTh>
+            <GroupTh span={2 + severities.length} title="The runtime (base) image the application is built on">
               Runtime image
-            </th>
+            </GroupTh>
             <th className="border-b border-l border-border-base bg-bg-subtle" />
           </tr>
           <tr>

@@ -4,7 +4,26 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ## 0.14.1 (not released yet)
 
+### Added
+
+- **Package Search, Check a version:** ask the scanners about any version of any package, used here or
+  not, such as the one you are about to upgrade to. Says which scanners answered, and warns when the
+  version is reported as malicious.
+- **Xray data may be outdated:** Vulnerability Scanning warns when Xray misses the newest
+  vulnerabilities the other scanners found here. **Test connection** also asks about a recent one.
+
+### Changed
+
+- Columns under one heading (App, Runtime image, Last Scan) are resized together, by the edge of the
+  last one or of the heading.
+- No column can be dragged out of sight. At its minimum, dragging on shrinks the column before it, and
+  numbers are never cut. Columns saved narrower than that open at the minimum.
+
 ### Fixed
+
+- Checking a version nobody uses could switch a scanner off for everybody for 30 minutes, when it had
+  no data for that kind of package. It is now only left out of that answer.
+- The version check no longer recommends a version older than the one asked about.
 
 - **Fixed In** never names a version older than the installed one. An advisory lists one fix per release
   line, and for tomcat-embed-core 11.0.29 the page showed "9.0.125" instead of 11.0.30.
@@ -15,8 +34,8 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Upgrading
 
-- One migration (0056): every package's findings are put together again from the stored scanner answers,
-  in the background. Nothing is scanned again and nothing is removed.
+- Two migrations. 0056: every package's findings are put together again from the stored scanner answers,
+  in the background. Nothing is scanned again and nothing is removed. 0057 adds one column.
 
 ## 0.14.0 (2026-12-22)
 

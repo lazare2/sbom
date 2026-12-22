@@ -13,6 +13,7 @@ import { EnvironmentMultiPicker } from "../../components/EnvironmentMultiPicker.
 import { useDebounced } from "../../lib/useDebounced.ts";
 import { attributeText, ExportTableButton, exportDate, exportList, fetchAllPages } from "../../components/ExportTable.tsx";
 import {
+  GroupTh,
   Button,
   Card,
   CardHeader,
@@ -38,9 +39,6 @@ import { StaleThresholdCard } from "./AdminSettingsPages.tsx";
 const STATUSES = ["", "active", "inactive", "pending_confirmation"] as const;
 
 /** The heading over the environment columns, as on the Projects page's App and Runtime image. */
-const GROUP_HEAD =
-  "border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase";
-
 const spec = {
   defaults: {
     search: "",
@@ -216,9 +214,9 @@ export function AdminProjectsPage() {
                 <thead>
                   <tr>
                     <th colSpan={2 + attributeColumns.length} className="border-b border-border-base bg-bg-subtle" />
-                    <th colSpan={shown.length} className={GROUP_HEAD}>
+                    <GroupTh span={shown.length}>
                       Last Scan
-                    </th>
+                    </GroupTh>
                     <th colSpan={2} className="border-b border-l border-border-base bg-bg-subtle" />
                   </tr>
                   <tr>

@@ -314,8 +314,10 @@ const SCROLLING_NAME_PX = 120;
 /** And its other text columns this much. */
 const SCROLLING_TEXT_PX = 88;
 
-/** Narrowest a column can be dragged to by hand. The reader decides; this only keeps the edge grabbable. */
-const MIN_DRAGGED_COLUMN_PX = 5;
+/** Narrowest a text column can be dragged to by hand: some of its heading always stays readable. */
+const MIN_DRAGGED_TEXT_PX = 60;
+/** And a column of numbers, which is also never dragged narrower than its widest number. */
+const MIN_DRAGGED_NUMBER_PX = 44;
 
 interface ColumnResize {
   begin: (event: React.PointerEvent, th: HTMLTableCellElement) => void;
@@ -331,6 +333,27 @@ const ColumnResizeContext = createContext<ColumnResize | null>(null);
 function columnRow(table: HTMLTableElement): HTMLTableRowElement | undefined {
   const rows = table.tHead?.rows;
   return rows?.[rows.length - 1];
+}
+
+/**
+ * The columns that are resized together, as lists of column positions: those under one group
+ * heading ("App", "Runtime image") are one block, every other column is a block of its own.
+ */
+function columnBlocks(table: HTMLTableElement): number[][] {
+  const count = columnRow(table)?.cells.length ?? 0;
+  const single = Array.from({ length: count }, (_, i) => [i]);
+  const rows = table.tHead?.rows;
+  const groups = rows && rows.length > 1 ? Array.from(rows[rows.length - 2]!.cells) : [];
+  if (groups.reduce((sum, c) => sum + c.colSpan, 0) !== count) return single;
+  const blocks: number[][] = [];
+  let at = 0;
+  for (const cell of groups) {
+    const columns = single.slice(at, at + cell.colSpan).flat();
+    if ((cell.textContent ?? "").trim() !== "") blocks.push(columns);
+    else blocks.push(...columns.map((i) => [i]));
+    at += cell.colSpan;
+  }
+  return blocks;
 }
 
 /**
@@ -402,6 +425,8 @@ interface Layout {
   slack: number;
   /** The widths set by hand, which the layout keeps. */
   manual: ManualWidths;
+  /** The narrowest each column can be dragged to. */
+  min: number[];
 }
 
 /**
@@ -419,7 +444,7 @@ interface Layout {
  *   `SQUEEZE_FLOOR_PX`, then to their heading's width, then to `MIN_AUTO_COLUMN_PX`. Columns of
  *   numbers give back only what they hold beyond their numbers. Only then does the table scroll.
  */
-function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): Layout | null {
+function measureLayout(table: HTMLTableElement, saved: ManualWidths | null): Layout | null {
   const row = columnRow(table);
   const container = table.parentElement?.clientWidth ?? 0;
   if (!row || container <= 0) return null;
@@ -474,15 +499,6 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
       controlNeed[i] = Math.max(controlNeed[i]!, Math.ceil(c.getBoundingClientRect().width));
     });
   }
-  table.removeAttribute("data-measuring");
-  restore.reverse().forEach((undo) => undo());
-
-  const buttons = cells.map((c) => (c.textContent ?? "").replace(/[↕▲▼]/g, "").trim() === "");
-  const fixed = cells.map(explicitWidth);
-  // `fit`: a row-number column, exactly as wide as its widest number and heading, never more.
-  const fit = cells.map((c) => c.hasAttribute("data-fit"));
-  // `wide`: a name column that may grow past the usual cap to show its longest name.
-  const capOf = (i: number) => (cells[i]!.hasAttribute("data-wide") ? WIDE_COLUMN_PX : MAX_COLUMN_PX);
   // A column of dates (dd-mm-yyyy, or "never" where there is none): kept whole like numbers.
   const dates = cells.map((_, i) => {
     let seen = false;
@@ -496,6 +512,29 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
   });
   // Right-aligned or centred: a column of numbers. A number is never cut while text can give way.
   const numeric = cells.map((c, i) => dates[i]! || c.classList.contains("text-right") || c.classList.contains("text-center"));
+  // The widest number of each column of numbers: a number is not cut by dragging either.
+  const numberNeed = cells.map(() => 0);
+  const plainRows = Array.from(table.tBodies[0]?.rows ?? []).filter((r) => r.cells.length === cells.length);
+  numeric.forEach((yes, i) => {
+    if (!yes || !plainRows[0]) return;
+    const style = getComputedStyle(plainRows[0].cells[i]!);
+    const padding = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+      .reduce((sum, v) => sum + (parseFloat(v) || 0), 1);
+    const range = document.createRange();
+    for (const r of plainRows) {
+      range.selectNodeContents(r.cells[i]!);
+      numberNeed[i] = Math.max(numberNeed[i]!, Math.ceil(range.getBoundingClientRect().width + padding));
+    }
+  });
+  table.removeAttribute("data-measuring");
+  restore.reverse().forEach((undo) => undo());
+
+  const buttons = cells.map((c) => (c.textContent ?? "").replace(/[↕▲▼]/g, "").trim() === "");
+  const fixed = cells.map(explicitWidth);
+  // `fit`: a row-number column, exactly as wide as its widest number and heading, never more.
+  const fit = cells.map((c) => c.hasAttribute("data-fit"));
+  // `wide`: a name column that may grow past the usual cap to show its longest name.
+  const capOf = (i: number) => (cells[i]!.hasAttribute("data-wide") ? WIDE_COLUMN_PX : MAX_COLUMN_PX);
   const base = cells.map((_, i) =>
     fit[i]
       ? natural[i]!
@@ -509,6 +548,16 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
               : Math.min(fixed[i] ?? natural[i]!, capOf(i)),
         ),
   );
+  const min = cells.map((_, i) =>
+    fit[i] || (buttons[i] && fixed[i] === null)
+      ? base[i]!
+      : Math.max(
+          controlNeed[i]!,
+          numeric[i] ? Math.max(MIN_DRAGGED_NUMBER_PX, Math.min(numberNeed[i]!, capOf(i))) : MIN_DRAGGED_TEXT_PX,
+        ),
+  );
+  // Widths saved before there was a minimum may be narrower than it.
+  const manual = saved?.map((w, i) => (w === null ? null : Math.max(w, min[i]!))) ?? null;
   // A column sized by hand keeps that width whatever happens; the others lay out around it.
   const pinned = cells.map((_, i) => manual?.[i] != null);
   const widths = base.map((w, i) => manual?.[i] ?? w);
@@ -568,7 +617,7 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
     const short = container - widths.reduce((sum, w) => sum + w, 0);
     if (short > 0 && slack >= 0) widths[slack]! += short;
   }
-  return { widths, base, slack, manual: manual ?? cells.map(() => null) };
+  return { widths, base, slack, manual: manual ?? cells.map(() => null), min };
 }
 
 /**
@@ -613,37 +662,66 @@ function rowsText(table: HTMLTableElement): string {
 }
 
 /**
- * Makes `widths` fill the box after a column changed: width over the box comes out of the columns
- * holding more than they need (`base`), in proportion, and width short of it goes to the slack
- * column. `pinned` (the column being dragged) and the columns sized by hand before are left alone. Only when no column has room to give
- * does the table get wider than the box and scroll.
+ * The widths after the right edge of block `at` is dragged by `delta` pixels, and the blocks that
+ * changed. A wider block shares the room between its columns by their width. A narrower one takes
+ * it from all of them, down to each column's minimum; what is still missing then comes out of the
+ * block before it, and so on, so no column ever disappears.
  */
-function fitToBox(widths: number[], base: number[], pinned: number, manual: ManualWidths, container: number, slack: number) {
+export function dragBlock(start: readonly number[], min: readonly number[], blocks: readonly number[][], at: number, delta: number) {
+  const widths = start.slice();
+  if (delta >= 0) {
+    const total = blocks[at]!.reduce((sum, i) => sum + start[i]!, 0);
+    for (const i of blocks[at]!) widths[i] = start[i]! * (1 + delta / total);
+    return { widths, first: at };
+  }
+  let missing = -delta;
+  let first = at;
+  for (let b = at; b >= 0 && missing > 0; b--) {
+    const roomOf = (i: number) => Math.max(0, start[i]! - min[i]!);
+    const room = blocks[b]!.reduce((sum, i) => sum + roomOf(i), 0);
+    if (room <= 0) continue;
+    const part = Math.min(1, missing / room);
+    for (const i of blocks[b]!) widths[i] = start[i]! - roomOf(i) * part;
+    missing -= room * part;
+    first = b;
+  }
+  return { widths, first };
+}
+
+/**
+ * Makes `widths` fill the box after columns `from`..`to` changed: width over the box comes out of
+ * the columns holding more than they need (`base`), in proportion, and width short of it goes to
+ * the slack column. The changed columns and the columns sized by hand before are left alone. Only
+ * when no column has room to give does the table get wider than the box and scroll; without a slack
+ * column it stays narrower.
+ */
+function fitToBox(widths: number[], base: number[], from: number, to: number, manual: ManualWidths, container: number, slack: number) {
   let total = widths.reduce((sum, w) => sum + w, 0);
-  // Columns right of the dragged one give first, so the dragged edge stays under the pointer.
+  // Columns right of the dragged edge give first, so it stays under the pointer.
   // Columns sized by hand earlier keep their widths.
-  const sides = [(i: number) => i > pinned, (i: number) => i < pinned];
+  const sides = [(i: number) => i > to, (i: number) => i < from];
   for (const side of sides) {
     if (total <= container) break;
-    const room = widths.map((w, i) => (i !== pinned && manual[i] == null && side(i) ? Math.max(0, w - (base[i] ?? w)) : 0));
+    const room = widths.map((w, i) => (manual[i] == null && side(i) ? Math.max(0, w - (base[i] ?? w)) : 0));
     const available = room.reduce((sum, r) => sum + r, 0);
     const share = available > 0 ? Math.min(1, (total - container) / available) : 0;
-    widths.forEach((w, i) => (widths[i] = Math.floor(w - room[i]! * share)));
+    widths.forEach((w, i) => (widths[i] = side(i) ? Math.floor(w - room[i]! * share) : w));
     total = widths.reduce((sum, w) => sum + w, 0);
   }
-  if (total < container && slack >= 0 && slack !== pinned) widths[slack]! += container - total;
+  if (total < container && slack >= 0) widths[slack]! += container - total;
 }
 
 /**
  * A table whose columns size themselves to their content (see `measureLayout`) and can be
  * resized by dragging the edge of any heading.
  *
- * Dragging moves that column's edge with the pointer. A wider column takes its room from the
- * columns that have more than they need, a narrower one gives it to the spare-room column, so the
- * table keeps fitting its box. A column can be dragged to any width down to
- * `MIN_DRAGGED_COLUMN_PX`, and keeps it: remembered per browser (see `columnKey`) and kept after a
- * reload while the other columns size themselves around it. Double-clicking any handle returns
- * the table to its default layout.
+ * Dragging moves that column's edge with the pointer. The columns under one group heading ("App",
+ * "Runtime image") are resized together, by the edge of the last one or of the heading. Wider takes
+ * its room from the columns that have more than they need; narrower gives it to a column on the
+ * right, or leaves the table narrower than its box when there is none. A column stops at its
+ * minimum, and dragging on shrinks the one before it (see `dragBlock`). The widths are remembered
+ * per browser (see `columnKey`) and kept after a reload while the other columns size themselves
+ * around them. Double-clicking any handle returns the table to its default layout.
  */
 export function Table({
   children,
@@ -717,24 +795,36 @@ export function Table({
         event.stopPropagation();
 
         const start = Array.from(row.cells, (cell) => cell.getBoundingClientRect().width);
-        const index = th.cellIndex;
+        // A group heading's edge is the edge of its last column.
+        let index = th.cellIndex;
+        if (th.parentElement !== row) {
+          const before = Array.from((th.parentElement as HTMLTableRowElement).cells).slice(0, th.cellIndex + 1);
+          index = before.reduce((sum, c) => sum + c.colSpan, 0) - 1;
+        }
+        const blocks = columnBlocks(table);
+        const at = blocks.findIndex((b) => b.includes(index));
+        if (at < 0) return;
+        const to = blocks[at]!.at(-1)!;
         const originX = event.clientX;
         const container = table.parentElement?.clientWidth ?? 0;
         const current = layoutRef.current;
         const ours = current?.key === key;
         const base = ours ? current.base : start;
+        const min = (ours ? current : measureLayout(table, null))?.min ?? start.map(() => MIN_DRAGGED_TEXT_PX);
         const manual: ManualWidths = ours ? current.manual.slice() : start.map(() => null);
-        // The dragged column is the reader's from now on, so it no longer takes the spare room.
-        const pick = ours ? current.slack : start.length - 1;
-        const slack = pick !== index ? pick : start.findIndex((_, i) => i !== index && manual[i] == null);
+        // Only a column to the right may take the room given up, or the dragged edge would not move.
+        const canTake = (i: number) => i > to && manual[i] == null;
+        const slack = ours && canTake(current.slack) ? current.slack : start.reduce((last, _, i) => (canTake(i) ? i : last), -1);
         let widths = start;
+        let from = blocks[at]![0]!;
         dragging.current = true;
 
         const move = (e: PointerEvent) => {
-          widths = start.slice();
-          widths[index] = Math.max(MIN_DRAGGED_COLUMN_PX, start[index]! + e.clientX - originX);
-          fitToBox(widths, base, index, manual, container, slack);
-          setLayout({ key, widths, base, slack, manual });
+          const dragged = dragBlock(start, min, blocks, at, e.clientX - originX);
+          widths = dragged.widths.map(Math.round);
+          from = blocks[dragged.first]![0]!;
+          fitToBox(widths, base, from, to, manual, container, slack);
+          setLayout({ key, widths, base, slack, manual, min });
         };
         const end = () => {
           window.removeEventListener("pointermove", move);
@@ -743,7 +833,12 @@ export function Table({
           document.body.style.removeProperty("cursor");
           document.body.style.removeProperty("user-select");
           dragging.current = false;
-          manual[index] = widths[index]!;
+          if (widths === start) return;
+          // Narrower than its box: every width is kept, or the others would spread into the gap.
+          const narrower = slack < 0 && widths.reduce((sum, w) => sum + w, 0) < container - 1;
+          widths.forEach((w, i) => {
+            if (narrower || (i >= from && i <= to)) manual[i] = w;
+          });
           writeManual(key, manual);
           measuredFor.current = "";
           setResized((n) => n + 1);
@@ -777,6 +872,14 @@ export function Table({
     const ro = new ResizeObserver(run);
     ro.observe(table);
     return () => ro.disconnect();
+  });
+  // Columns inside a block have no edge of their own to drag: only the block's last one has.
+  useLayoutEffect(() => {
+    const table = ref.current;
+    const row = table ? columnRow(table) : undefined;
+    if (!table || !row) return;
+    const ends = new Set(columnBlocks(table).map((b) => b.at(-1)));
+    Array.from(row.cells).forEach((c, i) => c.toggleAttribute("data-inside-block", !ends.has(i)));
   });
   const [details, setDetails] = useState<RowDetails | null>(null);
   return (
@@ -1199,7 +1302,6 @@ export function Th({
   onSort?: () => void;
   sorted?: "asc" | "desc" | false;
 }) {
-  const resize = useContext(ColumnResizeContext);
   const fullText = useContext(FullTextContext);
   const alignClass = align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
   const text = typeof children === "string" ? children : undefined;
@@ -1243,21 +1345,43 @@ export function Th({
       className={`group/th sticky top-0 z-10 border-b border-border-base bg-bg-subtle px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted ${fullText ? "" : "overflow-hidden text-ellipsis whitespace-nowrap"} ${alignClass} ${className}`}
     >
       {label}
-      {resize ? (
-        <span
-          // A pointer convenience; the layout it changes is not information a screen reader lacks.
-          aria-hidden="true"
-          title="Drag to resize. Double-click to reset all columns."
-          onPointerDown={(e) => resize.begin(e, e.currentTarget.parentElement as HTMLTableCellElement)}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            resize.reset();
-          }}
-          onClick={(e) => e.stopPropagation()}
-          // An 8px grab area with a 2px line at the column edge: easy to hit without looking heavy.
-          className="absolute top-0 right-0 bottom-0 z-10 w-2 cursor-col-resize touch-none select-none after:absolute after:top-1.5 after:bottom-1.5 after:right-0 after:w-0.5 after:rounded-full group-hover/th:after:bg-border-strong hover:after:!bg-accent"
-        />
-      ) : null}
+      <ResizeHandle />
+    </th>
+  );
+}
+
+/** The edge of a heading that is dragged to resize its column, or its block of columns. */
+function ResizeHandle() {
+  const resize = useContext(ColumnResizeContext);
+  if (!resize) return null;
+  return (
+    <span
+      // A pointer convenience; the layout it changes is not information a screen reader lacks.
+      aria-hidden="true"
+      data-resize-handle
+      title="Drag to resize. Double-click to reset all columns."
+      onPointerDown={(e) => resize.begin(e, e.currentTarget.parentElement as HTMLTableCellElement)}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        resize.reset();
+      }}
+      onClick={(e) => e.stopPropagation()}
+      // An 8px grab area with a 2px line at the column edge: easy to hit without looking heavy.
+      className="absolute top-0 right-0 bottom-0 z-10 w-2 cursor-col-resize touch-none select-none after:absolute after:top-1.5 after:bottom-1.5 after:right-0 after:w-0.5 after:rounded-full group-hover/th:after:bg-border-strong hover:after:!bg-accent [[data-inside-block]>&]:hidden"
+    />
+  );
+}
+
+/** A heading over several columns ("App", "Runtime image"), which are resized together. */
+export function GroupTh({ span, title, children }: { span: number; title?: string; children: ReactNode }) {
+  return (
+    <th
+      colSpan={span}
+      title={title}
+      className="group/th relative border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase"
+    >
+      {children}
+      <ResizeHandle />
     </th>
   );
 }

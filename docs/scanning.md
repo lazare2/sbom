@@ -169,6 +169,13 @@ updates never wait for it:
   hours, so one difficult package cannot stop the round;
 - saving the connection asks about everything again, since it may be another server.
 
+**Is Xray's data up to date?** (since 0.14.1) An outdated Xray answers "nothing found", which looks like
+clean. The page compares stored answers, without asking Xray anything: the 10 newest CVEs of this year
+and last that at least two other scanners report, one per package, known here for a week, on packages
+Xray has answered for. If Xray misses all of the newest 5, it says **Xray data may be outdated**. With
+fewer than 5 to compare it says so. **Test connection** also asks about one recent CVE
+(`XRAY_RECENT_CONTROL` in `xray-coordinates.ts`); replace it with a newer one now and then.
+
 Up to 0.12.1 Xray answered inside every batch and re-queued the whole estate once per update
 interval, so with many packages a re-check never ended and uploads waited behind it.
 

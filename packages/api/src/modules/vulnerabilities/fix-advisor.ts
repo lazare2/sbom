@@ -15,7 +15,7 @@ import type { Database } from "../../db/client.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { instanceReadableBy, type ReadAccess } from "../environments/environment.service.js";
-import type { ScannablePackage, VulnerabilityScanner } from "../../services/scanner/index.js";
+import type { MatchResult, ParsedFinding, ScannablePackage, VulnerabilityScanner } from "../../services/scanner/index.js";
 import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR, scopePredicate } from "./scope.js";
 
 /**
@@ -321,6 +321,11 @@ export interface CandidateFinding {
   severity: VulnSeverity;
   fixState: FixState;
   fixVersions: string[];
+}
+
+function toCandidate(f: ParsedFinding): CandidateFinding {
+  const { vulnerabilityId, aliases, severity, fixState, fixVersions } = f;
+  return { vulnerabilityId, aliases, severity, fixState, fixVersions };
 }
 
 /** A stored answer. Those recorded before aliases were kept have none until the next check. */
@@ -798,25 +803,55 @@ export class FixAdvisorService {
    * is reported as such and never as clean.
    */
   async checkVersion(input: { name: string; ecosystem: string; version: string; purl: string }): Promise<
-    | { status: "checked"; findings: CandidateFinding[]; databaseBuiltAt: string }
+    | { status: "checked"; findings: CandidateFinding[]; databaseBuiltAt: string; answeredBy: string[]; notAnsweredBy: string[] }
     | { status: "not_assessed" | "unavailable"; message: string; databaseBuiltAt: string | null }
   > {
     const watermark = await this.currentWatermark();
     if (watermark === null) {
       return { status: "unavailable", message: "The scanner has no usable vulnerability database right now.", databaseBuiltAt: null };
     }
-    const plan = { key: "", name: input.name, ecosystem: input.ecosystem } as PackagePlan;
-    const result = await this.lookup([{ plan, version: input.version, purl: input.purl }], watermark);
-    const found = result.answers.get(input.purl);
-    if (result.failure) return { status: "unavailable", message: result.failure, databaseBuiltAt: watermark.toISOString() };
-    if (found === undefined) {
+    const provider = await this.deps.provider();
+    const enabled = provider.split("+").filter(Boolean);
+    const answer = (findings: CandidateFinding[], answeredBy: string[]) => ({
+      status: "checked" as const,
+      findings,
+      databaseBuiltAt: watermark.toISOString(),
+      answeredBy,
+      notAnsweredBy: enabled.filter((s) => !answeredBy.includes(s)),
+    });
+    // Only an answer every scanner had a part in is reused or kept: one that was down may be back.
+    const stored = rowsOf(
+      await this.deps.db.execute<Row<{ findings: CandidateFinding[]; answered_by: string[] }>>(sql`
+        SELECT findings, answered_by FROM fix_candidate_check
+         WHERE purl = ${input.purl} AND provider = ${provider}
+           AND watermark = ${watermark.toISOString()}::timestamptz
+           AND answered_by @> ${sql.param(enabled)}::text[]
+      `),
+    )[0];
+    if (stored) return answer(storedFindings(stored.findings), stored.answered_by);
+
+    const { scanner } = this.deps;
+    const pkg: ScannablePackage = { transient: true, componentId: 1, ...input };
+    let result: MatchResult;
+    try {
+      result = await (scanner.checkOnce ? scanner.checkOnce([pkg]) : scanner.match([pkg]));
+    } catch (error) {
+      this.deps.logger.warn({ err: error }, "could not check a version somebody asked about");
+      return { status: "unavailable", message: "The scanners could not answer just now. Try again in a few minutes.", databaseBuiltAt: watermark.toISOString() };
+    }
+    if (result.submittedComponentIds.length === 0) {
       return {
         status: "not_assessed",
-        message: "The scanner could not assess this package: it has no data for this kind of package.",
+        message: "No scanner could check this package: they have no data for this kind of package, or did not answer.",
         databaseBuiltAt: watermark.toISOString(),
       };
     }
-    return { status: "checked", findings: found, databaseBuiltAt: watermark.toISOString() };
+    const found = result.findings.map(toCandidate);
+    const answeredBy = result.answeredBy ?? [];
+    if (enabled.every((s) => (answeredBy as string[]).includes(s))) {
+      await this.storeCheck(input.purl, provider, watermark, found, answeredBy);
+    }
+    return answer(found, answeredBy);
   }
 
   /**
@@ -877,13 +912,7 @@ export class FixAdvisorService {
       const byId = new Map<number, CandidateFinding[]>();
       for (const finding of result.findings) {
         const list = byId.get(finding.componentId) ?? [];
-        list.push({
-          vulnerabilityId: finding.vulnerabilityId,
-          aliases: finding.aliases,
-          severity: finding.severity,
-          fixState: finding.fixState,
-          fixVersions: finding.fixVersions,
-        });
+        list.push(toCandidate(finding));
         byId.set(finding.componentId, list);
       }
 
@@ -897,16 +926,7 @@ export class FixAdvisorService {
         if (!assessed.has(pkg.componentId)) continue;
         const found = byId.get(pkg.componentId) ?? [];
         answers.set(pkg.purl!, found);
-        await this.deps.db.execute(sql`
-          INSERT INTO fix_candidate_check (purl, provider, watermark, findings, checked_at)
-          VALUES (${pkg.purl}, ${provider}, ${watermark.toISOString()}::timestamptz,
-                  ${JSON.stringify(found)}::jsonb, now())
-          ON CONFLICT (purl) DO UPDATE
-             SET provider = EXCLUDED.provider,
-                 watermark = EXCLUDED.watermark,
-                 findings = EXCLUDED.findings,
-                 checked_at = EXCLUDED.checked_at
-        `);
+        await this.storeCheck(pkg.purl!, provider, watermark, found, result.answeredBy ?? []);
       }
       return { answers, failure: null };
     } catch (error) {
@@ -917,6 +937,20 @@ export class FixAdvisorService {
           "The scanner could not check the recommended versions just now, so they are shown unverified. The error log has the detail.",
       };
     }
+  }
+
+  private async storeCheck(purl: string, provider: string, watermark: Date, found: CandidateFinding[], answeredBy: readonly string[]) {
+    await this.deps.db.execute(sql`
+      INSERT INTO fix_candidate_check (purl, provider, watermark, findings, answered_by, checked_at)
+      VALUES (${purl}, ${provider}, ${watermark.toISOString()}::timestamptz,
+              ${JSON.stringify(found)}::jsonb, ${sql.param([...answeredBy])}::text[], now())
+      ON CONFLICT (purl) DO UPDATE
+         SET provider = EXCLUDED.provider,
+             watermark = EXCLUDED.watermark,
+             findings = EXCLUDED.findings,
+             answered_by = EXCLUDED.answered_by,
+             checked_at = EXCLUDED.checked_at
+    `);
   }
 
   private async currentWatermark(): Promise<Date | null> {

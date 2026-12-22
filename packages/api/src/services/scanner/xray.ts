@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { XrayCoverage } from "@sbom/shared";
 import { toFindings, type XrayMapping } from "./xray-findings.js";
-import { toXrayCoordinate, XRAY_CANARIES } from "./xray-coordinates.js";
+import { toXrayCoordinate, XRAY_CANARIES, XRAY_RECENT_CONTROL } from "./xray-coordinates.js";
 import { XrayClient, XrayError, type XrayCredentials, type XrayVulnerability } from "./xray-client.js";
 import type {
   DbUpdateResult,
@@ -326,7 +326,7 @@ export class XrayScanner implements VulnerabilityScanner {
    * about so that judgement stays with a person.
    */
   async probeCoverage(): Promise<XrayCoverage> {
-    const result = await this.client.scanGraph(XRAY_CANARIES.map((c) => c.coordinate));
+    const result = await this.client.scanGraph([...XRAY_CANARIES.map((c) => c.coordinate), XRAY_RECENT_CONTROL.coordinate]);
 
     const withFindings = new Set<string>();
     for (const vulnerability of result.vulnerabilities) {
@@ -341,6 +341,10 @@ export class XrayScanner implements VulnerabilityScanner {
       (withFindings.has(canary.coordinate) ? covered : uncovered).push(canary.ecosystem);
     }
 
-    return { covered, uncovered, checkedAt: new Date().toISOString() };
+    const { coordinate, label, vulnerabilityId } = XRAY_RECENT_CONTROL;
+    const found = result.vulnerabilities.some(
+      (v) => coordinate in (v.components ?? {}) && (v.cves ?? []).some((c) => c.cve === vulnerabilityId),
+    );
+    return { covered, uncovered, checkedAt: new Date().toISOString(), recent: { label, vulnerabilityId, found } };
   }
 }

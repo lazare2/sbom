@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
-import type { XrayProgress } from "@sbom/shared";
+import { osPackageEcosystems, type XrayFreshness, type XrayProgress } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { XRAY_RULES } from "../../services/scanner/composite.js";
 import type { ScannablePackage, VulnerabilityScanner } from "../../services/scanner/index.js";
@@ -99,6 +99,7 @@ export class XrayLane {
 
   /** A changed connection or a removed pause: try again now. */
   resume(): void {
+    this.freshnessRead = null;
     this.pausedUntil = 0;
     this.nextRoundAt = 0;
     this.failures = 0;
@@ -197,6 +198,61 @@ export class XrayLane {
     return Number(rowsOf(rows)[0]?.n ?? 0);
   }
 
+  private freshnessRead: { value: Promise<XrayFreshness | null>; until: number } | null = null;
+
+  /**
+   * Whether Xray's data keeps up (see `XrayFreshness`). Reads stored answers only: no request goes
+   * to Xray. Kept for ten minutes, as the page asking for it refreshes every few seconds.
+   */
+  freshness(): Promise<XrayFreshness | null> {
+    if (!this.freshnessRead || this.freshnessRead.until < Date.now()) {
+      const value = this.readFreshness().catch((err: unknown) => {
+        this.deps.logger.warn({ err }, "could not judge how recent Xray's data is");
+        return null;
+      });
+      this.freshnessRead = { value, until: Date.now() + 10 * 60_000 };
+    }
+    return this.freshnessRead.value;
+  }
+
+  private async readFreshness(): Promise<XrayFreshness> {
+    const epoch = (await this.deps.settings.xrayAssessmentEpoch()).toISOString();
+    // One vulnerability per package: several on one package Xray knows by another name would
+    // otherwise pass for several misses. A week's grace, as no two databases update together.
+    const rows = await this.deps.db.execute<Row<{ id: string; name: string; known: boolean }>>(sql`
+      WITH recent AS (
+        SELECT n.cve AS id, c.ecosystem, c.name, 'xray' = ANY(cv.found_by) AS known,
+               split_part(n.cve, '-', 2)::int AS year,
+               split_part(n.cve, '-', 3)::bigint AS number
+        FROM component_vulnerability cv
+        JOIN component c ON c.id = cv.component_id
+        JOIN vulnerability v ON v.id = cv.vulnerability_id
+        JOIN component_scan_result r ON r.component_id = c.id AND r.scanner = 'xray' AND NOT r.skipped
+        -- Library findings are often stored under their GitHub id, with the CVE as another name.
+        CROSS JOIN LATERAL (
+          SELECT min(name) AS cve FROM unnest(ARRAY[v.id] || v.aliases) AS name
+          WHERE name ~ '^CVE-[0-9]{4}-[0-9]{4,9}$'
+        ) n
+        WHERE n.cve IS NOT NULL
+          AND split_part(n.cve, '-', 2)::int >= extract(year FROM now())::int - 1
+          AND cardinality(array_remove(cv.found_by, 'xray')) >= 2
+          AND c.ecosystem <> ALL(${sql.param([...osPackageEcosystems])}::text[])
+          AND v.first_seen_at < now() - interval '7 days'
+          AND r.checked_at > v.first_seen_at + interval '7 days'
+          AND r.db_built_at >= ${epoch}::timestamptz
+      ),
+      per_vulnerability AS (
+        SELECT id, year, number, min(ecosystem || ':' || name) AS package, min(name) AS name, bool_or(known) AS known
+        FROM recent GROUP BY id, year, number
+      ),
+      per_package AS (
+        SELECT DISTINCT ON (package) * FROM per_vulnerability ORDER BY package, year DESC, number DESC
+      )
+      SELECT id, name, known FROM per_package ORDER BY year DESC, number DESC LIMIT ${FRESHNESS_COMPARED}
+    `);
+    return judgeFreshness(rowsOf(rows).map((r) => ({ vulnerabilityId: r.id, packageName: r.name, known: r.known })));
+  }
+
   /** How far Xray is, for the scanning page. Null when it is switched off. */
   async progress(): Promise<XrayProgress | null> {
     const { settings } = this.deps;
@@ -225,8 +281,21 @@ export class XrayLane {
       oldestCheckedAt: row.oldest ? new Date(row.oldest).toISOString() : null,
       problem: this.problem,
       retryAt: this.problem && this.pausedUntil > Date.now() ? new Date(this.pausedUntil).toISOString() : null,
+      freshness: await this.freshness(),
     };
   }
+}
+
+/** Vulnerabilities compared, and how many of the newest Xray must all miss to be called outdated. */
+const FRESHNESS_COMPARED = 10;
+const FRESHNESS_MISSED = 5;
+
+/** `newest`: recent vulnerabilities, newest first, one per package. */
+export function judgeFreshness(newest: ReadonlyArray<{ vulnerabilityId: string; packageName: string; known: boolean }>): XrayFreshness {
+  const missing = newest.filter((v) => !v.known).map(({ vulnerabilityId, packageName }) => ({ vulnerabilityId, packageName }));
+  const state =
+    newest.length < FRESHNESS_MISSED ? "unknown" : newest.slice(0, FRESHNESS_MISSED).some((v) => v.known) ? "current" : "outdated";
+  return { state, compared: newest.length, known: newest.length - missing.length, missing };
 }
 
 type PackageRow = { id: number | string; name: string; version: string | null; purl: string | null; ecosystem: string; cpe: string | null };

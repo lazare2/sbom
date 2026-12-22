@@ -224,6 +224,26 @@ export interface XrayCoverage {
   /** Ecosystems whose canary produced nothing, so results there cannot be trusted. */
   uncovered: string[];
   checkedAt: string;
+  /**
+   * Whether it knew a vulnerability published recently, which a server whose database stopped
+   * updating does not. The packages above have old, famous flaws and cannot show that. Absent in
+   * results stored before 0.14.1.
+   */
+  recent?: { label: string; vulnerabilityId: string; found: boolean };
+}
+
+/**
+ * Whether Xray's data keeps up, judged by the newest vulnerabilities at least two of the other
+ * scanners report on packages Xray has answered for. An outdated Xray answers "nothing found".
+ * `unknown`: too few recent vulnerabilities here to judge.
+ */
+export interface XrayFreshness {
+  state: "current" | "outdated" | "unknown";
+  /** How many recent vulnerabilities were compared, and how many of them Xray also reports. */
+  compared: number;
+  known: number;
+  /** The newest ones Xray does not report, newest first. */
+  missing: Array<{ vulnerabilityId: string; packageName: string }>;
 }
 
 export interface XraySettings {
@@ -284,6 +304,8 @@ export interface XrayProgress {
   /** Why the last request failed, until one succeeds. */
   problem: string | null;
   retryAt: string | null;
+  /** Null when it could not be worked out. */
+  freshness: XrayFreshness | null;
 }
 
 export type SetXrayParallel = z.infer<typeof setXrayParallelSchema>;

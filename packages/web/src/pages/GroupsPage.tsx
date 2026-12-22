@@ -14,6 +14,7 @@ import {
 import { formatNumber } from "../lib/format.ts";
 import { SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
 import {
+  GroupTh,
   Card,
   EmptyState,
   ErrorBanner,
@@ -185,16 +186,12 @@ export function GroupsPage() {
                   {showAdvisories ? (
                     <tr>
                       <th colSpan={2} className="border-b border-border-base bg-bg-subtle" />
-                      <th colSpan={2 + severities.length} className={GROUP_HEAD} title="The members' own dependencies">
+                      <GroupTh span={2 + severities.length} title="The members' own dependencies">
                         App
-                      </th>
-                      <th
-                        colSpan={2 + severities.length}
-                        className={GROUP_HEAD}
-                        title="The runtime (base) images the members are built on"
-                      >
+                      </GroupTh>
+                      <GroupTh span={2 + severities.length} title="The runtime (base) images the members are built on">
                         Runtime image
-                      </th>
+                      </GroupTh>
                     </tr>
                   ) : null}
                   <tr>
@@ -262,9 +259,6 @@ export function GroupsPage() {
     </>
   );
 }
-
-const GROUP_HEAD =
-  "border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase";
 
 /** Pkgs, one column per shown severity, and exploited: the overview's per-side layout. */
 function SideHeads({ severities }: { severities: ColumnSeverity[] }) {

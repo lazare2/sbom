@@ -106,11 +106,14 @@ unlink them there (**Link** or **Manage**), see suggestions, and search GitLab. 
 project, so it is the same in every environment; the page across environments shows it under the
 title. A project can have several repositories, and a repository several projects.
 
-**Package search** has two modes behind one toggle. *One package* answers who
+**Package search** has three modes behind one toggle. *One package* answers who
 ships X - one row per package, opening into where it is used - now or at any point
 in history. *A list* checks a whole pasted list at
 once and reports a verdict per package - see
-[Searching a list of packages](#searching-a-list-of-packages).
+[Searching a list of packages](#searching-a-list-of-packages). *Check a version* asks the scanners
+about one version, whether a build has it or not. It names the scanners that answered and those that
+did not, and cannot tell a clean version from one that does not exist. A package's own page has the
+same check.
 
 **Inventory** answers *what is the estate made of?* The application dependencies in
 the most projects and the ones with the most critical and high advisories against

@@ -336,6 +336,23 @@ export interface VersionCheck {
   databaseBuiltAt: string | null;
   /** The package page's recommended version, when the package is in use here. */
   recommendedVersion: string | null;
+  /** The switched-on scanners that answered for this version, and those that did not. */
+  answeredBy: string[];
+  notAnsweredBy: string[];
+  /** OpenSSF reports saying this version is malicious. Null: not checked. */
+  malicious: Array<{ id: string; summary: string | null }> | null;
 }
+
+/** The kinds of package a version can be checked for by name alone, as their purl type. */
+export const CHECKABLE_ECOSYSTEMS = [
+  { id: "maven", label: "Maven (Java)", example: "org.apache.tomcat.embed:tomcat-embed-core" },
+  { id: "npm", label: "npm (JavaScript)", example: "axios" },
+  { id: "pypi", label: "PyPI (Python)", example: "django" },
+  { id: "nuget", label: "NuGet (.NET)", example: "Newtonsoft.Json" },
+  { id: "golang", label: "Go", example: "golang.org/x/text" },
+  { id: "composer", label: "Composer (PHP)", example: "guzzlehttp/guzzle" },
+  { id: "gem", label: "RubyGems (Ruby)", example: "rack" },
+  { id: "cargo", label: "Cargo (Rust)", example: "time" },
+] as const;
 
 type VulnSeverityLike = "critical" | "high" | "medium" | "low" | "negligible" | "unknown";

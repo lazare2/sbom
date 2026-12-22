@@ -53,7 +53,7 @@ export function buildPurl(ecosystem: string, name: string, version: string): str
  */
 export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.addHook("preHandler", fastify.requireAuth);
-  const { db, settings, fixAdvisor } = fastify.ctx;
+  const { db, settings, fixAdvisor, malicious, maliciousFeed, maliciousMatch } = fastify.ctx;
 
   async function recommendation(environmentId: string, ecosystem: string, name: string) {
     let checking = false;
@@ -64,6 +64,12 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
     });
     const rec = map.get(packageKey(ecosystem, name));
     return rec ? { ...rec, checking } : null;
+  }
+
+  /** Null when nothing was compared: detection is off, or its feed was never downloaded. */
+  async function maliciousReports(ecosystem: string, name: string, version: string) {
+    if (!(await malicious.isEnabled()) || !(await maliciousFeed.snapshot()).builtAt) return null;
+    return maliciousMatch.reportsFor(ecosystem === "go" ? "golang" : ecosystem, name, version);
   }
 
   fastify.get("/packages/recommendation", async (request, reply) => {
@@ -94,6 +100,9 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
         ecosystem,
         version,
         recommendedVersion: null,
+        answeredBy: [],
+        notAnsweredBy: [],
+        malicious: await maliciousReports(ecosystem.toLowerCase(), name, version),
       };
       if (!(await settings.vulnScanningEnabled())) {
         return reply.send({
@@ -112,7 +121,9 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
       `);
       const existing = rowsOf(known)[0]?.purl;
       const purl = existing ? withVersion(existing, version) : buildPurl(ecosystem, name, version);
-      const recommendedVersion = (await recommendation(scope.id, ecosystem, name))?.version ?? null;
+      // Chosen for the versions in use here, so it can be older than the one asked about.
+      const recommended = (await recommendation(scope.id, ecosystem, name))?.version ?? null;
+      const recommendedVersion = recommended === null ? null : chooseFix([recommended], version);
       if (!purl) {
         return reply.send({
           ...base,
@@ -147,6 +158,8 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
         advisories,
         message: null,
         databaseBuiltAt: result.databaseBuiltAt,
+        answeredBy: result.answeredBy,
+        notAnsweredBy: result.notAnsweredBy,
       } satisfies VersionCheck);
     },
   );

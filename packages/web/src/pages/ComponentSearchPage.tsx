@@ -23,6 +23,7 @@ import { COMPONENT_HIT_EXPORT_COLUMNS } from "../components/ComponentHitsTable.t
 import { PACKAGE_EXPORT_COLUMNS, PackagesTable } from "../components/PackageResults.tsx";
 import { ExportTableButton, fetchAllPages } from "../components/ExportTable.tsx";
 import { BulkPackageSearch } from "./BulkPackageSearch.tsx";
+import { VersionCheckSearch } from "./VersionCheckSearch.tsx";
 import {
 
   Button,
@@ -106,10 +107,11 @@ const SCOPE_HINTS: Record<(typeof SCOPES)[number], string> = {
 };
 
 /**
- * Package search, in two modes.
+ * Package search, in three modes.
  *
  * "One package" answers who ships X. "A list" answers which of these N packages
- * are here at all. They share the scope semantics and the result table, so they
+ * are here at all. "Check a version" asks the scanners about a version nobody needs to
+ * have yet. The first two share the scope semantics and the result table, so they
  * live on one page behind a toggle rather than as two features a user has to know
  * to look for separately.
  */
@@ -117,7 +119,7 @@ export function ComponentSearchPage({ mode }: { mode?: SearchMode } = {}) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   // A saved list forces list mode: the route only exists in that shape.
-  const active: SearchMode = mode ?? (searchParams.get("mode") === "list" ? "list" : "single");
+  const active: SearchMode = mode ?? readEnum(searchParams, "mode", ["single", "list", "version"] as const, "single");
 
   return (
     <>
@@ -125,10 +127,10 @@ export function ComponentSearchPage({ mode }: { mode?: SearchMode } = {}) {
         title="Package Search"
         // One subtitle for both modes, so the header keeps its height and the mode switch
         // stays in exactly the same place when switching.
-        subtitle="Find every project that uses a package, or check a whole list of packages at once."
+        subtitle="Find every project that uses a package, check a whole list, or check any version before you use it."
         actions={
           <div role="group" aria-label="Search mode" className="flex overflow-hidden rounded-md border border-border-strong">
-            {(["single", "list"] as const).map((candidate) => (
+            {(["single", "list", "version"] as const).map((candidate) => (
               <button
                 key={candidate}
                 type="button"
@@ -139,7 +141,7 @@ export function ComponentSearchPage({ mode }: { mode?: SearchMode } = {}) {
                   // the same query. The environments are kept: both modes have the same
                   // picker, and it would be odd for it to reset on a switch.
                   const next = new URLSearchParams();
-                  if (candidate === "list") next.set("mode", "list");
+                  if (candidate !== "single") next.set("mode", candidate);
                   for (const id of searchParams.getAll("environments")) next.append("environments", id);
                   // Navigate to /search, not just new params: a saved list lives at
                   // /search/list/:id, where changing the params alone stayed in list mode.
@@ -151,18 +153,20 @@ export function ComponentSearchPage({ mode }: { mode?: SearchMode } = {}) {
                     : "bg-bg-raised text-text-muted hover:bg-bg-subtle hover:text-text-base"
                 }`}
               >
-                {candidate === "single" ? "One package" : "A list"}
+                {MODE_LABELS[candidate]}
               </button>
             ))}
           </div>
         }
       />
-      {active === "list" ? <BulkPackageSearch /> : <SinglePackageSearch />}
+      {active === "list" ? <BulkPackageSearch /> : active === "version" ? <VersionCheckSearch /> : <SinglePackageSearch />}
     </>
   );
 }
 
-export type SearchMode = "single" | "list";
+export type SearchMode = "single" | "list" | "version";
+
+const MODE_LABELS: Record<SearchMode, string> = { single: "One package", list: "A list", version: "Check a version" };
 
 function SinglePackageSearch() {
   const { state, setState, reset } = useUrlState(urlSpec);

@@ -1,4 +1,4 @@
-import type { VulnDbUpdateOutcome, VulnScannerStatus } from "@sbom/shared";
+import type { VulnDbUpdateOutcome, VulnScanner, VulnScannerStatus } from "@sbom/shared";
 import type { ParsedFinding, ScannablePackage } from "./grype-output.js";
 import type { GatePriority } from "./local-gate.js";
 
@@ -40,6 +40,8 @@ export interface MatchResult {
   unmappedFindings: number;
   /** Component ids submitted in this batch, so the caller can mark them all scanned. */
   submittedComponentIds: number[];
+  /** For versions nobody has installed: the scanners that could judge them. */
+  answeredBy?: VulnScanner[];
 }
 
 export interface DbUpdateResult {
@@ -116,6 +118,8 @@ export interface VulnerabilityScanner {
    * scanners and stores what they say, `merge` reads the stored answers as one list.
    */
   ask?(packages: readonly ScannablePackage[], priority?: GatePriority): Promise<MatchResult>;
+  /** One person's question about versions nobody has installed; a scanner that cannot answer is left out. */
+  checkOnce?(packages: readonly ScannablePackage[]): Promise<MatchResult>;
   merge?(componentIds: readonly number[]): Promise<ParsedFinding[]>;
   /** Asks Xray and stores its answers; returns the packages whose answer changed. */
   askXray?(packages: readonly ScannablePackage[]): Promise<{ changed: number[] }>;

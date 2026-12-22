@@ -1,8 +1,7 @@
-import { AdvisoryId } from "../components/AdvisoryId.tsx";
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { PackageDetailPanel } from "../components/PackageResults.tsx";
-import { SeverityBadge } from "../components/Severity.tsx";
+import { VersionCheckResult } from "../components/VersionCheckResult.tsx";
 import { Badge, Button, Card, CardHeader, ErrorBanner, LoadingBlock, PageHeader, TextInput } from "../components/ui.tsx";
 import { useEnvironment } from "../environments/EnvironmentProvider.tsx";
 import { usePackageRecommendation, useVersionCheck } from "../lib/queries.ts";
@@ -93,40 +92,7 @@ export function VersionCheckCard({ ecosystem, name }: { ecosystem: string; name:
       </form>
       <div className="px-4 pb-4 text-sm">
         {check.error ? <ErrorBanner error={check.error} /> : null}
-        {r ? (
-          r.status === "no_known" ? (
-            <p>
-              <Badge tone="ok">No known vulnerabilities</Badge>{" "}
-              <span className="text-text-muted">
-                in {r.name} {r.version}, in the database of {r.databaseBuiltAt ? new Date(r.databaseBuiltAt).toLocaleDateString() : "today"}.
-                That is what is known today, not a promise.
-              </span>
-            </p>
-          ) : r.status === "vulnerable" ? (
-            <>
-              <p>
-                <Badge tone="danger">{r.advisories.length} known</Badge>{" "}
-                <span className="text-text-muted">
-                  in {r.name} {r.version}.
-                  {r.recommendedVersion ? ` The recommended version is ${r.recommendedVersion}.` : ""}
-                </span>
-              </p>
-              <ul className="mt-2 space-y-1">
-                {r.advisories.slice(0, 10).map((a) => (
-                  <li key={a.vulnerabilityId} className="flex items-center gap-2">
-                    <SeverityBadge severity={a.severity} />
-                    <AdvisoryId id={a.vulnerabilityId} aliases={a.aliases} />
-                    <span className="text-xs text-text-muted">{a.fixedIn ? `fixed in ${a.fixedIn}` : "no fix yet"}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <p className="text-text-muted">
-              <Badge tone="neutral">Not checked</Badge> {r.message}
-            </p>
-          )
-        ) : null}
+        {r && !check.isFetching ? <VersionCheckResult result={r} limit={10} /> : null}
       </div>
     </Card>
   );

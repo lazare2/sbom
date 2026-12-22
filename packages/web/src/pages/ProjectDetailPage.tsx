@@ -50,6 +50,7 @@ import { ScanningDisabledNotice, SeverityCells, SeverityHeads, useShownSeveritie
 import { FixRecommendationsCard } from "../components/FixRecommendations.tsx";
 import { useActionPlan, useProjectVulnerabilities, useModules, useVulnStatus } from "../lib/queries.ts";
 import {
+  GroupTh,
   Badge,
   Button,
   Card,
@@ -1014,9 +1015,6 @@ function BuildVulnerabilities({ scan, severities }: { scan: ScanSummary; severit
   );
 }
 
-const HISTORY_GROUP_HEAD =
-  "border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase";
-
 function HistoryTab({
   projectId,
   projectName,
@@ -1108,12 +1106,12 @@ function HistoryTab({
                   {/* The same grouping as the Overview: each side's packages and its critical and high findings. */}
                   <tr>
                     <th className="border-b border-border-base bg-bg-subtle" />
-                    <th colSpan={1 + severities.length} className={HISTORY_GROUP_HEAD} title="The application's own dependencies">
+                    <GroupTh span={1 + severities.length} title="The application's own dependencies">
                       Application
-                    </th>
-                    <th colSpan={1 + severities.length} className={HISTORY_GROUP_HEAD} title="The runtime (base) image the application is built on">
+                    </GroupTh>
+                    <GroupTh span={1 + severities.length} title="The runtime (base) image the application is built on">
                       Runtime image
-                    </th>
+                    </GroupTh>
                     <th colSpan={isAdmin ? 3 : 2} className="border-b border-l border-border-base bg-bg-subtle" />
                   </tr>
                   <tr>

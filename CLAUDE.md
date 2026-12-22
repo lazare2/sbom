@@ -97,6 +97,7 @@ removals, deactivations and address changes for approval past the safety limits.
   a large `width`; mark a name column `wide` instead, and a row-number column `fit`. A column with no
   heading holds the row buttons and is never cut. Clicking a row opens its popup (`ui.tsx`); a table
   shapes it with `detail="skip"` on cells and `data-detail-part` tiles.
+  Columns under a `<GroupTh>` are resized as one block, and no column goes below its minimum.
 
 ## Commands
 

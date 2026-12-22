@@ -27,6 +27,7 @@ import {
 } from "./ExpandableCounts.tsx";
 import { SeverityBar, SeverityBadge, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "./Severity.tsx";
 import {
+  GroupTh,
   Badge,
   Card,
   CardHeader,
@@ -463,8 +464,6 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
   );
   const paged = usePaged(sort.rows, 10);
 
-  const groupHead =
-    "border-b border-l border-border-base bg-bg-subtle px-3 pt-2 pb-1 text-center text-[11px] font-semibold tracking-wide text-text-base uppercase";
   const severities = useShownSeverities();
   const severityField = (prefix: "app" | "image", severity: ColumnSeverity) =>
     `${prefix}${severity[0]!.toUpperCase()}${severity.slice(1)}` as `${"app" | "image"}${"Critical" | "High" | "Medium" | "Low"}`;
@@ -542,12 +541,12 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
               <thead>
                 <tr>
                   <th colSpan={4} className="border-b border-border-base bg-bg-subtle" />
-                  <th colSpan={2 + severities.length} className={groupHead} title="The application's own dependencies">
+                  <GroupTh span={2 + severities.length} title="The application's own dependencies">
                     App
-                  </th>
-                  <th colSpan={2 + severities.length} className={groupHead} title="The runtime (base) image the application is built on">
+                  </GroupTh>
+                  <GroupTh span={2 + severities.length} title="The runtime (base) image the application is built on">
                     Runtime image
-                  </th>
+                  </GroupTh>
                 </tr>
                 <tr>
                   <Th fit align="right" className="!pl-3 !pr-0">#</Th>

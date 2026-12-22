@@ -12,6 +12,7 @@ import type {
   VulnScanStatus,
   VulnScanner,
   XrayCoverage,
+  XrayFreshness,
   XrayDiagnosis,
   XrayProgress,
 } from "@sbom/shared";
@@ -494,12 +495,40 @@ function XrayPace({ xray }: { xray: XrayProgress }) {
       {xray.unsupported > 0 ? (
         <span className="block text-text-faint">{formatNumber(xray.unsupported)} more are of a kind Xray cannot check</span>
       ) : null}
+      <XrayFreshnessLine freshness={xray.freshness} />
       {xray.problem ? (
         <span className="block text-warn">
           The last request failed{xray.retryAt ? `; trying again ${formatRelative(xray.retryAt)}` : ""}: {xray.problem}
         </span>
       ) : null}
     </>
+  );
+}
+
+/** Whether Xray knows the newest vulnerabilities the other scanners found here. */
+function XrayFreshnessLine({ freshness }: { freshness: XrayFreshness | null }) {
+  if (!freshness) return null;
+  if (freshness.state === "unknown") {
+    return (
+      <span className="block text-text-faint">
+        Too few recent vulnerabilities here yet to tell whether its data is up to date
+      </span>
+    );
+  }
+  if (freshness.state === "current") {
+    return (
+      <span className="block" title="One per package, reported by at least two of the other scanners.">
+        Knows {freshness.known} of the {freshness.compared} newest vulnerabilities found here
+      </span>
+    );
+  }
+  const examples = freshness.missing.slice(0, 3).map((m) => `${m.vulnerabilityId} (${m.packageName})`);
+  return (
+    <span className="mt-1 block rounded-md border border-warn/40 bg-warn-subtle p-2 text-warn">
+      <strong>Xray data may be outdated.</strong> It misses the {freshness.missing.length} newest vulnerabilities the other
+      scanners found here, such as {examples.join(", ")}. "Nothing found" by Xray does not count for much until its
+      database is updated on the Xray server.
+    </span>
   );
 }
 
@@ -560,6 +589,13 @@ function CoverageSummary({ coverage }: { coverage: XrayCoverage }) {
           </span>
         ))}
       </div>
+      {coverage.recent ? (
+        <p className={coverage.recent.found ? "text-ok" : "text-warn"}>
+          {coverage.recent.found
+            ? `Recent data: it knows ${coverage.recent.vulnerabilityId} in ${coverage.recent.label}.`
+            : `Xray data may be outdated: it does not know ${coverage.recent.vulnerabilityId} in ${coverage.recent.label}. Ask whoever runs Xray to check its database updates.`}
+        </p>
+      ) : null}
       {osUncovered.length > 0 ? (
         <p className="text-warn">
           Operating-system packages ({osUncovered.join(", ")}) are not covered, and on a

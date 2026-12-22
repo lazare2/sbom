@@ -636,6 +636,37 @@ export class CompositeScanner implements VulnerabilityScanner {
     return (await this.usableLocal()).length === 0 && (await this.xrayMember()) !== null;
   }
 
+  /**
+   * Asks every scanner about versions somebody typed in. Unlike a sweep, a scanner that fails is
+   * neither suspended nor waited for: what one person asks must not switch a scanner off for
+   * everybody (OSV, say, has no data for a kind of package no build here has). `answeredBy` says
+   * who answered; nobody means nothing was checked.
+   */
+  async checkOnce(packages: readonly ScannablePackage[]): Promise<MatchResult> {
+    const usable = (await this.states(true)).filter((s) => s.usable);
+    const ask = async (state: MemberState) => {
+      try {
+        const result = await this.runMember(state, packages, "advice");
+        return result.submittedComponentIds.length > 0 ? { state, result } : null;
+      } catch (error) {
+        this.deps.logger.warn({ scanner: state.name, err: error }, "scanner could not check a version somebody asked about");
+        return null;
+      }
+    };
+    const outcomes = (await Promise.all(usable.map(ask))).filter((o) => o !== null);
+    return {
+      findings: await this.combine(
+        outcomes.flatMap((o) => o.result.findings.map((f) => ({ ...f, source: o.state.name }))),
+        new Map(packages.map((p) => [p.componentId, { version: p.version, purl: p.purl }])),
+      ),
+      grypeVersion: null,
+      dbBuiltAt: await this.watermark(),
+      unmappedFindings: 0,
+      submittedComponentIds: outcomes.length > 0 ? packages.map((p) => p.componentId) : [],
+      answeredBy: outcomes.map((o) => o.state.name),
+    };
+  }
+
   private async matchTransient(packages: readonly ScannablePackage[]): Promise<MatchResult> {
     const usable = (await this.states(true)).filter((s) => s.usable);
     const watermark = await this.watermark();
@@ -664,6 +695,7 @@ export class CompositeScanner implements VulnerabilityScanner {
       dbBuiltAt: watermark,
       unmappedFindings: outcomes.reduce((n, o) => n + o.result.unmappedFindings, 0),
       submittedComponentIds: usable.length > 0 ? packages.map((p) => p.componentId) : [],
+      answeredBy: outcomes.filter((o) => o.result.submittedComponentIds.length > 0).map((o) => o.state.name),
     };
   }
 

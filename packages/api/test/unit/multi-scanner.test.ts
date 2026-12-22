@@ -753,6 +753,23 @@ describe("CompositeScanner", () => {
     expect(statuses.find((s) => s.name === "osv")?.timing).toBeNull();
   });
 
+  it("leaves a failing scanner out of somebody's version check without suspending it", async () => {
+    const scanner = composite(() => [
+      { name: "grype", scanner: fake("grype", new Date()) },
+      { name: "osv", scanner: failing("osv") },
+    ]);
+    const result = await scanner.checkOnce([{ ...one, transient: true }]);
+    expect(result.answeredBy).toEqual(["grype"]);
+    expect(result.submittedComponentIds).toEqual([one.componentId]);
+    expect((await scanner.memberStatuses()).find((s) => s.name === "osv")?.problem).toBeNull();
+  });
+
+  it("does not call a version checked when no scanner answered", async () => {
+    const result = await composite(() => [{ name: "osv", scanner: failing("osv") }]).checkOnce([{ ...one, transient: true }]);
+    expect(result.submittedComponentIds).toEqual([]);
+    expect(result.answeredBy).toEqual([]);
+  });
+
   it("abandons the batch and suspends only the local scanner that failed", async () => {
     const scanner = composite(() => [
       { name: "grype", scanner: fake("grype", new Date()) },

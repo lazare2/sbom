@@ -1,3 +1,4 @@
+import { judgeFreshness } from "../../src/modules/vulnerabilities/xray-lane.js";
 import { describe, expect, it, vi } from "vitest";
 import type { FastifyBaseLogger } from "fastify";
 import { XRAY_CHUNK, XRAY_MIN_CHUNK, XrayScanner } from "../../src/services/scanner/xray.js";
@@ -218,6 +219,31 @@ describe("probing what this Xray actually covers", () => {
     const coverage = await scannerWith(EMPTY).probeCoverage();
     expect(coverage.covered).toEqual([]);
     expect(coverage.uncovered.length).toBeGreaterThan(5);
+  });
+});
+
+describe("whether Xray's data keeps up", () => {
+  it("tells a server that knows only old flaws from one that knows a recent one", async () => {
+    const answer = (cve: string) => ({
+      status: "completed" as const,
+      vulnerabilities: [
+        { issue_id: "XRAY-1", cves: [{ cve }], severity: "High", components: { "gav://org.apache.tomcat.embed:tomcat-embed-core:11.0.29": {} } },
+      ],
+    });
+    expect((await scannerWith(answer("CVE-2026-133325")).probeCoverage()).recent?.found).toBe(true);
+    expect((await scannerWith(answer("CVE-2020-1938")).probeCoverage()).recent?.found).toBe(false);
+  });
+
+  const newest = (...known: boolean[]) => known.map((k, i) => ({ vulnerabilityId: `CVE-2026-${9000 - i}`, packageName: `p${i}`, known: k }));
+
+  it("calls it outdated only when all of the newest are missing", () => {
+    expect(judgeFreshness(newest(false, false, false, false, false, true, true)).state).toBe("outdated");
+    expect(judgeFreshness(newest(false, false, true, false, false, false)).state).toBe("current");
+  });
+
+  it("does not judge from a handful", () => {
+    expect(judgeFreshness(newest(false, false, false, false)).state).toBe("unknown");
+    expect(judgeFreshness([]).state).toBe("unknown");
   });
 });
 

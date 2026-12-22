@@ -1,0 +1,1 @@
+ALTER TABLE "fix_candidate_check" ADD COLUMN "answered_by" text[] DEFAULT '{}' NOT NULL;

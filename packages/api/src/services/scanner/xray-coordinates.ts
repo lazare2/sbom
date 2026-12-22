@@ -383,6 +383,16 @@ export function mappableEcosystems(): string[] {
 }
 
 /**
+ * A package with a vulnerability published late in 2026: a server that knows the old flaws below
+ * but not this one has stopped updating. Replace it with a newer one now and then.
+ */
+export const XRAY_RECENT_CONTROL = {
+  coordinate: "gav://org.apache.tomcat.embed:tomcat-embed-core:11.0.29",
+  label: "tomcat-embed-core 11.0.29",
+  vulnerabilityId: "CVE-2026-133325",
+} as const;
+
+/**
  * Known-vulnerable packages, one per ecosystem, used to ask a specific Xray deployment what
  * it actually covers.
  *

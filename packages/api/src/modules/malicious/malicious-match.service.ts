@@ -242,6 +242,30 @@ export class MaliciousMatchService {
     return { added, removed };
   }
 
+  /** The reports covering one version of a package, whether or not any build has it. */
+  async reportsFor(ecosystem: string, name: string, version: string): Promise<Array<{ id: string; summary: string | null }>> {
+    const rows = await this.deps.db.execute<Row<ReportRow & { affected_versions: string[]; summary: string | null }>>(sql`
+      SELECT id, summary, match_mode, affected_versions, version_ranges
+      FROM malicious_package
+      WHERE withdrawn_at IS NULL AND origin = 'ossf'
+        AND ecosystem = ${ecosystem} AND normalized_name = ${normalizePackageName(ecosystem, name)}
+      ORDER BY id
+    `);
+    return rowsOf(rows)
+      .filter((r) =>
+        reportCoversVersion(
+          {
+            id: r.id,
+            matchMode: r.match_mode as MaliciousMatchMode,
+            affectedVersions: r.affected_versions ?? [],
+            versionRanges: (r.version_ranges as MaliciousVersionRange[] | null) ?? null,
+          },
+          version,
+        ),
+      )
+      .map((r) => ({ id: r.id, summary: r.summary }));
+  }
+
   /**
    * Drops findings that no longer hold for the components just re-examined.
    *

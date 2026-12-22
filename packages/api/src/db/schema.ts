@@ -2175,6 +2175,8 @@ export const fixCandidateCheck = pgTable("fix_candidate_check", {
     >()
     .notNull()
     .default([]),
+  /** The scanners that could judge this version. Empty in rows from before 0.14.1. */
+  answeredBy: text("answered_by").array().notNull().default([]),
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
