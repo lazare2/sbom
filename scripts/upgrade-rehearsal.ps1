@@ -460,8 +460,10 @@ function New-Secret { param([int]$Length)
 $adminPassword = New-Secret 20
 $ciToken = (New-Secret 48).ToLower()
 # Same keys start.ps1 writes on a real server, so the upgrade sees the same .env shape.
+# The port is opened on this PC only: published on every address, Docker Desktop sometimes held a
+# request for 30 s and cut it off before it reached the web container (curl exit 56).
 @"
-SBOM_PORT=$Port
+SBOM_PORT=127.0.0.1:$Port
 PUBLIC_URL=$baseUrl
 SESSION_SECRET=$(New-Secret 64)
 SECRETS_KEY=$(New-Secret 48)
