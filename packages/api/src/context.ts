@@ -312,7 +312,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const progress = new ProgressService({ db });
   const analytics = new AnalyticsService({ db, config, settings, progress });
 
-  const mailer = new Mailer({ logger });
+  const mailer = new Mailer({ logger, caDir: config.GRYPE_DB_CA_DIR || null });
   const managementReport = new ManagementReportService({ db, settings });
   const reports = new ReportService({ db, blobStore, analytics, managementReport, settings, mailer, logger });
   const vulnHistory = new VulnHistoryService({ db, settings, logger });

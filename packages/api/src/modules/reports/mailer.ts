@@ -1,6 +1,8 @@
 import { createTransport, type Transporter } from "nodemailer";
 import type { ReportSettings, SmtpConnection, SmtpDiagnosis } from "@sbom/shared";
 import type { FastifyBaseLogger } from "fastify";
+import { getCACertificates, type ConnectionOptions } from "node:tls";
+import { readCaFolder } from "../../lib/ca-certificates.js";
 
 /**
  * Sending the monthly report.
@@ -127,16 +129,41 @@ export function diagnose(error: unknown, connection: SmtpConnection): SmtpDiagno
       "timed_out",
       `No answer from ${where} within ${TIMEOUT_MS / 1000} seconds.`,
       connection.smtpEncryption === "tls"
-        ? 'A firewall may be dropping the connection - or the relay expects plain text and is waiting for a command it cannot read. Try Encryption "Plain".'
+        ? 'A firewall may be dropping the connection - or the relay expects plain text and is waiting for a command it cannot read. Try Encryption "Automatic".'
         : "A firewall dropping the connection silently looks exactly like this, as does a host that is up but not running a mail service.",
     );
   }
 
-  if (/ERR_SSL|ERR_TLS|wrong version number|SSL routines|self.signed|certificate/i.test(text)) {
+  /*
+    Node's certificate checks name the certificate and never mention "SSL routines"; that text
+    marks OpenSSL's own errors, which include the other side complaining about a certificate.
+    `responseCode` means the words are the relay's, not a failed check here.
+  */
+  if (/self.signed|certificate/i.test(text) && !/SSL routines/i.test(text) && err.responseCode === undefined) {
+    return say(
+      "certificate_untrusted",
+      `The certificate of ${where} is not trusted, has expired, or is for a different name.`,
+      `Give the relay a valid certificate issued to "${connection.smtpHost}" (if your organization's own CA issued it, put that CA in the installation's ca folder), or ${
+        connection.smtpEncryption === "tls"
+          ? 'use port 25 with Encryption "Automatic"'
+          : 'set Encryption to "Automatic"'
+      }, which does not check the certificate.`,
+    );
+  }
+
+  if (/unsupported protocol|alert protocol version/i.test(text)) {
+    return say(
+      "tls_version_unsupported",
+      `${where} offers only an old TLS version.`,
+      "This platform needs TLS 1.2 or newer. Whoever runs the relay has to turn it on there.",
+    );
+  }
+
+  if (/ERR_SSL|ERR_TLS|wrong version number|SSL routines/i.test(text)) {
     return say(
       "encryption_mismatch",
       `Encryption could not be negotiated with ${where}.`,
-      "The Encryption setting does not match what the relay expects. Port 25 is usually Plain, 587 STARTTLS, 465 TLS.",
+      "The Encryption setting does not match what the relay expects. Port 25 is usually Automatic, 587 STARTTLS, 465 TLS.",
     );
   }
 
@@ -146,10 +173,18 @@ export function diagnose(error: unknown, connection: SmtpConnection): SmtpDiagno
     reporting a one-dropdown fix as an internal server error.
   */
   if (/STARTTLS/i.test(text)) {
+    // "Automatic" asks for STARTTLS only when the relay offered it, so here it was refused.
+    if (connection.smtpEncryption === "none") {
+      return say(
+        "starttls_refused",
+        `${where} offers STARTTLS but refused to start it.`,
+        "Usually the relay has no usable certificate. Whoever runs it has to fix that or stop offering STARTTLS.",
+      );
+    }
     return say(
       "starttls_unavailable",
       `${where} does not offer STARTTLS.`,
-      'Set Encryption to "Plain" if this is an internal relay, or "TLS" if it expects encryption from the first byte.',
+      'Set Encryption to "Automatic" if this is an internal relay, or "TLS" if it expects encryption from the first byte.',
     );
   }
 
@@ -191,7 +226,28 @@ export function diagnose(error: unknown, connection: SmtpConnection): SmtpDiagno
 }
 
 export class Mailer {
-  constructor(private readonly deps: { logger: FastifyBaseLogger }) {}
+  constructor(
+    private readonly deps: {
+      logger: FastifyBaseLogger;
+      /** The installation's ca folder, trusted for the relay's certificate besides the public CAs. */
+      caDir?: string | null;
+    },
+  ) {}
+
+  /**
+   * How the relay's certificate is checked, for this connection only.
+   *
+   * `none` ("Automatic"): nodemailer upgrades whenever the relay offers STARTTLS. Internal
+   * relays often have a self-signed certificate issued to a machine name, so it is not checked:
+   * the report lists vulnerabilities, and unverified encryption beats sending it in the clear.
+   * `ignoreTLS` would do the latter.
+   *
+   * `starttls` and `tls` check it strictly, against Node's own CAs and the ca folder.
+   */
+  private tlsOptions(settings: SmtpConnection): ConnectionOptions {
+    if (settings.smtpEncryption === "none") return { rejectUnauthorized: false };
+    return { ca: [...getCACertificates("default"), ...readCaFolder(this.deps.caDir ?? null).certificates] };
+  }
 
   private transportFor(settings: SmtpConnection): Transporter {
     return createTransport({
@@ -202,6 +258,7 @@ export class Mailer {
       // falling back to sending the report in the clear.
       secure: settings.smtpEncryption === "tls",
       requireTLS: settings.smtpEncryption === "starttls",
+      tls: this.tlsOptions(settings),
       connectionTimeout: TIMEOUT_MS,
       greetingTimeout: TIMEOUT_MS,
       socketTimeout: TIMEOUT_MS,

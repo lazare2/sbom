@@ -2,6 +2,21 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Unreleased
+
+### Fixed
+
+- **Email through an internal relay with a self-signed certificate.** Encryption "None (plain SMTP)"
+  still switched to TLS when the relay offered STARTTLS, and then refused its certificate. It is now
+  called **Automatic (encrypt if offered)**: encrypted when offered, without checking the
+  certificate; plain text when not. Saved settings keep working. If your relay has a trusted
+  certificate, choose STARTTLS to have it checked.
+- **STARTTLS and TLS for email trust the installation's `ca` folder**, as Active Directory, GitLab
+  and Xray do. Before, a relay certificate from the organization's own CA was always refused.
+- **Test connection** names an untrusted, expired or wrong-name certificate, a relay with only old
+  TLS versions, and a relay that offers STARTTLS but refuses it, each separately from a wrong
+  Encryption setting.
+
 ## 0.12.0 (2026-12-21)
 
 ### Changed

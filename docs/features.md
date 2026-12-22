@@ -750,6 +750,18 @@ validated as a bare hostname - `smtp://user:pass@host:25/` pasted into that box 
 rather than interpreted. If your relay needs authenticating, that belongs in the
 environment with everything else secret.
 
+**Encryption** has three settings:
+
+| Setting | Encrypted | Relay's certificate |
+|---|---|---|
+| Automatic (encrypt if offered) | When the relay offers STARTTLS; otherwise plain text | Not checked, so a self-signed one works |
+| STARTTLS | Always; fails if the relay does not offer it | Must be trusted and match the relay's name |
+| TLS (implicit) | Always, from the first byte | Must be trusted and match the relay's name |
+
+Trusted means issued by a public CA or by one in the installation's `ca` folder. When the
+certificate is the problem, **Test connection** says so. It does not try the sender or a
+recipient: send a test email for that.
+
 Template placeholders (`{{period}}`, `{{findings}}`, `{{critical}}`, `{{exploited}}`,
 `{{newProjects}}`, and the rest listed in the panel) are substituted literally.
 `{{attention}}` belongs to the earlier report and reads `n/a` in the current one. No expressions, no property access: the body is

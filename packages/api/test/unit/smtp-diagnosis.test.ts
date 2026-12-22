@@ -80,7 +80,27 @@ describe("diagnosing an SMTP failure", () => {
     );
 
     expect(result.code).toBe("encryption_mismatch");
-    expect(result.hint).toMatch(/Plain|STARTTLS|TLS/);
+    expect(result.hint).toMatch(/Automatic|STARTTLS|TLS/);
+  });
+
+  it("tells a certificate failure apart from an encryption mismatch", () => {
+    // Node's own texts for: self-signed, unknown issuer, expired, wrong name.
+    for (const message of [
+      "self-signed certificate; if the root CA is installed locally, try running Node.js with --use-system-ca",
+      "unable to verify the first certificate",
+      "certificate has expired",
+      "Hostname/IP does not match certificate's altnames: Host: relay.example.org. is not in the cert's altnames: DNS:machine",
+    ]) {
+      const result = diagnose({ code: "ESOCKET", message }, { ...CONNECTION, smtpEncryption: "starttls" });
+      expect(result.code).toBe("certificate_untrusted");
+      expect(result.hint).toMatch(/ca folder.*"Automatic"/);
+      expect(result.detail).toBe(message);
+    }
+  });
+
+  it("does not blame the relay's certificate when the relay complained about one", () => {
+    const result = diagnose({ code: "ESOCKET", message: "0A000412:SSL routines:ssl3_read_bytes:sslv3 alert bad certificate" }, CONNECTION);
+    expect(result.code).toBe("encryption_mismatch");
   });
 
   it("says who has to change something when the relay demands authentication", () => {
@@ -113,8 +133,8 @@ describe("diagnosing an SMTP failure", () => {
     expect(tls.code).toBe("timed_out");
     // A relay silently waiting for a plaintext command looks exactly like a firewall drop,
     // and the difference is the setting the reader can actually change.
-    expect(tls.hint).toMatch(/Plain/);
-    expect(plain.hint).not.toMatch(/Plain"/);
+    expect(tls.hint).toMatch(/Automatic/);
+    expect(plain.hint).not.toMatch(/Automatic/);
   });
 
   it("still answers when the error is nothing it recognises", () => {

@@ -16,7 +16,13 @@ import { z } from "zod";
  * it.
  */
 
-/** How the connection to the relay is protected. */
+/**
+ * How the connection to the relay is protected.
+ *
+ * - `none`: shown as "Automatic". Encrypted when the relay offers STARTTLS, without checking its
+ *   certificate; plain text when it does not. The stored name is older than that behavior.
+ * - `starttls`, `tls`: encryption is required and the certificate must be trusted.
+ */
 export const smtpEncryptions = ["none", "starttls", "tls"] as const;
 export const smtpEncryptionSchema = z.enum(smtpEncryptions);
 export type SmtpEncryption = z.infer<typeof smtpEncryptionSchema>;
@@ -350,8 +356,8 @@ export const SMTP_PRESETS = [
   {
     port: 25,
     encryption: "none" as SmtpEncryption,
-    label: "25 - plain",
-    hint: "The usual choice for an internal relay that accepts mail from inside the network.",
+    label: "25 - Automatic",
+    hint: "The usual choice for an internal relay that accepts mail from inside the network. Encrypted if the relay offers it.",
   },
   {
     port: 587,
@@ -377,7 +383,7 @@ export const SMTP_PRESETS = [
  */
 export function smtpPairingWarning(port: number, encryption: SmtpEncryption): string | null {
   if (port === 25 && encryption === "tls") {
-    return "Port 25 rarely speaks TLS from the first byte. If the connection times out, try Plain or STARTTLS.";
+    return "Port 25 rarely speaks TLS from the first byte. If the connection times out, try Automatic or STARTTLS.";
   }
   if (port === 465 && encryption !== "tls") {
     return "Port 465 normally expects TLS from the first byte.";

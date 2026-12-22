@@ -341,9 +341,15 @@ export function VulnIntervalCard() {
 // ---------------------------------------------------------------------------
 
 const ENCRYPTION_LABELS: Record<SmtpEncryption, string> = {
-  none: "None (plain SMTP)",
+  none: "Automatic (encrypt if offered)",
   starttls: "STARTTLS",
   tls: "TLS (implicit)",
+};
+
+const ENCRYPTION_HINTS: Record<SmtpEncryption, string> = {
+  none: "Encrypted if the relay offers it, plain text if not. The relay's certificate is not checked.",
+  starttls: "Always encrypted. The relay's certificate must be trusted and match its name.",
+  tls: "Always encrypted. The relay's certificate must be trusted and match its name.",
 };
 
 /** Recipients are edited as one address per line, which is how people paste a list. */
@@ -517,7 +523,7 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
               <FormRow
                 label="Port"
                 htmlFor="smtp-port"
-                hint="25 for a plain internal relay."
+                hint="25 for an internal relay."
                 error={fieldError("smtpPort")}
               >
                 <TextInput
@@ -535,7 +541,7 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
               <FormRow
                 label="Encryption"
                 htmlFor="smtp-encryption"
-                hint="Most internal relays accept plain SMTP from inside the network."
+                hint={ENCRYPTION_HINTS[form.smtpEncryption]}
                 error={fieldError("smtpEncryption")}
               >
                 <Select<SmtpEncryption>
