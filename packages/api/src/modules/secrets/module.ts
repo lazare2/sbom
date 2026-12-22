@@ -158,6 +158,45 @@ export const secretsModule: PlatformModule = {
       auth: "session",
       notes: "Administrators only. Audited as secret_scan.request.",
     },
+    "GET /api/v1/admin/secrets/groups": {
+      summary: "GitLab groups whose name contains ?q= on ?server=, for the chosen-groups setting. 20 at most.",
+      tag: "Secret scanning",
+      auth: "admin",
+    },
+    "POST /api/v1/admin/secrets/groups/preview": {
+      summary: "How many repositories chosen groups hold and would add. Changes nothing.",
+      tag: "Secret scanning",
+      auth: "admin",
+    },
+    "GET /api/v1/secrets/one-off": {
+      summary: "One-off scans of the last 30 days, newest first.",
+      tag: "Secret scanning",
+      auth: "session",
+      notes: "Administrators only, like every one-off address. Their results are counted nowhere else.",
+    },
+    "GET /api/v1/secrets/one-off/regular": {
+      summary: "Whether the regular scans already cover a repository: ?server= and ?repository= (GitLab's id).",
+      tag: "Secret scanning",
+      auth: "session",
+    },
+    "POST /api/v1/secrets/one-off": {
+      summary: "Scans one repository of a connected GitLab server once: serverId, repoId, and a branch (default: its default branch). 202.",
+      tag: "Secret scanning",
+      auth: "session",
+      notes: "Administrators only. Audited as secret_one_off.request.",
+    },
+    "GET /api/v1/secrets/one-off/:id/findings": {
+      summary: "What a one-off scan found, 50 a page.",
+      tag: "Secret scanning",
+      auth: "session",
+      notes: "Never the secret: a masked hint only.",
+    },
+    "DELETE /api/v1/secrets/one-off/:id": {
+      summary: "Deletes a one-off scan and its results. 204.",
+      tag: "Secret scanning",
+      auth: "session",
+      notes: "Administrators only. Audited as secret_one_off.delete. Results are deleted by themselves after 30 days.",
+    },
     "GET /api/v1/secrets/repositories": {
       summary: "Repositories in scope with their findings and last scan. ?unlinked=1: only those linked to no project, while every repository is in scope.",
       tag: "Secret scanning",

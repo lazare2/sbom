@@ -66,6 +66,17 @@ http.createServer((req, res) => {
   if (p === "/version") return json(200, { version: "17.6.1-ee" });
   if (p === "/personal_access_tokens/self") return json(200, { scopes: ["read_api", "read_repository"], expires_at: "2027-12-31" });
   if (p === "/user") return json(200, { username: "svc-sbom-reader" });
+  // Groups: the team groups, "sandbox", and one subgroup (platform/tools holds platform's tool-*).
+  const groupList = [...groups, "sandbox", "platform/tools"].map((g, i) => ({ id: 70 + i, full_path: g, full_name: g.replace("/", " / ") }));
+  if (p === "/groups") return json(200, groupList.filter((g) => g.full_path.includes((url.searchParams.get("search") ?? "").toLowerCase())), { "x-next-page": "" });
+  const inGroup = p.match(/^\/groups\/(\d+)\/projects$/);
+  if (inGroup) {
+    const g = groupList.find((x) => x.id === Number(inGroup[1]));
+    if (!g) return json(404, { message: "404 Group Not Found" });
+    const per = Number(url.searchParams.get("per_page") ?? 20), page = Number(url.searchParams.get("page") ?? 1);
+    const hits = projects.filter((x) => !x.archived && (g.full_path === "platform/tools" ? /^platform\/tool-/.test(x.path_with_namespace) : x.path_with_namespace.startsWith(`${g.full_path}/`)));
+    return json(200, hits.slice((page - 1) * per, page * per), { "x-total": String(hits.length), "x-next-page": page * per < hits.length ? String(page + 1) : "" });
+  }
   if (p === "/projects") {
     const q = (url.searchParams.get("search") ?? "").toLowerCase();
     const per = Number(url.searchParams.get("per_page") ?? 20), page = Number(url.searchParams.get("page") ?? 1);

@@ -1614,6 +1614,59 @@ export const secretFinding = pgTable(
   ],
 );
 
+/**
+ * A one-off scan of one repository, asked for by an administrator. Apart from the regular scans on
+ * purpose: nothing here is counted in the Secrets area. Deleted with its findings after 30 days.
+ */
+export const secretOneOffScan = pgTable(
+  "secret_one_off_scan",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    path: text("path").notNull(),
+    webUrl: text("web_url").notNull(),
+    /** The branch asked for, then the one scanned; null: the default branch. */
+    branch: text("branch"),
+    headCommit: text("head_commit"),
+    /** waiting, running, done, failed or too_large. */
+    status: text("status").notNull().default("waiting"),
+    requestedByUserId: uuid("requested_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    requestedByEmail: text("requested_by_email"),
+    queuedAt: timestamp("queued_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    error: text("error"),
+  },
+  (t) => [index("secret_one_off_scan_status_idx").on(t.status, t.queuedAt)],
+);
+
+/** What a one-off scan found. As in secret_finding, never the secret: a masked hint only. */
+export const secretOneOffFinding = pgTable(
+  "secret_one_off_finding",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scanId: uuid("scan_id")
+      .notNull()
+      .references(() => secretOneOffScan.id, { onDelete: "cascade" }),
+    ruleId: text("rule_id").notNull(),
+    file: text("file").notNull(),
+    startLine: integer("start_line").notNull(),
+    endLine: integer("end_line").notNull(),
+    commit: text("commit"),
+    committedAt: timestamp("committed_at", { withTimezone: true }),
+    authorName: text("author_name"),
+    authorEmail: text("author_email"),
+    hint: text("hint").notNull(),
+    inCurrent: boolean("in_current").notNull(),
+    allowedHow: text("allowed_how"),
+    hiddenBy: text("hidden_by"),
+  },
+  (t) => [index("secret_one_off_finding_scan_idx").on(t.scanId)],
+);
+
 /** The branches a finding was seen on; through the branch lists, its environments. */
 export const secretFindingBranch = pgTable(
   "secret_finding_branch",

@@ -17,7 +17,7 @@ import {
   secretHash,
   splitBatch,
 } from "../../src/modules/secrets/git-scan.js";
-import { lineUrl } from "../../src/modules/secrets/secrets-read.service.js";
+import { lineUrl } from "../../src/modules/secrets/finding-sql.js";
 import { inWindow, nextScheduled } from "../../src/modules/secrets/secrets.service.js";
 
 // A made-up token, put together at run time so that no token-shaped text sits in the code

@@ -4,15 +4,19 @@ import {
   DEFAULT_SECRET_RULES,
   SECRET_HIDDEN_LABELS,
   SECRET_SCAN_EVERY_HOURS,
+  REPOSITORY_SEARCH_MIN_CHARS,
   secretBranchNameSchema,
   type SecretRules,
+  type SecretScanGroup,
   type SecretScanningConfig,
   type SecretViewerRole,
 } from "@sbom/shared";
 import { Badge, Button, Card, CardHeader, Checkbox, ErrorBanner, FormError, FormRow, LoadingBlock, Mono, Select, Textarea, TextInput } from "../../components/ui.tsx";
 import { formatDateTime, formatNumber } from "../../lib/format.ts";
 import { usePreviewSecretRules, useScanAllSecrets, useSetModuleEnabled, useSetSecretRules, useSetSecretScanningConfig } from "../../lib/mutations.ts";
-import { useEnvironments, useRoleLabels, useSecretRules, useSecretScanning } from "../../lib/queries.ts";
+import { useEnvironments, useRoleLabels, useSecretGroupSearch, useSecretGroupsPreview, useSecretRules, useSecretScanning } from "../../lib/queries.ts";
+import { useRepositoryServers } from "../../lib/repositories.ts";
+import { useDebounced } from "../../lib/useDebounced.ts";
 
 const ROLE_ORDER: SecretViewerRole[] = ["tribe_manager", "squad_lead", "member"];
 const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }));
@@ -174,6 +178,14 @@ export function AdminSecretScanningPage() {
               </span>
             </label>
             <label className="flex items-start gap-2">
+              <input type="radio" name="scope" checked={config.scope === "groups"} onChange={() => set({ scope: "groups" })} className="mt-1" />
+              <span>
+                Linked repositories, and every repository of these GitLab groups
+                <span className="block text-xs text-text-muted">Subgroups are included, and repositories added to a group later. Archived ones are left out.</span>
+              </span>
+            </label>
+            {config.scope === "groups" ? <GroupPicker groups={config.groups} onChange={(groups) => set({ groups })} /> : null}
+            <label className="flex items-start gap-2">
               <input type="radio" name="scope" checked={config.scope === "all"} onChange={() => set({ scope: "all" })} className="mt-1" />
               <span>
                 Every repository the GitLab token can read
@@ -294,6 +306,92 @@ export function AdminSecretScanningPage() {
           )}
         </div>
       </Card>
+    </div>
+  );
+}
+
+/** The chosen GitLab groups: what each holds, adding one by a part of its name, removing. */
+function GroupPicker({ groups, onChange }: { groups: SecretScanGroup[]; onChange: (next: SecretScanGroup[]) => void }) {
+  const servers = useRepositoryServers();
+  const list = servers.data ?? [];
+  const [chosenServer, setChosenServer] = useState("");
+  const server = list.find((s) => s.id === chosenServer) ?? list[0];
+  const [q, setQ] = useState("");
+  const term = useDebounced(q, 400);
+  const found = useSecretGroupSearch(server?.id ?? null, term);
+  const preview = useSecretGroupsPreview(groups, true);
+  const serverName = (id: string) => list.find((s) => s.id === id)?.name ?? "A server no longer connected";
+  const has = (id: number) => groups.some((g) => g.serverId === server?.id && g.id === id);
+  const inside = (path: string) => groups.some((g) => g.serverId === server?.id && path.startsWith(`${g.path}/`));
+  const typed = term.trim().length >= REPOSITORY_SEARCH_MIN_CHARS;
+  const figures = preview.data;
+  return (
+    <div className="ml-6 flex flex-col gap-3 rounded-lg border border-border-base p-3">
+      {groups.length === 0 ? (
+        <p className="text-xs text-text-muted">No group chosen yet: only linked repositories are scanned.</p>
+      ) : (
+        <ul className="divide-y divide-border-base">
+          {groups.map((g) => {
+            const f = figures?.groups.find((x) => x.serverId === g.serverId && x.id === g.id);
+            return (
+              <li key={`${g.serverId}:${g.id}`} className="flex items-center justify-between gap-3 py-2 first:pt-0">
+                <span className="min-w-0">
+                  <span className="block break-all font-medium">{g.path}</span>
+                  <span className={`block text-xs ${f?.problem ? "text-danger" : "text-text-muted"}`}>
+                    {serverName(g.serverId)} ·{" "}
+                    {f?.problem ?? (f && f.repositories !== null ? `${formatNumber(f.repositories)} repositories, ${formatNumber(f.linked ?? 0)} of them linked to a project` : preview.error ? "GitLab could not be asked" : "counting…")}
+                  </span>
+                </span>
+                <Button size="sm" onClick={() => onChange(groups.filter((x) => x !== g))}>
+                  Remove
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {list.length > 1 && server ? (
+          <Select ariaLabel="GitLab server" value={server.id} onChange={setChosenServer} options={list.map((s) => ({ value: s.id, label: s.name }))} />
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <TextInput value={q} onChange={setQ} placeholder="Add a group: type a part of its name" ariaLabel="Add a GitLab group" />
+        </div>
+      </div>
+      {groups.length >= 50 ? (
+        <p className="text-xs text-text-muted">50 groups at most. Choose a group higher up instead.</p>
+      ) : !typed ? null : found.isLoading ? (
+        <p className="text-xs text-text-muted">Searching…</p>
+      ) : found.error ? (
+        <FormError error={found.error} />
+      ) : (found.data ?? []).length === 0 ? (
+        <p className="text-xs text-text-muted">No group name contains “{term.trim()}”, or the token cannot see it.</p>
+      ) : (
+        <ul className="max-h-56 divide-y divide-border-base overflow-y-auto rounded-md border border-border-base">
+          {(found.data ?? []).map((g) => (
+            <li key={g.id}>
+              <button
+                type="button"
+                disabled={has(g.id) || inside(g.path)}
+                onClick={() => {
+                  onChange([...groups, { serverId: server!.id, id: g.id, path: g.path }]);
+                  setQ("");
+                }}
+                className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-bg-subtle disabled:cursor-default disabled:hover:bg-transparent"
+              >
+                <span className="break-all">{g.path}</span>
+                <span className="shrink-0 text-xs text-text-muted">{has(g.id) ? "chosen" : inside(g.path) ? "already included" : "Add"}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {figures && groups.length > 0 ? (
+        <p className="text-xs text-text-muted">
+          With these groups <span className="font-semibold text-text-base">{formatNumber(figures.linked + figures.more)}</span> repositories are scanned: {formatNumber(figures.linked)} linked{" "}
+          {figures.linked === 1 ? "one" : "ones"} and {formatNumber(figures.more)} more.
+        </p>
+      ) : null}
     </div>
   );
 }

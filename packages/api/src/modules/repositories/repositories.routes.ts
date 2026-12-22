@@ -28,7 +28,7 @@ function actorOf(request: FastifyRequest): Actor {
 }
 
 /** A GitLab problem as an HTTP answer: 502 with the step that failed, 429 when GitLab asked to slow down. */
-function asHttp(error: unknown): never {
+export function asHttp(error: unknown): never {
   if (error instanceof GitlabError) {
     throw new AppError({
       statusCode: error.code === "rate_limited" ? 429 : 502,

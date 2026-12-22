@@ -9,10 +9,19 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 - **Secrets, Trends:** how many findings were open at the end of each month, how many were new and
   closed, and the same for each squad and tribe, over 3, 6 or 12 months. Secrets already there when a
   repository was first scanned are shown apart from new ones.
+- **Secret scanning of chosen GitLab groups** (Admin, Security, Secret Scanning): linked repositories,
+  and every repository of the groups you pick, with their subgroups and repositories added later.
+- **Secrets, One-Off Scan** (administrators only): scans one repository of a connected GitLab server
+  once, on its default branch or another. The results are counted nowhere else and deleted after 30
+  days.
 
 ### Changed
 
-- On a phone, the name column of a table that scrolls sideways stays readable.
+- On a phone, names and other text in a table that scrolls sideways stay readable.
+
+### Upgrading
+
+- One migration (0055): two new tables for one-off scans. Nothing existing is changed.
 
 ### Packages
 

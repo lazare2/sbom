@@ -5,10 +5,12 @@ import {
   DEFAULT_SECRET_SCANNING_CONFIG,
   GITLEAKS_PINNED_VERSION,
   listedBranches,
-  SECRET_TEST_PATH_PATTERN,
   secretRulesSchema,
   secretScanningConfigSchema,
+  type SecretGroupHit,
+  type SecretGroupsPreview,
   type SecretHiddenBy,
+  type SecretScanGroup,
   type SecretRules,
   type SecretRulesPreview,
   type SecretRulesState,
@@ -26,10 +28,13 @@ import { rowsOf, type Row } from "../../lib/rows.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
 import { GIT_TOOL, GITLEAKS_TOOL, resolveToolBinary } from "../../services/scanner/grype-binary.js";
 import { lastLine, runProcess } from "../../services/scanner/process.js";
-import { gitlabGet, GitlabError, headerNumber, refusal } from "../repositories/gitlab-client.js";
+import { gitlabGet, GitlabError, refusal, type GitlabTarget } from "../repositories/gitlab-client.js";
 import type { RepositoryServersService } from "../repositories/repositories.service.js";
 import { ValidationError } from "../../lib/errors.js";
 import { gitVersion, rulesToml, ScanError, scanRepository, type BranchScan, type FoundSecret, type ScanTools } from "./git-scan.js";
+import { formatMb, hiddenCase } from "./finding-sql.js";
+import { groupsOf, listGroupRepositories, listRepositories, searchGroups, type ListedRepository } from "./group-scope.js";
+import { OneOffScans } from "./one-off.service.js";
 
 /** The setting that switches secret scanning. Off on a fresh install and after an upgrade. */
 export const SECRETS_ENABLED_KEY = "secrets.enabled";
@@ -39,8 +44,6 @@ const RULES_KEY = "secrets.rules";
 const HOUR_MS = 3600_000;
 /** How often the queue looks for work. A "Scan now" starts at once regardless. */
 const TICK_MS = 15_000;
-/** With "every repository", at most this many pages of 100 are listed per server. */
-const MAX_LIST_PAGES = 500;
 
 export interface SecretScanningDeps {
   db: Database;
@@ -77,8 +80,21 @@ export class SecretScanningService {
   private ticking = false;
   private readonly active = new Set<string>();
   private lastQuickSync = 0;
+  private lastPurge = 0;
+  readonly oneOff: OneOffScans;
 
-  constructor(private readonly deps: SecretScanningDeps) {}
+  constructor(private readonly deps: SecretScanningDeps) {
+    this.oneOff = new OneOffScans({
+      db: deps.db,
+      audit: deps.audit,
+      servers: deps.servers,
+      tools: () => this.toolPaths(),
+      config: () => this.config(),
+      rules: () => this.rules(),
+      kick: () => this.kick(),
+      logger: deps.logger,
+    });
+  }
 
   // ---- switch and settings ---------------------------------------------------------------------
 
@@ -116,7 +132,7 @@ export class SecretScanningService {
         .map((k) => [k, { from: before[k], to: next[k] }]),
     );
     await this.deps.audit.record({ actor, action: "secret_scanning.settings", targetType: "module", targetId: "secrets", metadata: changed });
-    if (before.scope !== next.scope) await this.syncScope(next).catch((error) => this.deps.logger?.warn({ err: error }, "secret scanning scope sync failed"));
+    if (before.scope !== next.scope || (next.scope === "groups" && JSON.stringify(before.groups) !== JSON.stringify(next.groups))) await this.syncScope(next).catch((error) => this.deps.logger?.warn({ err: error }, "secret scanning scope sync failed"));
   }
 
   // ---- detection rules ---------------------------------------------------------------------------
@@ -333,10 +349,10 @@ export class SecretScanningService {
 
   /**
    * Brings `secret_repository` in line with what should be scanned: every linked repository, and
-   * with the "every repository" setting everything each server lists. Rows that fall out of scope
-   * keep their findings and stop being scanned.
+   * with the "chosen groups" or "every repository" setting what GitLab lists. Rows that fall out
+   * of scope keep their findings and stop being scanned.
    */
-  async syncScope(config: SecretScanningConfig, listServers = config.scope === "all"): Promise<void> {
+  async syncScope(config: SecretScanningConfig, listServers = config.scope !== "linked"): Promise<void> {
     const db = this.deps.db;
     await db.execute(sql`
       INSERT INTO secret_repository (server_id, repo_id, path, web_url, in_scope)
@@ -355,38 +371,74 @@ export class SecretScanningService {
     if (!listServers) return;
     for (const server of await this.deps.servers().rows()) {
       try {
-        const target = await this.deps.servers().connection(server.id);
-        const seen: number[] = [];
-        for (let page = 1; page <= MAX_LIST_PAGES; page++) {
-          const answer = await gitlabGet(target, "/projects", { simple: true, archived: false, per_page: 100, page, order_by: "id", sort: "asc" });
-          const refused = refusal(answer);
-          if (refused) throw refused;
-          const list = Array.isArray(answer.body) ? (answer.body as { id: number; path_with_namespace: string; web_url: string; default_branch?: string | null }[]) : [];
-          for (let i = 0; i < list.length; i += 200) {
-            const chunk = list.slice(i, i + 200).filter((p) => typeof p.id === "number" && typeof p.path_with_namespace === "string");
-            if (chunk.length === 0) continue;
-            await db.execute(sql`
-              INSERT INTO secret_repository (server_id, repo_id, path, web_url, default_branch, in_scope)
-              SELECT ${server.id}::uuid, x.repo_id, x.path, x.web_url, x.default_branch, TRUE
-                FROM json_to_recordset(${JSON.stringify(chunk.map((p) => ({ repo_id: p.id, path: p.path_with_namespace, web_url: p.web_url, default_branch: p.default_branch ?? null })))}::json)
-                  AS x(repo_id bigint, path text, web_url text, default_branch text)
-              ON CONFLICT (server_id, repo_id) DO UPDATE SET path = EXCLUDED.path, web_url = EXCLUDED.web_url,
-                default_branch = COALESCE(EXCLUDED.default_branch, secret_repository.default_branch), in_scope = TRUE`);
-            seen.push(...chunk.map((p) => p.id));
-          }
-          const next = headerNumber(answer, "x-next-page");
-          if (!next || list.length === 0) break;
+        const { repositories, complete } = await this.listScope(config, server.id);
+        for (let i = 0; i < repositories.length; i += 200) {
+          await db.execute(sql`
+            INSERT INTO secret_repository (server_id, repo_id, path, web_url, default_branch, in_scope)
+            SELECT ${server.id}::uuid, x.repo_id, x.path, x.web_url, x.default_branch, TRUE
+              FROM json_to_recordset(${JSON.stringify(repositories.slice(i, i + 200))}::json) AS x(repo_id bigint, path text, web_url text, default_branch text)
+            ON CONFLICT (server_id, repo_id) DO UPDATE SET path = EXCLUDED.path, web_url = EXCLUDED.web_url,
+              default_branch = COALESCE(EXCLUDED.default_branch, secret_repository.default_branch), in_scope = TRUE`);
         }
+        // A group that could not be listed: its repositories are not known, so none is taken out.
+        if (!complete) continue;
         await db.execute(sql`
           UPDATE secret_repository sr SET in_scope = FALSE
            WHERE sr.server_id = ${server.id}::uuid AND sr.in_scope
-             AND NOT (sr.repo_id = ANY(${sql.param(seen)}::bigint[]))
+             AND NOT (sr.repo_id = ANY(${sql.param(repositories.map((r) => r.repo_id))}::bigint[]))
              AND NOT EXISTS (SELECT 1 FROM project_repository pr WHERE pr.server_id = sr.server_id AND pr.repo_id = sr.repo_id)`);
       } catch (error) {
         // This server's repositories stay as they were; the others go on.
         this.deps.logger?.warn({ err: error, server: server.name }, "secret scanning could not list a server's repositories");
       }
     }
+  }
+
+  /** What a server lists for the setting: every repository, or those of its chosen groups. */
+  private async listScope(config: SecretScanningConfig, serverId: string): Promise<{ repositories: ListedRepository[]; complete: boolean }> {
+    const groups = config.scope === "groups" ? groupsOf(config.groups, serverId) : null;
+    if (groups?.length === 0) return { repositories: [], complete: true };
+    const target = await this.deps.servers().connection(serverId);
+    if (!groups) return { repositories: await listRepositories(target, "/projects"), complete: true };
+    const found = new Map<number, ListedRepository>();
+    let complete = true;
+    for (const group of groups) {
+      try {
+        for (const r of await listGroupRepositories(target, group.id)) found.set(r.repo_id, r);
+      } catch (error) {
+        complete = false;
+        this.deps.logger?.warn({ err: error, group: group.path }, "secret scanning could not list a group's repositories");
+      }
+    }
+    return { repositories: [...found.values()], complete };
+  }
+
+  async searchGroups(serverId: string, q: string): Promise<SecretGroupHit[]> {
+    return searchGroups(await this.deps.servers().connection(serverId), q);
+  }
+
+  /** What chosen groups hold, asked from GitLab now: each group's repositories, and all together. */
+  async previewGroups(groups: readonly SecretScanGroup[]): Promise<SecretGroupsPreview> {
+    const linkedRows = await this.deps.db.execute<Row<{ key: string }>>(sql`
+      SELECT DISTINCT server_id || ':' || repo_id AS key FROM project_repository WHERE state <> 'not_found'`);
+    const linked = new Set(rowsOf(linkedRows).map((r) => r.key));
+    const more = new Set<string>();
+    const targets = new Map<string, GitlabTarget>();
+    const result: SecretGroupsPreview["groups"] = [];
+    for (const g of groups) {
+      try {
+        const target = targets.get(g.serverId) ?? (await this.deps.servers().connection(g.serverId));
+        targets.set(g.serverId, target);
+        const keys = (await listGroupRepositories(target, g.id)).map((r) => `${g.serverId}:${r.repo_id}`);
+        for (const k of keys) if (!linked.has(k)) more.add(k);
+        result.push({ serverId: g.serverId, id: g.id, repositories: keys.length, linked: keys.filter((k) => linked.has(k)).length, problem: null });
+      } catch (error) {
+        const gone = error instanceof GitlabError && error.status === 404;
+        const problem = gone ? "GitLab no longer finds this group, or the token cannot see it." : error instanceof Error ? error.message : "GitLab could not be asked.";
+        result.push({ serverId: g.serverId, id: g.id, repositories: null, linked: null, problem });
+      }
+    }
+    return { groups: result, linked: linked.size, more: more.size };
   }
 
   async coverage(restrict: ReturnType<typeof sql> | null): Promise<SecretScanCoverage> {
@@ -450,7 +502,7 @@ export class SecretScanningService {
   async reconcile(): Promise<number> {
     const rows = await this.deps.db.execute<Row<{ id: string }>>(sql`
       UPDATE secret_scan_run SET status = 'waiting', started_at = NULL WHERE status = 'running' RETURNING id`);
-    return rowsOf(rows).length;
+    return rowsOf(rows).length + (await this.oneOff.reconcile());
   }
 
   start(): void {
@@ -473,6 +525,11 @@ export class SecretScanningService {
     if (this.ticking) return;
     this.ticking = true;
     try {
+      // Also while switched off: one-off results are deleted on time either way.
+      if (now.getTime() - this.lastPurge > HOUR_MS) {
+        this.lastPurge = now.getTime();
+        await this.oneOff.purge();
+      }
       if (!(await this.enabled())) return;
       const config = await this.config();
       if (now.getTime() - this.lastQuickSync > 60_000) {
@@ -483,7 +540,7 @@ export class SecretScanningService {
         const last = await this.lastScheduledAt();
         if (nextScheduled(config.everyHours, last, now).getTime() <= now.getTime()) {
           await this.writeSetting(SCHEDULE_KEY, { lastScheduledAt: now.toISOString() }, null);
-          if (config.scope === "all") await this.syncScope(config);
+          if (config.scope !== "linked") await this.syncScope(config);
           const rows = await this.deps.db.execute<Row<{ id: string }>>(sql`SELECT id FROM secret_repository WHERE in_scope`);
           await this.enqueue(rowsOf(rows).map((r) => r.id), "scheduled", null);
         }
@@ -497,6 +554,7 @@ export class SecretScanningService {
   }
 
   private async startWaiting(config: SecretScanningConfig, now: Date): Promise<void> {
+    for (const id of await this.oneOff.claim(config.parallel - this.active.size)) this.run(id, this.oneOff.execute(id));
     const slots = config.parallel - this.active.size;
     if (slots <= 0) return;
     const scheduledToo = inWindow(config, now);
@@ -509,13 +567,16 @@ export class SecretScanningService {
           ORDER BY (r.trigger = 'manual') DESC, r.queued_at
           LIMIT ${slots})
        RETURNING id`);
-    for (const { id } of rowsOf(rows)) {
-      this.active.add(id);
-      void this.execute(id).finally(() => {
-        this.active.delete(id);
-        this.kick();
-      });
-    }
+    for (const { id } of rowsOf(rows)) this.run(id, this.execute(id));
+  }
+
+  /** Counts a scan against the "at the same time" setting until it ends. */
+  private run(id: string, scan: Promise<void>): void {
+    this.active.add(id);
+    void scan.finally(() => {
+      this.active.delete(id);
+      this.kick();
+    });
   }
 
   /** One scan, start to finish. Never throws: the run and the repository say how it went. */
@@ -805,23 +866,6 @@ async function upsertFindings(db: Database, repositoryId: string, rows: StoredFi
     RETURNING id, (xmax = 0) AS inserted`);
   const list = rowsOf(result);
   return { added: list.filter((r) => r.inserted).length, ids: list.map((r) => r.id) };
-}
-
-/**
- * Why the rules hide a finding (alias f): a rule turned off, a skipped path, or a test folder;
- * NULL when shown. Patterns are matched by PostgreSQL, case-insensitive.
- */
-function hiddenCase(rules: SecretRules) {
-  return sql`CASE
-    WHEN f.rule_id IN (SELECT json_array_elements_text(${JSON.stringify(rules.disabledRules)}::json)) THEN 'rule'
-    WHEN EXISTS (SELECT 1 FROM json_array_elements_text(${JSON.stringify(rules.skipPaths)}::json) p(v) WHERE f.file ~* p.v) THEN 'path'
-    WHEN ${rules.skipTestFolders} AND f.file ~* ${SECRET_TEST_PATH_PATTERN} THEN 'test_folder'
-    ELSE NULL END`;
-}
-
-function formatMb(bytes: number): string {
-  const mb = bytes / 1024 / 1024;
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb).toLocaleString("en-US")} MB`;
 }
 
 /** Whether scheduled scans may start at this hour (server time). Both ends null: any time. */

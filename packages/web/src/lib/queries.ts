@@ -1,5 +1,6 @@
 import { useQueries, useQuery, type UseQueryOptions } from "@tanstack/react-query";
 import { DEFAULT_ROLE_LABELS } from "@sbom/shared";
+import { REPOSITORY_SEARCH_MIN_CHARS } from "@sbom/shared";
 import type {
   RoleKey,
   SecretRulesState,
@@ -12,6 +13,11 @@ import type {
   SecretProjectsPage,
   SecretRepositoriesPage,
   SecretsAccess,
+  OneOffFindingsPage,
+  OneOffScan,
+  SecretGroupHit,
+  SecretGroupsPreview,
+  SecretScanGroup,
   SecretsOverview,
   SecretTrends,
   SecretTrendsQuery,
@@ -1079,6 +1085,55 @@ export function useSecretsOverview(mine: boolean) {
   return useQuery({
     queryKey: ["secrets", "overview", mine],
     queryFn: () => api.get<SecretsOverview>(`/secrets/overview${toQueryString({ mine: mine ? "1" : undefined })}`),
+  });
+}
+
+/** One-off scans; asked again every few seconds while one is waiting or running. */
+export function useOneOffScans() {
+  return useQuery({
+    queryKey: ["secrets", "one-off"],
+    queryFn: async () => (await api.get<{ scans: OneOffScan[] }>("/secrets/one-off")).scans,
+    refetchInterval: (query) => (query.state.data?.some((s) => s.status === "waiting" || s.status === "running") ? 3_000 : false),
+  });
+}
+
+export function useOneOffFindings(id: string | null, page: number) {
+  return useQuery({
+    queryKey: ["secrets", "one-off", id, "findings", page],
+    queryFn: () => api.get<OneOffFindingsPage>(`/secrets/one-off/${id}/findings?page=${page}`),
+    enabled: !!id,
+  });
+}
+
+/** Whether the regular scans already cover a repository. */
+export function useScannedRegularly(server: string | null, repository: number | null) {
+  return useQuery({
+    queryKey: ["secrets", "one-off", "regular", server, repository],
+    queryFn: async () => (await api.get<{ scannedRegularly: boolean }>(`/secrets/one-off/regular?server=${server}&repository=${repository}`)).scannedRegularly,
+    enabled: !!server && repository !== null,
+  });
+}
+
+export function useSecretGroupSearch(server: string | null, q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ["admin", "secrets", "groups", server, term.toLowerCase()],
+    queryFn: async () => (await api.get<{ groups: SecretGroupHit[] }>(`/admin/secrets/groups?server=${server}&q=${encodeURIComponent(term)}`)).groups,
+    enabled: !!server && term.length >= REPOSITORY_SEARCH_MIN_CHARS,
+    staleTime: 2 * 60_000,
+    retry: false,
+  });
+}
+
+/** What the chosen groups hold, asked from GitLab. */
+export function useSecretGroupsPreview(groups: SecretScanGroup[], enabled: boolean) {
+  return useQuery({
+    queryKey: ["admin", "secrets", "groups", "preview", groups.map((g) => `${g.serverId}:${g.id}`)],
+    queryFn: () => api.post<SecretGroupsPreview>("/admin/secrets/groups/preview", { groups }),
+    enabled: enabled && groups.length > 0,
+    staleTime: 2 * 60_000,
+    retry: false,
+    placeholderData: (previous) => previous,
   });
 }
 

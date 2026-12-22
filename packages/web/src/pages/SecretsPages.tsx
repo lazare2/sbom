@@ -70,7 +70,7 @@ function StatusBadge({ status }: { status: SecretFindingStatus }) {
   return <Badge tone={STATUS_TONE[status]}>{SECRET_STATUS_LABELS[status]}</Badge>;
 }
 
-function WhereBadge({ inCurrent }: { inCurrent: boolean | null }) {
+export function WhereBadge({ inCurrent }: { inCurrent: boolean | null }) {
   if (inCurrent === null) return <span className="text-text-faint"> - </span>;
   return inCurrent ? (
     <Badge tone="danger" title="Still in the current code of the default branch">
@@ -83,7 +83,7 @@ function WhereBadge({ inCurrent }: { inCurrent: boolean | null }) {
   );
 }
 
-function KindBadge({ kind }: { kind: "known" | "generic" }) {
+export function KindBadge({ kind }: { kind: "known" | "generic" }) {
   return kind === "known" ? (
     <Badge tone="warn" title="A token format gitleaks knows, such as a GitLab or AWS key">
       Known format
@@ -93,7 +93,7 @@ function KindBadge({ kind }: { kind: "known" | "generic" }) {
   );
 }
 
-function AllowedBadge({ how }: { how: "comment" | "ignore_file" | null }) {
+export function AllowedBadge({ how }: { how: "comment" | "ignore_file" | null }) {
   return how === "ignore_file" ? (
     <Badge tone="accent" title="Listed in the repository's .gitleaksignore. Reported anyway: the platform does not use that file.">
       In .gitleaksignore
@@ -187,7 +187,7 @@ function branchesTitle(branches: SecretFindingBranch[]): string | undefined {
 }
 
 /** "src/config/" in grey and "client.ts" in bold, for the file column. */
-function FilePath({ file }: { file: string }) {
+export function FilePath({ file }: { file: string }) {
   const cut = file.lastIndexOf("/");
   return (
     <span className="font-mono text-xs" title={file}>
@@ -201,7 +201,7 @@ function ignoreNote(files: string[]): string {
   return files.length > 0 ? `Has its own ${files.join(" and ")}: not used.` : "";
 }
 
-function shortSha(sha: string | null): string {
+export function shortSha(sha: string | null): string {
   return sha ? sha.slice(0, 7) : " - ";
 }
 
@@ -617,7 +617,7 @@ function UnlinkedRepositoriesCard() {
     <Card>
       <CardHeader
         title="Repositories Without a Project"
-        subtitle="Every repository of the GitLab servers is scanned. These are linked to no project; link them in Admin > Integrations > GitLab."
+        subtitle="More than linked repositories are scanned (Admin > Security > Secret Scanning). These are linked to no project; link them in Admin > Integrations > GitLab."
         actions={
           <div className="w-56">
             <TextInput

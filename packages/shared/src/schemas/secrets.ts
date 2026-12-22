@@ -54,12 +54,40 @@ export function listedBranches(byEnvironment: SecretEnvironmentBranches): string
   return [...new Set(Object.values(byEnvironment).flat())];
 }
 
+/** A GitLab group whose repositories (its subgroups' too) are scanned. The id counts; the path is for reading. */
+export const secretScanGroupSchema = z.object({
+  serverId: z.string().uuid(),
+  id: z.number().int().positive(),
+  path: z.string().trim().min(1).max(500),
+});
+export type SecretScanGroup = z.infer<typeof secretScanGroupSchema>;
+export const secretScanGroupsSchema = z.array(secretScanGroupSchema).max(50);
+
+export interface SecretGroupHit {
+  id: number;
+  path: string;
+  name: string;
+}
+
+/** What chosen groups hold now. Null counts: GitLab could not list the group, and why. */
+export interface SecretGroupsPreview {
+  groups: { serverId: string; id: number; repositories: number | null; linked: number | null; problem: string | null }[];
+  /** Repositories linked to a project, on every server: always scanned. */
+  linked: number;
+  /** Further repositories the groups add, each counted once. */
+  more: number;
+}
+
 export const secretScanningConfigSchema = z.object({
   /** admins: only administrators see findings. roles: also the chosen roles, on projects they can open. */
   visibility: z.enum(["admins", "roles"]),
   roles: z.array(z.enum(SECRET_VIEWER_ROLES)),
-  /** linked: repositories linked to a project. all: every repository the GitLab token can read. */
-  scope: z.enum(["linked", "all"]),
+  /**
+   * linked: repositories linked to a project. groups: those, and every repository of the chosen
+   * GitLab groups. all: every repository the GitLab token can read.
+   */
+  scope: z.enum(["linked", "groups", "all"]),
+  groups: secretScanGroupsSchema.default([]),
   /** Scheduled scans on or off. "Scan now" works either way. */
   scheduled: z.boolean(),
   everyHours: z.union([z.literal(6), z.literal(12), z.literal(24), z.literal(48), z.literal(168)]),
@@ -84,6 +112,7 @@ export const DEFAULT_SECRET_SCANNING_CONFIG: SecretScanningConfig = {
   visibility: "roles",
   roles: ["tribe_manager", "squad_lead", "member"],
   scope: "linked",
+  groups: [],
   scheduled: true,
   everyHours: 24,
   windowStartHour: null,
@@ -364,7 +393,7 @@ export type SecretDecision = z.infer<typeof secretDecisionSchema>;
 export const secretListQuerySchema = z.object({
   q: z.string().trim().max(200).optional(),
   mine: z.enum(["1", "0"]).optional(),
-  /** Repositories only: those linked to no project (listed while every repository is in scope). */
+  /** Repositories only: those linked to no project (listed while more than linked ones are in scope). */
   unlinked: z.enum(["1", "0"]).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(10),
@@ -460,7 +489,7 @@ export interface SecretRepositoryRow extends SecretRepositoryRef {
 }
 
 export type SecretRepositoriesPage = Paginated<SecretRepositoryRow> & {
-  /** Every repository of the GitLab servers is in scope, not only linked ones. */
+  /** More than linked repositories are in scope: chosen GitLab groups, or every repository. */
   scopeAll: boolean;
 };
 
@@ -469,3 +498,55 @@ export interface SecretProjectDetail {
   repositories: SecretRepositoryRow[];
   canScan: boolean;
 }
+
+// ---- one-off scans -----------------------------------------------------------------------------
+
+/** Results of a one-off scan are deleted this long after it. */
+export const ONE_OFF_KEPT_DAYS = 30;
+
+export const oneOffScanInputSchema = z.object({
+  serverId: z.string().uuid(),
+  /** GitLab's own id of the repository. */
+  repoId: z.number().int().positive(),
+  /** Left out: the default branch. */
+  branch: secretBranchNameSchema.optional(),
+});
+export type OneOffScanInput = z.infer<typeof oneOffScanInputSchema>;
+
+export interface OneOffScan {
+  id: string;
+  serverName: string;
+  path: string;
+  webUrl: string;
+  /** The branch asked for, then the one scanned; null: the default branch, not known yet. */
+  branch: string | null;
+  status: "waiting" | "running" | "done" | "failed" | "too_large";
+  requestedBy: string | null;
+  requestedAt: string;
+  finishedAt: string | null;
+  problem: string | null;
+  /** Null until it is done: not scanned is never shown as 0. */
+  findings: number | null;
+  /** Further findings the detection rules hide. */
+  hidden: number | null;
+  deletedOn: string | null;
+  scannedRegularly: boolean;
+}
+
+export interface OneOffFinding {
+  id: string;
+  ruleId: string;
+  kind: "known" | "generic";
+  file: string;
+  startLine: number;
+  commit: string | null;
+  committedAt: string | null;
+  authorName: string | null;
+  authorEmail: string | null;
+  hint: string;
+  inCurrent: boolean;
+  allowedHow: "comment" | "ignore_file" | null;
+  lineUrl: string;
+}
+
+export type OneOffFindingsPage = Paginated<OneOffFinding> & { scan: OneOffScan };

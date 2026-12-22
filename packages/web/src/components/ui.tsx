@@ -311,6 +311,8 @@ const MIN_AUTO_COLUMN_PX = 48;
 
 /** A name column (`wide`) in a table that scrolls sideways anyway, as on a phone, keeps this much. */
 const SCROLLING_NAME_PX = 120;
+/** And its other text columns this much. */
+const SCROLLING_TEXT_PX = 88;
 
 /** Narrowest a column can be dragged to by hand. The reader decides; this only keeps the edge grabbable. */
 const MIN_DRAGGED_COLUMN_PX = 5;
@@ -560,8 +562,8 @@ function measureLayout(table: HTMLTableElement, manual: ManualWidths | null): La
     lowerToFit(widths, numbers, () => 1, (i) => Math.max(natural[i]!, MIN_AUTO_COLUMN_PX, controlNeed[i]!), over());
     // Still too wide: text down to the narrowest readable column; past that the table scrolls.
     lowerToFit(widths, text, weight, (i) => Math.max(MIN_AUTO_COLUMN_PX, controlNeed[i]!), over());
-    // It scrolls anyway: squeezing the names gained nothing, so a name column stays readable.
-    if (over() > 1) for (const i of text) if (weight(i) > 1) widths[i] = Math.max(widths[i]!, Math.min(base[i]!, SCROLLING_NAME_PX));
+    // It scrolls anyway: squeezing the text gained nothing, so it stays readable, names the most.
+    if (over() > 1) for (const i of text) widths[i] = Math.max(widths[i]!, Math.min(base[i]!, weight(i) > 1 ? SCROLLING_NAME_PX : SCROLLING_TEXT_PX));
     // Rounding down can leave the table a few pixels short of its box.
     const short = container - widths.reduce((sum, w) => sum + w, 0);
     if (short > 0 && slack >= 0) widths[slack]! += short;

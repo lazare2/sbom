@@ -38,6 +38,9 @@ const SECRETS_NAV: NavItem[] = [
   { to: "/secrets/trends", label: "Trends", end: false, section: "reports" },
 ];
 
+/** For administrators only: scanning one repository once. */
+const ONE_OFF_NAV: NavItem = { to: "/secrets/one-off", label: "One-Off Scan", end: false, section: "estate" };
+
 /** Which area this browser tab was last in, for the pages both areas share. */
 const AREA_KEY = "sbom.area";
 
@@ -232,7 +235,7 @@ export function Layout() {
   const acrossNav: NavItem[] = environments.length >= 2
     ? [{ to: ALL_ENVIRONMENTS_PATH, label: "Envs Overview", end: true, section: "estate" }]
     : [];
-  const items = inSecrets ? SECRETS_NAV : [CORE_NAV[0]!, ...acrossNav, ...CORE_NAV.slice(1), ...moduleNav(enabledModules, user)];
+  const items = inSecrets ? (user?.role === "admin" ? [...SECRETS_NAV.slice(0, -1), ONE_OFF_NAV, ...SECRETS_NAV.slice(-1)] : SECRETS_NAV) : [CORE_NAV[0]!, ...acrossNav, ...CORE_NAV.slice(1), ...moduleNav(enabledModules, user)];
   // Your work first, then the estate, then reports: the order a person's day goes in.
   const sections = (["you", "estate", "reports"] as const)
     .map((section) => ({ section, items: items.filter((i) => i.section === section) }))

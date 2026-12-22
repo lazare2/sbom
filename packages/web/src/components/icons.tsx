@@ -132,6 +132,13 @@ PATHS["/secrets"] = PATHS["/"];
 PATHS["/secrets/projects"] = PATHS["/projects"];
 PATHS["/secrets/my-teams"] = PATHS["/my-teams"];
 PATHS["/secrets/trends"] = PATHS["/analytics"];
+PATHS["/secrets/one-off"] = (
+  <>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-4-4" />
+    <path d="M10 9.5 11.5 8v6" />
+  </>
+);
 PATHS["/secrets/findings"] = (
   <>
     <circle cx="7.5" cy="15.5" r="5.5" />

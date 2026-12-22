@@ -5,6 +5,8 @@ import type {
   RolesOverviewResponse,
   SetUserRoles,
   UpdateRoleLabels,
+  OneOffScan,
+  OneOffScanInput,
   SecretDecision,
   SecretFindingDetail,
   SecretScanningConfig,
@@ -1429,6 +1431,22 @@ export function useScanSecrets() {
         {},
       ),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["secrets"] }),
+  });
+}
+
+export function useRequestOneOffScan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: OneOffScanInput) => (await api.post<{ scan: OneOffScan }>("/secrets/one-off", body)).scan,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["secrets", "one-off"] }),
+  });
+}
+
+export function useDeleteOneOffScan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/secrets/one-off/${id}`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["secrets", "one-off"] }),
   });
 }
 

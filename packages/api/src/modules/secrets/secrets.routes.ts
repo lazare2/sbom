@@ -1,10 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
+  oneOffScanInputSchema,
+  REPOSITORY_SEARCH_MIN_CHARS,
   secretDecisionSchema,
   secretFindingsQuerySchema,
   secretListQuerySchema,
   secretRulesSchema,
+  secretScanGroupsSchema,
   secretScanningConfigSchema,
   secretTrendsQuerySchema,
   setSecretScanningSchema,
@@ -13,6 +16,7 @@ import { ForbiddenError } from "../../lib/errors.js";
 import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "../admin/audit.service.js";
+import { asHttp } from "../repositories/repositories.routes.js";
 import { readAccess } from "../environments/scope.js";
 import type { SecretReader, SecretsReadService } from "./secrets-read.service.js";
 import type { SecretScanningService } from "./secrets.service.js";
@@ -23,6 +27,9 @@ function actorOf(request: FastifyRequest): Actor {
 }
 
 const idParams = z.object({ id: z.string().uuid() });
+const groupsQuery = z.object({ server: z.string().uuid(), q: z.string().trim().min(REPOSITORY_SEARCH_MIN_CHARS).max(200) });
+const regularQuery = z.object({ server: z.string().uuid(), repository: z.coerce.number().int().positive() });
+const pageQuery = z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(200).default(50) });
 const mineQuery = z.object({ mine: z.enum(["1", "0"]).optional() });
 
 /** Administration > Security > Secret Scanning: the switch, the settings, gitleaks and git. */
@@ -54,6 +61,20 @@ export function secretScanningAdminRoutes(service: () => SecretScanningService) 
     fastify.post("/rules/preview", async (request, reply) => {
       const rules = parseOrThrow(secretRulesSchema, request.body);
       return reply.send(await service().previewRules(rules));
+    });
+
+    const limited = { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } };
+
+    /** GitLab groups by a part of their name, for the "chosen groups" setting. */
+    fastify.get("/groups", limited, async (request, reply) => {
+      const { server, q } = parseOrThrow(groupsQuery, request.query, "Query");
+      return reply.send({ groups: await service().searchGroups(server, q).catch(asHttp) });
+    });
+
+    /** How many repositories chosen groups would add, before saving them. */
+    fastify.post("/groups/preview", limited, async (request, reply) => {
+      const { groups } = parseOrThrow(z.object({ groups: secretScanGroupsSchema }), request.body);
+      return reply.send(await service().previewGroups(groups));
     });
 
     fastify.post("/scan-all", async (request, reply) => {
@@ -124,7 +145,7 @@ export function secretsRoutes(service: () => SecretScanningService, read: () => 
 
     /** Scanning on demand is for administrators: a scan reads the whole repository from GitLab. */
     function adminOnly(request: FastifyRequest): void {
-      if (getUser(request).role !== "admin") throw new ForbiddenError("Only administrators can start a scan.");
+      if (getUser(request).role !== "admin") throw new ForbiddenError("Only administrators can do this.");
     }
 
     fastify.post("/projects/:id/scan", async (request, reply) => {
@@ -132,6 +153,40 @@ export function secretsRoutes(service: () => SecretScanningService, read: () => 
       const { id } = parseOrThrow(idParams, request.params);
       const queued = await read().scanProject(await reader(request), id, actorOf(request));
       return reply.code(202).send({ queued });
+    });
+
+    // ---- one-off scans: administrators only, results apart from everything else ----------------
+
+    fastify.get("/one-off", async (request, reply) => {
+      adminOnly(request);
+      return reply.send({ scans: await service().oneOff.list() });
+    });
+
+    /** Whether the regular scans already cover a repository, to say so before scanning it. */
+    fastify.get("/one-off/regular", async (request, reply) => {
+      adminOnly(request);
+      const { server, repository } = parseOrThrow(regularQuery, request.query, "Query");
+      return reply.send({ scannedRegularly: await service().oneOff.scannedRegularly(server, repository) });
+    });
+
+    fastify.post("/one-off", async (request, reply) => {
+      adminOnly(request);
+      const body = parseOrThrow(oneOffScanInputSchema, request.body);
+      return reply.code(202).send({ scan: await service().oneOff.request(body, actorOf(request)).catch(asHttp) });
+    });
+
+    fastify.get("/one-off/:id/findings", async (request, reply) => {
+      adminOnly(request);
+      const { id } = parseOrThrow(idParams, request.params);
+      const { page, pageSize } = parseOrThrow(pageQuery, request.query, "Query");
+      return reply.send(await service().oneOff.findings(id, page, pageSize));
+    });
+
+    fastify.delete("/one-off/:id", async (request, reply) => {
+      adminOnly(request);
+      const { id } = parseOrThrow(idParams, request.params);
+      await service().oneOff.remove(id, actorOf(request));
+      return reply.code(204).send();
     });
 
     fastify.get("/repositories", async (request, reply) => {

@@ -198,6 +198,8 @@ The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `component
 - `secrets-read.service.ts` (`SecretsReadService`): everything the pages read, each query limited by
   `visibleRepo` (administrators everything, others repositories linked to projects they can open),
   and decisions (`decide`, including "everywhere").
+- `group-scope.ts`: listing GitLab groups and their repositories. `one-off.service.ts`
+  (`OneOffScans`): one-off scans, in tables of their own. `finding-sql.ts`: what both kinds share.
 - `trends.ts`: the Trends page's figures from each repository's months (pure, tested).
 - `secrets.routes.ts`: `/admin/secrets` (settings, rules, preview, scan all), `/secrets-access` (may
   this person see the area), `/secrets/...` (the pages). `module.ts` wires them and the job.

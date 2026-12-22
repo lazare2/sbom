@@ -27,6 +27,7 @@ import { visibleProjects } from "../access/project-access.service.js";
 import type { ReadAccess } from "../environments/environment.service.js";
 import { MANAGED_TRIBE_PROJECTS, SQUAD_PEOPLE, SQUAD_PROJECTS } from "../squads/reach.js";
 import type { SecretScanningService, SecretViewer } from "./secrets.service.js";
+import { lineUrl } from "./finding-sql.js";
 import { buildTrends, filterRepositories, trendMonths, type TrendRepository } from "./trends.js";
 
 /**
@@ -77,15 +78,6 @@ interface BranchEnvironments {
 function iso(v: string | Date | null | undefined): string | null {
   if (v === null || v === undefined) return null;
   return v instanceof Date ? v.toISOString() : new Date(v).toISOString();
-}
-
-/** A file path for a GitLab address: each part encoded, slashes kept. */
-function filePath(file: string): string {
-  return file.split("/").map(encodeURIComponent).join("/");
-}
-
-export function lineUrl(webUrl: string, ref: string, file: string, start: number, end: number): string {
-  return `${webUrl}/-/blob/${encodeURIComponent(ref)}/${filePath(file)}#L${start}${end > start ? `-${end}` : ""}`;
 }
 
 export class SecretsReadService {
@@ -601,11 +593,11 @@ export class SecretsReadService {
   // ---- repositories -------------------------------------------------------------------------------
 
   async repositories(reader: SecretReader, q: SecretListQuery): Promise<SecretRepositoriesPage> {
-    const scopeAll = (await this.deps.scanning.config()).scope === "all";
+    const scopeAll = (await this.deps.scanning.config()).scope !== "linked";
     const filters: SQL[] = [sql`(sr.in_scope OR EXISTS (SELECT 1 FROM secret_finding f WHERE f.repository_id = sr.id))`];
     if (q.mine === "1") filters.push(this.mineRepo(reader));
     if (q.unlinked === "1") {
-      // Only while every repository is in scope: otherwise a repository without a project is not scanned.
+      // Only while more than linked repositories are in scope: otherwise a repository without a project is not scanned.
       if (!scopeAll) return { items: [], total: 0, page: q.page, pageSize: q.pageSize, totalPages: 1, scopeAll };
       filters.push(sql`NOT EXISTS (SELECT 1 FROM project_repository l WHERE l.server_id = sr.server_id AND l.repo_id = sr.repo_id)`);
     }

@@ -301,6 +301,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /dashboard/vulnerabilities` | Estate posture for the overview. `null` when disabled. `?scope=app\|os\|all&severity=critical,high,…` |
 | `GET /secrets-access` | Whether secret scanning is on and whether this person may see the Secrets area. Readable when off |
 | `GET /secrets/overview[?mine=1]` | Open findings, new and closed per month, scan coverage. 403 when the person's role may not see secrets; 409 when off |
+| `GET/POST /secrets/one-off`, `GET /secrets/one-off/:id/findings`, `DELETE /secrets/one-off/:id`, `GET /secrets/one-off/regular` | One-off scans, administrators only: list; ask for one `{ serverId, repoId, branch? }` (202); its findings, 50 a page; delete; whether a repository (`server`, `repository`) is already scanned regularly |
 | `GET /secrets/trends` | New, closed and open findings by month, in all and by squad and tribe. `months` (3, 6, 12), `squad`, `tribe` (names) |
 | `GET /secrets/findings` | Findings, `{ items, page, pageSize, total, totalPages, rules }`. Filters: `status` (open, closed, all, or one), `q`, `rule`, `kind`, `where` (current, history), `allowed` (yes, no), `project`, `repository`, `mine=1`. A masked hint, never the secret |
 | `GET /secrets/findings/:id`, `PUT /secrets/findings/:id/decision` | One finding in full; mark it `{ status, reason, everywhere }` (reason needed except for open). Administrators and leads of the project's squads; `everywhere: true` (every copy of the value, and later ones) administrators only. `status=hidden` on the list gives what the detection rules hide |
@@ -324,6 +325,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /admin/malicious/history` | Feed refresh attempts, successful or not |
 | `POST/DELETE /admin/malicious/acknowledgements[/:id]` | Record or withdraw a decision |
 | `GET/PUT /admin/secrets/rules`, `POST /admin/secrets/rules/preview` | Detection rules (`disabledRules`, `skipPaths`, `placeholderWords`, `skipTestFolders`); the preview counts what they would hide and changes nothing. A bad pattern is a 400 naming it |
+| `GET /admin/secrets/groups?server=&q=`, `POST /admin/secrets/groups/preview` | GitLab groups by name; how many repositories chosen groups `{ groups }` hold and add |
 | `GET /admin/secrets`, `PUT /admin/secrets/enabled`, `PUT /admin/secrets/config`, `POST /admin/secrets/scan-all` | Secret scanning: switch, settings (visibility, roles, scope, schedule, window, parallel, limits), gitleaks and git, coverage, queue; scan everything in scope now (202) |
 | `GET/POST /admin/repositories/servers`, `PATCH/DELETE /admin/repositories/servers/:id` | GitLab servers. The token is write-only: never returned, an omitted one is kept |
 | `POST /admin/repositories/servers/test` | Test a saved server (`{ id }`, result kept) or a form as typed (`{ connection }`). Always 200; `code` names the failed step |

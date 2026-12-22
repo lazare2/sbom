@@ -397,6 +397,8 @@ export interface ScanRequest {
   defaultBranch: string | null;
   /** Branches listed for environments (checked names); scanned where the repository has them. */
   listed: readonly string[];
+  /** Scan this branch alone (a one-off scan), not the default and listed ones. */
+  only?: string;
   /** Where each branch's last good scan stopped. */
   known: ReadonlyMap<string, { lastCommit: string | null; lastCommitAt: string | null }>;
   /** Scan even when the newest commit is the one read last time. */
@@ -461,7 +463,8 @@ export async function scanRepository(tools: ScanTools, req: ScanRequest): Promis
       req.defaultBranch && listing.heads.has(req.defaultBranch) ? req.defaultBranch : (listing.headBranch ?? req.defaultBranch);
     const defaultHead = defaultBranch ? listing.heads.get(defaultBranch) : undefined;
     if (!defaultBranch || !defaultHead) throw new ScanError("The repository has no commits yet.");
-    const branches = branchesToScan(defaultBranch, req.listed, listing.heads);
+    if (req.only && !listing.heads.has(req.only)) throw new ScanError(`The repository has no branch named ${req.only}.`);
+    const branches = req.only ? [req.only] : branchesToScan(defaultBranch, req.listed, listing.heads);
     const changed = branches.filter((b) => req.force || req.known.get(b)?.lastCommit !== listing.heads.get(b));
     if (changed.length === 0) return { kind: "unchanged", head: defaultHead, defaultBranch, branches };
 

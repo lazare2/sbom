@@ -39,6 +39,7 @@ const AdminSecretScanningPage = lazy(() =>
 );
 const secretsPage = (name: "SecretsFindingsPage" | "SecretsProjectsPage" | "SecretsProjectPage") =>
   lazy(() => import("../pages/SecretsPages.tsx").then((m) => ({ default: m[name] })));
+const SecretsOneOffPage = lazy(() => import("../pages/SecretsOneOffPage.tsx").then((m) => ({ default: m.SecretsOneOffPage })));
 const SecretsTrendsPage = lazy(() => import("../pages/SecretsTrendsPage.tsx").then((m) => ({ default: m.SecretsTrendsPage })));
 const SecretsOverviewPage = lazy(() => import("../pages/SecretsPages.tsx").then((m) => ({ default: m.SecretsOverviewPage })));
 const SecretsFindingsPage = secretsPage("SecretsFindingsPage");
@@ -127,6 +128,7 @@ export const WEB_MODULES: readonly WebModule[] = [
     routes: [
       { path: "/secrets", element: <SecretsOverviewPage /> },
       { path: "/secrets/my-teams", element: <SecretsOverviewPage mine /> },
+      { path: "/secrets/one-off", element: <SecretsOneOffPage /> },
       { path: "/secrets/trends", element: <SecretsTrendsPage /> },
       { path: "/secrets/findings", element: <SecretsFindingsPage /> },
       { path: "/secrets/projects", element: <SecretsProjectsPage /> },

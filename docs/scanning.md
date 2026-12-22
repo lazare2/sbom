@@ -183,9 +183,21 @@ Code: `packages/api/src/modules/secrets` (`git-scan.ts` one scan, `secrets.servi
 scope, queue and storing, `secrets-read.service.ts` what the pages show). Off by default.
 
 **Which repositories.** `secret_repository` holds one row per GitLab repository in scope: every
-repository linked to a project, or, with the "every repository" setting, everything each server
-lists (archived ones left out). Linked repositories are brought in once a minute; the full list at
-each scheduled round. A repository that falls out of scope keeps its findings and is not scanned.
+repository linked to a project; with the "chosen groups" setting also every repository of the
+GitLab groups in `secrets.config` (`groups`, subgroups included, repositories only shared with a
+group left out); with "every repository" everything each server lists. Archived ones are left out.
+Linked repositories are brought in once a minute; the lists from GitLab when the setting is saved
+and at each scheduled round (`group-scope.ts`). When a chosen group cannot be listed, no repository
+of that server is taken out of scope. A repository that falls out of scope keeps its findings and is
+not scanned.
+
+**One-off scans** (`one-off.service.ts`; Secrets -> One-Off Scan, administrators only). One
+repository of a connected server, named by its GitLab id and never by an address, on its default
+branch or one other, with its whole history. They go first in the queue and share its places,
+limits and detection rules, but have tables of their own (`secret_one_off_scan`,
+`secret_one_off_finding`), so nothing of them is counted in the Secrets area. Findings cannot be
+decided on. Deleted 30 days after the scan (`ONE_OFF_KEPT_DAYS`), also while secret scanning is
+switched off, or by hand. Audited as `secret_one_off.request` and `secret_one_off.delete`.
 
 **The queue.** `secret_scan_run` rows: waiting, running, then done, unchanged, failed or too_large.
 "Scan now" (a repository, a project, a finding) and "Scan all now" go first; scheduled rounds start
