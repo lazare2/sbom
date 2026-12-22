@@ -75,8 +75,28 @@ export interface ScannerMalwareResult {
 export class ScannerMaliciousService {
   constructor(private readonly deps: { db: Database; settings: SettingsService; logger: Logger }) {}
 
-  /** Detection on: bring `scanner` rows in line with the findings. Off: remove them. */
-  async run(): Promise<ScannerMalwareResult> {
+  private last: Promise<unknown> = Promise.resolve();
+  private queued: Promise<ScannerMalwareResult> | null = null;
+
+  /**
+   * Detection on: bring `scanner` rows in line with the findings. Off: remove them.
+   *
+   * One at a time: the local scanners and Xray can both have just stored a batch, and a run that
+   * read the findings earlier would delete what the other one added. Callers that come while one
+   * is running share the next, which reads the findings after all of them stored theirs.
+   */
+  run(): Promise<ScannerMalwareResult> {
+    if (this.queued) return this.queued;
+    const next = this.last.then(() => {
+      this.queued = null;
+      return this.runNow();
+    });
+    this.queued = next;
+    this.last = next.catch(() => undefined);
+    return next;
+  }
+
+  private async runNow(): Promise<ScannerMalwareResult> {
     const settings = await this.deps.settings.getMaliciousSettings();
     if (!settings.enabled) return this.clear();
     return this.reconcile();
@@ -85,14 +105,17 @@ export class ScannerMaliciousService {
   async reconcile(): Promise<ScannerMalwareResult> {
     const found = rowsOf(
       await this.deps.db.execute<Row<MarkedFinding>>(sql`
+        -- Reports are looked up by id, from the ids an advisory names: the other way round reads
+        -- every OpenSSF report (over 200,000) once for each marked advisory.
         WITH marked AS (
           SELECT v.id, v.summary, v.description, v.data_source, v.aliases,
-                 (SELECT ossf.id FROM malicious_package ossf
+                 (SELECT ossf.id
+                    FROM (SELECT v.id AS named
+                          UNION SELECT unnest(v.aliases)
+                          UNION SELECT substring(u FROM '/(MAL-[0-9]+-[0-9]+)[.]json$') FROM unnest(v.urls) u
+                                 WHERE u LIKE ${OSSF_REPORT_LINK}) ids
+                    JOIN malicious_package ossf ON ossf.id = ids.named
                    WHERE ossf.origin = 'ossf' AND ossf.withdrawn_at IS NULL
-                     AND (ossf.id = v.id OR ossf.id = ANY(v.aliases) OR ossf.id IN (
-                       SELECT substring(u FROM '/(MAL-[0-9]+-[0-9]+)[.]json$') FROM unnest(v.urls) u
-                       WHERE u LIKE ${OSSF_REPORT_LINK}
-                     ))
                    ORDER BY ossf.id LIMIT 1) AS ossf_id
           FROM vulnerability v
           WHERE ${MALWARE_MARKER}

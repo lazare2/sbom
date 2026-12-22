@@ -95,6 +95,15 @@ export function nameScore(projectNames: readonly string[], repoNames: readonly s
   return best;
 }
 
+/**
+ * Whether a repository carries exactly the name of another project, and so is not offered to this
+ * one: `billing-service` belongs to the project of that name, not to `billing`. `ownNames` are this
+ * project's names and `allNames` every project's, all as `plainName` writes them.
+ */
+export function belongsToAnother(repoNames: readonly string[], ownNames: readonly string[], allNames: ReadonlySet<string>): boolean {
+  return repoNames.some((r) => allNames.has(r)) && !repoNames.some((r) => ownNames.includes(r));
+}
+
 interface ListedRepository {
   serverId: string;
   repoId: number;
@@ -315,7 +324,13 @@ export class RepositoryLinksService {
   async accept(id: string, actor: Actor): Promise<ProjectRepositoryLink> {
     const [s] = await this.deps.db.select().from(repositoryLinkSuggestion).where(eq(repositoryLinkSuggestion.id, id));
     if (!s || s.dismissedAt) throw new NotFoundError("Suggestion");
-    return this.link({ projectId: s.projectId, serverId: s.serverId, repoId: s.repoId }, actor, s.reason === "ci" ? "ci" : "suggestion");
+    const link = await this.link({ projectId: s.projectId, serverId: s.serverId, repoId: s.repoId }, actor, s.reason === "ci" ? "ci" : "suggestion");
+    // The project's other candidates were alternatives to this one: they go, marked dismissed.
+    await this.deps.db
+      .update(repositoryLinkSuggestion)
+      .set({ dismissedAt: new Date(), dismissedByUserId: actor.id ?? null })
+      .where(and(eq(repositoryLinkSuggestion.projectId, s.projectId), isNull(repositoryLinkSuggestion.dismissedAt)));
+    return link;
   }
 
   /** Kept, marked dismissed, so the same repository is not proposed for the project again. */
@@ -370,6 +385,8 @@ export class RepositoryLinksService {
   async scan(): Promise<RepositorySuggestionScan> {
     const servers = await this.deps.servers.rows();
     if (servers.length === 0) return this.scanStatus();
+    const taken = await this.projectNames();
+    await this.withdrawTaken(taken);
     const candidates = rowsOf(
       await this.deps.db.execute<
         Row<{
@@ -422,7 +439,7 @@ export class RepositoryLinksService {
 
     for (const c of candidates) {
       try {
-        const found = (await this.fromPipeline(c, servers)) || (await this.fromList(c, listed, dismissed));
+        const found = (await this.fromPipeline(c, servers)) || (await this.fromList(c, listed, dismissed, taken));
         if (found) this.scanState.found++;
       } catch (error) {
         // Stop at once when GitLab says stop or the token no longer works; anything else is this project's own.
@@ -471,6 +488,32 @@ export class RepositoryLinksService {
     return true;
   }
 
+  /**
+   * Takes back open suggestions of a repository that carries another project's name, made before
+   * that was ruled out or before that project existed. What the pipeline itself named stays.
+   */
+  private async withdrawTaken(taken: ReadonlySet<string>): Promise<void> {
+    const rows = rowsOf(
+      await this.deps.db.execute<Row<{ id: string; path: string; name: string; names: string[] }>>(sql`
+        SELECT rs.id, rs.path, rs.name,
+               ARRAY(SELECT p.name UNION SELECT pa.alias_name FROM project_alias pa
+                       JOIN project_instance pi ON pi.id = pa.instance_id WHERE pi.project_id = p.id) AS names
+          FROM repository_link_suggestion rs JOIN project p ON p.id = rs.project_id
+         WHERE rs.dismissed_at IS NULL AND rs.match IN ('contains', 'similar')`),
+    );
+    const gone = rows
+      .filter((r) => belongsToAnother([plainName(r.name), plainName(r.path.split("/").pop() ?? "")], r.names.map(plainName), taken))
+      .map((r) => r.id);
+    if (gone.length > 0) await this.deps.db.delete(repositoryLinkSuggestion).where(inArray(repositoryLinkSuggestion.id, gone));
+  }
+
+  /** Every project's name and aliases, linked or not, loosely written. */
+  private async projectNames(): Promise<Set<string>> {
+    const rows = await this.deps.db.execute<Row<{ name: string }>>(sql`
+      SELECT name FROM project UNION SELECT alias_name AS name FROM project_alias`);
+    return new Set(rowsOf(rows).map((r) => plainName(r.name)).filter((n) => n.length >= 2));
+  }
+
   private async listed(): Promise<ListedRepository[]> {
     const rows = rowsOf(
       await this.deps.db.execute<Row<{ server_id: string; repo_id: string | number; path: string; name: string; web_url: string }>>(sql`
@@ -490,12 +533,14 @@ export class RepositoryLinksService {
     c: { id: string; name: string; aliases: string[] | null; commit_sha: string | null },
     listed: readonly ListedRepository[],
     dismissed: ReadonlySet<string>,
+    taken: ReadonlySet<string>,
   ): Promise<boolean> {
     const names = [...new Set([c.name, ...(c.aliases ?? [])].map(plainName))].filter((n) => n.length >= 2);
     if (names.length === 0) return false;
     const scored: Array<{ repo: ListedRepository; match: RepositoryNameMatch; score: number }> = [];
     for (const repo of listed) {
       if (dismissed.has(`${c.id}|${repo.serverId}|${repo.repoId}`)) continue;
+      if (belongsToAnother(repo.keys, names, taken)) continue;
       const hit = nameScore(names, repo.keys);
       if (hit) scored.push({ repo, ...hit });
     }

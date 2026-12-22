@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { CompositeScanner, type ScannerMember } from "../../services/scanner/composite.js";
+import { LocalGate } from "../../services/scanner/local-gate.js";
 import { GrypeScanner } from "../../services/scanner/grype.js";
 import type { VulnerabilityScanner } from "../../services/scanner/index.js";
 import { linkNames } from "../../services/scanner/merge.js";
@@ -18,6 +19,7 @@ import { scanResultStore } from "./scan-results.js";
 import { SweepService } from "./sweep.service.js";
 import { VulnDbService } from "./vuln-db.service.js";
 import { VulnWorker } from "./vuln-worker.js";
+import { XrayLane } from "./xray-lane.js";
 import { VulnerabilityService } from "./vulnerability.service.js";
 
 /**
@@ -32,6 +34,8 @@ export function buildVulnerabilityServices(deps: {
   logger: FastifyBaseLogger;
   /** Substituted by the wiring tests so they never spawn a subprocess. */
   scanner?: VulnerabilityScanner;
+  /** Runs the clocks faster; for the timing test. */
+  speedup?: number;
 }) {
   const { db, config, settings, logger } = deps;
   const overrides = { scanner: deps.scanner };
@@ -45,11 +49,14 @@ export function buildVulnerabilityServices(deps: {
 
     Constructed after `settings`, which it reads on every resolve.
   */
-  const grypeScanner = new GrypeScanner(config);
+  const gate = new LocalGate();
+  const swap = <T>(work: () => Promise<T>) => gate.swap(work);
+  const grypeScanner = new GrypeScanner(config, swap);
   const caCert = () => grypeScanner.caCertificate();
-  const trivyScanner = new TrivyScanner(config, { caCert });
+  const trivyScanner = new TrivyScanner(config, { caCert, swap });
   const osvScanner = new OsvScanner(config, {
     caCert,
+    swap,
     /*
       One package per purl type and distribution: osv-scanner downloads a database for every
       ecosystem a scan touches, so this is the smallest scan that fetches all of them.
@@ -77,6 +84,7 @@ export function buildVulnerabilityServices(deps: {
     overrides.scanner ??
     new CompositeScanner({
       logger,
+      gate,
       settings: () => settings.vulnScanners(),
       watermarkStore: {
         read: () => settings.readVulnWatermark(),
@@ -145,37 +153,22 @@ export function buildVulnerabilityServices(deps: {
         xray: async () => (await settings.xraySettings()).connection?.baseUrl ?? null,
       },
     });
-  const vulnerabilities = new VulnerabilityService({ db });
-  /*
-    These two guard each other: a database may not be replaced while a sweep holds it
-    open, and a sweep may not start while it is being replaced. The references are
-    mutual, so they are passed as thunks rather than as the objects - each body runs long
-    after both constructors have returned, which is what keeps the cycle harmless.
-  */
-  const vulnDb = new VulnDbService({
-    db,
-    config,
-    scanner,
-    settings,
-    // Annotated: without an explicit return type TypeScript tries to infer it through
-    // the mutual reference and gives up with TS7022.
-    //
-    // A fix-recommendation check holds the database open exactly as a sweep does, so it
-    // blocks a replacement for the same reason.
-    scanBusy: (): boolean => sweep.isRunning || fixAdvisor.isChecking,
-  });
+  const vulnerabilities = new VulnerabilityService({ db, xrayOn: async () => (await settings.vulnScanners()).xray });
+  const vulnDb = new VulnDbService({ db, config, scanner, settings });
   const sweep = new SweepService({
     db,
     config,
     scanner,
     settings,
     logger,
-    dbReplacing: (): boolean => vulnDb.replacingDatabase,
+    ...(deps.speedup ? { batchTargetMs: 120_000 / deps.speedup } : {}),
   });
+  const xrayLane = new XrayLane({ db, scanner, settings, sweep, logger, ...(deps.speedup ? { speedup: deps.speedup } : {}) });
   const vulnWorker = new VulnWorker({
     settings,
     vulnDb,
     sweep,
+    xrayLane,
     checkRecommendations: () => checkAllRecommendations(db, (p) => fixAdvisor.walkMany(p)),
     logger,
   });
@@ -187,10 +180,10 @@ export function buildVulnerabilityServices(deps: {
       const s = await settings.vulnScanners();
       return (["grype", "trivy", "osv", "xray"] as const).filter((n) => s[n]).join("+");
     },
-    dbReplacing: (): boolean => vulnDb.replacingDatabase,
+    dbUpdating: (): boolean => vulnDb.updating,
     logger,
   });
 
 
-  return { scanner, vulnerabilities, vulnDb, sweep, fixAdvisor, vulnWorker };
+  return { scanner, vulnerabilities, vulnDb, sweep, fixAdvisor, vulnWorker, xrayLane };
 }

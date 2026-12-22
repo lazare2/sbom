@@ -570,50 +570,48 @@ function TwoRepositoriesPart() {
           Usually two pipelines upload under the same project name, so their packages and findings mix. Rename the
           app_name in one of the pipelines, or link the project to the right repository.
         </p>
-        <TableWrap>
-          <Table rowPopup={false}>
-            <thead>
-              <tr>
-                <Th wide>Project</Th>
-                <Th wide>Repository Sent</Th>
-                <Th>Environments</Th>
-                <Th>Last Build</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.flatMap((p) =>
-                p.repositories.map((r, i) => (
-                  <Tr key={`${p.projectId}|${r.repository}`}>
-                    <Td>
-                      {i === 0 ? (
-                        <Link to={`/projects/${p.projectId}`} className="font-medium text-accent hover:underline">
-                          {p.projectName}
-                        </Link>
-                      ) : (
-                        <span className="text-xs text-text-faint">and</span>
-                      )}
-                    </Td>
-                    <Td>
-                      <span className="block" title={r.repository}>
-                        {sentPath(r.repository).path}
-                      </span>
+        <ul className="space-y-3">
+          {list.map((p) => (
+            <li key={p.projectId} className="rounded-md border border-border-base">
+              <div className="flex flex-wrap items-baseline gap-x-2 border-b border-border-base bg-bg-subtle px-3 py-2">
+                <Link to={`/projects/${p.projectId}`} className="font-medium text-accent hover:underline">
+                  {p.projectName}
+                </Link>
+                <span className="text-xs text-text-faint">builds came from {p.repositories.length} repositories</span>
+              </div>
+              <ul className="divide-y divide-border-base">
+                {p.repositories.map((r) => (
+                  <li key={r.repository} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+                    <div className="min-w-0 flex-1" title={r.repository}>
+                      <span className="block break-all text-text-base">{sentPath(r.repository).path}</span>
                       {sentPath(r.repository).host ? (
                         <span className="block text-[11px] text-text-faint">{sentPath(r.repository).host}</span>
                       ) : null}
-                    </Td>
-                    <Td>{r.environments.join(", ")}</Td>
-                    <Td>
-                      <ScanDate iso={r.lastBuildAt} />
-                    </Td>
-                  </Tr>
-                )),
-              )}
-            </tbody>
-          </Table>
-        </TableWrap>
+                    </div>
+                    <span className="text-xs text-text-muted">{r.environments.join(", ")}</span>
+                    <span className="text-xs text-text-muted">
+                      last build <ScanDate iso={r.lastBuildAt} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
       </div>
     </Part>
   );
+}
+
+/** Suggestions by project, in the order the server gives (each project's best first). */
+function groupByProject<T extends { projectId: string; projectName: string }>(list: readonly T[]) {
+  const groups: Array<{ projectId: string; projectName: string; items: T[] }> = [];
+  for (const s of list) {
+    const last = groups[groups.length - 1];
+    if (last && last.projectId === s.projectId) last.items.push(s);
+    else groups.push({ projectId: s.projectId, projectName: s.projectName, items: [s] });
+  }
+  return groups;
 }
 
 function SuggestionsPart() {
@@ -643,7 +641,7 @@ function SuggestionsPart() {
           repository_url). Otherwise the project&apos;s name and aliases are compared with every repository GitLab lists
           (the list is fetched once a day): up to three per project, the same name first, then a name that contains
           the other, then one a letter or two apart. When a build sent a commit, only repositories holding it are
-          kept. Point at a reason to read it in full.
+          kept. Linking one removes the project&apos;s other suggestions. Point at a reason to read it in full.
         </p>
         {scan?.running ? (
           <p className="nums text-sm text-text-muted">
@@ -661,40 +659,29 @@ function SuggestionsPart() {
         ) : list.length === 0 ? (
           <p className="text-sm text-text-muted">Nothing waiting.</p>
         ) : (
-          <TableWrap>
-            <Table rowPopup={false}>
-              <thead>
-                <tr>
-                  <Th wide>Project</Th>
-                  <Th wide>Repository</Th>
-                  <Th>Why</Th>
-                  <Th />
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((s, i) => (
-                  <Tr key={s.id}>
-                    <Td>
-                      {i > 0 && list[i - 1]!.projectId === s.projectId ? (
-                        <span className="text-xs text-text-faint">or</span>
-                      ) : (
-                        <Link to={`/projects/${s.projectId}`} className="font-medium text-accent hover:underline">
-                          {s.projectName}
-                        </Link>
-                      )}
-                    </Td>
-                    <Td>
-                      <a href={s.webUrl} target="_blank" rel="noreferrer" className="text-text-base hover:text-accent hover:underline">
-                        {s.path} ↗
-                      </a>
-                      {list.length > 0 && new Set(list.map((x) => x.serverId)).size > 1 ? (
-                        <span className="block text-[11px] text-text-faint">{s.serverName}</span>
-                      ) : null}
-                    </Td>
-                    <Td>
+          <ul className="space-y-3">
+            {groupByProject(list).map(({ projectId, projectName, items }) => (
+              <li key={projectId} className="rounded-md border border-border-base">
+                <div className="flex flex-wrap items-baseline gap-x-2 border-b border-border-base bg-bg-subtle px-3 py-2">
+                  <Link to={`/projects/${projectId}`} className="font-medium text-accent hover:underline">
+                    {projectName}
+                  </Link>
+                  <span className="text-xs text-text-faint">
+                    {items.length === 1 ? "1 possible repository" : `${items.length} possible repositories, best first: link the right one`}
+                  </span>
+                </div>
+                <ul className="divide-y divide-border-base">
+                  {items.map((s) => (
+                    <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <a href={s.webUrl} target="_blank" rel="noreferrer" className="break-all text-text-base hover:text-accent hover:underline">
+                          {s.path} ↗
+                        </a>
+                        {new Set(list.map((x) => x.serverId)).size > 1 ? (
+                          <span className="block text-[11px] text-text-faint">{s.serverName}</span>
+                        ) : null}
+                      </div>
                       <SuggestionReasonBadge s={s} />
-                    </Td>
-                    <Td>
                       <span className="flex gap-1.5">
                         <Button size="sm" variant="primary" disabled={accept.isPending} onClick={() => accept.mutate(s.id)}>
                           Link
@@ -703,12 +690,12 @@ function SuggestionsPart() {
                           Dismiss
                         </Button>
                       </span>
-                    </Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          </TableWrap>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </Part>

@@ -374,14 +374,13 @@ export class XrayMaliciousService {
         added = rowsOf(inserted).filter((r) => r.inserted).length;
       }
       const keepValues = keep.map((p) => sql`(${p.component_id}::bigint, ${p.issue_id})`);
-      // Only packages whose last check included Xray: one checked while Xray was down or
-      // suspended keeps what Xray said before, rather than losing a malware finding to an outage.
+      // Only packages Xray has answered for: a malware finding is never lost because nobody asked.
       const gone = await tx.execute<Row<{ component_id: number }>>(sql`
         DELETE FROM component_malicious cm
         WHERE cm.source = 'xray'
           AND EXISTS (
-            SELECT 1 FROM component c
-            WHERE c.id = cm.component_id AND c.vuln_provider LIKE '%xray%'
+            SELECT 1 FROM component_scan_result r
+            WHERE r.component_id = cm.component_id AND r.scanner = 'xray' AND NOT r.skipped
           )
           ${
             keepValues.length > 0

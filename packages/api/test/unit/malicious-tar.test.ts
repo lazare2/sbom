@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { MaliciousFeedService } from "../../src/modules/malicious/malicious-feed.service.js";
 import { readTarGz } from "../../src/modules/malicious/tar.js";
 
 /**
@@ -232,5 +236,62 @@ describe("reading the feed archive", () => {
   it("stops cleanly at the end-of-archive marker", async () => {
     const entries = await read(tar([{ path: "root/a.json", body: "{}" }]));
     expect(entries).toHaveLength(1);
+  });
+});
+
+describe("a download that breaks off", () => {
+  it("ends the reading with the error, instead of an unhandled one that stops the service", async () => {
+    const whole = tar([{ path: "root/osv/malicious/npm/a/MAL-1.json", body: "{}" }]);
+    const cut = Readable.from(
+      (async function* () {
+        yield whole.subarray(0, 20);
+        await new Promise((r) => setTimeout(r, 5));
+        throw new TypeError("terminated");
+      })(),
+    );
+    const read = async () => {
+      for await (const _ of readTarGz(cut)) void _;
+    };
+    await expect(read()).rejects.toThrow("terminated");
+  });
+
+  it("closes the download when the caller stops reading", async () => {
+    const source = Readable.from([tar([{ path: "a.json", body: "{}" }, { path: "b.json", body: "{}" }])]);
+    const read = async () => {
+      for await (const _ of readTarGz(source)) throw new Error("database gone");
+    };
+    await expect(read()).rejects.toThrow("database gone");
+    expect(source.destroyed).toBe(true);
+  });
+});
+
+describe("a report with a zero byte in it", () => {
+  it("is stored without it, and does not fail the feed", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sbom-feed-"));
+    try {
+      const report = {
+        id: "MAL-2026-1",
+        summary: "Malicious\u0000 code",
+        details: "a\u0000b",
+        affected: [{ package: { ecosystem: "npm", name: "bad-package" }, versions: ["1.0.0"] }],
+      };
+      const file = path.join(dir, "feed.tar.gz");
+      await writeFile(file, tar([{ path: "root/osv/malicious/npm/bad-package/MAL-2026-1.json", body: JSON.stringify(report) }]));
+      const written: string[] = [];
+      const db = {
+        execute: async (query: unknown) => {
+          written.push(JSON.stringify(query));
+          return { rows: [{ id: "attempt-1", n: 1 }] };
+        },
+      };
+      const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+      const feed = new MaliciousFeedService({ db, settings: {}, logger } as never);
+      await feed.importArchive(file, null);
+      const all = written.join("\n");
+      expect(all).toContain("Malicious code");
+      expect(all).not.toContain("\\u0000");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

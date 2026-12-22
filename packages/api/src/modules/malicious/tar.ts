@@ -96,53 +96,61 @@ export interface TarEntry {
  */
 export async function* readTarGz(source: Readable): AsyncGenerator<TarEntry> {
   const gunzip = createGunzip();
+  // `pipe` does not pass errors on. Without this, a download cut off half-way was an unhandled
+  // error that stopped the whole service; now it ends the loop below, and the caller sees it.
+  source.on("error", (err) => gunzip.destroy(err));
   source.pipe(gunzip);
 
   let buffer: Buffer = Buffer.alloc(0);
   /** Set by an `L` or `x` pseudo-entry, and consumed by the entry that follows it. */
   let pendingPath: string | null = null;
 
-  for await (const chunk of gunzip) {
-    const next = Buffer.from(chunk as Uint8Array);
-    buffer = buffer.length === 0 ? next : Buffer.concat([buffer, next]);
+  try {
+    for await (const chunk of gunzip) {
+      const next = Buffer.from(chunk as Uint8Array);
+      buffer = buffer.length === 0 ? next : Buffer.concat([buffer, next]);
 
-    for (;;) {
-      if (buffer.length < BLOCK) break;
+      for (;;) {
+        if (buffer.length < BLOCK) break;
 
-      const header = buffer.subarray(0, BLOCK);
-      // Two zero blocks mark the end, but a single one is enough to stop on: nothing
-      // meaningful follows, and the trailing padding is not worth parsing.
-      if (header.every((b) => b === 0)) return;
+        const header = buffer.subarray(0, BLOCK);
+        // Two zero blocks mark the end, but a single one is enough to stop on: nothing
+        // meaningful follows, and the trailing padding is not worth parsing.
+        if (header.every((b) => b === 0)) return;
 
-      const size = readSize(header);
-      const padded = Math.ceil(size / BLOCK) * BLOCK;
-      if (buffer.length < BLOCK + padded) break;
+        const size = readSize(header);
+        const padded = Math.ceil(size / BLOCK) * BLOCK;
+        if (buffer.length < BLOCK + padded) break;
 
-      const body = buffer.subarray(BLOCK, BLOCK + size);
-      const typeflag = readString(header, FIELD.typeflag);
+        const body = buffer.subarray(BLOCK, BLOCK + size);
+        const typeflag = readString(header, FIELD.typeflag);
 
-      if (typeflag === "L") {
-        // GNU long name: the body IS the next entry's path.
-        pendingPath = body.toString("utf8").replace(/\0+$/, "");
-      } else if (typeflag === "x") {
-        pendingPath = paxPath(body) ?? pendingPath;
-      } else if (typeflag === "g") {
-        // Global PAX header: applies to the whole archive and carries nothing we read.
-      } else if (typeflag === "" || typeflag === "0") {
-        const name = readString(header, FIELD.name);
-        const prefix = readString(header, FIELD.prefix);
-        const path = pendingPath ?? (prefix === "" ? name : `${prefix}/${name}`);
-        pendingPath = null;
-        // Copied, not referenced: `body` is a view over a buffer this loop is about to
-        // discard, and a consumer holding it would read whatever lands there next.
-        yield { path, content: Buffer.from(body) };
-      } else {
-        // Directory, symlink, hard link, device. Nothing to yield, and a pending long name
-        // belonged to this entry rather than the next one.
-        pendingPath = null;
+        if (typeflag === "L") {
+          // GNU long name: the body IS the next entry's path.
+          pendingPath = body.toString("utf8").replace(/\0+$/, "");
+        } else if (typeflag === "x") {
+          pendingPath = paxPath(body) ?? pendingPath;
+        } else if (typeflag === "g") {
+          // Global PAX header: applies to the whole archive and carries nothing we read.
+        } else if (typeflag === "" || typeflag === "0") {
+          const name = readString(header, FIELD.name);
+          const prefix = readString(header, FIELD.prefix);
+          const path = pendingPath ?? (prefix === "" ? name : `${prefix}/${name}`);
+          pendingPath = null;
+          // Copied, not referenced: `body` is a view over a buffer this loop is about to
+          // discard, and a consumer holding it would read whatever lands there next.
+          yield { path, content: Buffer.from(body) };
+        } else {
+          // Directory, symlink, hard link, device. Nothing to yield, and a pending long name
+          // belonged to this entry rather than the next one.
+          pendingPath = null;
+        }
+
+        buffer = buffer.subarray(BLOCK + padded);
       }
-
-      buffer = buffer.subarray(BLOCK + padded);
     }
+  } finally {
+    // Also when the caller stops early or fails: an abandoned download would stay open.
+    source.destroy();
   }
 }

@@ -601,6 +601,7 @@ describe("CompositeScanner", () => {
       Only the network is faked here.
     */
     const asked: string[][] = [];
+    const answers = new Map<string, StoredScanResult>();
     const client = {
       version: async () => "3.150.36",
       scanGraph: async (coordinates: readonly string[]) => {
@@ -625,62 +626,116 @@ describe("CompositeScanner", () => {
     const scanner = composite(() => [
       { name: "grype", scanner: fake("grype", new Date()) },
       { name: "xray", scanner: xray },
-    ]);
+    ], null, answers);
 
     const status = (await scanner.memberStatuses()).find((s) => s.name === "xray");
     expect(status?.problem).toBeNull();
     expect(status?.database.builtAt).toBe("2026-12-16T08:00:00.000Z");
 
-    const result = await scanner.match([
-      { componentId: 101, name: "lodash", version: "4.17.15", purl: "pkg:npm/lodash@4.17.15", ecosystem: "npm" },
-    ]);
+    const lodash = { componentId: 101, name: "lodash", version: "4.17.15", purl: "pkg:npm/lodash@4.17.15", ecosystem: "npm" };
+    const unnamed = { componentId: 102, name: "thing", version: "1", purl: null, ecosystem: "unknown" };
+    // The local scanners never ask Xray, so its answer is not there until its own lane fetches it.
+    expect((await scanner.match([lodash])).findings).toEqual([]);
+    expect(asked).toEqual([]);
+    expect((await scanner.askXray([lodash, unnamed])).changed).toEqual([101]);
+    // A package Xray has no name for is stored as not asked, never as "nothing found".
+    expect([answers.get("xray:101")!.skipped, answers.get("xray:102")!.skipped]).toEqual([false, true]);
+    const result = await scanner.match([lodash]);
+    // The same answer again changes nothing, so nothing is merged again.
+    expect((await scanner.askXray([lodash])).changed).toEqual([]);
+    asked.pop();
     expect(asked).toEqual([["npm://lodash:4.17.15"]]);
     expect(result.findings.map((f) => [f.vulnerabilityId, f.foundBy])).toEqual([["CVE-2020-8203", ["xray"]]]);
   });
 
-  it("runs Xray alongside the local scanners, which still take turns", async () => {
-    const events: string[] = [];
-    const slow = (name: string, ms: number): VulnerabilityScanner => ({
+  const failing = (name: string): VulnerabilityScanner => ({
+    ...fake(name, new Date()),
+    match: async () => {
+      throw new Error(`${name} answered 503.`);
+    },
+  });
+  const one = { componentId: 1, name: "p", version: "1", purl: "pkg:npm/p@1", ecosystem: "npm" };
+
+  it("never asks Xray, or waits for it, when the local scanners match", async () => {
+    let xrayAsked = 0;
+    const never: VulnerabilityScanner = {
+      ...fake("xray", new Date()),
+      // An Xray that hangs: not even its state may be waited for.
+      availability: () => new Promise(() => undefined),
+      match: async () => {
+        xrayAsked++;
+        return new Promise(() => undefined);
+      },
+    };
+    const scanner = composite(() => [
+      { name: "grype", scanner: fake("grype", new Date("2026-11-01T00:00:00Z")) },
+      { name: "xray", scanner: never },
+    ]);
+    expect((await scanner.availability()).available).toBe(true);
+    expect((await scanner.dbStatus()).schemaVersion).toBe("grype+xray");
+    expect((await scanner.match([one])).submittedComponentIds).toEqual([1]);
+    expect(xrayAsked).toBe(0);
+  });
+
+  it("does not re-queue the estate when Xray's connection date moves or it stops answering", async () => {
+    let xray = fake("xray", new Date("2026-11-01T00:00:00Z"));
+    const scanner = composite(() => [
+      { name: "grype", scanner: fake("grype", new Date("2026-11-01T00:00:00Z")) },
+      { name: "xray", scanner: xray },
+    ]);
+    const first = await scanner.watermark();
+    await new Promise((r) => setTimeout(r, 5));
+    for (const next of [new Date("2026-11-02T00:00:00Z"), null]) {
+      xray = fake("xray", next);
+      scanner.invalidate();
+      expect(await scanner.watermark()).toEqual(first);
+    }
+  });
+
+  it("asks Xray too about a recommended version, which has no stored answer", async () => {
+    const seen: string[] = [];
+    const noting = (name: string): VulnerabilityScanner => ({
       ...fake(name, new Date()),
       match: async (packages) => {
-        events.push(`${name} start`);
-        await new Promise((r) => setTimeout(r, ms));
-        events.push(`${name} end`);
+        seen.push(name);
         return { findings: [], grypeVersion: null, dbBuiltAt: null, unmappedFindings: 0, submittedComponentIds: packages.map((p) => p.componentId) };
       },
     });
     const scanner = composite(() => [
-      { name: "grype", scanner: slow("grype", 30) },
-      { name: "trivy", scanner: slow("trivy", 30) },
-      { name: "xray", scanner: slow("xray", 40) },
+      { name: "grype", scanner: noting("grype") },
+      { name: "xray", scanner: noting("xray") },
     ]);
-    await scanner.match([{ componentId: 1, name: "p", version: "1", purl: "pkg:npm/p@1", ecosystem: "npm" }]);
-    // Xray starts with Grype; Trivy waits for Grype.
-    expect(events.slice(0, 2).sort()).toEqual(["grype start", "xray start"]);
-    expect(events.indexOf("trivy start")).toBeGreaterThan(events.indexOf("grype end"));
+    await scanner.match([{ ...one, transient: true }]);
+    expect(seen.sort()).toEqual(["grype", "xray"]);
     // Each scanner's time is kept for the Scanners card.
     const statuses = await scanner.memberStatuses();
     expect(statuses.find((s) => s.name === "xray")?.timing?.batches).toBe(1);
     expect(statuses.find((s) => s.name === "osv")?.timing).toBeNull();
   });
 
-  it("abandons the batch and suspends only the scanner that failed", async () => {
-    const failing: VulnerabilityScanner = {
-      ...fake("xray", new Date()),
-      match: async () => {
-        throw new Error("Xray answered 503.");
-      },
-    };
+  it("abandons the batch and suspends only the local scanner that failed", async () => {
     const scanner = composite(() => [
       { name: "grype", scanner: fake("grype", new Date()) },
-      { name: "xray", scanner: failing },
+      { name: "trivy", scanner: failing("trivy") },
     ]);
-    await expect(
-      scanner.match([{ componentId: 1, name: "p", version: "1", purl: "pkg:npm/p@1", ecosystem: "npm" }]),
-    ).rejects.toThrow("JFrog Xray failed while matching: Xray answered 503.");
+    await expect(scanner.match([one])).rejects.toThrow("Trivy failed while matching: trivy answered 503.");
     const statuses = await scanner.memberStatuses();
-    expect(statuses.find((s) => s.name === "xray")?.problem).toContain("sits out");
+    expect(statuses.find((s) => s.name === "trivy")?.problem).toContain("sits out");
     expect(statuses.find((s) => s.name === "grype")?.problem).toBeNull();
+  });
+
+  it("keeps Xray's stored answer when Xray fails", async () => {
+    const answers = new Map<string, StoredScanResult>();
+    const found = finding({ componentId: 1, source: "xray", vulnerabilityId: "CVE-2026-9" });
+    let xray = fake("xray", new Date("2026-11-01T00:00:00Z"), [found]);
+    const scanner = composite(() => [
+      { name: "grype", scanner: fake("grype", new Date("2026-11-01T00:00:00Z")) },
+      { name: "xray", scanner: xray },
+    ], null, answers);
+    expect((await scanner.askXray([one])).changed).toEqual([1]);
+    xray = failing("xray");
+    await expect(scanner.askXray([one])).rejects.toThrow("503");
+    expect((await scanner.match([one])).findings.map((f) => f.vulnerabilityId)).toEqual(["CVE-2026-9"]);
   });
 
   it("runs only the usable scanners and merges what they found", async () => {

@@ -7,6 +7,7 @@ import type {
   MaliciousFeedTrigger,
   MaliciousMatchMode,
 } from "@sbom/shared";
+import { jsonSafe } from "../../lib/json-safe.js";
 import type { Database } from "../../db/client.js";
 import type { MaliciousVersionRange } from "../../db/schema.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
@@ -389,7 +390,8 @@ export class MaliciousFeedService {
 
       let doc: OsvReport;
       try {
-        doc = JSON.parse(entry.content.toString("utf8")) as OsvReport;
+        // PostgreSQL stores no zero bytes: one report with one (seen 2026-12-22) failed the whole feed.
+        doc = jsonSafe(JSON.parse(entry.content.toString("utf8")) as OsvReport);
       } catch {
         unparseable += 1;
         continue;
@@ -533,11 +535,13 @@ export class MaliciousFeedService {
   }
 
   private async finish(id: string, result: FeedUpdateResult): Promise<void> {
+    // A failed query's message repeats all its values: thousands of lines, and whatever made it fail.
+    const message = result.message === null ? null : jsonSafe(result.message).slice(0, 1000);
     await this.deps.db.execute(sql`
       UPDATE malicious_feed_update SET
         finished_at = now(),
         outcome = ${result.outcome},
-        message = ${result.message},
+        message = ${message},
         feed_built_at = ${result.feedBuiltAt}::timestamptz,
         reports_total = ${result.reportsTotal},
         reports_changed = ${result.reportsChanged},

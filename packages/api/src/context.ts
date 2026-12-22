@@ -55,6 +55,7 @@ import { SweepService } from "./modules/vulnerabilities/sweep.service.js";
 import { FixAdvisorService } from "./modules/vulnerabilities/fix-advisor.js";
 import { VulnDbService } from "./modules/vulnerabilities/vuln-db.service.js";
 import { VulnWorker } from "./modules/vulnerabilities/vuln-worker.js";
+import type { XrayLane } from "./modules/vulnerabilities/xray-lane.js";
 import { VulnerabilityService } from "./modules/vulnerabilities/vulnerability.service.js";
 import { VulnReportService } from "./modules/vulnerabilities/vuln-report.service.js";
 import { createBlobStore, type BlobStore } from "./services/blob-store/index.js";
@@ -135,6 +136,7 @@ export interface AppContext {
   sweep: SweepService;
   fixAdvisor: FixAdvisorService;
   vulnWorker: VulnWorker;
+  xrayLane: XrayLane;
   /*
    * Malicious-package detection.
    *
@@ -325,7 +327,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   });
 
   // Vulnerability scanning: built by its module (vulnerabilities/services.ts).
-  const { scanner, vulnerabilities, vulnDb, sweep, fixAdvisor, vulnWorker } = buildVulnerabilityServices({
+  const { scanner, vulnerabilities, vulnDb, sweep, fixAdvisor, vulnWorker, xrayLane } = buildVulnerabilityServices({
     db,
     config,
     settings,
@@ -408,6 +410,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     sweep,
     fixAdvisor,
     vulnWorker,
+    xrayLane,
     maliciousFeed,
     maliciousMatch,
     maliciousAlerts,

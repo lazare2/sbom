@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../config.js";
 import { certificatesIn } from "../../lib/ca-certificates.js";
 import { buildScanDocument, parseGrypeReport } from "./grype-output.js";
 import { resolveGrypeBinary, type BinaryResolution } from "./grype-binary.js";
+import { freshStaging, swapFolders, swapNow, type SwapRunner } from "./local-gate.js";
 import type {
   DbUpdateResult,
   MatchResult,
@@ -15,6 +16,9 @@ import type {
   ScannerDbStatus,
   VulnerabilityScanner,
 } from "./types.js";
+
+/** How long an unchanged database keeps its last status before it is read in full again. */
+const STATUS_REREAD_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Grype-backed implementation of the scanner port.
@@ -49,7 +53,15 @@ export class GrypeScanner implements VulnerabilityScanner {
    */
   private resolved: BinaryResolution | null = null;
 
-  constructor(private readonly config: Config) {}
+  constructor(
+    private readonly config: Config,
+    /** Runs the moment a new database is put in place, with no scanner reading the old one. */
+    private readonly swap: SwapRunner = swapNow,
+  ) {}
+
+  private get cacheDir(): string {
+    return path.resolve(this.config.GRYPE_DB_CACHE_DIR);
+  }
 
   // -------------------------------------------------------------------------
   // Environment
@@ -144,10 +156,10 @@ export class GrypeScanner implements VulnerabilityScanner {
     return bundle;
   }
 
-  private env(caCert: string | null): NodeJS.ProcessEnv {
+  private env(caCert: string | null, cacheDir = this.cacheDir): NodeJS.ProcessEnv {
     return {
       ...process.env,
-      GRYPE_DB_CACHE_DIR: path.resolve(this.config.GRYPE_DB_CACHE_DIR),
+      GRYPE_DB_CACHE_DIR: cacheDir,
       GRYPE_DB_UPDATE_URL: this.config.GRYPE_DB_UPDATE_URL,
       GRYPE_DB_AUTO_UPDATE: "false",
       GRYPE_DB_VALIDATE_AGE: "false",
@@ -177,7 +189,7 @@ export class GrypeScanner implements VulnerabilityScanner {
    */
   private async run(
     args: string[],
-    options: { timeoutMs: number },
+    options: { timeoutMs: number; cacheDir?: string },
   ): Promise<{ code: number; stdout: string; stderr: string; error: Error | null }> {
     const resolution = await this.binary();
     if (!resolution.binary) {
@@ -193,7 +205,7 @@ export class GrypeScanner implements VulnerabilityScanner {
 
     return new Promise((resolve) => {
       const child = spawn(resolution.binary!.path, args, {
-        env: this.env(caCert),
+        env: this.env(caCert, options.cacheDir),
         // Never a shell: arguments include filesystem paths, and a shell would make
         // any character in them meaningful.
         shell: false,
@@ -324,7 +336,45 @@ export class GrypeScanner implements VulnerabilityScanner {
     return (await this.dbStatus()).builtAt;
   }
 
+  /**
+   * Remembered until the database's files change, and shared by callers asking together:
+   * `grype db status` reads the whole database (over 4 GB) to check its fingerprint, 10 seconds
+   * or more on a server's disk. Read again in full every six hours, to notice a damaged file.
+   */
   async dbStatus(): Promise<ScannerDbStatus> {
+    const files = await this.installedFiles();
+    if (files === null) return this.statusOf(this.cacheDir);
+    const known = this.knownStatus;
+    if (known && known.files === files && Date.now() - known.at < STATUS_REREAD_MS) return known.status;
+    const entry = { files, at: Date.now(), status: this.statusOf(this.cacheDir) };
+    this.knownStatus = entry;
+    const forget = () => {
+      if (this.knownStatus === entry) this.knownStatus = null;
+    };
+    // Only a good answer is worth keeping.
+    entry.status.then((s) => (s.present ? undefined : forget()), forget);
+    return entry.status;
+  }
+
+  private knownStatus: { files: string; at: number; status: Promise<ScannerDbStatus> } | null = null;
+
+  /** Size and dates of the installed database's files; null when there is none. */
+  private async installedFiles(): Promise<string | null> {
+    try {
+      const parts: string[] = [];
+      for (const folder of (await readdir(this.cacheDir)).filter((n) => /^\d+$/.test(n)).sort()) {
+        for (const file of ["vulnerability.db", "import.json"]) {
+          const s = await stat(path.join(this.cacheDir, folder, file), { bigint: true });
+          parts.push(`${folder}/${file}:${s.ino}:${s.size}:${s.mtimeNs}`);
+        }
+      }
+      return parts.length > 0 ? parts.join("|") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async statusOf(cacheDir: string): Promise<ScannerDbStatus> {
     const absent: ScannerDbStatus = {
       present: false,
       builtAt: null,
@@ -334,7 +384,7 @@ export class GrypeScanner implements VulnerabilityScanner {
       path: null,
     };
 
-    const result = await this.run(["db", "status", "-o", "json"], { timeoutMs: 60_000 });
+    const result = await this.run(["db", "status", "-o", "json"], { timeoutMs: 180_000, cacheDir });
     if (!result.stdout.trim()) {
       return {
         ...absent,
@@ -500,17 +550,25 @@ export class GrypeScanner implements VulnerabilityScanner {
       };
     }
 
-    await mkdir(path.resolve(this.config.GRYPE_DB_CACHE_DIR), { recursive: true });
+    // Exit 0 says the installed database is the current one. Asked first, because the download
+    // goes to an empty folder and would otherwise fetch the whole database every time. Grype
+    // answers from the build date alone, so a damaged database is replaced whatever it says.
+    if (before.present && before.valid && (await this.run(["db", "check"], { timeoutMs: 60_000 })).code === 0) {
+      return {
+        outcome: "already-current",
+        message: "The installed database is already the current one",
+        builtBefore: before.builtAt,
+        builtAfter: before.builtAt,
+        schemaVersion: before.schemaVersion,
+        sourceUrl: reachability.url,
+      };
+    }
 
-    const result = await this.run(["db", "update"], {
-      timeoutMs: this.config.GRYPE_DB_UPDATE_TIMEOUT_MS,
-    });
-    const after = await this.dbStatus();
-
-    if (result.code !== 0) {
+    const { failure, after } = await this.installBeside(["db", "update"], before);
+    if (failure !== null) {
       return {
         outcome: "failed",
-        message: (result.error?.message ?? result.stderr.trim() ?? "grype db update failed").slice(0, 2000),
+        message: failure,
         builtBefore: before.builtAt,
         builtAfter: after.builtAt,
         schemaVersion: after.schemaVersion,
@@ -534,6 +592,40 @@ export class GrypeScanner implements VulnerabilityScanner {
   }
 
   /**
+   * Runs an install command into a folder beside the live database and swaps it in when it is
+   * complete and readable. Matching goes on against the old one until then, and a failed
+   * download leaves it untouched.
+   */
+  private async installBeside(
+    args: string[],
+    before: ScannerDbStatus,
+  ): Promise<{ failure: string | null; after: ScannerDbStatus }> {
+    await mkdir(this.cacheDir, { recursive: true });
+    // Up to 0.12.1 Grype downloaded inside the live folder, and one cut off left gigabytes there.
+    for (const name of await readdir(this.cacheDir)) {
+      if (/^grype-db-download\d+$/.test(name)) await rm(path.join(this.cacheDir, name), { recursive: true, force: true });
+    }
+    const staging = await freshStaging(this.cacheDir);
+    try {
+      const result = await this.run(args, { timeoutMs: this.config.GRYPE_DB_UPDATE_TIMEOUT_MS, cacheDir: staging });
+      if (result.code !== 0) {
+        const reason = result.error?.message || result.stderr.trim() || `grype ${args.slice(0, 2).join(" ")} failed`;
+        return { failure: reason.slice(0, 2000), after: before };
+      }
+      const staged = await this.statusOf(staging);
+      if (!staged.present) {
+        return { failure: `The new database could not be read: ${staged.error ?? "no build date"}`, after: before };
+      }
+      await this.swap(() => swapFolders(staging, this.cacheDir));
+      return { failure: null, after: await this.dbStatus() };
+    } catch (err) {
+      return { failure: err instanceof Error ? err.message : String(err), after: await this.dbStatus() };
+    } finally {
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
    * Installs a database from a local archive.
    *
    * The air-gapped path: copy the `.tar.zst` across and import it, with no network
@@ -541,17 +633,11 @@ export class GrypeScanner implements VulnerabilityScanner {
    */
   async importDb(archivePath: string): Promise<DbUpdateResult> {
     const before = await this.dbStatus();
-    await mkdir(path.resolve(this.config.GRYPE_DB_CACHE_DIR), { recursive: true });
-
-    const result = await this.run(["db", "import", path.resolve(archivePath)], {
-      timeoutMs: this.config.GRYPE_DB_UPDATE_TIMEOUT_MS,
-    });
-    const after = await this.dbStatus();
-
-    if (result.code !== 0) {
+    const { failure, after } = await this.installBeside(["db", "import", path.resolve(archivePath)], before);
+    if (failure !== null) {
       return {
         outcome: "failed",
-        message: (result.error?.message ?? result.stderr.trim() ?? "grype db import failed").slice(0, 2000),
+        message: failure,
         builtBefore: before.builtAt,
         builtAfter: after.builtAt,
         schemaVersion: after.schemaVersion,

@@ -39,7 +39,7 @@ function setup() {
     db: db as unknown as Database,
     scanner: scanner as never,
     provider: async () => "grype",
-    dbReplacing: () => false,
+    dbUpdating: () => false,
     logger: { warn: vi.fn() },
   });
   return { advisor, asked, release: async () => { while (waiting.length === 0) await tick(1); waiting.shift()!(); } };

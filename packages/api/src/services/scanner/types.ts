@@ -1,5 +1,6 @@
 import type { VulnDbUpdateOutcome, VulnScannerStatus } from "@sbom/shared";
 import type { ParsedFinding, ScannablePackage } from "./grype-output.js";
+import type { GatePriority } from "./local-gate.js";
 
 export type { ParsedFinding, ScannablePackage };
 
@@ -110,6 +111,16 @@ export interface VulnerabilityScanner {
   importDb(archivePath: string): Promise<DbUpdateResult>;
   /** Matches one batch of packages. Throws only if the batch itself cannot be processed. */
   match(packages: readonly ScannablePackage[]): Promise<MatchResult>;
+  /**
+   * `match` in two steps, for a scanner that stores each member's answers: `ask` runs the
+   * scanners and stores what they say, `merge` reads the stored answers as one list.
+   */
+  ask?(packages: readonly ScannablePackage[], priority?: GatePriority): Promise<MatchResult>;
+  merge?(componentIds: readonly number[]): Promise<ParsedFinding[]>;
+  /** Asks Xray and stores its answers; returns the packages whose answer changed. */
+  askXray?(packages: readonly ScannablePackage[]): Promise<{ changed: number[] }>;
+  /** Whether Xray is the only scanner at work. */
+  xrayAlone?(): Promise<boolean>;
   /** Per-scanner state, for a scanner made of several. Absent on a single scanner. */
   memberStatuses?(): Promise<VulnScannerStatus[]>;
   /** Drop cached state after a settings change. */

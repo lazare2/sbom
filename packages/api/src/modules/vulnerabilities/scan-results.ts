@@ -18,9 +18,9 @@ export function scanResultStore(db: Database): ScanResultStore {
     async read(componentIds, scanners) {
       if (componentIds.length === 0 || scanners.length === 0) return [];
       const rows = await db.execute<
-        Row<{ component_id: number | string; scanner: VulnScanner; db_built_at: Date | string; rules: string; findings: unknown }>
+        Row<{ component_id: number | string; scanner: VulnScanner; db_built_at: Date | string; rules: string; skipped: boolean; findings: unknown }>
       >(sql`
-        SELECT component_id, scanner, db_built_at, rules, findings
+        SELECT component_id, scanner, db_built_at, rules, skipped, findings
         FROM component_scan_result
         WHERE component_id = ANY(${sql.param([...componentIds])}::bigint[])
           AND scanner = ANY(${sql.param([...scanners])}::text[])
@@ -55,6 +55,7 @@ export function scanResultStore(db: Database): ScanResultStore {
           scanner: r.scanner,
           dbBuiltAt: new Date(r.db_built_at),
           rules: r.rules,
+          skipped: r.skipped,
           findings: raw.map((f) => {
             const t = text.get(`${r.scanner}\u0000${f.vulnerabilityId}`);
             return { ...f, description: t?.description ?? null, summary: t?.summary ?? null, urls: t?.urls ?? [], componentId, source: r.scanner } as ParsedFinding;
@@ -93,15 +94,16 @@ export function scanResultStore(db: Database): ScanResultStore {
           const findings: StoredFinding[] = r.findings.map(
             ({ componentId: _c, source: _s, description: _d, summary: _m, urls: _u, ...rest }) => rest,
           );
-          return sql`(${r.componentId}, ${r.scanner}, ${r.dbBuiltAt.toISOString()}::timestamptz, ${r.rules}, ${JSON.stringify(findings)}::jsonb, now())`;
+          return sql`(${r.componentId}, ${r.scanner}, ${r.dbBuiltAt.toISOString()}::timestamptz, ${r.rules}, ${JSON.stringify(findings)}::jsonb, ${r.skipped === true}, now())`;
         });
         await db.execute(sql`
-          INSERT INTO component_scan_result (component_id, scanner, db_built_at, rules, findings, checked_at)
+          INSERT INTO component_scan_result (component_id, scanner, db_built_at, rules, findings, skipped, checked_at)
           VALUES ${sql.join(values, sql`, `)}
           ON CONFLICT (component_id, scanner) DO UPDATE SET
             db_built_at = EXCLUDED.db_built_at,
             rules = EXCLUDED.rules,
             findings = EXCLUDED.findings,
+            skipped = EXCLUDED.skipped,
             checked_at = EXCLUDED.checked_at
         `);
       }

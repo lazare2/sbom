@@ -3,12 +3,13 @@ import type {
   VulnDbUpdateAttempt,
   VulnDbUpdateOutcome,
   VulnDbUpdateTrigger,
+  VulnScannerStatus,
   VulnScanStatus,
 } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import { vulnDbUpdate } from "../../db/schema.js";
-import type { ScannerDbStatus, VulnerabilityScanner } from "../../services/scanner/index.js";
+import type { ScannerAvailability, ScannerDbStatus, VulnerabilityScanner } from "../../services/scanner/index.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { Actor } from "../admin/audit.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
@@ -40,6 +41,17 @@ const SCANNER_STATE_FRESH_MS = 60_000;
 interface ScannerState {
   available: boolean;
   database: ScannerDbStatus;
+}
+
+/** The same for the scanning page, which shows more of it. */
+const REPORT_FRESH_MS = 15_000;
+
+interface ScannerReport {
+  availability: ScannerAvailability;
+  database: ScannerDbStatus;
+  listingUrl: string;
+  scanners: VulnScannerStatus[];
+  at: number;
 }
 
 interface UpdateRow {
@@ -81,18 +93,16 @@ export interface UpdateAttemptResult {
 }
 
 export class VulnDbService {
-  /**
-   * True while grype is replacing the database on disk.
-   *
-   * Read by the sweep, which must not start a match run into a database that is about
-   * to be deleted from under it. The `claim` row below already prevents two concurrent
-   * updates; this is the other half of the exclusion, against scans.
-   */
-  private replacing = false;
+  /** True while databases are being downloaded or put in place. Matching goes on meanwhile. */
+  private running = false;
 
   /** The last answer the scanner programs gave about themselves. @see summary */
   private remembered: { state: ScannerState; at: number } | null = null;
   private reading: Promise<ScannerState> | null = null;
+  /** The last full answer, for the scanning page. @see status */
+  private report: ScannerReport | null = null;
+  private reporting: Promise<ScannerReport> | null = null;
+  private reportOutdated = false;
 
   constructor(
     private readonly deps: {
@@ -100,47 +110,12 @@ export class VulnDbService {
       config: Config;
       scanner: VulnerabilityScanner;
       settings: SettingsService;
-      /**
-       * Whether a scan is currently holding the database open.
-       *
-       * Installing a database means deleting the old file, and on Windows a file with an
-       * open handle cannot be unlinked - grype's purge fails with "being used by another
-       * process", and it fails *after* removing import.json, which leaves a database
-       * that is present but unreadable. That is worse than not updating at all: a
-       * previously working installation becomes invalid because an update was attempted
-       * at an unlucky moment.
-       *
-       * POSIX unlink-while-open would let this succeed, so the Linux container never
-       * showed it - but even there a sweep would go on matching against a file being
-       * swapped underneath it and attribute the results to the wrong database build.
-       * Worth excluding on every platform, not just the one that reports it.
-       */
-      scanBusy: () => boolean;
     },
   ) {}
 
-  /** @see replacing */
-  get replacingDatabase(): boolean {
-    return this.replacing;
-  }
-
-  /**
-   * Refuses a replacement while a scan holds the database open.
-   *
-   * Reported as `busy` and deliberately not written to the history table: nothing was
-   * attempted, so recording a failure would put a red row in the admin panel for a
-   * transient collision that resolves itself. Scheduled updates retry on the next tick.
-   */
-  private scanBusyResult(action: string): UpdateAttemptResult | null {
-    if (!this.deps.scanBusy()) return null;
-    return {
-      outcome: "busy",
-      message:
-        `A vulnerability sweep is in progress, so the database cannot be ${action} yet. ` +
-        "It holds the database open; retry once the sweep finishes.",
-      attempt: null,
-      databaseChanged: false,
-    };
+  /** @see running */
+  get updating(): boolean {
+    return this.running;
   }
 
   // -------------------------------------------------------------------------
@@ -160,25 +135,31 @@ export class VulnDbService {
     It describes the *local database*; which database is the authority is a settings
     question, and the route that assembles the payload answers it.
   */
-  async status(): Promise<Omit<VulnScanStatus, "provider">> {
-    const [settings, availability, dbStatus] = await Promise.all([
+  /*
+    The scanners' own part is the last known answer, and reading it again is started without
+    being waited for: starting their programs takes ten seconds on a server that is scanning.
+    The answer says when it was read and whether a newer one is on its way. `fresh` waits, for
+    a caller that acts on the answer.
+  */
+  async status(options: { fresh?: boolean } = {}): Promise<Omit<VulnScanStatus, "provider" | "xray">> {
+    let report = this.report;
+    if (options.fresh || report === null) {
+      report = await this.readReport();
+    } else if (this.reportOutdated || Date.now() - report.at > REPORT_FRESH_MS) {
+      // Nobody waits for this one, so a failure must not surface as an unhandled rejection.
+      this.readReport().catch(() => {});
+    }
+    const { availability, database: dbStatus, listingUrl } = report;
+    const [settings, switchedOn, last, lastSuccessful, inProgress, coverage] = await Promise.all([
       this.deps.settings.getVulnSettings(),
-      this.deps.scanner.availability(),
-      this.deps.scanner.dbStatus(),
-    ]);
-
-    const [last, lastSuccessful, inProgress, coverage, listingUrl, scanners] = await Promise.all([
+      this.deps.settings.vulnScanners(),
       this.lastAttempt(false),
       this.lastAttempt(true),
       this.isUpdateInProgress(),
       this.coverage(dbStatus.builtAt),
-      this.deps.scanner
-        .listingUrl()
-        // Falls back to the configured base if the binary cannot be asked for its
-        // schema. Showing the wrong-but-close URL beats showing none.
-        .catch(() => this.listingUrlFallback()),
-      this.deps.scanner.memberStatuses?.() ?? Promise.resolve([]),
     ]);
+    // A scanner switched on or off since the last reading is left out until it has been asked.
+    const scanners = report.scanners.filter((s) => s.enabled === switchedOn[s.name]);
 
     /*
      * The next check is derived from the last attempt rather than tracked, so it
@@ -195,6 +176,8 @@ export class VulnDbService {
     return {
       enabled: settings.enabled,
       scanners,
+      scannersCheckedAt: new Date(report.at).toISOString(),
+      scannersRefreshing: this.reporting !== null,
       scanner: {
         available: availability.available,
         version: availability.version,
@@ -226,7 +209,7 @@ export class VulnDbService {
    * that is over a minute old, starts a refresh without waiting for it. Sweep progress is read
    * from the database each time.
    *
-   * The admin panel keeps asking for real, since its job is to show the state as it is now.
+   * `status()` does the same for the scanning page, with a shorter memory.
    */
   async summary(): Promise<{
     scannerAvailable: boolean;
@@ -257,6 +240,35 @@ export class VulnDbService {
     this.remembered = null;
     // A read already under way may have looked before the change, so it must not be kept.
     this.reading = null;
+    this.reportOutdated = true;
+    this.reporting = null;
+  }
+
+  /** Reads everything the scanning page shows about the scanners, once however many callers wait. */
+  private readReport(): Promise<ScannerReport> {
+    if (this.reporting) return this.reporting;
+    const { scanner } = this.deps;
+    const read: Promise<ScannerReport> = Promise.all([
+      scanner.availability(),
+      scanner.dbStatus(),
+      // Falls back to the configured base if the binary cannot be asked for its schema.
+      // Showing the wrong-but-close URL beats showing none.
+      scanner.listingUrl().catch(() => this.listingUrlFallback()),
+      scanner.memberStatuses?.() ?? Promise.resolve([]),
+    ])
+      .then(([availability, database, listingUrl, scanners]) => {
+        const report = { availability, database, listingUrl, scanners, at: Date.now() };
+        if (this.reporting === read) {
+          this.report = report;
+          this.reportOutdated = false;
+        }
+        return report;
+      })
+      .finally(() => {
+        if (this.reporting === read) this.reporting = null;
+      });
+    this.reporting = read;
+    return read;
   }
 
   /** Asks the scanner programs, once however many callers are waiting. */
@@ -310,7 +322,7 @@ export class VulnDbService {
   private async coverage(dbBuiltAt: Date | null): Promise<VulnScanStatus["coverage"]> {
     const watermark = dbBuiltAt ? sql`${dbBuiltAt.toISOString()}::timestamptz` : sql`NULL::timestamptz`;
 
-    const rows = await this.deps.db.execute<Row<{ scanned: number | string; pending: number | string }>>(sql`
+    const rows = await this.deps.db.execute<Row<{ scanned: number | string; pending: number | string; never: number | string }>>(sql`
       SELECT
         count(*) FILTER (
           WHERE c.vuln_scanned_at IS NOT NULL
@@ -320,7 +332,8 @@ export class VulnDbService {
           WHERE c.vuln_scanned_at IS NULL
              OR c.vuln_db_built_at IS NULL
              OR (${watermark} IS NOT NULL AND c.vuln_db_built_at < ${watermark})
-        )::int AS pending
+        )::int AS pending,
+        count(*) FILTER (WHERE c.vuln_scanned_at IS NULL)::int AS never
       FROM component c
     `);
 
@@ -328,6 +341,7 @@ export class VulnDbService {
     return {
       scanned: Number(row?.scanned ?? 0),
       pending: Number(row?.pending ?? 0),
+      neverChecked: Number(row?.never ?? 0),
       // Filled in by the worker, which owns the in-process sweep state.
       sweeping: false,
       lastSweepFinishedAt: null,
@@ -477,9 +491,6 @@ export class VulnDbService {
       };
     }
 
-    const busy = this.scanBusyResult("updated");
-    if (busy) return busy;
-
     const id = await this.claim(trigger, actor);
     if (id === null) {
       return {
@@ -490,7 +501,7 @@ export class VulnDbService {
       };
     }
 
-    this.replacing = true;
+    this.running = true;
     try {
       const result = await this.deps.scanner.updateDb();
       const attempt = await this.finish(id, result);
@@ -515,7 +526,7 @@ export class VulnDbService {
       });
       return { outcome: "failed", message, attempt, databaseChanged: false };
     } finally {
-      this.replacing = false;
+      this.running = false;
     }
   }
 
@@ -531,9 +542,6 @@ export class VulnDbService {
       };
     }
 
-    const busy = this.scanBusyResult("imported");
-    if (busy) return busy;
-
     const id = await this.claim("import", actor);
     if (id === null) {
       return {
@@ -544,7 +552,7 @@ export class VulnDbService {
       };
     }
 
-    this.replacing = true;
+    this.running = true;
     try {
       const result = await this.deps.scanner.importDb(archivePath);
       const attempt = await this.finish(id, result);
@@ -566,7 +574,7 @@ export class VulnDbService {
       });
       return { outcome: "failed", message, attempt, databaseChanged: false };
     } finally {
-      this.replacing = false;
+      this.running = false;
     }
   }
 }

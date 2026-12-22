@@ -13,12 +13,14 @@ import type {
   VulnScanner,
   XrayCoverage,
   XrayDiagnosis,
+  XrayProgress,
 } from "@sbom/shared";
 import {
   DEFAULT_SEVERITY_DISPLAY,
   vulnScanners,
   VULN_SCANNER_LABELS,
   XRAY_PARALLEL_LIMITS,
+  XRAY_ROUND_LIMITS,
   requiresJustification,
   xrayUrlIsPlaintext,
   vexJustifications,
@@ -38,6 +40,7 @@ import {
   useSetVulnProvider,
   useSetXrayConnection,
   useSetXrayParallel,
+  useSetXrayRound,
   useTestXrayConnection,
 } from "../../lib/mutations.ts";
 import {
@@ -153,6 +156,8 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
   const test = useTestXrayConnection();
   const saveParallel = useSetXrayParallel();
   const [parallel, setParallel] = useState("");
+  const saveRound = useSetXrayRound();
+  const [round, setRound] = useState("");
 
   const [baseUrl, setBaseUrl] = useState("");
   const [username, setUsername] = useState("");
@@ -169,6 +174,7 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
       setUsername(settings.xray.connection?.username ?? "");
       setAllowSelfSigned(settings.xray.connection?.allowSelfSignedCertificate ?? false);
       setParallel(String(settings.xrayParallelRequests));
+      setRound(String(settings.xrayRoundHours));
       setSeeded(true);
     }
   }, [settings, seeded]);
@@ -252,11 +258,13 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
                       <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-text-muted">
                         <dt className="text-text-faint">Version</dt>
                         <dd>{state.version ?? " - "}</dd>
-                        <dt className="text-text-faint">Database</dt>
+                        <dt className="text-text-faint">{name === "xray" ? "Progress" : "Database"}</dt>
                         <dd>
-                          {state.database.builtAt ? (
+                          {name === "xray" ? (
+                            status.xray ? <XrayPace xray={status.xray} /> : "Starting…"
+                          ) : state.database.builtAt ? (
                             <span title={formatDateTime(state.database.builtAt)}>
-                              {name === "xray" ? "assessed " : name === "osv" ? "updated " : "built "}
+                              {name === "osv" ? "updated " : "built "}
                               {formatRelative(state.database.builtAt)}
                             </span>
                           ) : (
@@ -275,8 +283,10 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
                           <>
                             <dt className="text-text-faint">Speed</dt>
                             <dd title={`Last batch ${formatDateTime(state.timing.at)}; ${formatNumber(state.timing.batches)} batches since the service started.`}>
-                              {state.timing.secondsPer1000} s per 1,000 packages (last batch:{" "}
-                              {formatNumber(state.timing.lastBatchPackages)} in {state.timing.lastBatchSeconds} s)
+                              {/* A handful of packages is mostly start-up time: no rate from those. */}
+                              {state.timing.lastBatchPackages >= 100
+                                ? `${state.timing.secondsPer1000} s per 1,000 packages (last batch: ${formatNumber(state.timing.lastBatchPackages)} in ${state.timing.lastBatchSeconds} s)`
+                                : `Last batch: ${formatNumber(state.timing.lastBatchPackages)} ${state.timing.lastBatchPackages === 1 ? "package" : "packages"} in ${state.timing.lastBatchSeconds} s`}
                             </dd>
                           </>
                         ) : null}
@@ -296,10 +306,11 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
           administrator who does not know that will not try it.
         */}
         <p className="text-xs text-text-muted">
-          Changing which scanners run re-assesses every package. A scanner that is switched on
-          but cannot run yet - its database not downloaded, its address not yet allowed through
-          the firewall - is left out until it can, and the estate is re-assessed again when it
-          joins. Each scanner downloads its own database through the proxy configured for this
+          New uploads are always checked first, with the databases already installed. After a
+          database update, or a change here, every package is checked again in the background and
+          shows its previous results until then. A scanner that cannot run yet - its database not
+          downloaded, its address not yet allowed through the firewall - is left out until it can.
+          Xray works at its own pace, and the others never wait for it. Each scanner downloads its own database through the proxy configured for this
           service, and a certificate in the CA directory is trusted by all of them.
         </p>
 
@@ -432,9 +443,63 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
               <FormError error={saveParallel.error} />
             </div>
           ) : null}
+          {connection ? (
+            <div className="flex flex-wrap items-end gap-3">
+              <FormRow
+                label="Check every package once in (hours)"
+                htmlFor="xray-round"
+                hint={`${XRAY_ROUND_LIMITS.min} to ${XRAY_ROUND_LIMITS.max}; ${XRAY_ROUND_LIMITS.default} is the default. Requests of a few hundred packages are spread evenly over this time. New packages are sent at once.`}
+              >
+                <TextInput id="xray-round" value={round} onChange={setRound} />
+              </FormRow>
+              <Button
+                size="sm"
+                disabled={
+                  saveRound.isPending ||
+                  !/^\d+$/.test(round.trim()) ||
+                  Number(round) < XRAY_ROUND_LIMITS.min ||
+                  Number(round) > XRAY_ROUND_LIMITS.max ||
+                  Number(round) === settings.xrayRoundHours
+                }
+                onClick={() => saveRound.mutate(Number(round))}
+              >
+                {saveRound.isPending ? "Saving…" : "Save"}
+              </Button>
+              <FormError error={saveRound.error} />
+            </div>
+          ) : null}
         </div>
       </div>
     </Card>
+  );
+}
+
+/** How far Xray is with its round, in one or two lines. */
+function XrayPace({ xray }: { xray: XrayProgress }) {
+  const late = xray.oldestCheckedAt !== null && Date.now() - new Date(xray.oldestCheckedAt).getTime() > xray.roundHours * 3_600_000 * 1.1;
+  return (
+    <>
+      <span>
+        {formatNumber(xray.checkedInRound)} of {formatNumber(xray.packages)} packages checked in the last{" "}
+        {xray.roundHours} hours
+      </span>
+      {xray.neverAsked > 0 ? (
+        <span className="block">{formatNumber(xray.neverAsked)} new packages waiting for their first check</span>
+      ) : null}
+      {late ? (
+        <span className="block text-warn" title={formatDateTime(xray.oldestCheckedAt!)}>
+          Behind: the oldest check is from {formatRelative(xray.oldestCheckedAt!)}. Older results stay in use.
+        </span>
+      ) : null}
+      {xray.unsupported > 0 ? (
+        <span className="block text-text-faint">{formatNumber(xray.unsupported)} more are of a kind Xray cannot check</span>
+      ) : null}
+      {xray.problem ? (
+        <span className="block text-warn">
+          The last request failed{xray.retryAt ? `; trying again ${formatRelative(xray.retryAt)}` : ""}: {xray.problem}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -523,7 +588,7 @@ function EnableCard({ status }: { status: VulnScanStatus }) {
         <Checkbox
           checked={status.enabled}
           onChange={(enabled) => update.mutate({ enabled })}
-          label={status.enabled ? "Enabled - packages are matched against the database" : "Enable Grype scan"}
+          label={status.enabled ? "Enabled - packages are matched against the databases" : "Enable vulnerability scanning"}
         />
 
         {status.enabled ? (
@@ -762,9 +827,9 @@ function UpdateOutcome({ result }: { result: { outcome: string; message: string 
 
   const heading =
     result.outcome === "updated"
-      ? "Database updated - every package will be rematched"
+      ? "Database updated - every package will be checked again in the background"
       : result.outcome === "imported"
-        ? "Database imported - every package will be rematched"
+        ? "Database imported - every package will be checked again in the background"
         : result.outcome === "already-current"
           ? "Already up to date"
           : result.outcome === "unreachable"
@@ -796,15 +861,16 @@ function CoverageCard({ status }: { status: VulnScanStatus }) {
   const sweep = useRunVulnSweep();
   const { coverage } = status;
   const total = coverage.scanned + coverage.pending;
+  const recheck = coverage.pending - coverage.neverChecked;
   const pct = total === 0 ? 0 : Math.round((coverage.scanned / total) * 100);
 
   return (
     <Card>
       <CardHeader
         title="Match Coverage"
-        subtitle="Packages matched against the installed database. Anything pending is work the background sweep has still to do - a new database makes every package pending again."
+        subtitle="Packages checked against the databases installed now. After an update they are checked again in the background; new uploads always go first."
         actions={
-          coverage.sweeping ? <Badge tone="info">Sweeping…</Badge> : <Badge tone="neutral">Idle</Badge>
+          coverage.sweeping ? <Badge tone="info">Checking…</Badge> : <Badge tone="neutral">Idle</Badge>
         }
       />
       <div className="space-y-3 p-4">
@@ -817,14 +883,20 @@ function CoverageCard({ status }: { status: VulnScanStatus }) {
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-4 text-xs text-text-muted">
-          <span>{formatNumber(coverage.pending)} pending</span>
+          {coverage.neverChecked > 0 ? <span>{formatNumber(coverage.neverChecked)} new packages not checked yet</span> : null}
+          {recheck > 0 ? (
+            <span>
+              {formatNumber(recheck)} still to re-check with the newer databases; they show their previous results until then
+            </span>
+          ) : null}
+          {coverage.pending === 0 ? <span>Everything is up to date</span> : null}
           {coverage.lastSweepFinishedAt ? (
             <span title={formatDateTime(coverage.lastSweepFinishedAt)}>
-              Last sweep finished {formatRelative(coverage.lastSweepFinishedAt)}
+              Last check finished {formatRelative(coverage.lastSweepFinishedAt)}
             </span>
           ) : null}
           <Button size="sm" disabled={sweep.isPending || coverage.sweeping} onClick={() => sweep.mutate()}>
-            {sweep.isPending ? "Sweeping…" : "Sweep now"}
+            {sweep.isPending ? "Checking…" : "Check now"}
           </Button>
         </div>
         {sweep.data ? (

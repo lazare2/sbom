@@ -57,9 +57,10 @@ How it works:
 - **Run the ones that work.** A scanner that is switched on but cannot run (binary missing,
   database not downloaded, address not yet allowed through the firewall) is left out of
   the sweep, and the admin screen says why. The sweep's watermark is the moment the set of
-  usable scanners or any of their databases last changed, so a database update, a scanner
-  switched on or off, or one that comes back all re-queue the estate. A scanner that fails
-  mid-match sits out for 30 minutes rather than blocking everything.
+  usable local scanners or any of their databases last changed, so a database update, a scanner
+  switched on or off, or one that comes back all re-queue the estate. A local scanner that fails
+  mid-match sits out for 30 minutes rather than blocking everything. Xray counts only as switched
+  on or off: it works apart from the sweep (see "Xray's own pace").
 - **Only the scanner that changed runs again.** Each scanner's own answer per package is stored
   (`component_scan_result`) with the database build and scanner version it came from. When the
   estate is re-queued, a scanner runs only for packages whose stored answer is from another build
@@ -114,7 +115,7 @@ matches Debian by source package too.
 Xray is asked with its dependency scan (`POST /xray/api/v1/scan/graph`), at most 1,000 packages
 per request, one request after another (5,000 took 22 seconds on Xray 3.150 in a probe, but real
 batches report far more findings). Each request may take 5 minutes; one that does not finish is split
-in half and retried, down to 125 packages, before Xray sits out (30 minutes, doubling up to a day).
+in half and retried, down to 125 packages, before Xray is left alone for a while.
 The error then names the number of packages, the wait and Xray's last status. Each package is
 sent under Xray's own name for it, and a name Xray does not know comes back with nothing found,
 so only forms proven against a live Xray (3.150, December 2026) are sent. Packages that cannot be
@@ -144,11 +145,26 @@ packages, and prints neither the address nor the token. When the forms change, r
 **Connecting.** An Xray whose certificate comes from the organization's own CA is trusted once
 that root CA is in the installation's `ca` folder (PEM or DER), as for Active Directory; **Accept
 a private certificate authority** switches the check off instead, for when no CA can be had.
-`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` apply to Xray as to everything else. Xray publishes no
-database date, so its date on the Scanners card is when the platform last asked it to assess
-everything afresh ("assessed ..."): on switching it on, after a connection change, and once per
-update interval. Up to 0.9.0 Xray reported no date at all and was left out of every match although
-its connection test passed.
+`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` apply to Xray as to everything else. Up to
+0.9.0 Xray was left out of every match although its connection test passed.
+
+**Xray's own pace** (`xray-lane.ts`, since 0.13.0). Xray publishes no database date, so nothing says
+when its answers change. It has a queue of its own, and the local scanners, uploads and database
+updates never wait for it:
+
+- packages Xray has never seen (a new upload, or Xray just switched on) are sent at once;
+- every package is asked about again once per round, 24 hours unless changed (**Check every package
+  once in**, 6 to 168 hours), the longest unchecked first, about 250 packages per request, spread
+  evenly: 40,000 packages are about 160 requests a day, one every 9 minutes;
+- its stored answer is merged with the local scanners' and stays until the next one, whatever its
+  age. Until its first answer a build says "Xray is still checking N packages";
+- when it does not answer, it is tried again after 5 minutes, doubling up to an hour, then runs up to
+  4 times faster until it has caught up. A request it accepts but cannot finish is set aside for 6
+  hours, so one difficult package cannot stop the round;
+- saving the connection asks about everything again, since it may be another server.
+
+Up to 0.12.1 Xray answered inside every batch and re-queued the whole estate once per update
+interval, so with many packages a re-check never ended and uploads waited behind it.
 
 Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.8.0, SHA-256-checked) ship in the API
 image beside Grype. On a native install, `npm run scanners:install` fetches both into
@@ -284,6 +300,14 @@ Installing a database moves the build timestamp, which makes every package pendi
 The same expression covers a newly ingested package, the first time scanning is enabled, a
 new database, and a sweep killed halfway - so a restart needs no recovery logic, because
 there was never a queue to lose.
+
+**New packages first.** Packages nothing has checked (`vuln_scanned_at IS NULL`) have a pass of
+their own, started by every upload. It runs beside a re-check and goes first at each scanner, so an
+upload waits only for the one scanner run already going. A re-check takes the packages of current
+builds first, the longest unchecked first, and reads which databases are installed before every
+batch: one that arrives half-way is used from there on and does not start the re-check again. Until
+its turn a package keeps its previous result, and a new build's figures appear as soon as all its
+packages have been checked, against whichever database.
 
 ### Application dependencies vs base image
 
@@ -485,13 +509,16 @@ age is reported prominently instead.
 
 ### Speed of a sweep
 
-Packages are matched in batches (`GRYPE_BATCH_SIZE`, default 5,000). Grype, Trivy and OSV run one
-after another, because each holds its whole database in memory; JFrog Xray is a remote service and
-runs alongside them. Xray gets each batch as graph scans of at most 1,000 packages, sent a few at a
-time: **Requests at the same time** under the Xray connection, 1 to 8, default 2 (Xray is often
-shared with build pipelines). Packages in some project's current build are matched before packages
-only older builds hold, so after a database update what people look at is current first. The
+Grype, Trivy and OSV run one at a time (`local-gate.ts`), because each holds its whole database in
+memory. The most urgent goes next: new packages, then recommended versions, then the re-check. A
+re-check's batches are sized to take about two minutes on this server, up to `GRYPE_BATCH_SIZE`
+(default 5,000), so an upload never waits long for its turn. **Requests at the same time** under the
+Xray connection, 1 to 8, default 2, is for new packages; the daily round sends one at a time. The
 Scanners card shows, per scanner, the seconds per 1,000 packages over its recent batches.
+
+`packages/api/test/bench/upload-during-recheck.ts` measures how long an upload waits during a
+re-check of 40,000 packages, with stand-in scanners and a slow Xray: 112 minutes in
+0.12.1, 2 minutes in 0.13.0 (the whole re-check: 121 and 63 minutes).
 
 ### Database updates
 
@@ -509,15 +536,11 @@ Ingestion, search, the dashboards and the report all continue exactly as normal.
 permanently offline server does not log an error every three hours - the staleness warning
 in the panel is the signal.
 
-An update and a sweep are **mutually exclusive**, and the exclusion runs in both
-directions. Installing a database means deleting the old file, and a sweep holds that file
-open through the grype process it spawns. On Windows the unlink then fails - and it fails
-*after* grype has removed `import.json`, so a working installation is left
-present-but-invalid by an update that never landed. POSIX unlink-while-open hides the
-symptom, but a sweep matching against a file being swapped underneath it would attribute
-its findings to the wrong database build, so both orderings are refused everywhere:
-`outcome: "busy"`, nothing written to the history table, and the scheduler retries on its
-next tick. See `packages/api/test/unit/vuln-db-exclusion.test.ts`.
+**Updates never block matching.** Each scanner downloads into a `staging` folder beside its live
+database, and the finished one is swapped in between two scanner runs, which takes a moment. A
+download that fails or is cut off leaves the installed database untouched. This needs free space for
+a second copy while it runs. A switched-on scanner that has never had a database is tried at once,
+then after 5, 15 and 60 minutes, then hourly.
 
 Installing by hand, for a host with no route to the listing at all: fetch
 `latest.json`, take its **`path`** field - a filename, not a link - prepend the base URL,
@@ -584,8 +607,7 @@ The table is drawn first from stored findings, then the checked answer replaces 
 Checks are cached in `fix_candidate_check`, keyed on the purl and the database
 watermark, so a new database re-checks and an unchanged one answers instantly. The first
 check of a large base image costs a scanner run per round (about 45 s for 76 Debian
-packages here); at most 400 packages are checked per request. A check holds the database
-open, so a database replacement waits for it, exactly as for a sweep.
+packages here); at most 400 packages are checked per request.
 
 Version ordering is a cross-ecosystem heuristic (numeric runs, pre-release words, Debian
 `~` and epochs); the scanner check is what catches its mistakes. These are
@@ -725,11 +747,11 @@ The Malicious Packages page shows one row per package, with every report of it a
 ### JFrog Xray as a second source
 
 When JFrog Xray is switched on under Vulnerability Scanning, enabling Malicious Package Detection
-uses it too: there is no separate switch. Xray already checks every package during the vulnerability sweep, and a malicious package
+uses it too: there is no separate switch. Xray already checks every package for vulnerabilities, and a malicious package
 comes back like any other issue: an `XRAY-` id, no marker. JFrog's documented marker is the
 `malicious_package` field of the full issue record (`GET /xray/api/v2/events/{id}`), so:
 
-- every Xray issue id the sweep stored (the scanner's own id, and `XRAY-` aliases of an advisory
+- every Xray issue id stored (the scanner's own id, and `XRAY-` aliases of an advisory
   with a CVE) is looked up **once**, a few at a time (the parallel-requests setting), and again
   after 7 days because JFrog can re-classify an issue. Nothing is asked per package;
 - only `malicious_package == "True"` counts. The words in a summary never do;

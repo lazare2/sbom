@@ -1,7 +1,8 @@
 import type { Logger } from "../ingestion/ingestion.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import type { SweepService } from "./sweep.service.js";
+import type { SweepOutcome, SweepService } from "./sweep.service.js";
 import type { VulnDbService } from "./vuln-db.service.js";
+import type { XrayLane } from "./xray-lane.js";
 
 /**
  * Background driver for vulnerability scanning.
@@ -38,9 +39,17 @@ const HEARTBEAT_MS = 60_000;
  */
 const STARTUP_DELAY_MS = 60_000;
 
+/**
+ * Waits between attempts to fetch a database a switched-on scanner has never had. The first is
+ * made at once; one that keeps failing (no route, no disk space) is not retried every minute.
+ */
+const MISSING_RETRY_MS = [5, 15, 60].map((minutes) => minutes * 60_000);
+
 export class VulnWorker {
   private timer: NodeJS.Timeout | null = null;
-  private ticking = false;
+  /** One guard each, so a download, a re-check and Xray never wait for one another. */
+  private readonly busy = new Set<"update" | "sweep" | "xray">();
+  private missing = { attempts: 0, nextAt: 0 };
   private recommendationsChecked = false;
   private checkingRecommendations = false;
   private checkAgain = false;
@@ -52,6 +61,7 @@ export class VulnWorker {
       settings: SettingsService;
       vulnDb: VulnDbService;
       sweep: SweepService;
+      xrayLane: XrayLane;
       /** Puts recommended versions to the scanner ahead of anybody opening a page that names them. */
       checkRecommendations: () => Promise<void>;
       logger: Logger;
@@ -67,6 +77,11 @@ export class VulnWorker {
 
     const initial = setTimeout(() => void this.tick("startup"), STARTUP_DELAY_MS);
     initial.unref();
+    // So the first administrator to open the scanning page does not wait for the programs to start.
+    void this.deps.settings
+      .vulnScanningEnabled()
+      .then((on) => (on ? this.deps.vulnDb.status() : undefined))
+      .catch(() => undefined);
   }
 
   stop(): void {
@@ -83,23 +98,27 @@ export class VulnWorker {
   }
 
   /**
-   * One heartbeat.
-   *
-   * Re-entrancy guarded rather than queued: if a previous tick is still updating a
-   * database or sweeping 50,000 components, the right behaviour is to skip this beat,
-   * not to stack up work behind it.
+   * One heartbeat: starts whichever of the three jobs is not still running from an earlier one.
+   * Skipped rather than queued, so nothing stacks up behind a re-check that takes an hour.
    */
   private async tick(reason: "scheduled" | "startup"): Promise<void> {
-    if (this.ticking) return;
-    this.ticking = true;
+    if (!(await this.deps.settings.vulnScanningEnabled().catch(() => false))) return;
+    void this.once("update", reason, async () => {
+      if (await this.maybeUpdateDatabase(reason)) this.requestSweepAfterDbChange();
+    });
+    void this.once("sweep", reason, () => this.runSweep(reason));
+    void this.once("xray", reason, () => this.deps.xrayLane.beat());
+  }
+
+  private async once(job: "update" | "sweep" | "xray", reason: string, work: () => Promise<void>): Promise<void> {
+    if (this.busy.has(job)) return;
+    this.busy.add(job);
     try {
-      if (!(await this.deps.settings.vulnScanningEnabled())) return;
-      await this.maybeUpdateDatabase(reason);
-      await this.runSweep(reason);
+      await work();
     } catch (err) {
-      this.deps.logger.warn({ err, reason }, "vulnerability worker tick failed");
+      this.deps.logger.warn({ err, reason, job }, "vulnerability worker job failed");
     } finally {
-      this.ticking = false;
+      this.busy.delete(job);
     }
   }
 
@@ -116,32 +135,17 @@ export class VulnWorker {
 
     const scanners = await this.deps.settings.vulnScanners();
 
-    /*
-      Xray has nothing to download: the database is somebody else's and is synchronised on
-      their server. What this platform still has to decide is when its own assessments have
-      gone stale, and the answer is the same interval an administrator already configured
-      for database checks. Advancing the epoch moves Xray's watermark, which re-queues the
-      estate exactly as a newly published local database does.
-    */
-    let xrayRequeued = false;
-    if (scanners.xray) {
-      const epoch = await this.deps.settings.xrayAssessmentEpoch();
-      if (Date.now() - epoch.getTime() >= settings.intervalHours * 60 * 60 * 1000) {
-        await this.deps.settings.advanceAssessmentEpoch();
-        this.deps.logger.info({ intervalHours: settings.intervalHours }, "re-assessing the estate against JFrog Xray");
-        xrayRequeued = true;
-      }
-    }
-    if (!scanners.grype && !scanners.trivy && !scanners.osv) return xrayRequeued;
+    // Xray has nothing to download, and its own pace (`xray-lane.ts`).
+    if (!scanners.grype && !scanners.trivy && !scanners.osv) return false;
 
-    const status = await this.deps.vulnDb.status();
+    const status = await this.deps.vulnDb.status({ fresh: true });
 
     if (!status.scanner.available) {
       this.noteUnavailable(
         "no scanner available",
         "vulnerability scanning is enabled but no scanner binary was found",
       );
-      return xrayRequeued;
+      return false;
     }
 
     /*
@@ -150,19 +154,23 @@ export class VulnWorker {
       same as "every database is present", and a newly enabled Trivy must not wait hours for
       its first download because Grype already has one.
     */
-    const missingDatabase = status.scanners.some(
+    const missingDatabase = !status.database.present || status.scanners.some(
       (s) => s.enabled && s.name !== "xray" && s.available && !s.database.present,
     );
+    if (!missingDatabase || reason === "enable") this.missing = { attempts: 0, nextAt: 0 };
     const due =
-      !status.database.present ||
-      missingDatabase ||
+      (missingDatabase && Date.now() >= this.missing.nextAt) ||
       status.updates.last === null ||
       Date.now() - new Date(status.updates.last.startedAt).getTime() >=
         settings.intervalHours * 60 * 60 * 1000;
 
-    if (!due) return xrayRequeued;
+    if (!due) return false;
 
     const trigger = reason === "enable" ? "enable" : reason === "startup" ? "startup" : "scheduled";
+    if (missingDatabase) {
+      const wait = MISSING_RETRY_MS[Math.min(this.missing.attempts, MISSING_RETRY_MS.length - 1)]!;
+      this.missing = { attempts: this.missing.attempts + 1, nextAt: Date.now() + wait };
+    }
     const result = await this.deps.vulnDb.update(trigger, null);
 
     if (result.outcome === "unreachable") {
@@ -194,8 +202,11 @@ export class VulnWorker {
     this.deps.logger.warn({ reason: message }, "vulnerability scanning cannot run");
   }
 
-  private async runSweep(reason: string, maxBatches?: number): Promise<void> {
-    const outcome = await this.deps.sweep.sweep({ reason, ...(maxBatches === undefined ? {} : { maxBatches }) });
+  private async runSweep(reason: string): Promise<void> {
+    this.noteSwept(await this.deps.sweep.sweep({ reason }), reason);
+  }
+
+  private noteSwept(outcome: SweepOutcome, reason: string): void {
     if (outcome.status === "failed") {
       this.deps.logger.warn({ reason, message: outcome.message }, "vulnerability sweep reported a failure");
     }
@@ -243,18 +254,24 @@ export class VulnWorker {
    * Usually only the packages new to the platform need matching, so this is normally a
    * few seconds of work rather than a full sweep.
    *
-   * `maxBatches` bounds it so one unusually large first-ever project cannot occupy
-   * the worker indefinitely - the heartbeat picks up whatever is left.
+   * Xray is asked at the same time and adds its answers when they come.
    */
   requestSweepAfterIngest(): void {
     void (async () => {
       try {
         if (!(await this.deps.settings.vulnScanningEnabled())) return;
-        await this.runSweep("ingest", 20);
+        this.requestXray();
+        this.noteSwept(await this.deps.sweep.sweepNew("ingest"), "ingest");
       } catch (err) {
         this.deps.logger.warn({ err }, "post-ingest vulnerability sweep failed");
       }
     })();
+  }
+
+  /** Asks Xray about whatever it has not seen, now rather than at the next heartbeat. */
+  requestXray(options: { again?: boolean } = {}): void {
+    if (options.again) this.deps.xrayLane.resume();
+    this.deps.xrayLane.checkNew().catch((err: unknown) => this.deps.logger.warn({ err }, "asking Xray failed"));
   }
 
   /**
@@ -272,8 +289,10 @@ export class VulnWorker {
     void (async () => {
       try {
         if (!(await this.deps.settings.vulnScanningEnabled())) return;
-        await this.maybeUpdateDatabase("enable");
-        await this.runSweep("enable");
+        this.requestXray({ again: true });
+        // What is installed is used at once; a download that brings more starts another sweep.
+        void this.runSweep("enable").catch((err: unknown) => this.deps.logger.warn({ err }, "sweep after enabling failed"));
+        if (await this.maybeUpdateDatabase("enable")) await this.runSweep("enable");
       } catch (err) {
         this.deps.logger.warn({ err }, "vulnerability backfill after enabling failed");
       }

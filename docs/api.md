@@ -347,6 +347,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `POST /admin/vuln/update` | Update the database now. 200 with `unreachable` when offline |
 | `POST /admin/vuln/import` | Install a database from an uploaded archive (air-gapped) |
 | `POST /admin/vuln/sweep` | Match any pending packages now |
+| `PUT /admin/vuln/provider/xray/round` | Hours within which Xray is asked about every package once |
 | `GET /admin/vuln/history` | Every update attempt, including the ones with no route to the internet |
 | `GET/POST/DELETE /admin/vuln/suppressions[/:id]` | Accepted risks |
 | `GET /admin/audit-log` | Administrative history |

@@ -371,6 +371,18 @@ export function useSetXrayParallel() {
   });
 }
 
+/** Within how many hours Xray is asked about every package once. */
+export function useSetXrayRound() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (roundHours: number) =>
+      api.put<{ xrayRoundHours: number }>("/admin/vuln/provider/xray/round", { roundHours }),
+    onSuccess: () => {
+      void invalidateVulnProvider(qc);
+    },
+  });
+}
+
 /**
  * Tests the connection and measures coverage in one action.
  *

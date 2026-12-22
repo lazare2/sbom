@@ -2,6 +2,42 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## 0.13.0 (not released yet)
+
+### Changed
+
+- **New uploads are checked first, at once.** A new package no longer waits behind a re-check of
+  everything after a database update, nor for Xray, nor for a download.
+  In a timing test with 40,000 packages and a slow Xray, an upload during a re-check had its findings
+  after 2 minutes instead of 112.
+- **Xray works at its own pace.** Every package is asked about once in 24 hours (Vulnerability
+  Scanning, "Check every package once in"), in small requests spread over the day, and new packages at
+  once. The other scanners never wait for it, and when it is down its last answers stay in use.
+  Before, every package went to Xray again after each update interval, in bursts.
+- **Database updates run beside scanning.** The new database is downloaded next to the old one and
+  swapped in; an update no longer waits for a re-check to end, and no longer starts it again.
+- **The Vulnerability Scanning page opens at once** with the scanners' last known state and refreshes
+  it, instead of waiting for their programs to start.
+- **GitLab Suggestions** are grouped by project, and accepting one repository closes the project's
+  other suggestions. A repository that carries exactly the name of one project is no longer offered to
+  another; open suggestions like that are withdrawn at the next look.
+- A build says when some of its packages are not checked yet, or are still being checked by Xray.
+
+### Fixed
+
+- Two checks started by uploads could run at the same time over the same packages.
+- A package Xray has no name for was stored as checked by Xray with nothing found.
+- **The malicious-packages feed failed as a whole when one report held a zero byte** (seen
+  2026-12-22). PostgreSQL refuses that character; it is now left out.
+- **The service stopped and restarted when that download broke off**, or was given up after such a
+  failure. It is now recorded as a failed refresh, and the packages already stored stay.
+- A damaged Grype database was taken for the current one and never downloaded again.
+- Grype's database (over 4 GB) was read in full several times for each batch and each look at the
+  page, and filing malware the scanners report compared every such advisory with every OpenSSF
+  report. Both are now quick.
+- A Grype download that was cut off left several gigabytes in its database folder for good.
+- A scanner whose first database download keeps failing was tried again every minute.
+
 ## 0.12.1 (2026-12-22)
 
 ### Fixed

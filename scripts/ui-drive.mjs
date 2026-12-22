@@ -248,20 +248,19 @@ async function pick(label, option, scope = page) {
   await page.waitForTimeout(300);
 }
 
-/** Opens an admin page the way a person does: the section along the top, then the page under it. */
-async function adminPage(section, label, url) {
+/** Opens an admin page the way a person does: the group in the side menu, then the page in it. */
+async function adminPage(group, label, url) {
   if (!/\/admin/.test(page.url())) {
     await page.getByRole("link", { name: "Admin", exact: true }).click();
     await page.waitForURL(/\/admin/, { timeout: 10000 });
   }
-  await page
-    .getByRole("navigation", { name: "Admin sections" })
-    .getByRole("link", { name: section })
-    .click();
-  await page
-    .getByRole("navigation", { name: `${section} pages` })
-    .getByRole("link", { name: label })
-    .click();
+  const menu = page.getByRole("complementary", { name: "Administration" }).or(page.getByRole("navigation", { name: "Administration" }));
+  // The group's name can be followed by a count of what waits in it.
+  const heading = menu.getByRole("button", { name: new RegExp(`^${group}`) });
+  await heading.waitFor({ timeout: 10000 });
+  // Groups are folded until opened; the one holding the page on screen is always open.
+  if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.click();
+  await menu.getByRole("link", { name: label }).click();
   await page.waitForURL(url, { timeout: 10000 });
   await settled();
 }
@@ -887,7 +886,7 @@ await shot("admin-attributes");
 
 // --- 17. admin: users -------------------------------------------------------
 log("17. admin panel, users");
-await adminPage("People & access", /^Users/, /\/admin\/access\/users/);
+await adminPage("People", /^Users/, /\/admin\/access\/users/);
 await expectText("Accounts");
 await expectText(EMAIL);
 await expectText("you", "the self badge");
@@ -1230,8 +1229,8 @@ const UI_ENV = `ui-drive-env-${SUFFIX}`;
 
 // --- 19. admin: pending queue ----------------------------------------------
 log("19. admin panel, pending confirmation queue");
-await adminPage("Projects", /Awaiting confirmation/, /\/admin\/pending/);
-await expectText("Projects awaiting confirmation");
+await adminPage("Projects", /^Awaiting Confirmation/, /\/admin\/pending/);
+await expectText("Projects Awaiting Confirmation");
 await expectText("risk-scoring-svc", "the seeded unconfirmed project");
 await shot("admin-pending");
 
@@ -1278,22 +1277,21 @@ else console.log("  OK   the old CI tokens address opens the API Tokens page");
   or one that changes the dashboards and cannot be put back. The value is restored before
   moving on, so a run of this script leaves the estate as it found it.
 */
-log("21b. admin panel, configuration");
-await adminPage("System", "Configuration", /\/admin\/configuration/);
-await expectText("Stale projects");
-// The three sections that were gathered here from three different tabs.
-await expectText("Vulnerability database updates");
-await expectText("Monthly report delivery");
+log("21b. admin panel, the days without a scan");
+await adminPage("Projects", /^Projects/, /\/admin\/projects/);
+await expectText("No Recent Build");
 
-// The old single-field Settings URL has been linked to and bookmarked; it must land here
-// rather than 404, or an upgrade looks like a broken deployment.
-await page.goto(`${BASE}/admin/settings`, { waitUntil: "networkidle" });
-await page.waitForTimeout(600);
-if (!page.url().includes("/admin/configuration")) {
-  problems.push(`/admin/settings did not redirect to configuration, landed on ${page.url()}`);
-} else {
-  log("  OK   the old /admin/settings URL redirects to Configuration");
+// The old Settings and Configuration addresses have been linked to and bookmarked; they must
+// land on a page that exists rather than 404, or an upgrade looks like a broken deployment.
+for (const old of ["/admin/settings", "/admin/configuration", "/admin/vulnerabilities"]) {
+  await page.goto(`${BASE}${old}`, { waitUntil: "networkidle" });
+  await settled();
+  const landed = new URL(page.url()).pathname;
+  if (landed === old || !landed.startsWith("/admin/")) problems.push(`${old} did not lead to a current admin page, landed on ${landed}`);
+  else log(`  OK   the old ${old} address leads to ${landed}`);
 }
+await page.goto(`${BASE}/admin/projects`, { waitUntil: "networkidle" });
+await page.getByLabel("Days without a scan").waitFor({ timeout: 15000 });
 
 const staleField = page.getByLabel("Days without a scan");
 const original = await staleField.inputValue();
@@ -1317,7 +1315,7 @@ if (saved !== target) {
 } else {
   log("  OK   stale threshold saved and survived a reload");
 }
-await shot("admin-configuration");
+await shot("admin-stale-threshold");
 
 // Out of range must be refused by the UI, not sent and rejected by the API.
 await page.getByLabel("Days without a scan").fill("0");
@@ -1352,7 +1350,7 @@ await expectText("Generate a report");
 await expectText("Scheduled delivery");
 await expectText("Report history");
 
-// The relay settings moved to Configuration, so this tab must not still carry the form.
+// The mail server has its own page (Email), so this tab must not still carry the form.
 if ((await page.getByLabel("Mail server").count()) > 0) {
   problems.push("the mail server field is still on the report tab");
 } else {
@@ -1401,12 +1399,12 @@ if ((await page.getByRole("link", { name: "PDF" }).count()) === 0) {
 await shot("admin-reports");
 
 // A URL in the hostname field must be refused by the API rather than accepted and used.
-// The form itself now lives under Configuration, so the check follows it there.
-await page.goto(`${BASE}/admin/configuration`, { waitUntil: "networkidle" });
+// The mail server has a page of its own, so the check follows it there.
+await page.goto(`${BASE}/admin/email`, { waitUntil: "networkidle" });
 await page.waitForTimeout(600);
 const originalHost = await page.getByLabel("Mail server").inputValue();
 await page.getByLabel("Mail server").fill("smtp://user:pass@relay.internal:25/");
-await page.getByRole("button", { name: "Save delivery settings" }).click();
+await page.getByRole("button", { name: "Save mail server" }).click();
 await page.waitForTimeout(900);
 /*
   The message has to name the correction, not the category.
@@ -1442,7 +1440,7 @@ if (restoredHost !== originalHost) {
 } else {
   log("  OK   the rejected value was not saved");
 }
-await shot("admin-configuration-delivery");
+await shot("admin-email");
 
 /*
   21d. A relay that cannot be reached must be reported as a relay problem.
@@ -1497,7 +1495,7 @@ if (/Internal server error/i.test(afterTest)) {
 } else {
   log("  OK   the failure names the host and says what to check");
 }
-await shot("admin-configuration-smtp-diagnosis");
+await shot("admin-email-diagnosis");
 
 // Reloaded so nothing typed above survives into the next step. Nothing was saved.
 await page.reload({ waitUntil: "networkidle" });
@@ -1509,7 +1507,7 @@ await page.goto(`${BASE}/admin/repositories`, { waitUntil: "networkidle" });
 await page.waitForTimeout(600);
 await expectText("Add GitLab Server");
 // The form refuses to add a server without its token, rather than failing on the server.
-await page.getByRole("navigation", { name: "Repositories" }).getByText("Add GitLab Server").click();
+await page.getByRole("navigation", { name: "GitLab" }).getByText("Add GitLab Server").click();
 await page.locator("#repo-name-new").fill("ui-drive GitLab");
 await page.locator("#repo-url-new").fill("https://gitlab.invalid");
 if (await page.getByRole("button", { name: "Add server" }).isEnabled()) {
@@ -1523,10 +1521,10 @@ await page.waitForTimeout(400);
 
 // --- 22. admin: audit log ---------------------------------------------------
 log("22. admin panel, audit log");
-await adminPage("System", "Audit log", /\/admin\/audit/);
+await adminPage("System", "Audit Log", /\/admin\/audit/);
 // The address changes at once; the page itself shows once its code has loaded, which on a busy
 // development server can take a moment. Until then the previous page stays on screen.
-await page.getByRole("heading", { name: "Audit Log" }).waitFor({ timeout: 30000 });
+await page.getByRole("heading", { name: "Audit Log" }).first().waitFor({ timeout: 30000 });
 await page.getByText("Registered project").first().waitFor({ timeout: 15000 }).catch(() => {});
 await expectText("Audit log");
 await expectText("Registered project", "the create entry from step 15");
@@ -1549,7 +1547,7 @@ await shot("admin-audit");
 */
 log("22-err. a rejected form explains itself, and the rejection is logged");
 {
-  await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/admin/scanners/vulnerabilities`, { waitUntil: "networkidle" });
   await page.waitForTimeout(1000);
 
   // A URL with no scheme: the exact mistake that produced an unexplained refusal.
@@ -1627,7 +1625,7 @@ log("22-err. a rejected form explains itself, and the rejection is logged");
 */
 log("22b-prov. the vulnerability database provider");
 {
-  await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/admin/scanners/vulnerabilities`, { waitUntil: "networkidle" });
   await page.waitForTimeout(1200);
 
   await expectText("Vulnerability database", "the provider card");
@@ -1674,7 +1672,7 @@ log("22b-prov. the vulnerability database provider");
 }
 
 log("22b. vulnerability scanning admin panel");
-await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
+await page.goto(`${BASE}/admin/scanners/vulnerabilities`, { waitUntil: "networkidle" });
 await page.waitForTimeout(1200);
 await expectText("Vulnerability scanning");
 await expectText("Scanner", "the binary status card");
@@ -1686,7 +1684,7 @@ await expectText("Accepted risks");
 await expectText("Update source", "the exact listing URL");
 await shot("admin-vuln-scanning");
 
-const enableBox = page.getByLabel("Enable Grype scan");
+const enableBox = page.getByLabel("Enable vulnerability scanning");
 const wasEnabled = (await enableBox.count()) === 0;
 log(`  scanning was ${wasEnabled ? "already enabled" : "disabled"}`);
 
@@ -1710,14 +1708,14 @@ if (!wasEnabled) {
   await shot("vuln-disabled-notice");
 
   log("22c. enable scanning and wait for the sweep");
-  await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
-  await toggleScanning(page.getByLabel("Enable Grype scan"));
+  await page.goto(`${BASE}/admin/scanners/vulnerabilities`, { waitUntil: "networkidle" });
+  await toggleScanning(page.getByLabel("Enable vulnerability scanning"));
 }
 
 // Wait for coverage to reach 100% (or give up and report, rather than hanging).
 // Ten minutes: three scanners over every package, on a machine that may have to unpack their
 // databases first.
-await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "load" });
+await page.goto(`${BASE}/admin/scanners/vulnerabilities`, { waitUntil: "load" });
 // The page refreshes itself while a sweep runs, so it is watched rather than reloaded:
 // that is also what an administrator sees.
 const swept = await page
@@ -1845,7 +1843,7 @@ if (swept) {
   await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
   await page.getByRole("link", { name: "payments-api" }).first().click();
   await page.waitForURL(/\/projects\/[0-9a-f-]+/, { timeout: 10000 });
-  await page.getByRole("tab", { name: "Vulnerabilities", exact: true }).click();
+  await page.getByRole("tab", { name: /^Vulnerabilities/ }).click();
   await settled();
   await page.waitForTimeout(1200);
   // Asserted on copy unique to the tiles: the filter dropdown carries the same two
@@ -1959,7 +1957,7 @@ if (swept) {
         problems.push("the accept-risk dialog stayed open after a complete submission");
       }
 
-      await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
+      await page.goto(`${BASE}/admin/accepted-risks`, { waitUntil: "networkidle" });
       await page.waitForTimeout(900);
       const acceptedRow = page.locator("tbody tr", { hasText: REASON });
       if ((await acceptedRow.count()) === 0) {
@@ -1968,8 +1966,8 @@ if (swept) {
         // The label, not the raw enum: "affected" alone reads as a database value, and this
         // column is where somebody checks what is being said on their behalf.
         await expectText("Affected, risk accepted", "the published status of the new row");
-        // Scrolled into view first: the accepted-risks card sits below three others on this
-        // page, and a viewport screenshot of the page top is evidence of nothing.
+        // Scrolled into view first: the row can be below the fold on this page,
+        // and a viewport screenshot of the page top is evidence of nothing.
         await acceptedRow.first().scrollIntoViewIfNeeded();
         await page.waitForTimeout(300);
         await shot("admin-accepted-risks-classified");
@@ -1988,8 +1986,8 @@ if (swept) {
 
 // Restore the flag so a rerun starts from the same place.
 if (!wasEnabled) {
-  await page.goto(`${BASE}/admin/vulnerabilities`, { waitUntil: "networkidle" });
-  const box = page.getByLabel(/Enabled . packages are matched|Enable Grype scan/);
+  await page.goto(`${BASE}/admin/scanners/vulnerabilities`, { waitUntil: "networkidle" });
+  const box = page.getByLabel(/Enabled . packages are matched|Enable vulnerability scanning/);
   if ((await box.count()) > 0) {
     await toggleScanning(box.first());
     log("  restored scanning to disabled");

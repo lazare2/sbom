@@ -47,6 +47,7 @@ import {
   verifySmtpSchema,
   xrayConnectionInputSchema,
   setXrayParallelSchema,
+  setXrayRoundSchema,
 } from "@sbom/shared";
 import type { ZodTypeAny } from "zod";
 
@@ -1271,6 +1272,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Admin: scanning",
     auth: "admin",
     body: setXrayParallelSchema,
+  },
+  "PUT /api/v1/admin/vuln/provider/xray/round": {
+    summary: "Within how many hours JFrog Xray is asked about every package once (6 to 168, default 24).",
+    tag: "Admin: scanning",
+    auth: "admin",
+    body: setXrayRoundSchema,
   },
   "PUT /api/v1/admin/vuln/provider/xray": {
     summary: "Save the JFrog Xray connection.",

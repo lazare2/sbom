@@ -12,6 +12,7 @@ import {
   idParamSchema,
   setVulnProviderSchema,
   setXrayParallelSchema,
+  setXrayRoundSchema,
   testXrayConnectionSchema,
   updateVulnSettingsSchema,
   updateXrayConnectionSchema,
@@ -82,20 +83,21 @@ export async function updateVulnSettings(
 }
 
 export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
-  const { vulnDb, vulnWorker, vulnerabilities, settings, sweep, audit, config } = fastify.ctx;
+  const { vulnDb, vulnWorker, vulnerabilities, settings, sweep, audit, config, xrayLane } = fastify.ctx;
 
   /**
    * Assembles the status payload, filling in the in-process sweep state the database
    * cannot know about.
    */
-  async function status(): Promise<VulnScanStatus> {
-    const base = await vulnDb.status();
+  async function status(options: { fresh?: boolean } = {}): Promise<VulnScanStatus> {
+    const base = await vulnDb.status(options);
     const scanners = await settings.vulnScanners();
     const xray = await settings.xraySettings();
     const xrayOnly = scanners.xray && !scanners.grype && !scanners.trivy && !scanners.osv;
 
     return {
       ...base,
+      xray: await xrayLane.progress(),
       /*
         The local scanners match everything they are handed, so with any of them on nothing
         is uncovered. Only when Xray runs alone does its measured coverage decide - and until
@@ -169,7 +171,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
       outcome: result.outcome,
       message: result.message,
       attempt: result.attempt,
-      status: await status(),
+      status: await status({ fresh: true }),
     });
   });
 
@@ -275,7 +277,7 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
           outcome: result.outcome,
           message: result.message,
           attempt: result.attempt,
-          status: await status(),
+          status: await status({ fresh: true }),
         });
       } finally {
         await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -413,7 +415,23 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
       */
       secretsKeyConfigured: config.SECRETS_KEY !== undefined,
       xrayParallelRequests: await settings.xrayParallelRequests(),
+      xrayRoundHours: await settings.xrayRoundHours(),
     });
+  });
+
+  /** Within how many hours Xray is asked about every package once. */
+  fastify.put("/provider/xray/round", async (request, reply) => {
+    const body = parseOrThrow(setXrayRoundSchema, request.body, "Body");
+    const before = await settings.xrayRoundHours();
+    await settings.setXrayRoundHours(body.roundHours);
+    await audit.record({
+      actor: actorOf(request),
+      action: "vuln.xray_round_change",
+      targetType: "setting",
+      targetId: "vuln.provider",
+      metadata: { roundHours: { from: before, to: body.roundHours } },
+    });
+    return reply.send({ xrayRoundHours: await settings.xrayRoundHours() });
   });
 
   /** How many requests go to Xray at the same time (graph scans and issue lookups). */
@@ -476,6 +494,9 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
     await settings.setVulnScanners(body.scanners);
     vulnDb.forgetScannerState();
     fastify.ctx.scanner.invalidate?.();
+    // Merge the stored answers again now, and give Xray, if new, everything it has not seen.
+    vulnWorker.requestSweepAfterDbChange();
+    if (body.scanners.xray && !before.xray) vulnWorker.requestXray({ again: true });
 
     await audit.record({
       actor: actorOf(request),
@@ -504,6 +525,8 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
     const before = await settings.xraySettings();
 
     await settings.setXrayConnection(body);
+    fastify.ctx.scanner.invalidate?.();
+    vulnWorker.requestXray({ again: true });
 
     await audit.record({
       actor: actorOf(request),

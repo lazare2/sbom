@@ -978,7 +978,7 @@ export interface VulnStatusResponse {
     ageHours: number | null;
     path: string | null;
   } | null;
-  coverage: { scanned: number; pending: number; sweeping: boolean; lastSweepFinishedAt: string | null } | null;
+  coverage: { scanned: number; pending: number; neverChecked: number; sweeping: boolean; lastSweepFinishedAt: string | null } | null;
 }
 
 /** When Analytics flags a project as needing attention. */
@@ -1219,13 +1219,13 @@ export function useVulnAdminStatus(options: { refetchWhileBusy?: boolean } = {})
     /*
      * Polls only while something is actually happening. A sweep or a 141 MB download
      * takes minutes and an administrator watching a static page cannot tell progress
-     * from a hang - but polling a settled page every few seconds would spawn a grype
-     * subprocess on the server each time, since the status reads the binary and the
-     * database directly.
+     * from a hang. Sooner while the server is reading the scanners' state again, which it
+     * does behind the answer it already gave.
      */
     refetchInterval: (query) => {
       const data = query.state.data;
       if (!data) return false;
+      if (data.scannersRefreshing) return 1_500;
       const busy = data.updates.inProgress || data.coverage.sweeping || data.coverage.pending > 0;
       return busy && options.refetchWhileBusy !== false ? 4_000 : false;
     },

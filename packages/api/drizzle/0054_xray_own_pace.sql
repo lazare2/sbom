@@ -1,0 +1,2 @@
+ALTER TABLE "component_scan_result" ADD COLUMN "skipped" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE INDEX "component_scan_result_checked_idx" ON "component_scan_result" USING btree ("scanner","checked_at");

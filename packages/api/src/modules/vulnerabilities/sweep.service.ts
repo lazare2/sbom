@@ -132,6 +132,23 @@ export interface SweepOutcome extends SweepProgress {
   remaining: number;
 }
 
+/** What one batch matches against. */
+interface Ready {
+  watermark: Date;
+  provider: string;
+  version: string | null;
+  /** No local scanner works, so a package can be stamped only once Xray has answered for it. */
+  xrayAlone: boolean;
+}
+
+/**
+ * The re-check's batches are sized by time: an upload waits for the scanner run already going,
+ * a third or so of a batch, while each run also has to load its database again.
+ */
+const BATCH_TARGET_MS = 2 * 60 * 1000;
+const FIRST_BATCH = 1_500;
+const SMALLEST_BATCH = 500;
+
 function chunk<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -147,17 +164,19 @@ export class SweepService {
   }
 
   /**
-   * In-process guard.
+   * In-process guards, one per pass, each set before anything is awaited.
    *
-   * Prevents the scheduler, an ingest trigger and an admin action overlapping inside
-   * one process, which is the realistic collision. Across replicas a duplicate sweep
-   * is possible and harmless: every write below is an idempotent upsert keyed on
-   * (component, advisory), so two workers matching the same package produce the same
-   * rows rather than double-counting anything. Guarding that case with a distributed
-   * lock would add a failure mode to protect against wasted CPU.
+   * The two passes claim different packages (never checked, and checked before), so they can run
+   * at the same time, but two of the same kind would match the same packages twice. Across
+   * replicas a duplicate is possible and harmless: every write below is an idempotent upsert
+   * keyed on (component, advisory).
    */
-  private running = false;
+  private newRunning = false;
+  private newAgain = false;
+  private recheckRunning = false;
   private lastFinishedAt: Date | null = null;
+  /** Merging and storing, one at a time: the Xray lane stores answers for the same packages. */
+  private storing: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly deps: {
@@ -166,20 +185,13 @@ export class SweepService {
       scanner: VulnerabilityScanner;
       settings: SettingsService;
       logger: Logger;
-      /**
-       * Whether a database replacement is in flight.
-       *
-       * The mirror of VulnDbService's `scanBusy`: that stops an update starting while a
-       * sweep holds the database open, this stops a sweep starting while the file is
-       * being swapped. Both directions are needed - without this one the collision just
-       * moves to the other ordering.
-       */
-      dbReplacing: () => boolean;
+      /** How long one batch of the re-check should take, so an upload waits only for part of it. */
+      batchTargetMs?: number;
     },
   ) {}
 
   get isRunning(): boolean {
-    return this.running;
+    return this.newRunning || this.recheckRunning;
   }
 
   get finishedAt(): Date | null {
@@ -187,64 +199,20 @@ export class SweepService {
   }
 
   /**
-   * Brings the component set up to date, in batches, until nothing is pending.
+   * Everything a batch needs to agree on, or why nothing can run.
    *
-   * `maxBatches` bounds one invocation so an ingest-triggered sweep of a huge new
-   * project cannot run for an unbounded time - the scheduler picks up whatever is
-   * left. Returning a status rather than throwing is deliberate: every caller is a
-   * background trigger that must not fail because scanning happens to be off.
+   * Read again for every batch rather than once per sweep, so a database installed meanwhile is
+   * used from the next batch on and what was checked against the old one simply waits its turn.
    */
-  async sweep(options: { maxBatches?: number; reason: string } = { reason: "manual" }): Promise<SweepOutcome> {
+  private async ready(): Promise<Ready | SweepOutcome> {
     const empty: SweepProgress = { batches: 0, componentsScanned: 0, findingsStored: 0, unmapped: 0 };
-
-    if (this.running) {
-      return { ...empty, status: "already-running", message: "A sweep is already running.", remaining: 0 };
-    }
-
-    /*
-      Reuses the `already-running` status rather than adding a case every consumer would
-      have to learn: to every caller this is the same situation - come back later, nothing
-      is wrong. The message carries the distinction for anyone reading it.
-
-      Deliberately after the re-entrancy check and before the enabled check, so the
-      cheapest guards stay first and no work is done on behalf of a sweep that will not
-      run.
-    */
-    if (this.deps.dbReplacing()) {
-      return {
-        ...empty,
-        status: "already-running",
-        message: "The vulnerability database is being replaced. The sweep will run once it is installed.",
-        remaining: 0,
-      };
-    }
-
     if (!(await this.deps.settings.vulnScanningEnabled())) {
-      return {
-        ...empty,
-        status: "disabled",
-        message: "Vulnerability scanning is disabled.",
-        remaining: 0,
-      };
+      return { ...empty, status: "disabled", message: "Vulnerability scanning is disabled.", remaining: 0 };
     }
-
-    /*
-      Resolved once and passed down rather than read again per query. Every statement in one
-      run has to agree about which database is the authority: a provider changed mid-sweep
-      would claim components under one name and stamp them under another, leaving rows that
-      look assessed and belong to nobody.
-
-      After the guards above, not before, so a tick that declines for any of those reasons
-      costs no settings read at all.
-    */
     const availability = await this.deps.scanner.availability();
     if (!availability.available) {
       /*
-        Named rather than assumed. Under Xray there is no binary at all, and reporting a
-        missing grype binary points the reader at the filesystem when the actual failure is
-        an unreachable server -- a wrong turn that cost a real diagnosis a day.
-
-        `attempts` is where every provider's availability check records why it failed, so the
+        `attempts` is where every scanner's availability check records why it failed, so the
         specific reason travels with the message instead of being logged somewhere else.
       */
       return {
@@ -254,23 +222,12 @@ export class SweepService {
         remaining: await this.pendingCount(null, null),
       };
     }
-
-    /*
-      The data set being matched against, asked of the scanner rather than read off a local
-      database file. Grype answers with its database build timestamp; Xray answers with the
-      assessment epoch it keeps on this side, because it publishes no build date of its own.
-
-      Null means the scanner cannot say, and the sweep refuses rather than guessing --
-      findings recorded against an unknown data set can never be invalidated later.
-    */
     const dbStatus = await this.deps.scanner.dbStatus();
     const watermark = await this.deps.scanner.watermark();
-    /*
-      What assessed each component, stamped beside the watermark: the set of scanners that
-      ran (`grype+trivy+osv`), or the one scanner's name. Resolved once per run so every
-      statement in it agrees.
-    */
+    // What assessed each component, stamped beside the watermark: `grype+trivy+osv`, or the one scanner's name.
     const provider = this.deps.scanner.name === "composite" ? (dbStatus.schemaVersion ?? "none") : this.deps.scanner.name;
+    // Null means the scanner cannot say which data it matches against. Findings recorded against
+    // an unknown data set could never be invalidated later, so nothing runs.
     if (!dbStatus.present || watermark === null) {
       return {
         ...empty,
@@ -281,56 +238,120 @@ export class SweepService {
         remaining: await this.pendingCount(null, provider),
       };
     }
+    return {
+      watermark,
+      provider,
+      version: availability.version,
+      xrayAlone: (await this.deps.scanner.xrayAlone?.()) ?? false,
+    };
+  }
 
-    this.running = true;
-    const progress: SweepProgress = { ...empty };
-    const maxBatches = options.maxBatches ?? Number.POSITIVE_INFINITY;
-
+  /**
+   * Checks packages nothing has checked yet, which is what an upload brings, and publishes the
+   * figures of builds that were waiting for them.
+   *
+   * Runs beside a re-check of the estate and goes first at every scanner, so an upload has its
+   * findings in the time its own packages take plus the one scanner run already going. A request
+   * made meanwhile runs once more afterwards, for whatever arrived since.
+   */
+  async sweepNew(reason: string): Promise<SweepOutcome> {
+    if (this.newRunning) {
+      this.newAgain = true;
+      return this.busy();
+    }
+    this.newRunning = true;
     try {
-      while (progress.batches < maxBatches) {
-        const packages = await this.claimBatch(watermark, provider, this.deps.config.GRYPE_BATCH_SIZE);
+      let outcome: SweepOutcome;
+      do {
+        this.newAgain = false;
+        outcome = await this.pass("new", reason, Number.POSITIVE_INFINITY);
+        // A scanner that failed now sits out, so the others can answer without it at once
+        // instead of leaving the upload unchecked until the next heartbeat.
+        for (let retry = 0; outcome.status === "failed" && retry < 3; retry++) {
+          outcome = await this.pass("new", reason, Number.POSITIVE_INFINITY);
+        }
+      } while (this.newAgain);
+      return outcome;
+    } finally {
+      this.newRunning = false;
+    }
+  }
+
+  /**
+   * Brings the component set up to date: new packages first, then everything checked against
+   * something older, in batches, until nothing is pending.
+   *
+   * `maxBatches` bounds the re-check of one invocation; the scheduler picks up whatever is left.
+   * Returning a status rather than throwing is deliberate: every caller is a background trigger
+   * that must not fail because scanning happens to be off.
+   */
+  async sweep(options: { maxBatches?: number; reason: string } = { reason: "manual" }): Promise<SweepOutcome> {
+    if (this.recheckRunning) return this.busy();
+    this.recheckRunning = true;
+    try {
+      const fresh = await this.sweepNew(options.reason);
+      if (fresh.status !== "completed" && fresh.status !== "already-running") return fresh;
+      const outcome = await this.pass("recheck", options.reason, options.maxBatches ?? Number.POSITIVE_INFINITY);
+      return {
+        ...outcome,
+        batches: outcome.batches + fresh.batches,
+        componentsScanned: outcome.componentsScanned + fresh.componentsScanned,
+        findingsStored: outcome.findingsStored + fresh.findingsStored,
+        unmapped: outcome.unmapped + fresh.unmapped,
+      };
+    } finally {
+      this.recheckRunning = false;
+    }
+  }
+
+  private busy(): SweepOutcome {
+    return { batches: 0, componentsScanned: 0, findingsStored: 0, unmapped: 0, status: "already-running", message: "A sweep is already running.", remaining: 0 };
+  }
+
+  private async pass(kind: "new" | "recheck", reason: string, maxBatches: number): Promise<SweepOutcome> {
+    const progress: SweepProgress = { batches: 0, componentsScanned: 0, findingsStored: 0, unmapped: 0 };
+    let state: Ready | SweepOutcome;
+    let last: Ready | null = null;
+    const largest = this.deps.config.GRYPE_BATCH_SIZE;
+    let size = Math.min(FIRST_BATCH, largest);
+    try {
+      for (;;) {
+        state = await this.ready();
+        if ("status" in state) return { ...state, ...progress };
+        last = state;
+        if (progress.batches >= maxBatches) break;
+        const packages = await this.claimBatch(kind, state, size);
         if (packages.length === 0) break;
 
-        const result = await this.deps.scanner.match(packages);
+        const started = Date.now();
+        const stored = await this.checkAndStore(packages, state, kind);
         progress.batches++;
-        progress.unmapped += result.unmappedFindings;
-
-        if (result.unmappedFindings > 0) {
-          // Loud, because this is the failure that would quietly understate every
-          // count on every dashboard.
-          this.deps.logger.warn(
-            { unmapped: result.unmappedFindings, batch: packages.length },
-            "scanners reported findings that could not be tied to a package in the batch (see the scanner warnings above)",
-          );
-        }
-
-        await this.storeFindings(result.findings);
-        await this.markScanned(
-          result.submittedComponentIds,
-          result.dbBuiltAt ?? watermark,
-          provider,
-        );
-        // Malware among the findings moves to Malicious Packages before anything is counted.
-        if (this.afterBatch) await this.afterBatch();
-
+        progress.unmapped += stored.unmapped;
         progress.componentsScanned += packages.length;
-        progress.findingsStored += result.findings.length;
+        progress.findingsStored += stored.findings;
+        // Packages nobody could answer for would be claimed again for ever.
+        if (stored.submitted === 0) break;
+
+        const target = this.deps.batchTargetMs ?? BATCH_TARGET_MS;
+        const fits = (packages.length * target) / Math.max(1, Date.now() - started);
+        size = Math.round(Math.min(largest, Math.max(Math.min(SMALLEST_BATCH, largest), Math.min(size * 2, fits))));
       }
 
-      // Snapshots are recomputed once at the end rather than per batch: a scan's
-      // counts are only meaningful when all of its components have been matched, and
-      // recomputing per batch would publish partial figures that briefly look like a
-      // drop in exposure.
-      await this.refreshScanSummaries(watermark, availability.version);
+      /*
+        Figures are recomputed once at the end rather than per batch, which is one pass over the
+        estate instead of dozens. After new packages, only for builds that have none yet.
+      */
+      if (kind === "new") await this.refreshScanSummaries(last.version, { waiting: true });
+      else if (progress.batches > 0) await this.refreshScanSummaries(last.version);
 
-      const remaining = await this.pendingCount(watermark, provider);
-      this.lastFinishedAt = new Date();
-
-      this.deps.logger.info(
-        { ...progress, remaining, reason: options.reason, dbBuiltAt: watermark.toISOString() },
-        "vulnerability sweep finished",
-      );
-
+      const remaining = await this.pendingCount(last.watermark, last.provider);
+      if (kind === "recheck") this.lastFinishedAt = new Date();
+      if (progress.batches > 0) {
+        this.deps.logger.info(
+          { ...progress, kind, remaining, reason, dbBuiltAt: last.watermark.toISOString() },
+          "vulnerability sweep finished",
+        );
+      }
       return {
         ...progress,
         status: "completed",
@@ -342,16 +363,81 @@ export class SweepService {
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      this.deps.logger.warn({ err, ...progress, reason: options.reason }, "vulnerability sweep failed");
+      this.deps.logger.warn({ err, ...progress, kind, reason }, "vulnerability sweep failed");
       return {
         ...progress,
         status: "failed",
         message,
-        remaining: await this.pendingCount(watermark, provider).catch(() => 0),
+        remaining: await this.pendingCount(last?.watermark ?? null, last?.provider ?? null).catch(() => 0),
       };
-    } finally {
-      this.running = false;
     }
+  }
+
+  private async checkAndStore(
+    packages: ScannablePackage[],
+    state: Ready,
+    kind: "new" | "recheck",
+  ): Promise<{ submitted: number; findings: number; unmapped: number }> {
+    const { scanner } = this.deps;
+    // The slow part, outside the lock: the answers go into the store as they arrive.
+    const result = scanner.ask ? await scanner.ask(packages, kind) : await scanner.match(packages);
+    if (result.unmappedFindings > 0) {
+      // Loud, because this is the failure that would quietly understate every count.
+      this.deps.logger.warn(
+        { unmapped: result.unmappedFindings, batch: packages.length },
+        "scanners reported findings that could not be tied to a package in the batch (see the scanner warnings above)",
+      );
+    }
+    const ids = result.submittedComponentIds;
+    const findings = await this.exclusively(async () => {
+      const merged = scanner.merge ? await scanner.merge(ids) : result.findings;
+      await this.storeFindings(ids, merged);
+      await this.markScanned(ids, result.dbBuiltAt ?? state.watermark, state.provider);
+      return merged;
+    });
+    // Malware among the findings moves to Malicious Packages before anything is counted.
+    if (this.afterBatch) await this.afterBatch();
+    return { submitted: ids.length, findings: findings.length, unmapped: result.unmappedFindings };
+  }
+
+  /**
+   * Puts Xray's new answers together with what the local scanners said, for packages those have
+   * already checked. The others get Xray's answer with their first check. The date a package was
+   * checked is the local scanners' and stays, except when Xray works alone.
+   */
+  async storeXrayAnswers(componentIds: readonly number[]): Promise<void> {
+    const { scanner } = this.deps;
+    if (componentIds.length === 0 || !scanner.merge) return;
+    if ((await scanner.xrayAlone?.()) ?? false) {
+      const state = await this.ready();
+      if ("status" in state) return;
+      await this.exclusively(async () => {
+        await this.storeFindings(componentIds, await scanner.merge!(componentIds));
+        await this.markScanned(componentIds, state.watermark, state.provider);
+      });
+      if (this.afterBatch) await this.afterBatch();
+      await this.refreshScanSummaries(state.version, { waiting: true });
+    } else {
+      const ids = await this.exclusively(async () => {
+        const rows = await this.deps.db.execute<Row<{ id: number | string }>>(sql`
+          SELECT c.id FROM component c
+          WHERE c.id = ANY(${sql.param([...componentIds])}::bigint[]) AND c.vuln_scanned_at IS NOT NULL
+            AND EXISTS (SELECT 1 FROM component_scan_result r WHERE r.component_id = c.id AND r.scanner <> 'xray')
+        `);
+        const checked = rowsOf(rows).map((r) => Number(r.id));
+        if (checked.length > 0) await this.storeFindings(checked, await scanner.merge!(checked));
+        return checked;
+      });
+      if (ids.length === 0) return;
+      if (this.afterBatch) await this.afterBatch();
+    }
+    await this.refreshScanSummaries((await scanner.availability()).version, { holding: componentIds });
+  }
+
+  private async exclusively<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.storing.then(work, work);
+    this.storing = turn.catch(() => undefined);
+    return turn;
   }
 
   // -------------------------------------------------------------------------
@@ -405,12 +491,14 @@ export class SweepService {
    * Takes the next batch of components needing a match.
    *
    * `FOR UPDATE SKIP LOCKED` so concurrent workers partition the set rather than
-   * fighting over the same rows. Ordered by id for a stable, resumable walk.
+   * fighting over the same rows.
+   *
+   * New packages: the latest upload's first. A re-check: the longest unchecked first, so a
+   * database that arrives half-way does not send the walk back to its beginning.
    *
    * Packages in some project's current build come first, then the rest (packages only older
    * builds still hold). After a database update re-queues the estate, what people look at is
-   * up to date long before the sweep reaches 100%. Two queries rather than one sort: each is
-   * an index walk that stops at the limit, where sorting would test every waiting package.
+   * up to date long before the sweep reaches 100%.
    *
    * Only `kind`-agnostic: OS and runtime packages are matched too. They are reported
    * separately from application dependencies everywhere, but they are genuinely
@@ -418,8 +506,8 @@ export class SweepService {
    * impossible to produce at all.
    */
   private async claimBatch(
-    watermark: Date,
-    provider: string,
+    kind: "new" | "recheck",
+    { watermark, provider, xrayAlone }: Ready,
     limit: number,
   ): Promise<ScannablePackage[]> {
     type ClaimRow = {
@@ -436,14 +524,21 @@ export class SweepService {
       JOIN project_instance a ON a.latest_scan_id = sc.scan_id AND a.id = sc.instance_id
       WHERE sc.component_id = c.id
     )`;
+    const wanted =
+      kind === "new"
+        ? sql`c.vuln_scanned_at IS NULL`
+        : sql`c.vuln_scanned_at IS NOT NULL AND ${this.pendingPredicate(watermark, provider)}`;
+    const answered = xrayAlone
+      ? sql`AND EXISTS (SELECT 1 FROM component_scan_result r WHERE r.component_id = c.id AND r.scanner = 'xray')`
+      : sql``;
     const claim = async (current: boolean, n: number) =>
       rowsOf(
         await this.deps.db.execute<Row<ClaimRow>>(sql`
           SELECT c.id, c.name, c.version, c.purl, c.ecosystem, c.cpe, (c.vuln_scanned_at IS NULL) AS recheck
           FROM component c
-          WHERE ${this.pendingPredicate(watermark, provider)}
+          WHERE ${wanted} ${answered}
             AND ${current ? inCurrentBuild : sql`NOT ${inCurrentBuild}`}
-          ORDER BY c.id
+          ORDER BY ${kind === "new" ? sql`c.id DESC` : sql`c.vuln_scanned_at, c.id`}
           LIMIT ${n}
           FOR UPDATE SKIP LOCKED
         `),
@@ -475,8 +570,10 @@ export class SweepService {
    * makes the whole sweep safely repeatable - re-running it against the same database
    * produces no change rather than duplicate findings.
    */
-  private async storeFindings(findings: readonly ParsedFinding[]): Promise<void> {
-    if (findings.length === 0) return;
+  private async storeFindings(componentIds: readonly number[], findings: readonly ParsedFinding[]): Promise<void> {
+    if (componentIds.length === 0) return;
+    const clock = await this.deps.db.execute<Row<{ at: string }>>(sql`SELECT clock_timestamp()::text AS at`);
+    const startedAt = rowsOf(clock)[0]!.at;
 
     /*
      * One advisory can affect many packages in a batch, so the same id arrives
@@ -582,18 +679,20 @@ export class SweepService {
           last_confirmed_at = now()
       `);
     }
+
+    /*
+      What the scanners no longer report goes. Advisories get withdrawn and matching rules get
+      corrected; without this a retracted finding would stay for ever. Everything still reported
+      was confirmed just now, so what is older than the start of this store is gone.
+    */
+    await this.deps.db.execute(sql`
+      DELETE FROM component_vulnerability cv
+      WHERE cv.component_id = ANY(${sql.param([...componentIds])}::bigint[])
+        AND cv.last_confirmed_at < ${startedAt}::timestamptz
+    `);
   }
 
-  /**
-   * Marks a batch matched, and clears findings that the current database no longer
-   * reports.
-   *
-   * The delete is what keeps the data honest in both directions. Advisories get
-   * withdrawn, and matching logic gets corrected between grype releases; without this,
-   * a finding retracted upstream would persist forever and no amount of upgrading
-   * would clear it from the dashboards. Scoped to the components just processed and to
-   * pairings not confirmed by this pass.
-   */
+  /** Marks a batch matched. */
   private async markScanned(
     componentIds: readonly number[],
     dbBuiltAt: Date,
@@ -602,13 +701,6 @@ export class SweepService {
     if (componentIds.length === 0) return;
     const ids = sql`${sql.param(componentIds)}::bigint[]`;
     const stamp = dbBuiltAt.toISOString();
-
-    await this.deps.db.execute(sql`
-      DELETE FROM component_vulnerability cv
-      WHERE cv.component_id = ANY(${ids})
-        AND cv.last_confirmed_at < ${stamp}::timestamptz - interval '1 second'
-        AND cv.last_confirmed_at < now() - interval '1 second'
-    `);
 
     /*
       The provider is stamped in the same statement as the watermark, so a component can
@@ -640,28 +732,32 @@ export class SweepService {
    * dashboard tile and report figure derives from one consistent definition of what
    * counts. A suppression added later is picked up by the next sweep.
    */
-  private async refreshScanSummaries(watermark: Date, grypeVersion: string | null): Promise<void> {
-    const stamp = watermark.toISOString();
+  private async refreshScanSummaries(
+    grypeVersion: string | null,
+    only: { waiting?: true; holding?: readonly number[] } = {},
+  ): Promise<void> {
+    const which = only.waiting
+      ? sql`WHERE s.vuln_status <> 'scanned'`
+      : only.holding
+        ? sql`WHERE EXISTS (
+            SELECT 1 FROM scan_component x WHERE x.scan_id = s.id AND x.component_id = ANY(${sql.param([...only.holding])}::bigint[])
+          )`
+        : sql``;
 
     await this.deps.db.execute(sql`
       WITH
-      -- Scans whose every component has been matched against this database build.
-      -- A partially matched scan is skipped rather than summarised, because half a
-      -- scan's findings reads as a real improvement in exposure.
+      -- Scans whose every component has been matched, whichever database build answered: while
+      -- the estate is re-checked, a package has its previous answer until the new one arrives.
+      -- A scan holding a package nothing has checked yet is skipped rather than summarised,
+      -- because half a scan's findings reads as a real improvement in exposure.
       ready AS (
-        SELECT s.id AS scan_id, s.instance_id
+        SELECT s.id AS scan_id, s.instance_id, min(c.vuln_db_built_at) AS db_built_at
         FROM scan s
-        WHERE NOT EXISTS (
-          SELECT 1
-          FROM scan_component sc
-          JOIN component c ON c.id = sc.component_id
-          WHERE sc.scan_id = s.id
-            AND (
-              c.vuln_scanned_at IS NULL
-              OR c.vuln_db_built_at IS NULL
-              OR c.vuln_db_built_at < ${stamp}::timestamptz
-            )
-        )
+        LEFT JOIN scan_component sc ON sc.scan_id = s.id
+        LEFT JOIN component c ON c.id = sc.component_id
+        ${which}
+        GROUP BY s.id, s.instance_id
+        HAVING bool_and(sc.component_id IS NULL OR (c.vuln_scanned_at IS NOT NULL AND c.vuln_db_built_at IS NOT NULL))
       ),
       -- Findings per ready scan, with the app/base-image split and suppressions
       -- removed. The app/base-image side comes from scope.ts, which keys on ecosystem
@@ -696,6 +792,7 @@ export class SweepService {
         SELECT
           r.scan_id,
           r.instance_id,
+          r.db_built_at,
           count(*) FILTER (WHERE f.scope_group = 'app')::int AS app_findings,
           count(*) FILTER (WHERE f.scope_group = 'app' AND f.severity = 'critical')::int AS app_critical,
           count(*) FILTER (WHERE f.scope_group = 'app' AND f.severity = 'high')::int AS app_high,
@@ -718,7 +815,7 @@ export class SweepService {
           count(DISTINCT f.component_id) FILTER (WHERE f.scope_group = 'os')::int AS os_packages
         FROM ready r
         LEFT JOIN findings f ON f.scan_id = r.scan_id
-        GROUP BY r.scan_id, r.instance_id
+        GROUP BY r.scan_id, r.instance_id, r.db_built_at
       )
       INSERT INTO scan_vuln_summary (
         scan_id, instance_id, computed_at, db_built_at, grype_version,
@@ -726,7 +823,7 @@ export class SweepService {
         os_findings, os_critical, os_high, os_affected_packages, os_fixable, os_known_exploited, counts
       )
       SELECT
-        agg.scan_id, agg.instance_id, now(), ${stamp}::timestamptz, ${grypeVersion},
+        agg.scan_id, agg.instance_id, now(), agg.db_built_at, ${grypeVersion},
         agg.app_findings, agg.app_critical, agg.app_high, agg.app_fixable, agg.app_kev, agg.app_packages,
         agg.os_findings, agg.os_critical, agg.os_high, agg.os_packages, agg.os_fixable, agg.os_kev,
         jsonb_build_object(
@@ -786,6 +883,6 @@ export class SweepService {
     const dbStatus = await this.deps.scanner.dbStatus().catch(() => null);
     if (!dbStatus?.builtAt) return;
     const availability = await this.deps.scanner.availability().catch(() => null);
-    await this.refreshScanSummaries(dbStatus.builtAt, availability?.version ?? null);
+    await this.refreshScanSummaries(availability?.version ?? null);
   }
 }

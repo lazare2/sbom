@@ -13,6 +13,7 @@ function setup() {
   let gate: Promise<void> = Promise.resolve();
   const scanner = {
     availability: async () => ({ available: true, version: "1", path: null, resolvedBy: null, attempts: [] }),
+    listingUrl: async () => "https://example.org",
     dbStatus: async () => {
       reads += 1;
       const seen = version;
@@ -21,11 +22,13 @@ function setup() {
     },
   } as unknown as VulnerabilityScanner;
   const service = new VulnDbService({
-    db: { execute: async () => ({ rows: [{ scanned: 3, pending: 1 }] }) } as never,
+    db: { execute: async () => ({ rows: [{ scanned: 3, pending: 1, never: 0, live: 0, started_at: "2026-12-01T00:00:00Z", finished_at: null, db_built_before: null, db_built_after: null }] }) } as never,
     config: {} as never,
     scanner,
-    settings: {} as never,
-    scanBusy: () => false,
+    settings: {
+      getVulnSettings: async () => ({ enabled: true, intervalHours: 3 }),
+      vulnScanners: async () => ({ grype: true, trivy: true, osv: true, xray: false }),
+    } as never,
   });
   return {
     service,
@@ -68,5 +71,23 @@ describe("the vulnerability status every page reads", () => {
     release();
     await early;
     expect((await t.service.summary()).database.schemaVersion).toBe("v2");
+  });
+});
+
+describe("the scanning page", () => {
+  it("opens with the last known state and reads it again behind that", async () => {
+    const t = setup();
+    expect((await t.service.status()).scannersRefreshing).toBe(false);
+    t.install("v2");
+    t.service.forgetScannerState();
+    const release = t.hold();
+    // The programs hang, as they do for seconds on a server that is scanning.
+    const opened = await t.service.status();
+    expect(opened.database.schemaVersion).toBe("v1");
+    expect(opened.scannersRefreshing).toBe(true);
+    release();
+    expect((await t.service.status({ fresh: true })).database.schemaVersion).toBe("v2");
+    const next = await t.service.status();
+    expect([next.database.schemaVersion, next.scannersRefreshing]).toEqual(["v2", false]);
   });
 });

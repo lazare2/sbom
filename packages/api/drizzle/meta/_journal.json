@@ -379,6 +379,13 @@
       "when": 1797847505836,
       "tag": "0053_repository_list",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797925956870,
+      "tag": "0054_xray_own_pace",
+      "breakpoints": true
     }
   ]
 }

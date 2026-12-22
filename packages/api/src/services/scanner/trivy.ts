@@ -1,9 +1,10 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../config.js";
 import { resolveToolBinary, TRIVY_TOOL, type BinaryResolution } from "./grype-binary.js";
 import type { ParsedFinding } from "./grype-output.js";
+import { freshStaging, swapFolders, swapNow, type SwapRunner } from "./local-gate.js";
 import { lastLine, runProcess } from "./process.js";
 import { buildTrivyDocuments, parseTrivyReport } from "./trivy-output.js";
 import type {
@@ -42,7 +43,11 @@ export class TrivyScanner implements VulnerabilityScanner {
 
   constructor(
     private readonly config: Config,
-    private readonly deps: { caCert: () => Promise<string | null> },
+    private readonly deps: {
+      caCert: () => Promise<string | null>;
+      /** Runs the moment a new database is put in place, with no scanner reading the old one. */
+      swap?: SwapRunner;
+    },
   ) {}
 
   private get cacheDir(): string {
@@ -122,7 +127,11 @@ export class TrivyScanner implements VulnerabilityScanner {
 
   /** Read straight from the cache: `db/metadata.json` beside `db/trivy.db`. */
   async dbStatus(): Promise<ScannerDbStatus> {
-    const dbPath = path.join(this.cacheDir, "db", "trivy.db");
+    return this.statusOf(this.cacheDir);
+  }
+
+  private async statusOf(cacheDir: string): Promise<ScannerDbStatus> {
+    const dbPath = path.join(cacheDir, "db", "trivy.db");
     const absent: ScannerDbStatus = { present: false, builtAt: null, schemaVersion: null, valid: false, error: null, path: dbPath };
     try {
       await stat(dbPath);
@@ -130,7 +139,7 @@ export class TrivyScanner implements VulnerabilityScanner {
       return { ...absent, error: "No Trivy database is installed yet." };
     }
     try {
-      const meta = JSON.parse(await readFile(path.join(this.cacheDir, "db", "metadata.json"), "utf8")) as {
+      const meta = JSON.parse(await readFile(path.join(cacheDir, "db", "metadata.json"), "utf8")) as {
         Version?: unknown;
         UpdatedAt?: unknown;
       };
@@ -176,14 +185,48 @@ export class TrivyScanner implements VulnerabilityScanner {
     }
   }
 
+  /**
+   * Downloads beside the live database, which stays in use, and swaps the new one in. Whether a
+   * newer one is due is decided here, by Trivy's own rule, because the download goes to an empty
+   * folder, where Trivy would fetch the whole database every time.
+   */
   async updateDb(): Promise<DbUpdateResult> {
     const before = await this.dbStatus();
+    if (before.present && !(await this.updateDue())) {
+      return {
+        outcome: "already-current",
+        message: "The installed Trivy database is already the current one",
+        builtBefore: before.builtAt,
+        builtAfter: before.builtAt,
+        schemaVersion: before.schemaVersion,
+        sourceUrl: this.config.TRIVY_DB_REPOSITORY,
+      };
+    }
     await mkdir(this.cacheDir, { recursive: true });
+    const staging = await freshStaging(this.cacheDir);
+    try {
+      return await this.updateInto(staging, before);
+    } finally {
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /** Past the time the next database was announced for, and not downloaded within the last hour. */
+  private async updateDue(): Promise<boolean> {
+    try {
+      const meta = JSON.parse(await readFile(path.join(this.cacheDir, "db", "metadata.json"), "utf8")) as Record<string, unknown>;
+      const at = (key: string) => (typeof meta[key] === "string" ? Date.parse(meta[key]) : Number.NaN) || 0;
+      return Date.now() >= at("NextUpdate") && Date.now() >= at("DownloadedAt") + 60 * 60 * 1000;
+    } catch {
+      return true;
+    }
+  }
+
+  private async updateInto(staging: string, before: ScannerDbStatus): Promise<DbUpdateResult> {
     const result = await this.run(
-      ["image", "--download-db-only", "--cache-dir", this.cacheDir, "--db-repository", this.config.TRIVY_DB_REPOSITORY, "--quiet"],
+      ["image", "--download-db-only", "--cache-dir", staging, "--db-repository", this.config.TRIVY_DB_REPOSITORY, "--quiet"],
       this.config.GRYPE_DB_UPDATE_TIMEOUT_MS,
     );
-    const after = await this.dbStatus();
     const sourceUrl = this.config.TRIVY_DB_REPOSITORY;
 
     if (result.code !== 0 || result.error) {
@@ -192,11 +235,16 @@ export class TrivyScanner implements VulnerabilityScanner {
         outcome: UNREACHABLE.test(result.stderr) ? "unreachable" : "failed",
         message: `Trivy could not download its database from ${sourceUrl}: ${detail}`,
         builtBefore: before.builtAt,
-        builtAfter: after.builtAt,
-        schemaVersion: after.schemaVersion,
+        builtAfter: before.builtAt,
+        schemaVersion: before.schemaVersion,
         sourceUrl,
       };
     }
+    const staged = await this.statusOf(staging);
+    if (staged.present && staged.builtAt?.getTime() !== before.builtAt?.getTime()) {
+      await this.installFrom(staging);
+    }
+    const after = await this.dbStatus();
     const changed = after.builtAt !== null && after.builtAt.getTime() !== before.builtAt?.getTime();
     return {
       outcome: changed ? "updated" : "already-current",
@@ -208,6 +256,13 @@ export class TrivyScanner implements VulnerabilityScanner {
       schemaVersion: after.schemaVersion,
       sourceUrl,
     };
+  }
+
+  /** Swaps in `db` from a folder on the same volume; Trivy's other caches there are left alone. */
+  private async installFrom(folder: string): Promise<void> {
+    const only = await freshStaging(folder);
+    await rename(path.join(folder, "db"), path.join(only, "db"));
+    await (this.deps.swap ?? swapNow)(() => swapFolders(only, this.cacheDir));
   }
 
   /**
@@ -248,9 +303,16 @@ export class TrivyScanner implements VulnerabilityScanner {
       if (!(await exists(dbFile)) || !(await exists(metaFile))) {
         return fail("The archive holds no trivy.db and metadata.json at its top level, so it is not a Trivy database.");
       }
-      await mkdir(path.join(this.cacheDir, "db"), { recursive: true });
-      await copyFile(dbFile, path.join(this.cacheDir, "db", "trivy.db"));
-      await copyFile(metaFile, path.join(this.cacheDir, "db", "metadata.json"));
+      await mkdir(this.cacheDir, { recursive: true });
+      const beside = await freshStaging(this.cacheDir);
+      try {
+        await mkdir(path.join(beside, "db"), { recursive: true });
+        await copyFile(dbFile, path.join(beside, "db", "trivy.db"));
+        await copyFile(metaFile, path.join(beside, "db", "metadata.json"));
+        await this.installFrom(beside);
+      } finally {
+        await rm(beside, { recursive: true, force: true }).catch(() => undefined);
+      }
     } finally {
       await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }

@@ -262,6 +262,30 @@ export const XRAY_PARALLEL_LIMITS = { min: 1, max: 8, default: 2 } as const;
 export const setXrayParallelSchema = z.object({
   parallelRequests: z.number().int().min(XRAY_PARALLEL_LIMITS.min).max(XRAY_PARALLEL_LIMITS.max),
 });
+
+/** Hours within which Xray is asked about every package once. */
+export const XRAY_ROUND_LIMITS = { min: 6, max: 168, default: 24 } as const;
+export const setXrayRoundSchema = z.object({
+  roundHours: z.number().int().min(XRAY_ROUND_LIMITS.min).max(XRAY_ROUND_LIMITS.max),
+});
+
+/** How far Xray, which works at its own pace, is with the estate's packages. */
+export interface XrayProgress {
+  roundHours: number;
+  /** Packages Xray can be asked about. */
+  packages: number;
+  /** Of those, answered within the last `roundHours`. */
+  checkedInRound: number;
+  /** Not asked about yet: new packages, or Xray was just switched on. */
+  neverAsked: number;
+  /** Packages Xray has no name for. Not checked by it, which is not the same as clean. */
+  unsupported: number;
+  oldestCheckedAt: string | null;
+  /** Why the last request failed, until one succeeds. */
+  problem: string | null;
+  retryAt: string | null;
+}
+
 export type SetXrayParallel = z.infer<typeof setXrayParallelSchema>;
 export type SetVulnProvider = z.infer<typeof setVulnProviderSchema>;
 
@@ -286,4 +310,6 @@ export interface VulnProviderSettings {
   secretsKeyConfigured: boolean;
   /** Requests sent to Xray at the same time, `XRAY_PARALLEL_LIMITS`. */
   xrayParallelRequests: number;
+  /** Hours within which Xray is asked about every package once, `XRAY_ROUND_LIMITS`. */
+  xrayRoundHours: number;
 }

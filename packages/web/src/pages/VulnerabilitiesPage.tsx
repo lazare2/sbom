@@ -194,9 +194,15 @@ export function VulnerabilitiesPage() {
               </span>
             ) : null}
             {status?.coverage && status.coverage.pending > 0 ? (
-              <Badge tone="info" title="A sweep is still matching packages, so counts may rise.">
-                {formatNumber(status.coverage.pending)} packages pending
-              </Badge>
+              status.coverage.neverChecked > 0 ? (
+                <Badge tone="info" title="These packages have not been checked yet, so counts may rise.">
+                  {formatNumber(status.coverage.neverChecked)} new packages being checked
+                </Badge>
+              ) : (
+                <Badge tone="info" title="They show their previous results until they have been checked against the newer database.">
+                  {formatNumber(status.coverage.pending)} packages being re-checked
+                </Badge>
+              )
             ) : null}
             <MalwareApartNote />
           </span>

@@ -108,46 +108,62 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
   const scale = Math.max(appTotal, osTotal, 1);
 
   return (
-    <div className="grid gap-4 border-b border-border-base p-4 sm:grid-cols-2">
-      <div>
-        <div className="flex items-baseline justify-between gap-2">
-          <p className="text-xs font-medium text-text-muted">Application libraries</p>
-          <p className="nums text-lg font-semibold text-text-base">{formatNumber(appTotal)}</p>
+    <>
+      <StillChecking breakdown={breakdown} />
+      <div className="grid gap-4 border-b border-border-base p-4 sm:grid-cols-2">
+        <div>
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="text-xs font-medium text-text-muted">Application libraries</p>
+            <p className="nums text-lg font-semibold text-text-base">{formatNumber(appTotal)}</p>
+          </div>
+          <SeverityBar counts={breakdown.app} total={scale} className="mt-2" />
+          <p className="mt-2 text-xs text-text-muted">
+            {formatNumber(breakdown.app.critical)} critical · {formatNumber(breakdown.app.high)} high ·{" "}
+            {formatNumber(breakdown.appFixable)} with a fix
+            {breakdown.appKnownExploited > 0 ? (
+              <>
+                {" · "}
+                <span className="font-medium text-danger">
+                  {formatNumber(breakdown.appKnownExploited)} used in real attacks
+                </span>
+              </>
+            ) : null}
+          </p>
+          <p className="mt-0.5 text-xs text-text-faint">
+            across {formatNumber(breakdown.appAffectedPackages)} package
+            {breakdown.appAffectedPackages === 1 ? "" : "s"}
+          </p>
         </div>
-        <SeverityBar counts={breakdown.app} total={scale} className="mt-2" />
-        <p className="mt-2 text-xs text-text-muted">
-          {formatNumber(breakdown.app.critical)} critical · {formatNumber(breakdown.app.high)} high ·{" "}
-          {formatNumber(breakdown.appFixable)} with a fix
-          {breakdown.appKnownExploited > 0 ? (
-            <>
-              {" · "}
-              <span className="font-medium text-danger">
-                {formatNumber(breakdown.appKnownExploited)} used in real attacks
-              </span>
-            </>
-          ) : null}
-        </p>
-        <p className="mt-0.5 text-xs text-text-faint">
-          across {formatNumber(breakdown.appAffectedPackages)} package
-          {breakdown.appAffectedPackages === 1 ? "" : "s"}
-        </p>
-      </div>
 
-      <div>
-        <div className="flex items-baseline justify-between gap-2">
-          <p className="text-xs font-medium text-text-muted">Runtime image libraries</p>
-          <p className="nums text-lg font-semibold text-text-muted">{formatNumber(osTotal)}</p>
+        <div>
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="text-xs font-medium text-text-muted">Runtime image libraries</p>
+            <p className="nums text-lg font-semibold text-text-muted">{formatNumber(osTotal)}</p>
+          </div>
+          <SeverityBar counts={breakdown.os} total={scale} className="mt-2" />
+          <p className="mt-2 text-xs text-text-muted">
+            {formatNumber(breakdown.os.critical)} critical · {formatNumber(breakdown.os.high)} high
+          </p>
+          <p className="mt-0.5 text-xs text-text-faint">
+            {/* Says why this is a separate number rather than leaving the reader to wonder. */}
+            Fixed by rebuilding on a newer base image, not by changing a dependency.
+          </p>
         </div>
-        <SeverityBar counts={breakdown.os} total={scale} className="mt-2" />
-        <p className="mt-2 text-xs text-text-muted">
-          {formatNumber(breakdown.os.critical)} critical · {formatNumber(breakdown.os.high)} high
-        </p>
-        <p className="mt-0.5 text-xs text-text-faint">
-          {/* Says why this is a separate number rather than leaving the reader to wonder. */}
-          Fixed by rebuilding on a newer base image, not by changing a dependency.
-        </p>
       </div>
-    </div>
+    </>
+  );
+}
+
+/** Said wherever a build's figures are shown while they can still grow. Nothing when all is checked. */
+function StillChecking({ breakdown }: { breakdown: VulnBreakdown }) {
+  const { notChecked, waitingForXray } = breakdown;
+  if (notChecked === 0 && waitingForXray === 0) return null;
+  const packages = (n: number) => `${formatNumber(n)} ${n === 1 ? "package" : "packages"}`;
+  return (
+    <p className="px-4 pt-3 text-xs text-text-muted" role="status">
+      {notChecked > 0 ? `${packages(notChecked)} of this build not checked yet, so these figures can still grow. ` : null}
+      {waitingForXray > 0 ? `Xray is still checking ${packages(waitingForXray)}; the other scanners' results are below.` : null}
+    </p>
   );
 }
 

@@ -18,6 +18,7 @@ import {
   STALE_THRESHOLD_MAX_DAYS,
   STALE_THRESHOLD_MIN_DAYS,
   VULN_DB_INTERVAL_DEFAULT_HOURS,
+  XRAY_ROUND_LIMITS,
   reportSettingsFieldsSchema,
   updateReportSettingsSchema,
   updateMaliciousSettingsSchema,
@@ -212,6 +213,8 @@ interface StoredProviderSettings {
   assessmentEpoch: string;
   /** Requests sent to Xray at the same time (graph scans and issue lookups). */
   xrayParallelRequests: number;
+  /** Hours within which Xray is asked about every package once. */
+  xrayRoundHours: number;
 }
 
 /** Xray is usually shared with CI: two requests at once unless an administrator allows more. */
@@ -231,6 +234,7 @@ const DEFAULT_PROVIDER_SETTINGS: StoredProviderSettings = {
   coverage: null,
   assessmentEpoch: new Date(0).toISOString(),
   xrayParallelRequests: XRAY_PARALLEL_DEFAULT,
+  xrayRoundHours: XRAY_ROUND_LIMITS.default,
 };
 
 export interface VulnSettings {
@@ -694,6 +698,9 @@ export class SettingsService {
       if (typeof raw.xrayParallelRequests === "number" && Number.isInteger(raw.xrayParallelRequests)) {
         value.xrayParallelRequests = Math.min(XRAY_PARALLEL_MAX, Math.max(1, raw.xrayParallelRequests));
       }
+      if (typeof raw.xrayRoundHours === "number" && Number.isInteger(raw.xrayRoundHours)) {
+        value.xrayRoundHours = Math.min(XRAY_ROUND_LIMITS.max, Math.max(XRAY_ROUND_LIMITS.min, raw.xrayRoundHours));
+      }
     }
 
     this.providerCache = { value, expiresAt: Date.now() + SettingsService.CACHE_TTL_MS };
@@ -771,6 +778,20 @@ export class SettingsService {
     await this.writeProviderSettings({ ...current, xrayParallelRequests: next });
   }
 
+  /** Hours within which Xray is asked about every package once; default 24. */
+  async xrayRoundHours(): Promise<number> {
+    try {
+      return (await this.getProviderSettings()).xrayRoundHours;
+    } catch {
+      return XRAY_ROUND_LIMITS.default;
+    }
+  }
+
+  async setXrayRoundHours(value: number): Promise<void> {
+    const current = await this.getProviderSettings();
+    await this.writeProviderSettings({ ...current, xrayRoundHours: value });
+  }
+
   /** What the admin screen reads back. Never the token - only whether one is stored. */
   async xraySettings(): Promise<XraySettings> {
     const stored = await this.getProviderSettings();
@@ -793,7 +814,7 @@ export class SettingsService {
    *
    * Xray publishes no database build date, so one is kept here. It moves when the connection
    * changes - new credentials may reach a different server with different data - and
-   * otherwise only when `advanceAssessmentEpoch` is called on the configured interval.
+   * never otherwise: which packages are due is decided by when each was last asked about.
    * Deriving it from the current time instead would make every component look stale on every
    * tick and re-scan the whole estate against a shared corporate server continuously.
    */
@@ -1044,18 +1065,6 @@ export class SettingsService {
   async setXrayCoverage(coverage: XrayCoverage): Promise<void> {
     const current = await this.getProviderSettings();
     await this.writeProviderSettings({ ...current, coverage });
-  }
-
-  /**
-   * Moves the epoch forward, re-queueing the estate for re-assessment.
-   *
-   * Xray's equivalent of a newly published Grype database. Called by the worker once the
-   * configured interval has elapsed, which is the only thing that makes a component
-   * assessed against Xray go stale.
-   */
-  async advanceAssessmentEpoch(): Promise<void> {
-    const current = await this.getProviderSettings();
-    await this.writeProviderSettings({ ...current, assessmentEpoch: new Date().toISOString() });
   }
 
   private async writeProviderSettings(next: StoredProviderSettings): Promise<void> {

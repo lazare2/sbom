@@ -1880,14 +1880,20 @@ export const componentScanResult = pgTable(
       .references(() => component.id, { onDelete: "cascade" }),
     /** `grype`, `trivy`, `osv` or `xray`. */
     scanner: text("scanner").notNull(),
-    /** The database build the answer came from (Xray: its assessment epoch). */
+    /** The database build the answer came from (Xray: when its connection was last changed). */
     dbBuiltAt: timestamp("db_built_at", { withTimezone: true }).notNull(),
     /** The scanner's version and naming rules; a change means its answers are matched again. */
     rules: text("rules").notNull().default(""),
     findings: jsonb("findings").$type<unknown[]>().notNull().default([]),
+    /** The scanner has no name for this package (Xray only), so it was not asked about it. */
+    skipped: boolean("skipped").notNull().default(false),
     checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ name: "component_scan_result_pkey", columns: [t.componentId, t.scanner] })],
+  (t) => [
+    primaryKey({ name: "component_scan_result_pkey", columns: [t.componentId, t.scanner] }),
+    // Xray's round asks about the longest unchecked packages first.
+    index("component_scan_result_checked_idx").on(t.scanner, t.checkedAt),
+  ],
 );
 
 /** One scanner's text for one advisory, as it last reported it; shared by its stored answers. */

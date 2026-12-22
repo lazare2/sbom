@@ -67,6 +67,9 @@ go to the first environment listed, or to `-Environment <name>`.
 `ui-drive.mjs` reads `UI_DRIVE_BASE`, `UI_DRIVE_EMAIL` and `UI_DRIVE_PASSWORD`. Both scripts take the
 administrator's login from `.env` unless told otherwise; neither contains a password.
 
+`fake-xray.mjs` stands in for JFrog Xray: it answers slowly, reports made-up flaws, and goes down and
+up on request. The top of the file says how to connect the demo to it.
+
 The smoke test creates and changes data, so never run it against an installation people use.
 
 On this PC, against the demo:
@@ -92,6 +95,9 @@ while `ui-drive` runs: the web server reloads and the run reports errors that ar
   This PC's proxy cuts a local connection; the same request passes when repeated (seen at 0.10.0).
 - Smoke test: "sweeps the component set" fails when a new vulnerability database arrived during the
   run: rechecking all 2,464 demo packages takes about 8 minutes on this PC and the test waits 6.
+
+`packages/api/test/bench/upload-during-recheck.ts` times an upload during a large re-check; its header
+says how to run it. It empties the database it is given, whose name must end in `_bench`.
 
 GitHub runs the types, unit tests, build and a package audit on every push
 (`.github/workflows/ci.yml`).

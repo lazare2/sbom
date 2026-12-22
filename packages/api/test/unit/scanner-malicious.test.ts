@@ -49,6 +49,31 @@ describe("ScannerMaliciousService", () => {
     expect(all).not.toContain("WITH marked AS");
   });
 
+  it("runs one at a time, and callers that come meanwhile share the next run", async () => {
+    let running = 0;
+    let most = 0;
+    let reads = 0;
+    const db = {
+      execute: vi.fn(async () => {
+        reads++;
+        most = Math.max(most, ++running);
+        await new Promise((r) => setTimeout(r, 10));
+        running--;
+        return { rows: [] };
+      }),
+      transaction: vi.fn(async () => ({ added: 0, removed: 0 })),
+    };
+    const service = new ScannerMaliciousService({ db: db as never, settings: settings(true) as never, logger: logger as never });
+    const first = service.run();
+    await new Promise((r) => setTimeout(r, 3));
+    await Promise.all([first, service.run(), service.run(), service.run()]);
+    expect({ most, reads }).toEqual({ most: 1, reads: 2 });
+    // A failed run does not block the next.
+    db.execute.mockRejectedValueOnce(new Error("database gone"));
+    await expect(service.run()).rejects.toThrow("database gone");
+    await expect(service.run()).resolves.toEqual({ added: 0, removed: 0 });
+  });
+
   it("files one row per package and report, with both advisories of a report filed twice", async () => {
     // GitHub filed MAL-2026-11203 twice (GHSA-wgv7 and GHSA-xqj6): one row, both advisories.
     const { db, statements } = fakeDb([

@@ -183,6 +183,16 @@ describe("linking projects to repositories", () => {
     expect(nameScore([plainName("checkout"), plainName("shop-web")], [plainName("shop-web")])?.match).toBe("exact");
   });
 
+  it("does not offer a repository that carries another project's exact name", async () => {
+    const { belongsToAnother, plainName } = await import("../../src/modules/repositories/links.service.js");
+    const all = new Set(["billing", "billing-service"].map(plainName));
+    const service = [plainName("Billing_Service")];
+    expect(belongsToAnother(service, [plainName("billing")], all)).toBe(true);
+    expect(belongsToAnother(service, [plainName("billing-service")], all)).toBe(false);
+    // Nobody's exact name: still worth offering to both.
+    expect(belongsToAnother([plainName("billing-service-api")], [plainName("billing")], all)).toBe(false);
+  });
+
   it("measures edit distance and gives up past the limit", async () => {
     const { editDistance } = await import("../../src/modules/repositories/links.service.js");
     expect(editDistance("kitten", "sitting", 3)).toBe(3);

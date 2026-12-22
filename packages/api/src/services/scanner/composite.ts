@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { VulnScanner, VulnScannerSettings, VulnScannerStatus, VulnScannerTiming, VulnDbUpdateOutcome } from "@sbom/shared";
 import { vulnScanners, VULN_SCANNER_LABELS } from "@sbom/shared";
 import type { ParsedFinding } from "./grype-output.js";
+import { LocalGate, type GatePriority } from "./local-gate.js";
 import { mergeFindings } from "./merge.js";
 import type {
   DbUpdateResult,
@@ -50,7 +51,14 @@ import type {
  * build and scanner version it came from. When the watermark re-queues the estate, a scanner
  * runs only for the packages whose stored answer is out of date for it; the others' stored
  * answers are merged with it unchanged. So a new Trivy database runs Trivy over the estate,
- * not Grype, OSV and Xray as well, and switching a scanner off or on only merges again.
+ * not Grype and OSV as well, and switching a scanner off or on only merges again.
+ *
+ * ## Xray keeps its own time
+ *
+ * Xray is somebody else's server with no database date, so it has no part in the watermark
+ * beyond being switched on or off. `ask` runs the local scanners only and `merge` adds Xray's
+ * stored answer, whatever its age; `askXray` fetches a new one, called by the Xray lane
+ * (`xray-lane.ts`) at its own pace. A slow or unreachable Xray therefore holds up nothing.
  */
 
 /**
@@ -84,6 +92,8 @@ export interface StoredScanResult {
   dbBuiltAt: Date;
   rules: string;
   findings: ParsedFinding[];
+  /** The scanner has no name for this package, so it was not asked. Never read as "nothing found". */
+  skipped?: boolean;
 }
 
 export interface ScanResultStore {
@@ -109,16 +119,41 @@ export interface WatermarkStore {
   write(value: { fingerprint: string; at: Date }): Promise<void>;
 }
 
-/** What, besides the database build, a stored answer depends on: the scanner's version and naming rules. */
-function rulesOf(state: { name: VulnScanner; availability: ScannerAvailability }): string {
-  const parts = [`v${state.availability.version ?? ""}`, `format@${STORED_FORMAT}`];
-  if (state.name === "xray") parts.push(`names@${XRAY_NAMING}`);
-  return parts.join(" ");
+/** What, besides the database build, a stored answer depends on: the scanner's version. */
+function rulesOf(state: { availability: ScannerAvailability }): string {
+  return `v${state.availability.version ?? ""} ${FORMAT_RULE}`;
+}
+
+const FORMAT_RULE = `format@${STORED_FORMAT}`;
+
+/**
+ * The same for Xray, whose version is left out: a new Xray version is picked up by the normal
+ * round. Answers stored before 0.13.0 carry the version in front, so this is looked for inside
+ * the stored text rather than compared with it.
+ */
+export const XRAY_RULES = `${FORMAT_RULE} names@${XRAY_NAMING}`;
+
+/** Two answers' findings compared by content, whatever order the keys and rows are in. */
+function sameFindings(a: readonly ParsedFinding[], b: readonly ParsedFinding[]): boolean {
+  const canonical = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(canonical)
+      : value && typeof value === "object"
+        ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, v]) => [k, canonical(v)]))
+        : value;
+  const key = (list: readonly ParsedFinding[]) =>
+    JSON.stringify(list.map(({ componentId: _c, source: _s, ...rest }) => JSON.stringify(canonical(rest))).sort());
+  return a.length === b.length && key(a) === key(b);
 }
 
 export class CompositeScanner implements VulnerabilityScanner {
   readonly name = "composite";
   private cache: { at: number; states: MemberState[] } | null = null;
+  /** Kept apart, so nothing that needs only the local scanners waits for Xray to answer. */
+  private xrayCache: { at: number; state: MemberState | null } | null = null;
+  private readingXray: Promise<MemberState | null> | null = null;
+  private movingWatermark: Promise<Date> | null = null;
+  private readonly gate: LocalGate;
   private readonly suspended = new Map<VulnScanner, { until: number; reason: string }>();
   /** Consecutive failed matches per scanner, for the back-off. Cleared by a successful match. */
   private readonly failures = new Map<VulnScanner, number>();
@@ -143,47 +178,99 @@ export class CompositeScanner implements VulnerabilityScanner {
       /** Where each scanner's database comes from, for the admin screen. */
       updateSources: Record<VulnScanner, () => Promise<string | null>>;
       logger: FastifyBaseLogger;
+      /** Shared with the scanners, which put new databases in place through it. */
+      gate?: LocalGate;
     },
-  ) {}
+  ) {
+    this.gate = deps.gate ?? new LocalGate();
+  }
 
   /** Forget cached member state, after anything that changes it. */
   invalidate(): void {
     this.cache = null;
+    this.readingLocal = null;
+    this.xrayCache = null;
+    this.readingXray = null;
   }
 
-  private async states(): Promise<MemberState[]> {
-    if (this.cache && Date.now() - this.cache.at < STATE_TTL_MS) return this.cache.states;
-    const members = await this.deps.members();
-    const states = await Promise.all(
-      members.map(async (member): Promise<MemberState> => {
-        const [availability, db] = await Promise.all([
-          member.scanner.availability(),
-          member.scanner.dbStatus(),
-        ]);
-        const suspension = this.suspended.get(member.name);
-        const suspendedNow = suspension !== undefined && suspension.until > Date.now();
-        if (suspension && !suspendedNow) this.suspended.delete(member.name);
-        const problem = !availability.available
-          ? (availability.attempts.at(-1)?.reason ?? "not available")
-          : !db.present || db.builtAt === null
-            ? (db.error ?? "no database installed")
-            : suspendedNow
-              ? `failed during the last match and sits out until ${new Date(suspension!.until).toISOString()}: ${suspension!.reason}`
-              : null;
-        return { ...member, availability, db, usable: problem === null, problem };
-      }),
-    );
-    this.cache = { at: Date.now(), states };
-    return states;
+  private async stateOf(member: ScannerMember): Promise<MemberState> {
+    const [availability, db] = await Promise.all([member.scanner.availability(), member.scanner.dbStatus()]);
+    const suspension = this.suspended.get(member.name);
+    const suspendedNow = suspension !== undefined && suspension.until > Date.now();
+    if (suspension && !suspendedNow) this.suspended.delete(member.name);
+    const problem = !availability.available
+      ? (availability.attempts.at(-1)?.reason ?? "not available")
+      : !db.present || db.builtAt === null
+        ? (db.error ?? "no database installed")
+        : suspendedNow
+          ? `failed during the last match and sits out until ${new Date(suspension!.until).toISOString()}: ${suspension!.reason}`
+          : null;
+    return { ...member, availability, db, usable: problem === null, problem };
   }
 
-  private async usable(): Promise<MemberState[]> {
-    return (await this.states()).filter((s) => s.usable);
+  private readingLocal: Promise<MemberState[]> | null = null;
+
+  /** The local scanners' states, read once for callers asking together. */
+  private localStates(): Promise<MemberState[]> {
+    if (this.cache && Date.now() - this.cache.at < STATE_TTL_MS) return Promise.resolve(this.cache.states);
+    if (this.readingLocal) return this.readingLocal;
+    const read: Promise<MemberState[]> = this.deps
+      .members()
+      .then((all) => all.filter((m) => m.name !== "xray"))
+      .then((members) => this.gate.steady(() => Promise.all(members.map((m) => this.stateOf(m)))))
+      .then((states) => {
+        // A read begun before a settings change must not be kept after it.
+        if (this.readingLocal === read) this.cache = { at: Date.now(), states };
+        return states;
+      })
+      .finally(() => {
+        if (this.readingLocal === read) this.readingLocal = null;
+      });
+    this.readingLocal = read;
+    return read;
+  }
+
+  private async xrayMember(): Promise<ScannerMember | null> {
+    return (await this.deps.members()).find((m) => m.name === "xray") ?? null;
+  }
+
+  /** Xray's state, asked for over the network. Null when it is switched off. */
+  private xrayState(): Promise<MemberState | null> {
+    if (this.xrayCache && Date.now() - this.xrayCache.at < STATE_TTL_MS) return Promise.resolve(this.xrayCache.state);
+    if (this.readingXray) return this.readingXray;
+    const read: Promise<MemberState | null> = this.xrayMember()
+      .then((member) => (member ? this.stateOf(member) : null))
+      .then((state) => {
+        // A read begun before a settings change must not be kept after it.
+        if (this.readingXray === read) this.xrayCache = { at: Date.now(), state };
+        return state;
+      })
+      .finally(() => {
+        if (this.readingXray === read) this.readingXray = null;
+      });
+    this.readingXray = read;
+    return read;
+  }
+
+  /** Every member's state. Waits for Xray only when no local scanner can work without it. */
+  private async states(waitForXray = false): Promise<MemberState[]> {
+    const local = await this.localStates();
+    if (waitForXray || !local.some((s) => s.usable)) {
+      const xray = await this.xrayState();
+      return xray ? [...local, xray] : local;
+    }
+    const known = this.xrayCache?.state;
+    this.xrayState().catch(() => undefined);
+    return known ? [...local, known] : local;
+  }
+
+  private async usableLocal(): Promise<MemberState[]> {
+    return (await this.localStates()).filter((s) => s.usable);
   }
 
   /** Each scanner's state for the admin screen, switched on or not. */
   async memberStatuses(): Promise<VulnScannerStatus[]> {
-    const [settings, states] = await Promise.all([this.deps.settings(), this.states()]);
+    const [settings, states] = await Promise.all([this.deps.settings(), this.states(true)]);
     return Promise.all(
       vulnScanners.map(async (name): Promise<VulnScannerStatus> => {
         const state = states.find((s) => s.name === name);
@@ -226,38 +313,48 @@ export class CompositeScanner implements VulnerabilityScanner {
     const usable = states.filter((s) => s.usable);
     const problems = states.filter((s) => s.problem !== null).map((s) => `${VULN_SCANNER_LABELS[s.name]}: ${s.problem}`);
     const builtAt = await this.watermark();
+    // Xray by being switched on, not by answering now: otherwise every outage would re-queue the estate.
+    const names: string[] = usable.filter((s) => s.name !== "xray").map((s) => s.name);
+    if (await this.xrayMember()) names.push("xray");
     return {
       present: usable.length > 0 && builtAt !== null,
       builtAt,
-      schemaVersion: usable.map((s) => s.name).join("+") || null,
+      schemaVersion: names.join("+") || null,
       valid: usable.length > 0,
       error: usable.length === 0 ? problems.join(" ") || "No scanner is switched on." : null,
       path: null,
     };
   }
 
-  /** Which scanners and which database builds the current findings come from. */
-  private fingerprint(usable: MemberState[]): string {
-    const parts = [
+  /** Which local scanners and database builds the findings come from, and whether Xray adds to them. */
+  private fingerprint(usable: MemberState[], xray: boolean): string {
+    return [
       ...usable.map((s) => `${s.name}@${s.db.builtAt!.toISOString()}@${s.availability.version ?? ""}`).sort(),
+      ...(xray ? ["xray@on"] : []),
       `merge@${MERGE_RULES}`,
-    ];
-    // Packages sent to Xray under names it did not know came back "nothing found"; a change
-    // in how names are written must match them all again.
-    if (usable.some((s) => s.name === "xray")) parts.push(`xray-names@${XRAY_NAMING}`);
-    return parts.join("|");
+    ].join("|");
   }
 
   async watermark(): Promise<Date | null> {
-    const usable = await this.usable();
-    if (usable.length === 0) return null;
-    const fingerprint = this.fingerprint(usable);
-    const stored = await this.deps.watermarkStore.read();
-    if (stored && stored.fingerprint === fingerprint) return stored.at;
-    const at = new Date();
-    await this.deps.watermarkStore.write({ fingerprint, at });
-    this.deps.logger.info({ fingerprint, previous: stored?.fingerprint ?? null }, "vulnerability scanner set changed; estate re-queued");
-    return at;
+    const usable = await this.usableLocal();
+    const xray = (await this.xrayMember()) !== null;
+    if (usable.length === 0 && !(xray && (await this.xrayState())?.usable)) return null;
+    const fingerprint = this.fingerprint(usable, xray);
+    // One at a time: two callers noticing the same change must not each move it.
+    while (this.movingWatermark) await this.movingWatermark.catch(() => undefined);
+    const stored = this.deps.watermarkStore.read().then(async (stored) => {
+      if (stored && stored.fingerprint === fingerprint) return stored.at;
+      const at = new Date();
+      await this.deps.watermarkStore.write({ fingerprint, at });
+      this.deps.logger.info({ fingerprint, previous: stored?.fingerprint ?? null }, "vulnerability scanner set changed; estate re-queued");
+      return at;
+    });
+    this.movingWatermark = stored;
+    try {
+      return await stored;
+    } finally {
+      if (this.movingWatermark === stored) this.movingWatermark = null;
+    }
   }
 
   async listingUrl(): Promise<string> {
@@ -278,7 +375,8 @@ export class CompositeScanner implements VulnerabilityScanner {
   }
 
   /**
-   * Update every switched-on scanner's database, one after another.
+   * Update every switched-on local scanner's database, one after another. Matching goes on
+   * meanwhile: each scanner downloads beside its live database and swaps it in at the end.
    *
    * Reported as one attempt with a line per scanner. "Updated" when any of them installed a
    * newer database - one scanner's firewall rule not being open yet must not hide that the
@@ -286,7 +384,7 @@ export class CompositeScanner implements VulnerabilityScanner {
    */
   async updateDb(): Promise<DbUpdateResult> {
     const before = await this.watermark();
-    const states = await this.states();
+    const states = await this.localStates();
     const outcomes: Array<{ name: VulnScanner; result: DbUpdateResult }> = [];
     for (const state of states) {
       if (!state.availability.available) {
@@ -305,6 +403,8 @@ export class CompositeScanner implements VulnerabilityScanner {
       }
       try {
         outcomes.push({ name: state.name, result: await state.scanner.updateDb() });
+        // In use from the next batch on, without waiting for the other downloads.
+        this.cache = null;
       } catch (err) {
         outcomes.push({
           name: state.name,
@@ -338,7 +438,7 @@ export class CompositeScanner implements VulnerabilityScanner {
       message: outcomes.map((o) => `${VULN_SCANNER_LABELS[o.name]}: ${o.result.message}`).join(" | ").slice(0, 2000),
       builtBefore: before,
       builtAfter: after,
-      schemaVersion: (await this.usable()).map((s) => s.name).join("+") || null,
+      schemaVersion: (await this.usableLocal()).map((s) => s.name).join("+") || null,
       sourceUrl: outcomes.map((o) => o.result.sourceUrl).filter(Boolean).join(" · ") || null,
     };
   }
@@ -396,142 +496,171 @@ export class CompositeScanner implements VulnerabilityScanner {
     };
   }
 
+  /**
+   * Matches a batch: the local scanners where their stored answers are out of date, merged with
+   * whatever Xray last said. Versions nobody has installed (`transient`) have no stored answers,
+   * so every scanner is asked about them, Xray included.
+   */
   async match(packages: readonly ScannablePackage[]): Promise<MatchResult> {
-    const submittedComponentIds = packages.map((p) => p.componentId);
-    const usable = await this.usable();
-    const watermark = await this.watermark();
-    if (packages.length === 0 || usable.length === 0) {
-      return { findings: [], grypeVersion: null, dbBuiltAt: watermark, unmappedFindings: 0, submittedComponentIds };
-    }
+    if (packages.some((p) => p.transient)) return this.matchTransient(packages);
+    const asked = await this.ask(packages);
+    const findings = asked.submittedComponentIds.length > 0 ? await this.merge(asked.submittedComponentIds) : [];
+    return { ...asked, findings };
+  }
 
-    /*
-      Which packages each scanner has to answer for: those with no stored answer from it, or
-      one from another database build or scanner version, or that must be checked afresh.
-    */
-    const stored = new Map<string, StoredScanResult>();
-    // A transient package's id is not a stored package's: reading by it would borrow a stranger's answer.
-    const storedIds = packages.filter((p) => !p.transient).map((p) => p.componentId);
-    for (const r of storedIds.length > 0 ? await this.deps.results.read(storedIds, usable.map((s) => s.name)) : []) {
-      stored.set(`${r.scanner}:${r.componentId}`, r);
-    }
-    const todoOf = new Map<VulnScanner, ScannablePackage[]>();
-    for (const state of usable) {
-      const builtAt = state.db.builtAt!.getTime();
-      const rules = rulesOf(state);
-      todoOf.set(
-        state.name,
-        packages.filter((p) => {
-          if (p.recheckAll || p.transient) return true;
-          const answer = stored.get(`${state.name}:${p.componentId}`);
-          return !answer || answer.dbBuiltAt.getTime() !== builtAt || answer.rules !== rules;
-        }),
-      );
-    }
-
-    const collected: ParsedFinding[] = [];
-    let unmappedFindings = 0;
-    const runOne = async (state: MemberState): Promise<MatchResult> => {
-      const todo = todoOf.get(state.name)!;
-      if (todo.length === 0) {
-        return { findings: [], grypeVersion: null, dbBuiltAt: null, unmappedFindings: 0, submittedComponentIds: [] };
-      }
+  /** Runs each scanner over the packages, one at a time, recording how long it took. */
+  private async runMember(state: ScannerMember, packages: readonly ScannablePackage[], priority: GatePriority): Promise<MatchResult> {
+    const run = async () => {
       const started = Date.now();
-      const result = await state.scanner.match(todo);
-      this.recordTiming(state.name, todo.length, Date.now() - started);
-      if (result.unmappedFindings > 0) {
-        this.deps.logger.warn(
-          { scanner: state.name, unmapped: result.unmappedFindings, batch: packages.length },
-          `${VULN_SCANNER_LABELS[state.name]} reported findings that could not be tied to a package in the batch`,
-        );
-      }
+      const result = await state.scanner.match(packages);
+      this.recordTiming(state.name, packages.length, Date.now() - started);
       return result;
     };
-    /*
-      The local scanners one after another: each holds its whole database in memory. Xray is a
-      remote service holding nothing here, so it runs alongside them; the batch takes as long
-      as the slower of the two instead of their sum.
-    */
-    const local = usable.filter((s) => s.name !== "xray");
-    const remote = usable.filter((s) => s.name === "xray");
-    const outcomes: Array<{ state: MemberState; result?: MatchResult; error?: unknown }> = [];
-    let localFailed = false;
-    const localChain = (async () => {
-      for (const state of local) {
-        if (localFailed) break;
-        try {
-          outcomes.push({ state, result: await runOne(state) });
-        } catch (error) {
-          localFailed = true;
-          outcomes.push({ state, error });
-        }
-      }
-    })();
-    const remoteRuns = remote.map(async (state) => {
-      try {
-        outcomes.push({ state, result: await runOne(state) });
-      } catch (error) {
-        outcomes.push({ state, error });
-      }
-    });
-    await Promise.all([localChain, ...remoteRuns]);
+    const result = state.name === "xray" ? await run() : await this.gate.run(priority, run);
+    if (result.unmappedFindings > 0) {
+      this.deps.logger.warn(
+        { scanner: state.name, unmapped: result.unmappedFindings, batch: packages.length },
+        `${VULN_SCANNER_LABELS[state.name]} reported findings that could not be tied to a package in the batch`,
+      );
+    }
+    return result;
+  }
 
-    // In the order the scanners are listed, so merging does not depend on which finished first.
-    outcomes.sort((a, b) => usable.indexOf(a.state) - usable.indexOf(b.state));
-    const failed = outcomes.filter((o) => o.error !== undefined);
-    // Store what answered, even when another scanner failed: that answer stays good.
-    const fresh: StoredScanResult[] = [];
-    for (const { state, result } of outcomes) {
-      if (!result) continue;
-      const todo = todoOf.get(state.name)!.filter((p) => !p.transient);
+  /** The scanner sits out for a while; the error to abandon the batch with is returned. */
+  private suspend(state: ScannerMember, error: unknown): Error {
+    const reason = error instanceof Error ? error.message : String(error);
+    const failures = (this.failures.get(state.name) ?? 0) + 1;
+    this.failures.set(state.name, failures);
+    const pause = Math.min(SUSPEND_MAX_MS, SUSPEND_MS * 2 ** (failures - 1));
+    this.suspended.set(state.name, { until: Date.now() + pause, reason: reason.slice(0, 300) });
+    this.deps.logger.warn({ scanner: state.name, err: error }, "scanner failed during a match; suspended, batch abandoned");
+    this.invalidate();
+    return new Error(`${VULN_SCANNER_LABELS[state.name]} failed while matching: ${reason}`);
+  }
+
+  /**
+   * Brings the local scanners' stored answers for these packages up to date. A scanner runs only
+   * for the packages with no answer from it, one from another database build or version, or that
+   * must be checked afresh. Each answer is stored as it arrives, so it stays good when the next
+   * scanner fails.
+   */
+  async ask(packages: readonly ScannablePackage[], priority: GatePriority = "recheck"): Promise<MatchResult> {
+    const usable = await this.usableLocal();
+    const watermark = await this.watermark();
+    const done: MatchResult = {
+      findings: [],
+      grypeVersion: usable.map((s) => `${s.name} ${s.availability.version ?? ""}`.trim()).join(", ") || null,
+      dbBuiltAt: watermark,
+      unmappedFindings: 0,
+      submittedComponentIds: packages.map((p) => p.componentId),
+    };
+    if (packages.length === 0 || usable.length === 0) return done;
+
+    const stored = new Map<string, StoredScanResult>();
+    for (const r of await this.deps.results.read(done.submittedComponentIds, usable.map((s) => s.name))) {
+      stored.set(`${r.scanner}:${r.componentId}`, r);
+    }
+    for (const state of usable) {
+      const builtAt = state.db.builtAt!;
+      const rules = rulesOf(state);
+      const todo = packages.filter((p) => {
+        if (p.recheckAll) return true;
+        const answer = stored.get(`${state.name}:${p.componentId}`);
+        return !answer || answer.dbBuiltAt.getTime() !== builtAt.getTime() || answer.rules !== rules;
+      });
       if (todo.length === 0) continue;
+      let result: MatchResult;
+      try {
+        result = await this.runMember(state, todo, priority);
+      } catch (error) {
+        throw this.suspend(state, error);
+      }
+      this.failures.delete(state.name);
+      done.unmappedFindings += result.unmappedFindings;
       const byComponent = new Map<number, ParsedFinding[]>(todo.map((p) => [p.componentId, []]));
       for (const f of result.findings) byComponent.get(f.componentId)?.push({ ...f, source: state.name });
-      for (const [componentId, findings] of byComponent) {
-        fresh.push({ componentId, scanner: state.name, dbBuiltAt: state.db.builtAt!, rules: rulesOf(state), findings });
-      }
+      await this.deps.results.write(
+        [...byComponent].map(([componentId, findings]) => ({ componentId, scanner: state.name, dbBuiltAt: builtAt, rules, findings })),
+      );
     }
-    if (fresh.length > 0) await this.deps.results.write(fresh);
+    return done;
+  }
 
-    for (const { state, error } of failed) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const failures = (this.failures.get(state.name) ?? 0) + 1;
-      this.failures.set(state.name, failures);
-      const pause = Math.min(SUSPEND_MAX_MS, SUSPEND_MS * 2 ** (failures - 1));
-      this.suspended.set(state.name, { until: Date.now() + pause, reason: reason.slice(0, 300) });
-      this.deps.logger.warn({ scanner: state.name, err: error }, "scanner failed during a match; suspended, batch abandoned");
-    }
-    for (const { state, result } of outcomes) {
-      if (!result) continue;
-      // A scanner that answered is cleared even when another failed: its own back-off restarts.
-      this.failures.delete(state.name);
-      collected.push(...result.findings.map((f) => ({ ...f, source: state.name })));
-      unmappedFindings += result.unmappedFindings;
-      // The packages it did not have to answer for again: its stored answer.
-      const asked = new Set(todoOf.get(state.name)!.map((p) => p.componentId));
-      for (const p of packages) {
-        if (asked.has(p.componentId)) continue;
-        const answer = stored.get(`${state.name}:${p.componentId}`);
-        if (answer) collected.push(...answer.findings.map((f) => ({ ...f, componentId: p.componentId, source: state.name })));
-      }
-    }
-    if (failed.length > 0) {
-      this.invalidate();
-      const first = failed[0]!;
-      const reason = first.error instanceof Error ? first.error.message : String(first.error);
-      throw new Error(`${VULN_SCANNER_LABELS[first.state.name]} failed while matching: ${reason}`);
-    }
+  /** The switched-on scanners' stored answers for these packages, merged into one list. */
+  async merge(componentIds: readonly number[]): Promise<ParsedFinding[]> {
+    const names = (await this.usableLocal()).map((s) => s.name);
+    if (await this.xrayMember()) names.push("xray");
+    const answers = (await this.deps.results.read(componentIds, names)).filter((a) => !a.skipped && a.rules.includes(FORMAT_RULE));
+    // In the order the scanners are listed, so merging does not depend on which answered first.
+    answers.sort((a, b) => names.indexOf(a.scanner) - names.indexOf(b.scanner));
+    return this.combine(answers.flatMap((a) => a.findings.map((f) => ({ ...f, componentId: a.componentId, source: a.scanner }))));
+  }
 
+  /**
+   * Asks Xray about these packages and stores its answers. Returns the packages whose answer is
+   * not what was stored before, which are the only ones that need merging again. Throws when Xray
+   * does not answer; the stored answers then stay as they were.
+   */
+  async askXray(packages: readonly ScannablePackage[]): Promise<{ changed: number[] }> {
+    const member = await this.xrayMember();
+    if (!member || packages.length === 0) return { changed: [] };
+    const epoch = await member.scanner.watermark();
+    if (!epoch) {
+      const { attempts } = await member.scanner.availability();
+      throw new Error(attempts.at(-1)?.reason ?? "JFrog Xray is not connected.");
+    }
+    const result = await this.runMember(member, packages, "recheck");
+    const asked = new Set(result.submittedComponentIds);
+    const byComponent = new Map<number, ParsedFinding[]>(packages.map((p) => [p.componentId, []]));
+    for (const f of result.findings) byComponent.get(f.componentId)?.push({ ...f, source: "xray" });
+
+    const before = new Map((await this.deps.results.read([...byComponent.keys()], ["xray"])).map((r) => [r.componentId, r]));
+    const answers = [...byComponent].map(([componentId, findings]): StoredScanResult => ({
+      componentId, scanner: "xray", dbBuiltAt: epoch, rules: XRAY_RULES, findings, skipped: !asked.has(componentId),
+    }));
+    await this.deps.results.write(answers);
+    return { changed: answers.filter((a) => !sameFindings(a.findings, before.get(a.componentId)?.findings ?? [])).map((a) => a.componentId) };
+  }
+
+  /** Whether Xray is the only scanner at work, so that a package counts as checked once it answered. */
+  async xrayAlone(): Promise<boolean> {
+    return (await this.usableLocal()).length === 0 && (await this.xrayMember()) !== null;
+  }
+
+  private async matchTransient(packages: readonly ScannablePackage[]): Promise<MatchResult> {
+    const usable = (await this.states(true)).filter((s) => s.usable);
+    const watermark = await this.watermark();
+    const outcomes: Array<{ state: MemberState; result: MatchResult }> = [];
+    let failure: Error | null = null;
+    const runInTurn = async (states: MemberState[]) => {
+      for (const state of states) {
+        if (failure) return;
+        try {
+          outcomes.push({ state, result: await this.runMember(state, packages, "advice") });
+          this.failures.delete(state.name);
+        } catch (error) {
+          failure ??= this.suspend(state, error);
+        }
+      }
+    };
+    await Promise.all([runInTurn(usable.filter((s) => s.name !== "xray")), runInTurn(usable.filter((s) => s.name === "xray"))]);
+    if (failure) throw failure as Error;
+    outcomes.sort((a, b) => usable.indexOf(a.state) - usable.indexOf(b.state));
+    return {
+      findings: await this.combine(outcomes.flatMap((o) => o.result.findings.map((f) => ({ ...f, source: o.state.name })))),
+      grypeVersion: null,
+      dbBuiltAt: watermark,
+      unmappedFindings: outcomes.reduce((n, o) => n + o.result.unmappedFindings, 0),
+      submittedComponentIds: usable.length > 0 ? packages.map((p) => p.componentId) : [],
+    };
+  }
+
+  private async combine(collected: ParsedFinding[]): Promise<ParsedFinding[]> {
     const names = [...new Set(collected.flatMap((f) => [f.vulnerabilityId, ...f.aliases]))];
     const [known, accepted] = await Promise.all([
       this.deps.knownAdvisories(names),
       this.deps.acceptedAdvisories([...new Set(collected.map((f) => f.vulnerabilityId))]),
     ]);
-    return {
-      findings: mergeFindings(collected, known, accepted),
-      grypeVersion: usable.map((s) => `${s.name} ${s.availability.version ?? ""}`.trim()).join(", "),
-      dbBuiltAt: watermark,
-      unmappedFindings,
-      submittedComponentIds,
-    };
+    return mergeFindings(collected, known, accepted);
   }
 }

@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../config.js";
 import { OSV_SCANNER_TOOL, resolveToolBinary, type BinaryResolution } from "./grype-binary.js";
+import { freshStaging, swapFolders, swapNow, type SwapRunner } from "./local-gate.js";
 import { buildOsvDocument, parseOsvReport } from "./osv-output.js";
 import { lastLine, runProcess } from "./process.js";
 import type {
@@ -40,6 +41,8 @@ export class OsvScanner implements VulnerabilityScanner {
       caCert: () => Promise<string | null>;
       /** One package per ecosystem and distribution in the estate: what an update downloads for. */
       representativePackages: () => Promise<ScannablePackage[]>;
+      /** Runs the moment new archives are put in place, with no scanner reading the old ones. */
+      swap?: SwapRunner;
     },
   ) {}
 
@@ -53,7 +56,7 @@ export class OsvScanner implements VulnerabilityScanner {
     return this.resolved;
   }
 
-  private async run(args: string[], timeoutMs: number) {
+  private async run(args: string[], timeoutMs: number, dbDir = this.dbDir) {
     const resolution = await this.binary();
     if (!resolution.binary) {
       return { code: -1, stdout: "", stderr: "osv-scanner binary not found", error: new Error("osv-scanner binary not found") };
@@ -64,7 +67,7 @@ export class OsvScanner implements VulnerabilityScanner {
       timeoutMs,
       env: {
         ...process.env,
-        OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: this.dbDir,
+        OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: dbDir,
         ...(caCert ? { SSL_CERT_FILE: caCert } : {}),
         NO_COLOR: "1",
       },
@@ -107,8 +110,8 @@ export class OsvScanner implements VulnerabilityScanner {
   }
 
   /** The archives on disk, newest first. */
-  private async archives(): Promise<Array<{ ecosystem: string; modifiedAt: Date }>> {
-    const root = path.join(this.dbDir, "osv-scalibr");
+  private async archives(dbDir = this.dbDir): Promise<Array<{ ecosystem: string; modifiedAt: Date }>> {
+    const root = path.join(dbDir, "osv-scalibr");
     let names: string[];
     try {
       names = await readdir(root);
@@ -188,17 +191,32 @@ export class OsvScanner implements VulnerabilityScanner {
 
     await mkdir(this.dbDir, { recursive: true });
     const dir = await mkdtemp(path.join(tmpdir(), "sbom-osv-update-"));
+    /*
+      Worked on as a copy, because osv-scanner rewrites an archive in place while a match may be
+      reading it. The copy keeps the archives' dates, which say what the data is.
+    */
+    const staging = await freshStaging(this.dbDir);
     let result;
     try {
+      if (before.present) {
+        await cp(path.join(this.dbDir, "osv-scalibr"), path.join(staging, "osv-scalibr"), { recursive: true, preserveTimestamps: true });
+      }
       // The name matters: osv-scanner recognises a CycloneDX file by its `.cdx.json` suffix.
       const file = path.join(dir, "ecosystems.cdx.json");
       await writeFile(file, document.json, "utf8");
       result = await this.run(
         ["scan", "source", "--offline-vulnerabilities", "--download-offline-databases", "--format", "json", "-L", file],
         this.config.GRYPE_DB_UPDATE_TIMEOUT_MS,
+        staging,
       );
+      const newest = (await this.archives(staging))[0]?.modifiedAt.getTime();
+      const answered = !result.error && (result.code === 0 || result.code === 1 || result.code === 128);
+      if (answered && newest !== undefined && newest !== before.builtAt?.getTime()) {
+        await (this.deps.swap ?? swapNow)(() => swapFolders(staging, this.dbDir));
+      }
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
     const after = await this.dbStatus();
 

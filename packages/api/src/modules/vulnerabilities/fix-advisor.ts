@@ -441,16 +441,11 @@ export class FixAdvisorService {
       scanner: VulnerabilityScanner;
       /** Which provider is active, so a cached answer from the other one is not reused. */
       provider: () => Promise<string>;
-      /** True while the database is being replaced; checking then waits for the next request. */
-      dbReplacing: () => boolean;
+      /** True while databases are being downloaded; which one is current is then asked again. */
+      dbUpdating: () => boolean;
       logger: { warn(obj: unknown, msg?: string): void };
     },
   ) {}
-
-  /** Whether a scanner run is in flight, for the database update's exclusion check. */
-  get isChecking(): boolean {
-    return this.checking > 0;
-  }
 
   async report(
     instanceId: string,
@@ -866,14 +861,6 @@ export class FixAdvisorService {
   ): Promise<{ answers: Map<string, CandidateFinding[]>; failure: string | null }> {
     if (missing.length === 0) return { answers, failure: null };
 
-    if (this.deps.dbReplacing()) {
-      return {
-        answers,
-        failure:
-          "The vulnerability database is being replaced, so some recommended versions could not be checked. Reopen this tab in a minute.",
-      };
-    }
-
     // bom-ref ids are local to this batch; they only have to map an answer back to its purl.
     // Transient: the scanner keeps no answer for them, and reads none by these ids.
     const packages: ScannablePackage[] = missing.map((w, index) => ({
@@ -933,7 +920,7 @@ export class FixAdvisorService {
   }
 
   private async currentWatermark(): Promise<Date | null> {
-    if (this.deps.dbReplacing()) this.watermarkCache = null;
+    if (this.deps.dbUpdating()) this.watermarkCache = null;
     if (this.watermarkCache && this.watermarkCache.until > Date.now()) return this.watermarkCache.value;
     const value = await this.deps.scanner.watermark().catch(() => null);
     // A missing database is not remembered: it is the state an administrator is about to fix.
