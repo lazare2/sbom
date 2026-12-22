@@ -51,13 +51,15 @@ owner can, or only read.
 
 ## Accounts and passwords
 
-User "emails" are **login identifiers, not mailboxes**. Nothing is ever sent to an
-account's address - no invites, no notifications, no reset links - so `admin@localhost`
-is a perfectly valid account.
+User "emails" are **login identifiers, not mailboxes**. Nothing is ever sent to them - no
+invites, no notifications, no reset links - so `admin@localhost` is a perfectly valid account.
 
-The platform mails only the monthly report and the malicious-package alert, each to a
-recipient list set on purpose that has nothing to do with account addresses. A deployment
-that configures neither never opens an SMTP connection at all.
+[Automatic emails](features.md#automatic-emails) go to a separate, optional **notification
+email**. An administrator sets it under **Manage, Details**; people see their own in My Profile
+but cannot change it, because it decides where data about their projects is sent. It is never
+copied from the login email. With Active Directory connected, an empty one is filled from the
+person's `mail` attribute and follows it; an address an administrator typed, or cleared, is
+never touched. Squads and tribes have their own email address, in their Details.
 
 That makes password recovery entirely admin-driven:
 

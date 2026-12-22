@@ -1,4 +1,5 @@
 import {
+  updateProfileSchema,
   setTribeManagersSchema,
   setUserRolesSchema,
   updateRoleLabelsSchema,
@@ -163,6 +164,17 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     summary: "The roles' names and descriptions as configured, for labelling screens.",
     tag: "Authentication",
     auth: "session",
+  },
+  "GET /api/v1/auth/profile": {
+    summary: "Your own notification email and whether you get the Daily Summary.",
+    tag: "Authentication",
+    auth: "session",
+  },
+  "PATCH /api/v1/auth/profile": {
+    summary: "Turn your own Daily Summary on or off.",
+    tag: "Authentication",
+    auth: "session",
+    body: updateProfileSchema,
   },
   "POST /api/v1/auth/change-password": {
     summary: "Change your own password, which also ends your other sessions.",
@@ -1334,13 +1346,12 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
 
   // --- admin: monthly report ------------------------------------------------
   "GET /api/v1/admin/reports/settings": {
-    summary: "Monthly report settings: schedule, recipients and relay.",
+    summary: "The mail server and time zone that automatic emails use.",
     tag: "Admin: reports",
     auth: "admin",
-    notes: "Recipients are returned as addresses here; the audit trail records only counts.",
   },
   "PUT /api/v1/admin/reports/settings": {
-    summary: "Change the monthly report settings.",
+    summary: "Change the mail server and time zone.",
     tag: "Admin: reports",
     auth: "admin",
   },
@@ -1377,11 +1388,5 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     notes:
       "Records whether a run already existed, so a scheduler retry in the trail does not read " +
       "as a second report to management.",
-  },
-  "POST /api/v1/admin/reports/:id/send": {
-    summary: "Send a generated report to its distribution list.",
-    tag: "Admin: reports",
-    auth: "admin",
-    notes: "A relay failure is 502, not 500: the platform worked and the relay did not.",
   },
 };

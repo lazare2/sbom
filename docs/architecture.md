@@ -80,8 +80,9 @@ Switching one off hides it and pauses its jobs. Its data stays.
 |---|---|---|
 | `developer` | My Teams, the action plan, the search box in the header | no |
 | `vulnerabilities` | Scanners, findings, recommendations, accepted risks | yes, off at first |
-| `malicious` | The malicious-package feed and its alerts | yes, off at first |
+| `malicious` | The malicious-package feed | yes, off at first |
 | `reports` | Inventory, Analytics, the monthly report, the nightly history | yes |
+| `automatic-emails` | Monthly reports, daily summaries and alerts by email | no: each automatic email has its own switch |
 | `organisation` | Groups (shown as "Organization"; the id keeps the old spelling because servers store it) | yes |
 | `directory` | Squad members from Active Directory | yes, off at first |
 | `repositories` | GitLab servers and searching their repositories | no: nothing reaches a server until one is added |
@@ -127,7 +128,8 @@ Administrators see everything. Routes under `/admin` are protected as a whole.
 6. **No risk score of our own.** Show severity, CVSS, EPSS and "used in attacks" as published.
 7. **Screen, PDF and export come from the same service call**, so they cannot disagree.
 8. **Accepted risks leave every count but stay on record.**
-9. **Account emails are only user names.** Never send mail to them.
+9. **Account emails are only user names.** Never send mail to them; automatic emails go to the notification
+   email. Add a template type, block or placeholder in `automatic-emails/registry.ts`.
 
 ## Where to change things
 

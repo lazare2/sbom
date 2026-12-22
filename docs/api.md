@@ -320,7 +320,13 @@ Access is given by project and covers every environment it runs in: see [access]
 | `POST/DELETE /admin/projects/:id/aliases[/:aliasName]` | Manage CI name aliases |
 | `.../projects/:id/environments/:environment[/confirm\|/merge\|/aliases]`, `POST /admin/environments/:environment/projects` | The same, at the addresses from before 0.9.2. Still work; the environment changes nothing |
 | `DELETE /admin/scans/:id` | Remove one build from a project's history |
-| `GET/PATCH /admin/malicious/settings` | Enable detection, interval, feed URL, alert recipients |
+| `GET/PATCH /admin/malicious/settings` | Enable detection, interval, feed URL |
+| `GET/POST /admin/automatic-emails`, `PUT/DELETE /admin/automatic-emails/:id`, `PUT .../:id/enabled` | Automatic emails. Exactly one `environmentId`; switching on an alert takes `includeExisting` |
+| `POST /admin/automatic-emails/reach`, `POST .../preview`, `POST .../test`, `GET .../choices` | Who would receive it and why not; the email as HTML and text; a test to your own notification email; who can be picked |
+| `GET /admin/automatic-emails/history`, `POST .../history/:id/retry` | Messages of 180 days, filtered by `email`, `environmentId`, `result`; send a failed one again |
+| `GET /admin/automatic-emails/templates`, `PUT/DELETE .../templates/:id`, `POST .../templates/:id/duplicate\|restore` | Templates, and the blocks and placeholders they can use |
+| `GET/PUT /admin/reports/settings` | The mail server and time zone. Recipients and text moved to automatic emails in 0.14.1 |
+| `GET/PATCH /auth/profile` | Your notification email (read only) and `dailySummary` on or off |
 | `POST /admin/malicious/update` | Fetch the feed now. 200 with `unreachable` when offline |
 | `GET /admin/malicious/history` | Feed refresh attempts, successful or not |
 | `POST/DELETE /admin/malicious/acknowledgements[/:id]` | Record or withdraw a decision |

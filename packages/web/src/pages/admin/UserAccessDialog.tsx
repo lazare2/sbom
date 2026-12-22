@@ -524,16 +524,25 @@ function UserDetailsTab({
   const update = useUpdateUser();
   const [firstName, setFirstName] = useState(user.firstName ?? "");
   const [lastName, setLastName] = useState(user.lastName ?? "");
-  const dirty = firstName.trim() !== (user.firstName ?? "") || lastName.trim() !== (user.lastName ?? "");
+  const [notify, setNotify] = useState(user.notificationEmail ?? "");
+  const nameDirty = firstName.trim() !== (user.firstName ?? "") || lastName.trim() !== (user.lastName ?? "");
+  const notifyDirty = notify.trim() !== (user.notificationEmail ?? "");
+  const dirty = nameDirty || notifyDirty;
 
-  const stateKey = `${dirty}|${update.isPending}|${String(update.error)}|${firstName}|${lastName}`;
+  const stateKey = `${dirty}|${update.isPending}|${String(update.error)}|${firstName}|${lastName}|${notify}`;
   useEffectOnce(stateKey, () =>
     onState({
-      changes: dirty ? ["name changed"] : [],
+      changes: [...(nameDirty ? ["name changed"] : []), ...(notifyDirty ? ["notification email changed"] : [])],
       saving: update.isPending,
       error: update.error,
       submit: async () => {
-        await update.mutateAsync({ id: user.id, body: { firstName: firstName.trim() || null, lastName: lastName.trim() || null } });
+        await update.mutateAsync({
+          id: user.id,
+          body: {
+            ...(nameDirty ? { firstName: firstName.trim() || null, lastName: lastName.trim() || null } : {}),
+            ...(notifyDirty ? { notificationEmail: notify.trim() || null } : {}),
+          },
+        });
         return true;
       },
     }),
@@ -545,6 +554,17 @@ function UserDetailsTab({
         <div className="grid max-w-lg grid-cols-2 gap-2">
           <TextInput value={firstName} onChange={setFirstName} placeholder="First name" ariaLabel="First name" />
           <TextInput value={lastName} onChange={setLastName} placeholder="Last name" ariaLabel="Last name" />
+        </div>
+      </Section>
+      <Section
+        title="Notification email"
+        hint={`Where automatic emails go. ${user.email} is only a login name and never receives mail.`}
+      >
+        <div className="max-w-lg">
+          <TextInput value={notify} onChange={setNotify} placeholder="person@example.com" ariaLabel="Notification email" />
+          {user.notificationEmailSource === "directory" && !notifyDirty ? (
+            <p className="mt-1 text-[11px] text-text-faint">From the directory. An address typed here wins from then on.</p>
+          ) : null}
         </div>
       </Section>
       <Section title="Sign-in method">

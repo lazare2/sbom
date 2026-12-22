@@ -34,6 +34,7 @@ const AdminAuditPage = lazy(() => import("./pages/admin/AdminAuditPage.tsx").the
 const AdminErrorsPage = lazy(() => import("./pages/admin/AdminErrorsPage.tsx").then((m) => ({ default: m.AdminErrorsPage })));
 const AdminPendingPage = lazy(() => import("./pages/admin/AdminPendingPage.tsx").then((m) => ({ default: m.AdminPendingPage })));
 const AdminFixRulesPage = lazy(() => import("./pages/admin/AdminSettingsPages.tsx").then((m) => ({ default: m.AdminFixRulesPage })));
+const ProfilePage = lazy(() => import("./pages/ProfilePage.tsx").then((m) => ({ default: m.ProfilePage })));
 const AdminEmailPage = lazy(() => import("./pages/admin/AdminSettingsPages.tsx").then((m) => ({ default: m.AdminEmailPage })));
 const AdminMaintenancePage = lazy(() => import("./pages/admin/AdminSettingsPages.tsx").then((m) => ({ default: m.AdminMaintenancePage })));
 const AdminAcceptedRisksPage = lazy(() => import("./pages/admin/AdminVulnerabilitiesPage.tsx").then((m) => ({ default: m.AdminAcceptedRisksPage })));
@@ -172,6 +173,7 @@ createRoot(document.getElementById("root")!).render(
                 )),
               )}
               <Route path="/api-access" element={<ApiAccessPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
 
               {/*
                 Nested under RequireAuth so an admin with a temporary password is

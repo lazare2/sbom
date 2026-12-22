@@ -4,7 +4,7 @@ import {
   generateReportSchema,
   idParamSchema,
   testReportEmailSchema,
-  updateReportSettingsSchema,
+  mailServerSettingsSchema,
   verifySmtpSchema,
   type SmtpConnection,
   type SmtpDiagnosis,
@@ -32,14 +32,14 @@ export async function reportRoutes(fastify: FastifyInstance): Promise<void> {
     should not have to know that to be sure "settings" is not being parsed as a report id.
   */
   fastify.get("/settings", async (_request, reply) => {
-    return reply.send(await settings.getReportSettings());
+    return reply.send(mailServerSettingsSchema.parse(await settings.getReportSettings()));
   });
 
   fastify.put("/settings", async (request, reply) => {
-    const body = parseOrThrow(updateReportSettingsSchema, request.body, "Body");
+    const body = parseOrThrow(mailServerSettingsSchema, request.body, "Body");
     const user = getUser(request);
 
-    const { before, after } = await settings.updateReportSettings(body, {
+    const { before, after } = await settings.updateMailServer(body, {
       id: user.id,
       email: user.email,
     });
@@ -49,23 +49,15 @@ export async function reportRoutes(fastify: FastifyInstance): Promise<void> {
       action: "report_settings.update",
       targetType: "setting",
       targetId: "report.delivery",
-      /*
-        Recipients are recorded as a count rather than as addresses. The trail needs to show
-        that the distribution list changed and by how much; reproducing every address into a
-        second table that is never pruned is a copy of personal data nobody asked for.
-      */
       metadata: {
-        enabled: { from: before.enabled, to: after.enabled },
         smtpHost: { from: before.smtpHost, to: after.smtpHost },
         smtpPort: { from: before.smtpPort, to: after.smtpPort },
         smtpEncryption: { from: before.smtpEncryption, to: after.smtpEncryption },
-        recipientCount: { from: before.recipients.length, to: after.recipients.length },
-        sendHour: { from: before.sendHour, to: after.sendHour },
         timeZone: { from: before.timeZone, to: after.timeZone },
       },
     });
 
-    return reply.send(after);
+    return reply.send(mailServerSettingsSchema.parse(after));
   });
 
   /**
@@ -127,7 +119,7 @@ export async function reportRoutes(fastify: FastifyInstance): Promise<void> {
         {
           to: [body.recipient],
           subject: "SBOM platform test message",
-          text: "This is a test message from the SBOM platform. If you received it, the monthly report can be delivered to this address.",
+          text: "This is a test message from the SBOM platform. If you received it, automatic emails can be delivered to this address.",
         },
       );
       diagnosis = {
@@ -247,32 +239,5 @@ export async function reportRoutes(fastify: FastifyInstance): Promise<void> {
       run: result.run,
       alreadyExisted: result.alreadyExisted,
     });
-  });
-
-  /**
-   * Send an already-generated report.
-   *
-   * Separate from generation so the button can produce a report to look at without mailing
-   * it to management, and so a delivery that failed can be retried without regenerating --
-   * which would otherwise mean the resent report counted a different estate from the one the
-   * first attempt described.
-   */
-  fastify.post("/:id/send", async (request, reply) => {
-    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    const user = getUser(request);
-
-    const result = await reports.deliver(id);
-
-    await audit.record({
-      actor: { id: user.id, email: user.email },
-      action: "report.send",
-      targetType: "report_run",
-      targetId: id,
-      metadata: { sent: result.sent, recipients: result.recipients.length, error: result.error },
-    });
-
-    // A delivery failure is reported as 502 rather than 500: the platform worked and the
-    // relay did not, and the distinction decides who gets called about it.
-    return reply.status(result.error ? 502 : 200).send(result);
   });
 }

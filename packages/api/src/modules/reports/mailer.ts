@@ -5,7 +5,7 @@ import { getCACertificates, type ConnectionOptions } from "node:tls";
 import { readCaFolder } from "../../lib/ca-certificates.js";
 
 /**
- * Sending the monthly report.
+ * Sending mail: automatic emails and the test message.
  *
  * A thin wrapper over nodemailer rather than a raw SMTP conversation, because MIME encoding
  * of a binary attachment, line-ending rules and STARTTLS negotiation are all places where a
@@ -307,6 +307,8 @@ export class Mailer {
       to: string[];
       subject: string;
       text: string;
+      /** Built by the server from escaped values (automatic-emails/html.ts), never by an administrator. */
+      html?: string;
       attachments?: MailAttachment[];
     },
   ): Promise<SendResult> {
@@ -316,11 +318,8 @@ export class Mailer {
         from: settings.smtpFrom,
         to: message.to,
         subject: message.subject,
-        // Plain text only. The body is edited by an administrator through a web form, and
-        // rendering it as HTML would turn that form into a way to author markup that lands
-        // in other people's inboxes. Nothing in the report needs formatting the attachment
-        // does not already provide.
         text: message.text,
+        ...(message.html === undefined ? {} : { html: message.html }),
         attachments: message.attachments,
       });
 

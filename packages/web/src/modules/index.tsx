@@ -27,6 +27,9 @@ const AnalyticsPage = lazy(() => import("../pages/AnalyticsPage.tsx").then((m) =
 const AdminReportsPage = lazy(() =>
   import("../pages/admin/AdminReportsPage.tsx").then((m) => ({ default: m.AdminReportsPage })),
 );
+const AutomaticEmailsPage = lazy(() =>
+  import("../pages/admin/automatic-emails/AutomaticEmailsPage.tsx").then((m) => ({ default: m.AutomaticEmailsPage })),
+);
 const GroupsPage = lazy(() => import("../pages/GroupsPage.tsx").then((m) => ({ default: m.GroupsPage })));
 const AdminDirectoryPage = lazy(() =>
   import("../pages/admin/AdminDirectoryPage.tsx").then((m) => ({ default: m.AdminDirectoryPage })),
@@ -110,8 +113,12 @@ export const WEB_MODULES: readonly WebModule[] = [
       { path: "/inventory", element: <InventoryPage /> },
       { path: "/analytics", element: <AnalyticsPage /> },
     ],
-    // The monthly report's settings and past reports stay reachable while the module is off.
-    adminPages: [{ path: "reports", label: "Monthly Report", element: <AdminReportsPage /> }],
+    // Past reports stay reachable while the module is off.
+    adminPages: [{ path: "reports", label: "Reports", element: <AdminReportsPage /> }],
+  },
+  {
+    id: "automatic-emails",
+    adminPages: [{ path: "automatic-emails", label: "Automatic Emails", element: <AutomaticEmailsPage /> }],
   },
   {
     id: "directory",

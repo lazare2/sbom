@@ -1,3 +1,4 @@
+import { automaticEmailsModule } from "../automatic-emails/module.js";
 import { developerModule } from "../developer/module.js";
 import { directoryModule } from "../directory/module.js";
 import { maliciousModule } from "../malicious/module.js";
@@ -19,6 +20,7 @@ export const PLATFORM_MODULES: readonly PlatformModule[] = [
   vulnerabilitiesModule,
   maliciousModule,
   reportingModule,
+  automaticEmailsModule,
   organisationModule,
   directoryModule,
   repositoriesModule,

@@ -229,6 +229,7 @@ function AccountsTab() {
                 columns={[
                   { header: "Username", value: (u) => u.email, width: 30 },
                   { header: "First Name", value: (u) => u.firstName, width: 16 },
+                  { header: "Notification Email", value: (u) => u.notificationEmail, width: 30 },
                   { header: "Last Name", value: (u) => u.lastName, width: 16 },
                   { header: "Role", value: (u) => u.role, width: 8 },
                   { header: "Sign-in", value: (u) => u.authProvider, width: 10 },
@@ -608,6 +609,7 @@ function CreateUserModal({
   const [password, setPassword] = useState("");
   const [useOwnPassword, setUseOwnPassword] = useState(false);
   const [directory, setDirectory] = useState(prefill !== null);
+  const [notify, setNotify] = useState("");
   const sso = useOidcEnabled();
 
   function reset() {
@@ -620,6 +622,7 @@ function CreateUserModal({
     setPassword("");
     setUseOwnPassword(false);
     setDirectory(prefill !== null);
+    setNotify("");
     createUser.reset();
   }
 
@@ -631,6 +634,7 @@ function CreateUserModal({
         firstName: firstName.trim() || null,
         lastName: lastName.trim() || null,
         role,
+        ...(notify.trim() ? { notificationEmail: notify.trim() } : {}),
         authProvider: directory ? "oidc" : "local",
         // Meaningless for a directory account, which gets no password to change. The server
         // forces it off regardless; sending false keeps the request honest about intent.
@@ -741,6 +745,10 @@ function CreateUserModal({
               <TextInput id="new-user-last-name" value={lastName} onChange={setLastName} />
             </FormRow>
           </div>
+
+          <FormRow label="Notification email" htmlFor="new-user-notify" hint="Optional. Where automatic emails go; the login email never receives mail.">
+            <TextInput id="new-user-notify" value={notify} onChange={setNotify} placeholder="person@example.com" />
+          </FormRow>
 
           {/*
             Says where access is narrowed, because it is not here: it is granted per project,

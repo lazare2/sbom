@@ -6,6 +6,14 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Added
 
+- **Automatic Emails** (Admin, Reports & Email): monthly reports, daily summaries, and alerts about
+  malicious packages and vulnerabilities used in real attacks, sent to users, squads, tribes and other
+  addresses. Everybody gets a message of their own with only the projects they can see. Templates are
+  built from blocks with a live preview, and every message is in the history with its result. See
+  [automatic emails](docs/features.md#automatic-emails).
+- **Notification email** on users, set by an administrator or filled from the directory's `mail`
+  attribute. The login email still never receives mail.
+- **My Profile:** your login name and notification email, and a switch for the Daily Summary.
 - **Package Search, Check a version:** ask the scanners about any version of any package, used here or
   not, such as the one you are about to upgrade to. Says which scanners answered, and warns when the
   version is reported as malicious.
@@ -14,6 +22,11 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Changed
 
+- The monthly report's recipients, time and text, and the malicious package alert, are now automatic
+  emails, one per environment. The upgrade makes them from the settings you had, and nothing that was
+  sent is sent again. An environment added later gets a Monthly Report only when you create one.
+- **Monthly Report** and **Email** in the Admin menu are now **Reports** and **Mail Server**. A report
+  can no longer be sent by hand from the list; use Retry in the email history.
 - Columns under one heading (App, Runtime image, Last Scan) are resized together, by the edge of the
   last one or of the heading.
 - No column can be dragged out of sight. At its minimum, dragging on shrinks the column before it, and

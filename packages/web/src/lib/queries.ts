@@ -100,7 +100,7 @@ import type {
   CoverageReport,
   PlatformSettings,
   ReportRunSummary,
-  ReportSettings,
+  MailServerSettings,
   FixRecommendationReport,
   SquadDetail,
   SquadSettings,
@@ -1018,11 +1018,11 @@ export function useCoverageGaps(limit = 8) {
   });
 }
 
-/** Delivery settings for the monthly report. */
+/** The mail server and time zone. */
 export function useReportSettings() {
   return useQuery({
     queryKey: queryKeys.reportSettings,
-    queryFn: () => api.get<ReportSettings>("/admin/reports/settings"),
+    queryFn: () => api.get<MailServerSettings>("/admin/reports/settings"),
   });
 }
 

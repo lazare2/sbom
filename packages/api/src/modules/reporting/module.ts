@@ -26,13 +26,6 @@ export const reportingModule: PlatformModule = {
 
   jobs: [
     {
-      name: "monthly report",
-      // Cheap and idempotent: it does nothing until delivery is enabled and the module is on,
-      // and the database prevents a restart from resending a report already sent.
-      start: (ctx) => ctx.reportScheduler.start(),
-      stop: (ctx) => ctx.reportScheduler.stop(),
-    },
-    {
       name: "vulnerability history",
       // Once a day, for the day just ended. Runs with the module off too: a gap in the history
       // could not be filled later, and the report needs it the day the module is switched on.

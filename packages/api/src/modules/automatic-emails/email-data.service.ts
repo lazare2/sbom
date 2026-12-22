@@ -1,0 +1,250 @@
+import { sql } from "drizzle-orm";
+import { shownSeverities } from "@sbom/shared";
+import type { Database } from "../../db/client.js";
+import { rowsOf, type Row } from "../../lib/rows.js";
+import type { ManagementReportService } from "../analytics/management-report.service.js";
+import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
+import { addDays } from "../reports/period.js";
+import type { ReportService } from "../reports/report.service.js";
+import type { SettingsService } from "../settings/settings.service.js";
+import { chooseFix } from "../vulnerabilities/fix-advisor.js";
+import { NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { once, type EmailData, type EmailExploitedLine, type EmailMaliciousLine, type EmailPeriod } from "./email-data.js";
+import { sumShown, type TemplateTypeId } from "./registry.js";
+
+/** One problem in one project: what an alert is sent about once. */
+export interface AlertPair {
+  finding: string;
+  projectId: string;
+}
+export const pairKey = (p: AlertPair): string => `${p.finding}|${p.projectId}`;
+
+interface MaliciousRow {
+  finding: string;
+  project_id: string;
+  project_name: string;
+  ecosystem: string;
+  name: string;
+  version: string | null;
+  summary: string | null;
+  reference_url: string | null;
+  is_current: boolean;
+}
+
+interface ExploitedRow {
+  finding: string;
+  project_id: string;
+  project_name: string;
+  name: string;
+  version: string | null;
+  severity: string;
+  description: string | null;
+  fixes: string[] | null;
+}
+
+const SUMMARY_LENGTH = 300;
+
+/** The first sentences of an advisory: enough to know what it is about. */
+export function shorten(text: string | null): string | null {
+  const one = (text ?? "").replace(/\s+/g, " ").trim();
+  if (one === "") return null;
+  return one.length <= SUMMARY_LENGTH ? one : `${one.slice(0, SUMMARY_LENGTH).replace(/\s+\S*$/, "")}...`;
+}
+
+/**
+ * The figures behind one email, for one reader in one environment.
+ *
+ * Every query takes the reader's `ReadScope`. The scheduled figures come from the management report's
+ * own queries, so an email, its PDF and the Analytics page cannot disagree.
+ */
+export class EmailDataService {
+  constructor(
+    private readonly deps: {
+      db: Database;
+      settings: SettingsService;
+      managementReport: ManagementReportService;
+      reports: ReportService;
+      publicUrl: string;
+    },
+  ) {}
+
+  async load(input: {
+    type: TemplateTypeId;
+    scope: ReadScope;
+    accessKey: string;
+    recipientName: string;
+    day: string;
+    period: EmailPeriod | null;
+    now: Date;
+    /** Alerts: only these problems. */
+    only?: readonly AlertPair[];
+  }): Promise<EmailData> {
+    const { scope, period, type } = input;
+    const severities = shownSeverities(await this.deps.settings.getSeverityDisplay());
+    const only = input.only ? new Set(input.only.map(pairKey)) : null;
+    const wanted = <T extends { finding: string; project_id: string }>(rows: T[]) =>
+      only ? rows.filter((r) => only.has(pairKey({ finding: r.finding, projectId: r.project_id }))) : rows;
+
+    const monthly = once(async () => {
+      if (type !== "monthly_report") return null;
+      // "Last month" seen from the month after the period, also when a failed one is sent again much later.
+      const after = period ? new Date(`${addDays(period.to, 1)}T12:00:00Z`) : input.now;
+      const sameMonth = after.toISOString().slice(0, 7) === input.now.toISOString().slice(0, 7);
+      return this.deps.reports.monthlyFor({ scope, accessKey: input.accessKey, now: sameMonth ? input.now : after });
+    });
+    const malicious = once(async () => {
+      if (type === "exploited_vulnerability") return [];
+      const rows = wanted(await this.maliciousRows(scope));
+      // A summary describes what is shipped now; an alert also covers earlier builds.
+      return groupMalicious(type === "malicious_package" ? rows : rows.filter((r) => r.is_current));
+    });
+
+    return {
+      environmentName: scope.name,
+      recipientName: input.recipientName,
+      day: input.day,
+      period,
+      severities,
+      publicUrl: this.deps.publicUrl,
+      generatedAt: input.now,
+      totals: once(async () => {
+        if (!period) return null;
+        if (type === "monthly_report") {
+          const report = (await monthly())?.report;
+          if (!report?.period.hasData) return null;
+          const p = report.period;
+          return {
+            projects: p.projectsAtEnd, open: p.end, introduced: p.added, fixed: p.fixed,
+            exploited: report.exploited.findings, newProjects: report.newProjects.length,
+          };
+        }
+        if (!(await this.recorded(scope, period.to))) return null;
+        const { flow, exploited } = await this.deps.managementReport.summary({ scope, from: period.from, to: period.to });
+        return {
+          projects: flow.projectsAtEnd, open: flow.end, introduced: flow.added, fixed: flow.fixed, exploited,
+          newProjects: flow.newProjectCount,
+        };
+      }),
+      projects: once(async () => {
+        if (!period) return [];
+        const [rows, bad] = await Promise.all([
+          this.deps.managementReport.projectFlows({ scope, from: period.from, to: period.to }),
+          this.maliciousRows(scope),
+        ]);
+        const flagged = new Set(bad.filter((r) => r.is_current).map((r) => r.project_name));
+        return rows.map((r) => ({
+          instanceId: r.instanceId, name: r.name, open: r.open,
+          introduced: sumShown(r.introduced, severities), fixed: sumShown(r.fixed, severities), malicious: flagged.has(r.name),
+        }));
+      }),
+      malicious,
+      exploited: once(async () => (type === "malicious_package" ? [] : groupExploited(wanted(await this.exploitedRows(scope))))),
+      reportPdf: once(async () => {
+        const run = await monthly();
+        if (!run) return null;
+        const { buffer } = await this.deps.reports.pdf(run.id);
+        const slug = scope.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "environment";
+        return { filename: `sbom-report-${slug}-${run.periodLabel}.pdf`, content: buffer, contentType: "application/pdf" };
+      }),
+    };
+  }
+
+  /** Last month's report of the whole environment, for the history. */
+  async fileMonthly(scope: ReadScope, now: Date): Promise<void> {
+    await this.deps.reports.monthlyFor({ scope, accessKey: "all", now });
+  }
+
+  /** Whether the nightly record for that day exists. Without it the figures would be older than the email says. */
+  async recorded(scope: Pick<ReadScope, "id">, day: string): Promise<boolean> {
+    const rows = await this.deps.db.execute<Row<{ n: number }>>(
+      sql`SELECT 1 AS n FROM vuln_snapshot_day WHERE environment_id = ${scope.id}::uuid AND snapshot_on = ${day}::date LIMIT 1`,
+    );
+    return rowsOf(rows).length > 0;
+  }
+
+  /** The problems an alert of this type can be about, as this reader sees them now. */
+  async problems(type: TemplateTypeId, scope: ReadScope): Promise<AlertPair[]> {
+    const rows = type === "malicious_package" ? await this.maliciousRows(scope) : await this.exploitedRows(scope);
+    const pairs = new Map<string, AlertPair>();
+    for (const r of rows) {
+      const pair = { finding: r.finding, projectId: r.project_id };
+      pairs.set(pairKey(pair), pair);
+    }
+    return [...pairs.values()];
+  }
+
+  private async maliciousRows(scope: ReadScope): Promise<MaliciousRow[]> {
+    if (!(await this.deps.settings.getMaliciousSettings()).enabled) return [];
+    const rows = await this.deps.db.execute<Row<MaliciousRow>>(sql`
+      SELECT mp.id AS finding, a.project_id, a.name AS project_name, mp.ecosystem, c.name, c.version,
+             mp.summary, mp.reference_url, bool_or(sc.scan_id = a.latest_scan_id) AS is_current
+      FROM component_malicious cm
+      JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND mp.withdrawn_at IS NULL
+      JOIN component c ON c.id = cm.component_id
+      JOIN scan_component sc ON sc.component_id = cm.component_id
+      JOIN project_instance a ON a.id = sc.instance_id
+      WHERE ${instanceInScope("a", scope)} AND a.status <> 'inactive'
+        AND NOT EXISTS (
+          SELECT 1 FROM malicious_acknowledgement ack
+          WHERE ack.malicious_package_id = mp.id AND (ack.project_id IS NULL OR ack.project_id = a.project_id)
+        )
+      GROUP BY mp.id, a.project_id, a.name, c.name, c.version
+      ORDER BY lower(c.name), c.version, lower(a.name)
+    `);
+    return rowsOf(rows);
+  }
+
+  private async exploitedRows(scope: ReadScope): Promise<ExploitedRow[]> {
+    if (!(await this.deps.settings.vulnScanningEnabled())) return [];
+    const rows = await this.deps.db.execute<Row<ExploitedRow>>(sql`
+      SELECT ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS finding, a.project_id, a.name AS project_name,
+             c.name, c.version, v.severity, v.description, cv.fix_versions AS fixes
+      FROM project_instance a
+      JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
+      JOIN component c ON c.id = sc.component_id
+      JOIN component_vulnerability cv ON cv.component_id = c.id
+      JOIN vulnerability v ON v.id = cv.vulnerability_id AND v.known_exploited
+      WHERE ${instanceInScope("a", scope)} AND a.status <> 'inactive' AND ${NOT_SUPPRESSED}
+      ORDER BY 1, lower(a.name), lower(c.name)
+    `);
+    return rowsOf(rows);
+  }
+}
+
+function groupMalicious(rows: MaliciousRow[]): EmailMaliciousLine[] {
+  // The feed, Xray and the scanners can each report the same package: one entry, every report named.
+  const found = new Map<string, EmailMaliciousLine>();
+  for (const r of rows) {
+    const key = `${r.ecosystem}|${r.name.toLowerCase()}|${r.version ?? ""}`;
+    const line = found.get(key) ?? {
+      reports: [], ecosystem: r.ecosystem, name: r.name, version: r.version, summary: null, referenceUrl: null, projects: [],
+    };
+    found.set(key, line);
+    if (!line.reports.includes(r.finding)) line.reports.push(r.finding);
+    line.summary ??= shorten(r.summary);
+    line.referenceUrl ??= r.reference_url;
+    const project = line.projects.find((p) => p.name === r.project_name);
+    if (project) project.inCurrentBuild ||= r.is_current;
+    else line.projects.push({ name: r.project_name, inCurrentBuild: r.is_current });
+  }
+  const current = (l: EmailMaliciousLine) => Number(l.projects.some((p) => p.inCurrentBuild));
+  for (const l of found.values()) l.projects.sort((a, b) => Number(b.inCurrentBuild) - Number(a.inCurrentBuild));
+  return [...found.values()].sort((a, b) => current(b) - current(a));
+}
+
+const RANK: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, negligible: 1 };
+
+function groupExploited(rows: ExploitedRow[]): EmailExploitedLine[] {
+  const found = new Map<string, EmailExploitedLine>();
+  for (const r of rows) {
+    const line = found.get(r.finding) ?? { id: r.finding, severity: r.severity, summary: null, projects: [] };
+    found.set(r.finding, line);
+    if ((RANK[r.severity] ?? 0) > (RANK[line.severity] ?? 0)) line.severity = r.severity;
+    line.summary ??= shorten(r.description);
+    const same = line.projects.find((p) => p.name === r.project_name && p.packageName === r.name && p.version === r.version);
+    const fix = chooseFix(r.fixes ?? [], r.version);
+    if (same) same.fix ??= fix;
+    else line.projects.push({ name: r.project_name, packageName: r.name, version: r.version, fix });
+  }
+  return [...found.values()].sort((a, b) => (RANK[b.severity] ?? 0) - (RANK[a.severity] ?? 0) || b.projects.length - a.projects.length || a.id.localeCompare(b.id));
+}

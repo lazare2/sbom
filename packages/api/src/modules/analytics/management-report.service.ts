@@ -96,6 +96,62 @@ export class ManagementReportService {
     };
   }
 
+  /** One run of days for an email: the same figures as `report`, without its lists. */
+  async summary(args: { scope: ReadScope; from: string; to: string }): Promise<{
+    flow: ReportPeriodFlow & { newProjectCount: number };
+    exploited: number;
+  }> {
+    const ctx: Ctx = { env: args.scope.id, visible: historyVisible(args.scope, EMPTY_TEAM_FILTER) };
+    const [flow, rows] = await Promise.all([
+      this.flow(ctx, { from: args.from, to: args.to, kind: "range" }),
+      this.deps.db.execute<Row<{ exploited: number; arrived: number }>>(sql`
+        WITH ${presentAt(ctx, "aps", addDays(args.from, -1))},
+             ${presentAt(ctx, "ape", args.to)},
+             ${openAt(ctx, "fe", args.to, "ape")}
+        SELECT (SELECT count(*) FROM fe WHERE known_exploited)::int AS exploited,
+               (SELECT count(*) FROM ape WHERE instance_id NOT IN (SELECT instance_id FROM aps))::int AS arrived
+      `),
+    ]);
+    const r = rowsOf(rows)[0];
+    return { flow: { ...flow, newProjectCount: Number(r?.arrived ?? 0) }, exploited: Number(r?.exploited ?? 0) };
+  }
+
+  /** Every project's own movement in a run of days, counted as `flow` counts the total. */
+  async projectFlows(args: { scope: ReadScope; from: string; to: string }): Promise<
+    Array<{ instanceId: string; name: string; open: SeverityFour; introduced: SeverityFour; fixed: SeverityFour }>
+  > {
+    const ctx: Ctx = { env: args.scope.id, visible: historyVisible(args.scope, EMPTY_TEAM_FILTER) };
+    const startDay = addDays(args.from, -1);
+    const rows = await this.deps.db.execute<
+      Row<{ instance_id: string; name: string; kind: "open" | "introduced" | "fixed" | null; severity: keyof SeverityFour | null; n: number }>
+    >(sql`
+      WITH ${presentAt(ctx, "aps", startDay)},
+           ${presentAt(ctx, "ape", args.to)},
+           ${openAt(ctx, "fs", startDay, "aps")},
+           ${openAt(ctx, "fe", args.to, "ape")},
+      moves AS (
+        SELECT 'open' AS kind, instance_id, severity FROM fe
+        UNION ALL
+        SELECT 'introduced', e.instance_id, e.severity FROM fe e
+        WHERE e.instance_id IN (SELECT instance_id FROM aps)
+          AND NOT EXISTS (SELECT 1 FROM fs x WHERE ${sameFinding("e", "x")})
+        UNION ALL
+        SELECT 'fixed', x.instance_id, x.severity FROM fs x
+        WHERE NOT EXISTS (SELECT 1 FROM fe e WHERE ${sameFinding("e", "x")})
+      )
+      SELECT p.instance_id, p.project_name AS name, m.kind, m.severity, count(m.kind)::int AS n
+      FROM ape p LEFT JOIN moves m ON m.instance_id = p.instance_id
+      GROUP BY p.instance_id, p.project_name, m.kind, m.severity
+    `);
+    const out = new Map<string, { instanceId: string; name: string; open: SeverityFour; introduced: SeverityFour; fixed: SeverityFour }>();
+    for (const r of rowsOf(rows)) {
+      const line = out.get(r.instance_id) ?? { instanceId: r.instance_id, name: r.name, open: zero(), introduced: zero(), fixed: zero() };
+      out.set(r.instance_id, line);
+      if (r.kind && r.severity) line[r.kind][r.severity] += Number(r.n);
+    }
+    return [...out.values()];
+  }
+
   /** One period's movement. */
   async flow(ctx: Ctx, period: ReportPeriodRange): Promise<ReportPeriodFlow> {
     const startDay = addDays(period.from, -1);

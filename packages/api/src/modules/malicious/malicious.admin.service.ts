@@ -187,13 +187,6 @@ export class MaliciousAdminService {
         enabled: { from: before.enabled, to: after.enabled },
         intervalHours: { from: before.intervalHours, to: after.intervalHours },
         feedUrl: { from: before.feedUrl, to: after.feedUrl },
-        alertsEnabled: { from: before.alertsEnabled, to: after.alertsEnabled },
-        // Counts, never addresses. The trail must show the distribution list changed without
-        // becoming a second, unpruned copy of people's email addresses.
-        alertRecipientCount: {
-          from: before.alertRecipients.length,
-          to: after.alertRecipients.length,
-        },
       },
     });
 

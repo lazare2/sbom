@@ -1,7 +1,10 @@
+import { eq } from "drizzle-orm";
 import { leadsAnySquad } from "../squads/leads.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
+  updateProfileSchema,
+  type UserProfile,
   API_TOKEN_MAX_DAYS,
   changePasswordRequestSchema,
   createApiTokenSchema,
@@ -14,6 +17,7 @@ import {
 } from "@sbom/shared";
 import { OidcClient } from "../../services/auth/oidc-client.js";
 import { IdTokenError, safeEquals, verifyIdToken } from "../../services/auth/id-token.js";
+import { user } from "../../db/schema.js";
 import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import { toSessionUser } from "./auth.service.js";
@@ -109,6 +113,27 @@ export async function authRoutes(fastify: FastifyInstance): Promise<void> {
       return reply.send({ message: "Password changed. Other sessions have been signed out." });
     },
   );
+
+  /** My Profile. The address is shown, and changed only by an administrator. */
+  const profileOf = (u: ReturnType<typeof getUser>): UserProfile => ({
+    email: u.email,
+    notificationEmail: u.notificationEmail,
+    dailySummary: !u.dailySummaryOptOut,
+  });
+
+  fastify.get("/profile", { preHandler: fastify.requireSession }, async (request, reply) => {
+    return reply.send(profileOf(getUser(request)));
+  });
+
+  fastify.patch("/profile", { preHandler: fastify.requireSession }, async (request, reply) => {
+    const body = parseOrThrow(updateProfileSchema, request.body, "Body");
+    const [updated] = await fastify.ctx.db
+      .update(user)
+      .set({ dailySummaryOptOut: !body.dailySummary, updatedAt: new Date() })
+      .where(eq(user.id, getUser(request).id))
+      .returning();
+    return reply.send(profileOf(updated!));
+  });
 
   // -------------------------------------------------------------------------
   // Session management

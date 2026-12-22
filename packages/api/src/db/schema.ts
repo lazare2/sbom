@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  check,
   type AnyPgColumn,
   bigint,
   bigserial,
@@ -138,6 +139,15 @@ export const user = pgTable(
      */
     firstName: text("first_name"),
     lastName: text("last_name"),
+    /**
+     * Where automatic emails go. Never filled from `email`, which is only a login name.
+     * `directory`: from the directory's mail attribute, only ever into an empty field.
+     * `manual`: typed by an administrator (also when cleared), so the directory leaves it alone.
+     */
+    notificationEmail: text("notification_email"),
+    notificationEmailSource: text("notification_email_source").$type<"manual" | "directory">(),
+    /** The person's own choice in My Profile. Covers only Daily Summaries sent to them personally. */
+    dailySummaryOptOut: boolean("daily_summary_opt_out").notNull().default(false),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -2344,6 +2354,11 @@ export const reportRun = pgTable(
     sentAt: timestamp("sent_at", { withTimezone: true }),
     recipients: jsonb("recipients"),
     deliveryError: text("delivery_error"),
+    /**
+     * Whose projects the report covers. `all` is the whole environment, as before 0.14.1; anything
+     * else is a hash of the projects one recipient could see when an automatic email was sent.
+     */
+    accessKey: text("access_key").notNull().default("all"),
   },
   (t) => [
     /*
@@ -2356,7 +2371,7 @@ export const reportRun = pgTable(
       twice in a month is a reasonable thing to do.
     */
     uniqueIndex("report_run_monthly_period_key")
-      .on(t.environmentId, t.kind, t.periodStart)
+      .on(t.environmentId, t.kind, t.periodStart, t.accessKey)
       .where(sql`kind = 'monthly'`),
     index("report_run_generated_at_idx").on(t.generatedAt),
   ],
@@ -2675,7 +2690,178 @@ export const maliciousFeedUpdate = pgTable(
   (t) => [index("malicious_feed_update_started_idx").on(t.startedAt.desc())],
 );
 
+// ---------------------------------------------------------------------------
+// Automatic emails
+// ---------------------------------------------------------------------------
+
 /**
+ * What an automatic email says: a subject and an ordered list of blocks.
+ *
+ * The four built-in templates have a `builtin_key`; their null subject and blocks mean "the default
+ * in code", so an improved default reaches everyone who never edited it.
+ */
+export const emailTemplate = pgTable(
+  "email_template",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    builtinKey: text("builtin_key"),
+    /** Template type in the registry: decides the schedule, the data and the blocks allowed. */
+    type: text("type").notNull(),
+    name: text("name").notNull(),
+    /** What it can report on. Only `environment` (exactly one) exists. */
+    scope: text("scope").notNull().default("environment"),
+    subject: text("subject"),
+    blocks: jsonb("blocks"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("email_template_builtin_uniq").on(t.builtinKey),
+    uniqueIndex("email_template_name_lower_uniq").on(sql`lower(${t.name})`),
+  ],
+);
+
+/** One automatic email: a template, exactly one environment, and who receives it. */
+export const automaticEmail = pgTable(
+  "automatic_email",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    templateId: uuid("template_id")
+      .notNull()
+      .references(() => emailTemplate.id, { onDelete: "restrict" }),
+    /** Null once the environment is deleted: the email is then paused, never moved to another. */
+    environmentId: uuid("environment_id").references(() => environment.id, { onDelete: "set null" }),
+    /** The environment's name when last saved, to say which one was deleted. */
+    environmentName: text("environment_name").notNull(),
+    enabled: boolean("enabled").notNull().default(false),
+    usersMode: text("users_mode").$type<"none" | "all" | "selected">().notNull().default("none"),
+    squadsMode: text("squads_mode").$type<"none" | "all" | "selected">().notNull().default("none"),
+    tribesMode: text("tribes_mode").$type<"none" | "all" | "selected">().notNull().default("none"),
+    /** `HH:MM` in the report time zone. Null for alerts, which follow a check. */
+    sendTime: text("send_time"),
+    weekdaysOnly: boolean("weekdays_only").notNull().default(false),
+    skipEmpty: boolean("skip_empty").notNull().default(true),
+    /** Alerts: whether problems that were there when it was switched on are sent too. */
+    includeExisting: boolean("include_existing").notNull().default(true),
+    /** When it was last switched on. Periods due before this are not sent. */
+    enabledAt: timestamp("enabled_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("automatic_email_name_lower_uniq").on(sql`lower(${t.name})`),
+    index("automatic_email_environment_idx").on(t.environmentId),
+    index("automatic_email_template_idx").on(t.templateId),
+  ],
+);
+
+/** The recipients picked one by one, and with "All" the exceptions. Exactly one target per row. */
+export const automaticEmailRecipient = pgTable(
+  "automatic_email_recipient",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    automaticEmailId: uuid("automatic_email_id")
+      .notNull()
+      .references(() => automaticEmail.id, { onDelete: "cascade" }),
+    excluded: boolean("excluded").notNull().default(false),
+    userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
+    squadId: uuid("squad_id").references(() => squad.id, { onDelete: "cascade" }),
+    tribeId: uuid("tribe_id").references(() => tribe.id, { onDelete: "cascade" }),
+    address: text("address"),
+  },
+  (t) => [
+    uniqueIndex("automatic_email_recipient_user_uniq").on(t.automaticEmailId, t.userId),
+    uniqueIndex("automatic_email_recipient_squad_uniq").on(t.automaticEmailId, t.squadId),
+    uniqueIndex("automatic_email_recipient_tribe_uniq").on(t.automaticEmailId, t.tribeId),
+    uniqueIndex("automatic_email_recipient_address_uniq").on(t.automaticEmailId, t.address),
+    check(
+      "automatic_email_recipient_one_target",
+      sql`num_nonnulls(${t.userId}, ${t.squadId}, ${t.tribeId}, ${t.address}) = 1`,
+    ),
+  ],
+);
+
+/**
+ * One message to one recipient: the queue and the History tab.
+ *
+ * The unique index is the guarantee against duplicates: one row per email, recipient and period,
+ * whatever restarts or overlapping runs do. Kept 180 days, without the text that was sent.
+ */
+export const automaticEmailMessage = pgTable(
+  "automatic_email_message",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    automaticEmailId: uuid("automatic_email_id").references(() => automaticEmail.id, { onDelete: "set null" }),
+    /** Names as they were, so history stays readable after a rename or deletion. */
+    emailName: text("email_name").notNull(),
+    templateName: text("template_name").notNull(),
+    environmentId: uuid("environment_id"),
+    environmentName: text("environment_name").notNull(),
+    /** `user:<id>`, `squad:<id>`, `tribe:<id>` or `address:<address>`. */
+    recipientKey: text("recipient_key").notNull(),
+    recipientName: text("recipient_name").notNull(),
+    address: text("address"),
+    /** `2026-11`, `2026-12-21`, or `alert:<id>` for one round of alerts. */
+    periodKey: text("period_key").notNull(),
+    /** First and last day covered. Null for alerts. */
+    periodFrom: date("period_from", { mode: "string" }),
+    periodTo: date("period_to", { mode: "string" }),
+    /**
+     * `sending` left behind by a crash becomes `unsure`: it may have been sent, so it is not
+     * repeated by itself.
+     */
+    status: text("status")
+      .$type<"queued" | "sending" | "sent" | "skipped" | "failed" | "cancelled" | "unsure">()
+      .notNull()
+      .default("queued"),
+    /** Why it was skipped, cancelled or failed. */
+    reason: text("reason"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    /** Not tried again after this: a daily email is only useful on its day. */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    /** Alerts: the finding and project pairs this message is about. */
+    findings: jsonb("findings").$type<Array<{ finding: string; projectId: string }>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("automatic_email_message_period_uniq").on(t.automaticEmailId, t.recipientKey, t.periodKey),
+    index("automatic_email_message_due_idx").on(t.nextAttemptAt).where(sql`${t.status} = 'queued'`),
+    index("automatic_email_message_created_idx").on(t.createdAt.desc()),
+  ],
+);
+
+/**
+ * Problems each recipient was already told about, per project. Kept for good: a problem that is
+ * fixed and comes back is not a second alert. The finding is an advisory or a malicious report id.
+ */
+export const automaticEmailAlertSent = pgTable(
+  "automatic_email_alert_sent",
+  {
+    automaticEmailId: uuid("automatic_email_id")
+      .notNull()
+      .references(() => automaticEmail.id, { onDelete: "cascade" }),
+    recipientKey: text("recipient_key").notNull(),
+    finding: text("finding").notNull(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: "automatic_email_alert_sent_pkey",
+      columns: [t.automaticEmailId, t.recipientKey, t.finding, t.projectId],
+    }),
+  ],
+);
+
+/**
+ * No longer written: 0.14.1 copied it into `automatic_email_alert_sent`. Kept as a record.
+ *
  * Findings already announced by email, so an alert is sent once rather than every sweep.
  *
  * A row per report and project rather than per report: a package spreading to a second

@@ -315,6 +315,7 @@ export class LdapConnector implements DirectoryConnector {
       name: text(entry, "displayName") ?? text(entry, "cn"),
       enabled: !isDisabled(text(entry, "userAccountControl")),
       login: text(entry, "sAMAccountName"),
+      mail: text(entry, "mail")?.trim() || null,
     };
   }
 
@@ -324,7 +325,7 @@ export class LdapConnector implements DirectoryConnector {
     "cn",
     "userAccountControl",
     "sAMAccountName",
-    this.conn.emailAttribute,
+    ...new Set(["mail", this.conn.emailAttribute]),
   ];
   private readonly groupAttributes = ["objectGUID", "cn", "description"];
 

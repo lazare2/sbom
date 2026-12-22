@@ -802,11 +802,10 @@ credentials.
 
 ### Alerts
 
-Off by default. When enabled, an email goes to a configured list as soon as a finding appears, once
-per package per project - a package reaching a *second* project is news; the same pair
-re-detected every sweep is not. It reuses the SMTP relay configured for the monthly report, with its
-own recipient list, because the people who want a management summary monthly are rarely the people
-who should be interrupted for this.
+Sent by a *Malicious Package* [automatic email](features.md#automatic-emails), once per package,
+project and recipient: a package reaching a *second* project is news, the same pair found again is
+not. *Exploited Vulnerability* does the same for vulnerabilities known to be used in real attacks.
+Alerts wait for a running check to finish (at most half an hour), so what it finds is one email.
 
 ### What this is not
 

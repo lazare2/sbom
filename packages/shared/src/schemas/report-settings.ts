@@ -254,6 +254,16 @@ export const reportSettingsFieldsSchema = z.object({
   bodyTemplate: z.string().min(1).max(10_000),
 });
 
+/** What the Mail Server page saves. Recipients, schedule and text moved to Automatic Emails in 0.14.1. */
+export const mailServerSettingsSchema = reportSettingsFieldsSchema.pick({
+  smtpHost: true,
+  smtpPort: true,
+  smtpEncryption: true,
+  smtpFrom: true,
+  timeZone: true,
+});
+export type MailServerSettings = z.infer<typeof mailServerSettingsSchema>;
+
 export const updateReportSettingsSchema = reportSettingsFieldsSchema.superRefine(
   (value, ctx) => {
     if (!value.enabled) return;

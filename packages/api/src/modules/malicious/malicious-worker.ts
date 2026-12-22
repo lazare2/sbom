@@ -1,6 +1,5 @@
 import type { Logger } from "../ingestion/ingestion.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import type { MaliciousAlertService } from "./malicious-alert.service.js";
 import type { MaliciousFeedService } from "./malicious-feed.service.js";
 import type { MaliciousMatchService } from "./malicious-match.service.js";
 import type { ScannerMaliciousService } from "./scanner-malicious.service.js";
@@ -59,7 +58,6 @@ export class MaliciousWorker {
       settings: SettingsService;
       feed: MaliciousFeedService;
       match: MaliciousMatchService;
-      alerts: MaliciousAlertService;
       xray: XrayMaliciousService;
       scanner: ScannerMaliciousService;
       logger: Logger;
@@ -100,6 +98,11 @@ export class MaliciousWorker {
     if (this.ingestTimer) clearTimeout(this.ingestTimer);
     this.timer = null;
     this.ingestTimer = null;
+  }
+
+  /** A check is under way. Alerts wait for it, so everything it finds is in one email. */
+  get isChecking(): boolean {
+    return this.ticking || this.deps.match.isRunning;
   }
 
   /** Called after an SBOM lands. Debounced, so a burst of builds produces one sweep. */
@@ -171,7 +174,6 @@ export class MaliciousWorker {
 
       const snapshot = await this.deps.feed.snapshot();
       if (!snapshot.builtAt) {
-        await this.deps.alerts.dispatch();
         return;
       }
       const reportsBefore = snapshot.builtAt.getTime();
@@ -190,10 +192,6 @@ export class MaliciousWorker {
       if (forced !== null || reportsBefore !== (await this.deps.feed.snapshot()).builtAt?.getTime()) {
         moved = (await this.scannerRun()) || moved;
       }
-
-      // Always attempted, even when this tick swept nothing: a previous send may have failed
-      // against a relay that is now back, and those findings are still unannounced.
-      await this.deps.alerts.dispatch();
     } catch (err) {
       this.deps.logger.warn(
         { err: err instanceof Error ? err.message : String(err) },

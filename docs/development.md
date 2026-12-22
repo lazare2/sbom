@@ -49,6 +49,7 @@ database `sbom`, then run `npm run db:migrate`, `npm run db:seed` and
 |---|---|---|
 | `npm run typecheck` | nothing | Types in all three packages |
 | `npm test` | nothing | Over 1,000 unit tests, no database |
+| `npm run test:integration --workspace=@sbom/api` | `TEST_DATABASE_URL`, a PostgreSQL server | Automatic emails against a real database: access, no duplicates, retries, moving old settings. Makes and drops its own databases |
 | `npm run smoke` | a running API | About 300 checks of the whole API; cleans up after itself |
 | `npm run ui:drive` | API and web running | Opens every page in a real browser and fails on any error; pictures go to `var/ui-shots` |
 | `scripts/upgrade-rehearsal.ps1` | Docker, an earlier bundle | Upgrades a throwaway installation and proves no data is lost |

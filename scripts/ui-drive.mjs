@@ -1347,7 +1347,7 @@ log("21c. admin panel, monthly report");
 await page.goto(`${BASE}/admin/reports`, { waitUntil: "networkidle" });
 await page.waitForTimeout(800);
 await expectText("Generate a report");
-await expectText("Scheduled delivery");
+await expectText("Monthly delivery");
 await expectText("Report history");
 
 // The mail server has its own page (Email), so this tab must not still carry the form.
@@ -1355,20 +1355,6 @@ if ((await page.getByLabel("Mail server").count()) > 0) {
   problems.push("the mail server field is still on the report tab");
 } else {
   log("  OK   delivery settings are no longer duplicated on the report tab");
-}
-
-/*
-  The switch cannot be turned on before a relay and recipients exist. Asserted because the
-  server rejects a half-configured object outright, so an enabled-looking checkbox here
-  would fail with a validation error the reader has no way to interpret.
-*/
-const scheduleToggle = page.getByRole("checkbox", {
-  name: /Send the report automatically|sent on the first working day/,
-});
-if (await scheduleToggle.isEnabled()) {
-  log("  NOTE delivery is already configured on this estate, so the switch is available");
-} else {
-  log("  OK   scheduled delivery cannot be switched on until a relay is configured");
 }
 
 await page.getByRole("button", { name: "Generate now" }).click();
@@ -1441,6 +1427,25 @@ if (restoredHost !== originalHost) {
   log("  OK   the rejected value was not saved");
 }
 await shot("admin-email");
+
+// Automatic emails: the three tabs, the form and the editor. Nothing is saved or sent.
+log("21c-2. automatic emails");
+await page.goto(`${BASE}/admin/automatic-emails`, { waitUntil: "networkidle" });
+await page.getByRole("button", { name: "Create Automatic Email" }).click();
+await expectText("Other addresses");
+await shot("admin-automatic-emails-form");
+await page.keyboard.press("Escape");
+await page.getByRole("link", { name: "Templates", exact: true }).or(page.getByRole("tab", { name: "Templates" })).or(page.getByRole("button", { name: "Templates", exact: true })).first().click();
+await expectText("Exploited Vulnerability");
+await expectText("Malicious Package");
+await shot("admin-automatic-emails-templates");
+await page.getByRole("link", { name: "History", exact: true }).or(page.getByRole("tab", { name: "History" })).or(page.getByRole("button", { name: "History", exact: true })).first().click();
+await expectText("All results");
+await shot("admin-automatic-emails-history");
+await page.goto(`${BASE}/profile`, { waitUntil: "networkidle" });
+await expectText("Notification email");
+await page.goto(`${BASE}/admin/email`, { waitUntil: "networkidle" });
+await page.waitForTimeout(600);
 
 /*
   21d. A relay that cannot be reached must be reported as a relay problem.

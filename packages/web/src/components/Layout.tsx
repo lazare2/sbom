@@ -18,6 +18,7 @@ const CORE_NAV: NavItem[] = [
   { to: "/projects", label: "Projects", end: false, section: "estate" },
   { to: "/search", label: "Package Search", end: false, section: "estate" },
   { to: "/api-access", label: "API Tokens", end: false, section: "you" },
+  { to: "/profile", label: "My Profile", end: false, section: "you" },
 ];
 
 const SECTION_TITLES: Record<NavSection, string> = {
@@ -49,7 +50,7 @@ const AREA_KEY = "sbom.area";
  * area they were opened from (its switch, its folded menu), since their address cannot say it.
  */
 function isShared(pathname: string): boolean {
-  return ["/admin", "/api-access", "/change-password"].some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  return ["/admin", "/api-access", "/profile", "/change-password"].some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
 function readArea(): string | null {
@@ -306,9 +307,9 @@ export function Layout() {
               <>
                 <span className="hidden items-center gap-2 sm:flex">
                   <NavLink
-                    to="/change-password"
+                    to="/profile"
                     className="text-xs text-text-muted hover:text-text-base hover:underline"
-                    title="Change your password"
+                    title="My Profile"
                   >
                     {user.email}
                   </NavLink>

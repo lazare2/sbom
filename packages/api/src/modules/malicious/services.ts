@@ -4,7 +4,6 @@ import type { Database } from "../../db/client.js";
 import type { AuditService } from "../admin/audit.service.js";
 import type { Mailer } from "../reports/mailer.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { MaliciousAlertService } from "./malicious-alert.service.js";
 import { MaliciousAdminService } from "./malicious.admin.service.js";
 import { MaliciousFeedService } from "./malicious-feed.service.js";
 import { MaliciousMatchService } from "./malicious-match.service.js";
@@ -38,13 +37,6 @@ export function buildMaliciousServices(deps: {
   const xrayMalicious = new XrayMaliciousService({ db, settings, logger, caDir: config.GRYPE_DB_CA_DIR || null });
   const maliciousMatch = new MaliciousMatchService({ db, logger });
   const scannerMalicious = new ScannerMaliciousService({ db, settings, logger });
-  const maliciousAlerts = new MaliciousAlertService({
-    db,
-    settings,
-    mailer,
-    logger,
-    publicUrl: config.PUBLIC_URL,
-  });
   const malicious = new MaliciousService({
     db,
     settings,
@@ -57,7 +49,6 @@ export function buildMaliciousServices(deps: {
     settings,
     feed: maliciousFeed,
     match: maliciousMatch,
-    alerts: maliciousAlerts,
     xray: xrayMalicious,
     scanner: scannerMalicious,
     logger,
@@ -71,5 +62,5 @@ export function buildMaliciousServices(deps: {
     worker: maliciousWorker,
   });
 
-  return { maliciousFeed, maliciousMatch, maliciousAlerts, malicious, maliciousWorker, adminMalicious, xrayMalicious };
+  return { maliciousFeed, maliciousMatch, malicious, maliciousWorker, adminMalicious, xrayMalicious };
 }

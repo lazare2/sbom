@@ -68,11 +68,10 @@ import type {
   PlatformSettings,
   AttentionSettings,
   ReportRunSummary,
-  ReportSettings,
+  MailServerSettings,
   SmtpConnection,
   SmtpDiagnosis,
   UpdatePlatformSettings,
-  UpdateReportSettings,
   CreateSquad,
   CreateTribe,
   SetSquadAccess,
@@ -977,7 +976,7 @@ export function useUpdateAttentionSettings() {
 }
 
 /**
- * Saves report delivery settings.
+ * Saves the mail server.
  *
  * A full replace rather than a patch: the form edits every field at once, and a partial
  * update would let two administrators with the page open overwrite each other's changes one
@@ -986,8 +985,8 @@ export function useUpdateAttentionSettings() {
 export function useUpdateReportSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: UpdateReportSettings) =>
-      api.put<ReportSettings>("/admin/reports/settings", body),
+    mutationFn: (body: MailServerSettings) =>
+      api.put<MailServerSettings>("/admin/reports/settings", body),
     onSuccess: (result) => {
       qc.setQueryData(queryKeys.reportSettings, result);
     },
@@ -1029,19 +1028,6 @@ export function useGenerateReport() {
   return useMutation({
     mutationFn: (kind: "monthly" | "adhoc") =>
       api.post<{ run: ReportRunSummary; alreadyExisted: boolean }>("/admin/reports", { kind }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.reportRuns });
-    },
-  });
-}
-
-export function useSendReport() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      api.post<{ sent: boolean; recipients: string[]; error?: string }>(
-        `/admin/reports/${id}/send`,
-      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.reportRuns });
     },

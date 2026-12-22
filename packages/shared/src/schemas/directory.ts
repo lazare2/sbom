@@ -198,6 +198,8 @@ export interface DirectoryPerson {
   enabled: boolean;
   /** The Windows sign-in name (AD: sAMAccountName), when read. */
   login?: string | null;
+  /** The `mail` attribute, whichever attribute accounts are matched on. Only this is a real mailbox. */
+  mail?: string | null;
 }
 
 // ---------------------------------------------------------------------------------------------

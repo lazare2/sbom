@@ -32,6 +32,7 @@ import {
   type XraySettings,
   XRAY_PARALLEL_LIMITS,
   type PlatformSettings,
+  type MailServerSettings,
   type ReportSettings,
   type SquadSettings,
 } from "@sbom/shared";
@@ -149,8 +150,6 @@ export const DEFAULT_MALICIOUS_SETTINGS: MaliciousSettings = {
   enabled: false,
   intervalHours: 6,
   feedUrl: MALICIOUS_DEFAULT_FEED_URL,
-  alertsEnabled: false,
-  alertRecipients: [],
 };
 
 /** The stored shape. `tokenEnvelope` is ciphertext and never leaves this service as-is. */
@@ -572,28 +571,14 @@ export class SettingsService {
     return value;
   }
 
-  /**
-   * Whether the platform has everything it needs to actually send.
-   *
-   * Separate from `enabled` because they answer different questions: `enabled` is the
-   * administrator's intent, this is whether that intent can be carried out. The scheduler
-   * needs both, and the admin page needs to be able to explain which one is missing.
-   */
-  async reportDeliveryConfigured(): Promise<boolean> {
-    const settings = await this.getReportSettings();
-    return (
-      settings.enabled &&
-      settings.smtpHost.length > 0 &&
-      settings.smtpFrom.length > 0 &&
-      settings.recipients.length > 0
-    );
-  }
-
-  async updateReportSettings(
-    next: ReportSettings,
+  /** Saves the mail server and time zone. The monthly report's earlier recipients and text stay stored beside them. */
+  async updateMailServer(
+    mail: MailServerSettings,
     actor: Actor | null,
   ): Promise<{ before: ReportSettings; after: ReportSettings }> {
+    this.reportCache = null;
     const before = await this.getReportSettings();
+    const next = { ...before, ...mail };
 
     await this.deps.db
       .insert(setting)

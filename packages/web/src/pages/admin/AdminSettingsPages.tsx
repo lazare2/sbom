@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
-  REPORT_RECIPIENT_LIMIT,
-  REPORT_TEMPLATE_PLACEHOLDERS,
   STALE_THRESHOLD_MAX_DAYS,
   STALE_THRESHOLD_MIN_DAYS,
   SMTP_PRESETS,
@@ -10,7 +8,7 @@ import {
   VULN_DB_INTERVAL_MIN_HOURS,
   smtpEncryptions,
   smtpPairingWarning,
-  type ReportSettings,
+  type MailServerSettings,
   type SmtpConnection,
   type SmtpDiagnosis,
   type SmtpEncryption,
@@ -42,7 +40,6 @@ import {
   FormRow,
   LoadingBlock,
   Select,
-  Textarea,
   TextInput,
 } from "../../components/ui.tsx";
 import { formatNumber } from "../../lib/format.ts";
@@ -53,8 +50,8 @@ import { formatNumber } from "../../lib/format.ts";
  * What used to be one Configuration page is split by subject, so each setting sits where an
  * administrator looks for it: Fix Rules (target dates, needs attention, severities shown),
  * Email (the mail server), Maintenance (one-off repairs). The stale threshold sits on
- * Projects, the database interval on Vulnerability Scanning, and the report's recipients and
- * message on Monthly Report. Every card still saves on its own.
+ * Projects, the database interval on Vulnerability Scanning, and who receives emails on
+ * Automatic Emails. Every card still saves on its own.
  */
 export function AdminFixRulesPage() {
   return (
@@ -69,7 +66,7 @@ export function AdminFixRulesPage() {
 export function AdminEmailPage() {
   return (
     <div className="space-y-4">
-      <ReportDeliveryCard part="email" />
+      <MailServerCard />
     </div>
   );
 }
@@ -337,7 +334,7 @@ export function VulnIntervalCard() {
 }
 
 // ---------------------------------------------------------------------------
-// monthly report delivery
+// mail server
 // ---------------------------------------------------------------------------
 
 const ENCRYPTION_LABELS: Record<SmtpEncryption, string> = {
@@ -352,35 +349,21 @@ const ENCRYPTION_HINTS: Record<SmtpEncryption, string> = {
   tls: "Always encrypted. The relay's certificate must be trusted and match its name.",
 };
 
-/** Recipients are edited as one address per line, which is how people paste a list. */
-function parseRecipients(text: string): string[] {
-  return text
-    .split(/[\n,;]+/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-}
-
-/**
- * The monthly report's delivery settings, in two parts that save one settings object: `email`
- * is the mail server and its tests (Admin, Email), `report` is when it is sent, to whom and
- * what it says (Admin, Monthly Report). Each part sends the other's saved values unchanged.
- */
-export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
+/** The mail server and time zone that automatic emails use, with its tests. */
+function MailServerCard() {
   const query = useReportSettings();
   const update = useUpdateReportSettings();
   const test = useTestReportEmail();
 
   const verify = useVerifySmtp();
 
-  const [form, setForm] = useState<ReportSettings | null>(null);
-  const [recipientText, setRecipientText] = useState("");
+  const [form, setForm] = useState<MailServerSettings | null>(null);
   const [portText, setPortText] = useState("25");
   const [testAddress, setTestAddress] = useState("");
 
   useEffect(() => {
     if (query.data) {
       setForm(query.data);
-      setRecipientText(query.data.recipients.join("\n"));
       setPortText(String(query.data.smtpPort));
     }
   }, [query.data]);
@@ -401,11 +384,9 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
   }
   if (!form) return null;
 
-  const recipients = parseRecipients(recipientText);
-  const set = <K extends keyof ReportSettings>(key: K, value: ReportSettings[K]) =>
+  const set = <K extends keyof MailServerSettings>(key: K, value: MailServerSettings[K]) =>
     setForm({ ...form, [key]: value });
 
-  const tooMany = recipients.length > REPORT_RECIPIENT_LIMIT;
   const parsedPort = Number(portText.trim());
   const port = Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 0;
 
@@ -444,34 +425,20 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
   return (
     <Card>
       <CardHeader
-        title={part === "email" ? "Mail Server" : "Delivery"}
-        subtitle={
-          part === "email"
-            ? "Sends the monthly report and malicious package alerts."
-            : "When the report is sent, to whom, and what the email says."
-        }
+        title="Mail Server"
+        subtitle="Sends the automatic emails: monthly reports, daily summaries and alerts."
       />
       <div className="space-y-4 p-4">
-        {/*
-          `enabled` is not edited here -- it stays on the report tab beside the history that
-          shows whether delivery is working. It rides along in the saved object untouched,
-          which is why the form is seeded from the server rather than field by field.
-        */}
-        {part === "report" ? (
-          <p className="text-xs text-text-muted">
-            The report is sent on the first working day of each month, at the hour below,
-            covering the month that has just finished. Weekends are skipped. The mail server is
-            set under{" "}
-            <Link to="/admin/email" className="text-accent hover:underline">
-              Email
-            </Link>
-            .
-          </p>
-        ) : null}
+        <p className="text-xs text-text-muted">
+          Who receives what is set under{" "}
+          <Link to="/admin/automatic-emails" className="text-accent hover:underline">
+            Automatic Emails
+          </Link>
+          .
+        </p>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          {part === "email" ? (
-            <>
+          <>
               {/*
                 Port and encryption are one decision wearing two controls, and getting the pair
                 wrong is the failure that looks least like a configuration mistake: the
@@ -567,7 +534,7 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
               <FormRow
                 label="From address"
                 htmlFor="smtp-from"
-                hint="The address the report appears to come from."
+                hint="The address emails appear to come from."
                 error={fieldError("smtpFrom")}
               >
                 <TextInput
@@ -577,14 +544,11 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
                   placeholder="sbom-platform@example.org"
                 />
               </FormRow>
-            </>
-          ) : null}
-          {part === "report" ? (
-            <>
               <FormRow
                 label="Time zone"
                 htmlFor="report-tz"
-                hint="Decides both the reporting month and the hour it is sent."
+                error={fieldError("timeZone")}
+                hint="For the times emails are sent at, and for where a day or month begins."
               >
                 <TextInput
                   id="report-tz"
@@ -593,90 +557,19 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
                   placeholder="Asia/Tbilisi"
                 />
               </FormRow>
-              <FormRow label="Send at (hour, 24h)" htmlFor="report-hour">
-                <TextInput
-                  id="report-hour"
-                  value={String(form.sendHour)}
-                  onChange={(value) => set("sendHour", Number(value) || 0)}
-                  placeholder="9"
-                />
-              </FormRow>
-            </>
-          ) : null}
+          </>
         </div>
 
-        {part === "report" ? (
-          <>
-            <FormRow
-              label="Recipients"
-              htmlFor="report-recipients"
-              hint={`One address per line. ${recipients.length} of ${REPORT_RECIPIENT_LIMIT} used.`}
-              error={
-                tooMany ? `At most ${REPORT_RECIPIENT_LIMIT} recipients.` : fieldError("recipients")
-              }
-            >
-              <Textarea
-                id="report-recipients"
-                rows={4}
-                value={recipientText}
-                onChange={setRecipientText}
-                placeholder={"management@example.org\nsecurity@example.org"}
-              />
-            </FormRow>
-
-          </>
-        ) : null}
         {/*
           No password field, and the absence is stated rather than left as a gap someone
           later "fixes". A secret held in this table would be readable by every administrator
           and written to the audit log the moment it changed.
         */}
-        {part === "email" ? (
-          <>
             <p className="text-xs text-text-faint">
-              There is no username or password: the report is sent through a relay that accepts
+              There is no username or password: mail is sent through a relay that accepts
               mail from this server without authenticating it. If your relay requires credentials,
               they belong in the deployment environment rather than on this page.
             </p>
-          </>
-        ) : null}
-        {part === "report" ? (
-          <>
-            <div className="space-y-3 border-t border-border-base pt-4">
-              <FormRow label="Email subject" htmlFor="report-subject">
-                <TextInput
-                  id="report-subject"
-                  value={form.subjectTemplate}
-                  onChange={(value) => set("subjectTemplate", value)}
-                />
-              </FormRow>
-              <FormRow
-                label="Email body"
-                htmlFor="report-body"
-                hint="Plain text. The report itself is attached as a PDF."
-              >
-                <Textarea
-                  id="report-body"
-                  rows={10}
-                  value={form.bodyTemplate}
-                  onChange={(value) => set("bodyTemplate", value)}
-                />
-              </FormRow>
-              <div className="text-xs text-text-faint">
-                Available placeholders:{" "}
-                {REPORT_TEMPLATE_PLACEHOLDERS.map((placeholder, index) => (
-                  <span key={placeholder}>
-                    {index > 0 ? ", " : ""}
-                    <code className="rounded bg-bg-subtle px-1 py-0.5 text-[11px]">{placeholder}</code>
-                  </span>
-                ))}
-                . Anything else is left exactly as typed, so a misspelled placeholder shows up in
-                the email rather than disappearing.
-              </div>
-            </div>
-
-          </>
-        ) : null}
         {/*
           Two tests, and the order is the point. Checking the connection costs nobody an
           email, and it catches every failure except a refused recipient - so it is the one
@@ -691,14 +584,12 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
             <Button
               variant="primary"
               size="sm"
-              disabled={update.isPending || (part === "report" && tooMany)}
-              onClick={() => update.mutate({ ...form, smtpPort: port, recipients })}
+              disabled={update.isPending}
+              onClick={() => update.mutate({ ...form, smtpPort: port })}
             >
-              {update.isPending ? "Saving…" : part === "email" ? "Save mail server" : "Save delivery settings"}
+              {update.isPending ? "Saving…" : "Save mail server"}
             </Button>
 
-            {part === "email" ? (
-              <>
                 <Button
                   size="sm"
                   disabled={!testable || testing}
@@ -714,12 +605,8 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
                 >
                   {verify.isPending ? "Checking…" : "Test connection"}
                 </Button>
-              </>
-            ) : null}
           </div>
 
-          {part === "email" ? (
-            <>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs text-text-faint">Send a test message to:</span>
                 <div className="w-64">
@@ -743,8 +630,6 @@ export function ReportDeliveryCard({ part }: { part: "email" | "report" }) {
               </div>
 
               <SmtpResult diagnosis={diagnosis} />
-            </>
-          ) : null}
         </div>
 
         {/*

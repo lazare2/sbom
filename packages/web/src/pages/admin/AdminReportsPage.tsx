@@ -1,18 +1,16 @@
 import { ExportTableButton, exportDate, exportList } from "../../components/ExportTable.tsx";
 import { Link } from "react-router";
 import type { ReportRunSummary } from "@sbom/shared";
-import { useReportRuns, useReportSettings } from "../../lib/queries.ts";
-import { useGenerateReport, useSendReport, useUpdateReportSettings } from "../../lib/mutations.ts";
+import { useReportRuns } from "../../lib/queries.ts";
+import { useGenerateReport } from "../../lib/mutations.ts";
 import {
   Badge,
   Button,
   Card,
   CardHeader,
-  Checkbox,
   EmptyState,
   ErrorBanner,
   LoadingBlock,
-  Mono,
   Table,
   TableWrap,
   Td,
@@ -20,11 +18,9 @@ import {
   Tr,
 } from "../../components/ui.tsx";
 import { formatDateTime } from "../../lib/format.ts";
-import { ReportDeliveryCard } from "./AdminSettingsPages.tsx";
 
 /**
- * The monthly management report: produce one now, configure who receives it, and see what
- * was sent.
+ * The monthly management report: produce one now, and see what was sent.
  *
  * The history table is the part that matters most and is easiest to leave out. A report that
  * goes to management every month is a record of what management was told, and an
@@ -35,8 +31,7 @@ export function AdminReportsPage() {
   return (
     <div className="space-y-4">
       <GenerateCard />
-      <ScheduleCard />
-      <ReportDeliveryCard part="report" />
+      <DeliveryNote />
       <HistoryCard />
     </div>
   );
@@ -48,7 +43,6 @@ export function AdminReportsPage() {
 
 function GenerateCard() {
   const generate = useGenerateReport();
-  const settings = useReportSettings();
 
   return (
     <Card>
@@ -85,114 +79,23 @@ function GenerateCard() {
           ) : null}
         </div>
         {generate.error ? <ErrorBanner error={generate.error} /> : null}
-        {settings.data && !settings.data.enabled ? (
-          <p className="text-xs text-text-faint">
-            Scheduled monthly delivery is currently off. Reports generated here are still
-            stored and can be downloaded below.
-          </p>
-        ) : null}
       </div>
     </Card>
   );
 }
 
-// ---------------------------------------------------------------------------
-// scheduled delivery
-// ---------------------------------------------------------------------------
-
-/**
- * The master switch, kept here rather than with the relay settings it depends on.
- *
- * This is the one report control an administrator flips while looking at something: the
- * history below is the evidence that delivery is actually working, and a switch separated
- * from its evidence is a switch nobody trusts.
- *
- * It cannot be turned on until a relay, a sender and at least one recipient exist, because
- * the server rejects a half-configured object and a checkbox that fails with a validation
- * error is worse than one that explains why it is unavailable.
- */
-function ScheduleCard() {
-  const query = useReportSettings();
-  const update = useUpdateReportSettings();
-  const settings = query.data;
-
-  if (query.isLoading) {
-    return (
-      <Card>
-        <LoadingBlock />
-      </Card>
-    );
-  }
-  if (query.error) {
-    return (
-      <Card>
-        <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />
-      </Card>
-    );
-  }
-  if (!settings) return null;
-
-  const configured =
-    settings.smtpHost.length > 0 &&
-    settings.smtpFrom.length > 0 &&
-    settings.recipients.length > 0;
-
+/** Recipients, text and schedule moved to Automatic Emails in 0.14.1. */
+function DeliveryNote() {
   return (
     <Card>
-      <CardHeader
-        title="Scheduled Delivery"
-        subtitle="Whether the report is emailed automatically each month."
-      />
-      <div className="space-y-3 p-4">
-        <Checkbox
-          checked={settings.enabled}
-          onChange={(enabled) => update.mutate({ ...settings, enabled })}
-          label={
-            settings.enabled
-              ? "On - sent on the first working day of each month"
-              : "Send the report automatically each month"
-          }
-          disabled={!configured || update.isPending}
-        />
-
-        {configured ? (
-          <p className="text-xs text-text-muted">
-            Sent to {settings.recipients.length}{" "}
-            {settings.recipients.length === 1 ? "recipient" : "recipients"} at{" "}
-            {String(settings.sendHour).padStart(2, "0")}:00 {settings.timeZone}, through{" "}
-            <Mono>{settings.smtpHost}</Mono>. Weekends are skipped, and the same month cannot
-            be sent twice.{" "}
-            <Link to="/admin/email" className="text-accent hover:underline">
-              Mail server
-            </Link>
-          </p>
-        ) : (
-          /*
-            Names the missing piece rather than saying "not configured". An administrator
-            who has set the relay but no recipients should not have to guess which half is
-            outstanding.
-          */
-          <p className="text-xs text-text-muted">
-            Scheduled sending needs a mail server, a sender address and at least one
-            recipient. Missing:{" "}
-            {[
-              settings.smtpHost.length === 0 ? "mail server" : null,
-              settings.smtpFrom.length === 0 ? "sender address" : null,
-              settings.recipients.length === 0 ? "recipients" : null,
-            ]
-              .filter(Boolean)
-              .join(", ")}
-            .{" "}
-            The mail server is set under{" "}
-            <Link to="/admin/email" className="text-accent hover:underline">
-              Email
-            </Link>
-            , the recipients below.
-          </p>
-        )}
-
-        {update.error ? <ErrorBanner error={update.error} /> : null}
-      </div>
+      <CardHeader title="Monthly Delivery" />
+      <p className="p-4 text-sm text-text-muted">
+        Who receives the monthly report, when, and what the email says is set under{" "}
+        <Link to="/admin/automatic-emails" className="text-accent hover:underline">
+          Automatic Emails
+        </Link>
+        .
+      </p>
     </Card>
   );
 }
@@ -203,14 +106,13 @@ function ScheduleCard() {
 
 function HistoryCard() {
   const query = useReportRuns();
-  const send = useSendReport();
   const items = query.data?.items ?? [];
 
   return (
     <Card>
       <CardHeader
         title="Report History"
-        subtitle="Every report produced, and whether it reached its recipients."
+        subtitle="Every report of the whole environment, and whether it was sent. Reports limited to what one recipient may see are only sent, not listed."
         actions={
           <ExportTableButton
             title="Report history"
@@ -299,15 +201,6 @@ function HistoryCard() {
                       >
                         PDF
                       </a>
-                      {run.sentAt ? null : (
-                        <Button
-                          size="sm"
-                          disabled={send.isPending}
-                          onClick={() => send.mutate(run.id)}
-                        >
-                          Send
-                        </Button>
-                      )}
                     </div>
                   </Td>
                 </Tr>
@@ -316,11 +209,6 @@ function HistoryCard() {
           </Table>
         </TableWrap>
       )}
-      {send.error ? (
-        <div className="p-4">
-          <ErrorBanner error={send.error} />
-        </div>
-      ) : null}
     </Card>
   );
 }

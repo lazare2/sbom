@@ -457,9 +457,6 @@ export interface MaliciousSettings {
   intervalHours: number;
   /** Where the feed is fetched from. Overridable so an air-gapped site can host a mirror. */
   feedUrl: string;
-  /** Email alerting for newly discovered findings. */
-  alertsEnabled: boolean;
-  alertRecipients: string[];
 }
 
 export const MALICIOUS_DEFAULT_FEED_URL =
@@ -471,8 +468,6 @@ export const updateMaliciousSettingsSchema = z
     enabled: z.boolean().optional(),
     intervalHours: z.coerce.number().int().min(1).max(24 * 30).optional(),
     feedUrl: z.string().trim().url().max(2048).optional(),
-    alertsEnabled: z.boolean().optional(),
-    alertRecipients: z.array(z.string().trim().email().max(320)).max(50).optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), {
     message: "provide at least one field",

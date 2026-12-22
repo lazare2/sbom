@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { ExportTableButton, exportDate } from "../../components/ExportTable.tsx";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -78,7 +79,6 @@ export function AdminMaliciousPage() {
 
   const [intervalHours, setIntervalHours] = useState("6");
   const [feedUrl, setFeedUrl] = useState("");
-  const [recipients, setRecipients] = useState("");
 
   const settings = settingsQuery.data?.settings;
   const status = settingsQuery.data?.status;
@@ -88,7 +88,6 @@ export function AdminMaliciousPage() {
     if (!settings) return;
     setIntervalHours(String(settings.intervalHours));
     setFeedUrl(settings.feedUrl);
-    setRecipients(settings.alertRecipients.join(", "));
   }, [settings]);
 
   if (settingsQuery.isLoading) return <LoadingBlock label="Loading settings" />;
@@ -96,11 +95,6 @@ export function AdminMaliciousPage() {
     return <ErrorBanner error={settingsQuery.error} onRetry={() => void settingsQuery.refetch()} />;
   }
   if (!settings || !status || !xray) return null;
-
-  const parsedRecipients = recipients
-    .split(/[,\n]/)
-    .map((r) => r.trim())
-    .filter((r) => r !== "");
 
   return (
     <div className="space-y-4">
@@ -324,41 +318,14 @@ export function AdminMaliciousPage() {
       </Card>
 
       <Card>
-        <CardHeader
-          title="Email Alerts"
-          subtitle="Sent once per package per project, as soon as a finding appears. Uses the mail server set under Admin → Reports & Email → Email."
-        />
-        <div className="space-y-3 p-4">
-          <Checkbox
-            checked={settings.alertsEnabled}
-            onChange={(alertsEnabled) => update.mutate({ alertsEnabled })}
-            label="Email when a malicious package is found"
-          />
-
-          <FormRow label="Recipients" htmlFor="mal-recipients">
-            <TextInput
-              id="mal-recipients"
-              value={recipients}
-              onChange={setRecipients}
-              placeholder="security@example.com, oncall@example.com"
-            />
-          </FormRow>
-          <p className="text-xs text-text-faint">
-            Kept separate from the monthly report&rsquo;s distribution list on purpose: the
-            people who want a management summary once a month are rarely the people who should
-            be woken up for this.
-          </p>
-
-          <div>
-            <Button
-              variant="primary"
-              disabled={update.isPending}
-              onClick={() => update.mutate({ alertRecipients: parsedRecipients })}
-            >
-              Save recipients
-            </Button>
-          </div>
-        </div>
+        <CardHeader title="Email Alerts" />
+        <p className="p-4 text-sm text-text-muted">
+          Alerts are sent by a Malicious Package email under{" "}
+          <Link to="/admin/automatic-emails" className="text-accent hover:underline">
+            Automatic Emails
+          </Link>
+          , once per package and project.
+        </p>
       </Card>
 
       <Card>

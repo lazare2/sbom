@@ -37,7 +37,6 @@ import { MaliciousService } from "./modules/malicious/malicious.service.js";
 import { MaliciousAdminService } from "./modules/malicious/malicious.admin.service.js";
 import { MaliciousFeedService } from "./modules/malicious/malicious-feed.service.js";
 import { MaliciousMatchService } from "./modules/malicious/malicious-match.service.js";
-import { MaliciousAlertService } from "./modules/malicious/malicious-alert.service.js";
 import { MaliciousWorker } from "./modules/malicious/malicious-worker.js";
 import type { XrayMaliciousService } from "./modules/malicious/xray-malicious.service.js";
 import { GroupsService } from "./modules/groups/groups.service.js";
@@ -47,7 +46,6 @@ import { IngestTokenService } from "./modules/ingestion/ingest-token.service.js"
 import { IngestionService } from "./modules/ingestion/ingestion.service.js";
 import { SbomBackfillService } from "./modules/ingestion/sbom-backfill.service.js";
 import { Mailer } from "./modules/reports/mailer.js";
-import { ReportScheduler } from "./modules/reports/report-scheduler.js";
 import { ReportService } from "./modules/reports/report.service.js";
 import { ScansService } from "./modules/scans/scans.service.js";
 import { SettingsService } from "./modules/settings/settings.service.js";
@@ -57,6 +55,10 @@ import { VulnDbService } from "./modules/vulnerabilities/vuln-db.service.js";
 import { VulnWorker } from "./modules/vulnerabilities/vuln-worker.js";
 import type { XrayLane } from "./modules/vulnerabilities/xray-lane.js";
 import { VulnerabilityService } from "./modules/vulnerabilities/vulnerability.service.js";
+import { AutomaticEmailsService } from "./modules/automatic-emails/automatic-emails.service.js";
+import { EmailDataService } from "./modules/automatic-emails/email-data.service.js";
+import { AutomaticEmailEngine } from "./modules/automatic-emails/engine.js";
+import { RecipientResolver } from "./modules/automatic-emails/recipients.js";
 import { VulnReportService } from "./modules/vulnerabilities/vuln-report.service.js";
 import { createBlobStore, type BlobStore } from "./services/blob-store/index.js";
 import { type VulnerabilityScanner } from "./services/scanner/index.js";
@@ -127,7 +129,8 @@ export interface AppContext {
    */
   reports: ReportService;
   mailer: Mailer;
-  reportScheduler: ReportScheduler;
+  automaticEmails: AutomaticEmailsService;
+  automaticEmailEngine: AutomaticEmailEngine;
   vulnHistory: VulnHistoryService;
   managementReport: ManagementReportService;
   scanner: VulnerabilityScanner;
@@ -147,7 +150,6 @@ export interface AppContext {
    */
   maliciousFeed: MaliciousFeedService;
   maliciousMatch: MaliciousMatchService;
-  maliciousAlerts: MaliciousAlertService;
   malicious: MaliciousService;
   exports: ExportService;
   maliciousWorker: MaliciousWorker;
@@ -318,13 +320,6 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const managementReport = new ManagementReportService({ db, settings });
   const reports = new ReportService({ db, blobStore, analytics, managementReport, settings, mailer, logger });
   const vulnHistory = new VulnHistoryService({ db, settings, logger });
-  const reportScheduler = new ReportScheduler({
-    settings,
-    reports,
-    environments,
-    logger,
-    active: () => settings.moduleEnabled("reports"),
-  });
 
   // Vulnerability scanning: built by its module (vulnerabilities/services.ts).
   const { scanner, vulnerabilities, vulnDb, sweep, fixAdvisor, vulnWorker, xrayLane } = buildVulnerabilityServices({
@@ -343,7 +338,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const exports = new ExportService({ db, settings });
 
   // Malicious-package detection: built by its module (malicious/services.ts).
-  const { maliciousFeed, maliciousMatch, maliciousAlerts, malicious, maliciousWorker, adminMalicious, xrayMalicious } =
+  const { maliciousFeed, maliciousMatch, malicious, maliciousWorker, adminMalicious, xrayMalicious } =
     buildMaliciousServices({ db, config, settings, logger, mailer, audit });
   // Malware the scanners report moves to Malicious Packages after each sweep batch, and the
   // vulnerability figures are recounted when findings move in or out outside a sweep.
@@ -369,6 +364,17 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const roles = new RolesService({ db, audit, adminUsers, squads });
   const adminScans = new ScansAdminService({ db, blobStore, audit });
   const attributeDefinitions = new AttributeDefinitionsService({ db, audit });
+
+  // Automatic emails: read what each recipient may see through the same services as the pages.
+  const emailRecipients = new RecipientResolver({ db, projectAccess, environments });
+  const emailData = new EmailDataService({ db, settings, managementReport, reports, publicUrl: config.PUBLIC_URL });
+  const automaticEmailEngine = new AutomaticEmailEngine({
+    db, settings, mailer, recipients: emailRecipients, environments, data: emailData, logger,
+    checking: (type) => (type === "malicious_package" ? maliciousWorker.isChecking : sweep.isRunning),
+  });
+  const automaticEmails = new AutomaticEmailsService({
+    db, audit, settings, mailer, recipients: emailRecipients, data: emailData, engine: automaticEmailEngine, publicUrl: config.PUBLIC_URL,
+  });
 
   const ctx: AppContext = {
     config,
@@ -401,7 +407,8 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     settings,
     reports,
     mailer,
-    reportScheduler,
+    automaticEmails,
+    automaticEmailEngine,
     vulnHistory,
     managementReport,
     scanner,
@@ -413,7 +420,6 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     xrayLane,
     maliciousFeed,
     maliciousMatch,
-    maliciousAlerts,
     malicious,
     maliciousWorker,
     exports,

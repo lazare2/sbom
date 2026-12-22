@@ -173,19 +173,18 @@ At roughly 1000 projects building a few times a day:
   known-exploited status are reported as the upstream feeds state them. Nothing here
   combines them into a single number, because a weighting invented by this platform would
   be carried into a meeting and acted on as though it meant something.
-- **General alerting.** No webhooks, and no messages about ordinary vulnerabilities. The
-  platform is a place to look, not a thing that interrupts you. The one exception is a
-  malicious package: an email goes to the recipient list set under **Admin → Security →
-  Malicious Packages**, because that is the one finding that cannot wait for somebody to
-  look.
+- **General alerting.** No webhooks, and no messages about each ordinary vulnerability. The
+  platform is a place to look, not a thing that interrupts you. Two things cannot wait for
+  somebody to look and have an alert: a malicious package, and a vulnerability known to be used
+  in real attacks. The rest is at most a daily summary, which people can turn off.
 - **Elasticsearch or a search service.** Postgres with a trigram index is the
   right size for this.
-- **Email to user accounts.** No invites, notifications, or password-reset links,
-  so an account identifier never has to be a deliverable address. Recovery is
-  admin-driven; see [Accounts and passwords](access.md#accounts-and-passwords). The only
-  outbound mail is the monthly report and the malicious-package alert, each to a
-  recipient list configured on purpose, and a deployment that leaves mail
-  unconfigured never connects to a relay.
+- **Email to login addresses.** No invites, notifications, or password-reset links, so an
+  account identifier never has to be a deliverable address. Recovery is admin-driven; see
+  [Accounts and passwords](access.md#accounts-and-passwords). Automatic emails go to a separate
+  notification email, and a deployment that leaves mail unconfigured never connects to a relay.
+- **Custom HTML in emails.** Administrators write plain text and choose blocks. HTML would let one
+  template break in some mail programs, load pictures that track the reader, or carry a script.
 - **Secret scanning extras, for now**: a Trends page, a one-off scan of any repository address,
   limiting scans to chosen GitLab groups, checking whether a found key still works, and revoking
   keys automatically. Verifying a key means using it against its service, which this platform

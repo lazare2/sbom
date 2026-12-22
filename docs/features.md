@@ -298,12 +298,13 @@ the page but not counted, as they are handled outside Admin or are not a queue.
 | **Sign-in & Directory** | Sign-in Methods | Local passwords and single sign-on (OpenID Connect) |
 | | Active Directory | Connects Active Directory (LDAPS, StartTLS or plain; **Detect** reads the base DN from the server; **Test connection** names a missing CA); its parts are listed on the left with their status and the chosen one opens on the right; once a connection is saved, **Search** finds people and groups in AD, 20 per page |
 | **Security** | Vulnerability Scanning | Switch on, choose scanners (Grype, Trivy, OSV.dev, and JFrog Xray with its connection, which trusts the `ca` folder and the proxy settings, how many requests go to Xray at the same time and in how many hours it goes once through every package), update the databases and set how often they are checked. Each scanner shows its time per 1,000 packages, and Xray how many packages it has checked in its round. See [scanning](scanning.md) |
-| | Malicious Packages | One switch for the feed, the malware Grype, Trivy and OSV report, and JFrog Xray; the feed's refresh, and email alerts |
+| | Malicious Packages | One switch for the feed, the malware Grype, Trivy and OSV report, and JFrog Xray; the feed's refresh. Alerts are set under Automatic Emails |
 | | Secret Scanning | Switches secret scanning on or off (off by default). Who sees findings (administrators only, or also chosen roles on the projects they can open), which repositories (linked to a project; those and every repository of chosen GitLab groups, with how many that makes; or every one the token can read), the schedule and time window, how many at once, size and time limits, **Scan all now**, **Detection Rules** (rules turned off, skipped paths, placeholder words, skip test folders, with a count of what a change would hide before saving and a Starter set button), what the GitLab token needs, and the gitleaks and git versions |
 | | Accepted Risks | Findings assessed and excluded from every count, with their review dates |
 | | Fix Rules | Target dates (days to fix), the "needs attention" rules, and which severities tables show |
-| **Reports & Email** | Monthly Report | Generate, switch sending on or off, see what was sent, and set when it is sent, to whom and what the email says. See [the monthly report](#the-monthly-management-report) |
-| | Email | The mail server used for the monthly report and malicious package alerts, with **Test connection** and **Send test** |
+| **Reports & Email** | Automatic Emails | Monthly reports, daily summaries and alerts: who receives which template about which environment, the templates, and the history of every message. See [automatic emails](#automatic-emails) |
+| | Reports | Generate a report now, and see and download the monthly ones |
+| | Mail Server | The mail server and time zone automatic emails use, with **Test connection** and **Send test** |
 | **Integrations** | GitLab | GitLab servers, each with its address, a read-only token (stored encrypted, never shown again) and an optional CA certificate; **Test connection** names what is wrong. **Search** finds a server's repositories by name from three letters, 20 per page, or one repository by its pasted address. Each result shows the projects it is linked to and a **Link…** button. **Suggestions** proposes links for projects without one: the repository the pipeline sends (`repository_url`); otherwise up to three repositories whose name matches the project's name or an alias (the same name, then one name containing the other, then a letter or two apart), each with its full path, scored locally against every repository GitLab lists (the list is fetched at most once a day). A repository that carries exactly another project's name or alias is not offered. The list is grouped by project, and linking one repository removes the project's other suggestions. When a build sent a commit, only repositories holding it are kept. Nothing is linked until an administrator says so; a dismissed suggestion is not made again. **One Project, Two Repositories** appears when builds of one project named different repositories in the last 90 days (usually two pipelines uploading under one name): each repository's path, server, environments and last build. It stays hidden while pipelines send no `repository_url` or `repository_id`. **Scheduled Check** asks GitLab about every linked repository (every night unless set to 6, 12, 48 hours or weekly; **Check Now** at any time): a moved or renamed repository is followed, and an archived, deleted or missing one is marked and listed under **Repository Problems**. When GitLab suddenly no longer finds half or more of a server's repositories, none is marked: the token has more likely lost access. Laid out like Active Directory. See [Connecting GitLab](../deploy/README.md#connecting-gitlab). Pipeline tokens are on **API Tokens** (Your Work) |
 | **System** | Modules | Switch whole parts of the platform on or off (Vulnerabilities, Malicious Packages, Reports, Organization, Directory, Secret Scanning). Their data is kept |
 | | Maintenance | One-off repairs: package provenance for builds uploaded before 0.8 ("Nothing to repair" once done) |
@@ -712,8 +713,7 @@ both, so what you print is what you were looking at.
 
 ## The monthly management report
 
-**Admin → Reports & Email → Monthly Report**, with its mail server under
-**Admin → Reports & Email → Email**. The monthly report *is* the management report: the
+**Admin → Reports & Email → Reports**; it is sent by an [automatic email](#automatic-emails). The monthly report *is* the management report: the
 same payload and the same four-page PDF as **Analytics → Report → Download PDF**, generated
 for one environment over the month that just finished, with four months of history, and
 emailed with the headline figures in the body. One document, so what management is sent
@@ -734,23 +734,59 @@ kept, and the figures they did not measure show as blank rather than zero.
 the month, for the month before). It is not emailed and never stands in for the scheduled
 monthly report.
 
-### Scheduling and delivery
+A recipient who may not see every project gets a report, and a PDF, of their own projects only. Those
+are sent but not listed on the Reports page, and are removed with the message history after 180 days.
 
-Sent on the **first working day of each month** (weekends skipped) at an hour and timezone
-set in the panel, covering the month that has just finished. If the service is down at that
-hour it sends when it comes back.
+## Automatic emails
 
-It cannot send the same month twice. That guarantee lives in the database - a unique index
-on `(environment, kind, period_start)` and a conditional claim on `sent_at` - not in application logic,
-because a process that is restarting is precisely the process that cannot be trusted to
-remember what it already did.
+**Admin → Reports & Email → Automatic Emails**, for administrators only. An automatic email is a
+template, exactly one environment, its recipients and, for scheduled ones, a time.
 
-Mail settings (server, port, encryption, sender, recipients, subject and body template) are
-edited in the panel rather than the environment. That is a deliberate exception to this
-project's rule that configuration belongs to whoever deploys: a relay address is not a
-credential or an executable path, and correcting it should not need a redeploy.
+| Template | Sent | Says |
+|---|---|---|
+| Monthly Report | First working day of the month, for the month before | The headline figures, with the PDF attached |
+| Daily Summary | Every day, or weekdays only (Monday then covers Friday to Sunday) | Malicious packages, totals, and the projects with changes, critical findings or malicious packages |
+| Exploited Vulnerability | After a check | Vulnerabilities known to be used in real attacks, the projects and versions they affect, and the version to upgrade to |
+| Malicious Package | After a check | The package, the projects that have it, and what to do |
 
-The exception stops at credentials. **There is no password field**, and the host is
+**Recipients** are users, squads, tribes and other addresses. *All* includes those added later, with
+exceptions; *Selected* is a fixed list. Each recipient gets a message of their own. Users, squads and
+tribes get only the projects they can see in the platform, worked out when the message is sent, not
+when it was set up. Other addresses get the whole environment, and the form says so. The form shows how
+many will receive it now, and who is skipped and why: a deactivated account, no address, no projects in
+the environment, the Daily Summary turned off, or an address that already gets the same content.
+
+A user's address is the **notification email** an administrator sets, or the directory's `mail`
+attribute fills in. See [Accounts and passwords](access.md#accounts-and-passwords). Under **My Profile**
+everyone sees theirs and can turn off the Daily Summary sent to them personally.
+
+**Alerts** are sent once per automatic email, recipient, problem and project. What one check finds
+arrives in one email. When an alert is switched on, the problems that are there already arrive in one
+first email, or are left out. A problem that was fixed and comes back is not sent again.
+
+**Templates** are a subject and a list of blocks to add, move, switch off or remove, with placeholders
+such as `{{environment}}` inserted by a click and a live preview (example data, or what one recipient
+would get). A change applies to every automatic email that uses the template. Built-in templates can go
+back to their default; copies can be deleted once unused. Text is plain text: there is no custom HTML,
+and nothing in an email is loaded from outside. The line naming the environment always comes first.
+
+**Sending.** Two messages at a time. A failed one is tried six times over about 17 hours, then marked
+Failed with the mail server's answer and a **Retry** button; it never holds up the others. A daily
+email is not sent after its day, so an outage leaves no backlog. The database, not the process, makes
+sure nothing is sent twice. A message that was being sent when the platform stopped is marked *May have
+been sent* and is not repeated by itself. Changing, switching off or deleting an automatic email cancels
+its messages that are still waiting. **History** keeps every message for 180 days.
+
+An environment that is renamed is named by its new name. When it is deleted, its automatic emails are
+paused and say so. A new environment has no Monthly Report until one is created; the page offers it.
+
+### The mail server
+
+**Admin → Reports & Email → Mail Server** holds the server, port, encryption, sender and time zone.
+They are edited in the panel rather than the environment: a relay address is not a credential, and
+correcting it should not need a redeploy.
+
+**There is no password field**, and the host is
 validated as a bare hostname - `smtp://user:pass@host:25/` pasted into that box is rejected
 rather than interpreted. If your relay needs authenticating, that belongs in the
 environment with everything else secret.
@@ -767,11 +803,9 @@ Trusted means issued by a public CA or by one in the installation's `ca` folder.
 certificate is the problem, **Test connection** says so. It does not try the sender or a
 recipient: send a test email for that.
 
-Template placeholders (`{{period}}`, `{{findings}}`, `{{critical}}`, `{{exploited}}`,
-`{{newProjects}}`, and the rest listed in the panel) are substituted literally.
-`{{attention}}` belongs to the earlier report and reads `n/a` in the current one. No expressions, no property access: the body is
-authored through a web form and rendered by the server. An unknown placeholder is left
-visible, so a typo arrives as `{{aplications}}` rather than as a blank.
+Placeholders in a template's subject and text are replaced literally: no expressions, no property
+access. An unknown one is pointed out when the template is saved and stays visible in the email, so
+a typo is seen rather than sent as a blank.
 
 ### Filtering the vulnerability figures
 

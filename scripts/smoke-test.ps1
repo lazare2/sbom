@@ -967,14 +967,31 @@ try {
         $a = Invoke-Api @("$BaseUrl/api/v1/admin/audit-log?action=malicious.settings_update&pageSize=5",
             "-b", $script:platJar)
         $entry = $a.Json.items | Select-Object -First 1
-        # Counts, never addresses: the trail must show the recipient list changed without
-        # becoming a second copy of people's email addresses.
-        return $null -ne $entry -and $null -ne $entry.metadata.alertRecipientCount
+        return $null -ne $entry -and $entry.metadata.enabled.to -eq $true
     }
 
-    Assert-That "email alerts are off by default, so enabling detection mails nobody" {
-        $r = Invoke-Api @("$malAdmin/settings", "-b", $script:platJar)
-        return $r.Json.settings.alertsEnabled -eq $false
+    Assert-That "there is a template for every kind of automatic email" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/admin/automatic-emails/templates", "-b", $script:platJar)
+        $builtin = @($r.Json.items | Where-Object { $_.builtin } | ForEach-Object { $_.type } | Sort-Object)
+        return $r.Status -eq 200 -and ($builtin -join ",") -eq "daily_summary,exploited_vulnerability,malicious_package,monthly_report"
+    }
+
+    Assert-That "every template renders with example data and names its environment" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/admin/automatic-emails/templates", "-b", $script:platJar)
+        foreach ($t in @($r.Json.items | Where-Object { $_.builtin })) {
+            $body = Join-Path ([IO.Path]::GetTempPath()) "smoke-email-preview.json"
+            [IO.File]::WriteAllText($body, (@{ templateId = $t.id } | ConvertTo-Json))
+            $p = Invoke-Api @("$BaseUrl/api/v1/admin/automatic-emails/preview", "-b", $script:platJar, "-X", "POST",
+                "-H", "Content-Type: application/json", "--data-binary", "@$body")
+            Remove-Item $body
+            if ($p.Status -ne 200 -or $p.Json.html -notmatch "Environment: <b>Production</b>") { Show-Body $p 200; return $false }
+        }
+        return $true
+    }
+
+    Assert-That "automatic emails are refused without a session" {
+        $r = Invoke-Api @("$BaseUrl/api/v1/admin/automatic-emails")
+        return $r.Status -eq 401
     }
 
     Assert-That "the feed history is readable and records every attempt" {

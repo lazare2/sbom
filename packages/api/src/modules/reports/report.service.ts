@@ -40,6 +40,8 @@ export interface GenerateOptions {
   /** The estate this report describes. One report per estate per month. */
   scope: ReadScope;
   kind: ReportKind;
+  /** Whose projects it covers. Default `all`: the scope is the whole environment. */
+  accessKey?: string;
   /** Injected so the scheduler and the tests can both decide what "now" means. */
   now?: Date;
   timeZone?: string;
@@ -205,19 +207,20 @@ export class ReportService {
   async generate(options: GenerateOptions): Promise<GenerateResult> {
     const now = options.now ?? new Date();
     const timeZone = options.timeZone ?? REPORT_DEFAULT_TIMEZONE;
+    const accessKey = options.accessKey ?? "all";
     const period: ReportPeriod =
       options.kind === "monthly" ? previousMonthPeriod(now, timeZone) : currentMonthPeriod(now, timeZone);
 
     // Cheap guard first: a scheduler retrying all month should not rebuild a report it will
     // not keep. The unique index below remains the real guarantee against a race.
     if (options.kind === "monthly") {
-      const existing = await this.findMonthly(options.scope, period.start);
+      const existing = await this.findMonthly(options.scope, period.start, accessKey);
       if (existing) return { run: this.summaryOf(existing), alreadyExisted: true };
     }
 
     const report = await this.deps.managementReport.report({
       query: managementQueryFor(options.kind, now, timeZone),
-      // The whole estate: a report to management is not narrowed to one team.
+      // The caller's scope: the whole environment, or what one recipient may see.
       scope: options.scope,
       generatedBy: options.actor?.email ?? null,
       now,
@@ -233,21 +236,39 @@ export class ReportService {
       totals: managementTotalsOf(report),
       vulnDbBuiltAt: report.meta.vulnScanningEnabled ? (report.meta.dbBuiltAt ?? dbBuiltAt) : null,
       actor: options.actor,
+      accessKey,
     });
 
     if (!inserted) {
       // Another process won the race for this month: return its run, untouched.
-      const existing = await this.findMonthly(options.scope, period.start);
+      const existing = await this.findMonthly(options.scope, period.start, accessKey);
       if (!existing) throw new ConflictError("This month's report is already being generated");
       return { run: this.summaryOf(existing), alreadyExisted: true };
     }
     return { run: this.summaryOf(inserted), alreadyExisted: false };
   }
 
+  /**
+   * Last month's report for one reader: the stored run, or a new one. The email's figures, its PDF
+   * and the report in the history are this one payload.
+   */
+  async monthlyFor(input: { scope: ReadScope; accessKey: string; now: Date }): Promise<{
+    id: string;
+    periodLabel: string;
+    report: ManagementReport | null;
+  }> {
+    const { timeZone } = await this.deps.settings.getReportSettings();
+    const { run } = await this.generate({ scope: input.scope, kind: "monthly", accessKey: input.accessKey, now: input.now, timeZone });
+    const payload = await this.payloadOf(run.id);
+    return { id: run.id, periodLabel: run.periodLabel, report: payload && isManagementReport(payload) ? payload : null };
+  }
+
   /** History, newest first. Payloads are not loaded: the list shows totals only. */
   async list(limit = 50): Promise<ReportRunSummary[]> {
     const rows = await this.deps.db.execute<Row<RunRow>>(sql`
       SELECT ${RUN_COLUMNS} FROM report_run r
+      -- One recipient's own version of a report is part of that email, not of this list.
+      WHERE r.access_key = 'all'
       ORDER BY r.generated_at DESC
       LIMIT ${limit}
     `);
@@ -307,65 +328,6 @@ export class ReportService {
     await this.deps.db.execute(sql`UPDATE report_run SET pdf_blob_key = ${blobKey} WHERE id = ${id}::uuid`);
   }
 
-  /**
-   * Mails a report to the configured recipients.
-   *
-   * Claimed before it is sent, with a conditional update that only succeeds while `sent_at` is
-   * null, so a second attempt is a no-op: two schedulers racing, or one restarting mid-month,
-   * cannot both win. A failed send releases the claim and records why, so the next attempt
-   * retries. A crash between claiming and the relay accepting leaves a report marked sent that
-   * was not - preferred to a duplicate, and it can be resent from the history page.
-   */
-  async deliver(id: string): Promise<{ sent: boolean; recipients: string[]; error?: string }> {
-    const { db, settings, mailer, logger } = this.deps;
-    const config = await settings.getReportSettings();
-
-    if (config.recipients.length === 0 || !config.smtpHost || !config.smtpFrom) {
-      throw new ConflictError(
-        "Report delivery is not configured. Set a mail server, a sender address and at least one recipient first.",
-      );
-    }
-
-    const claimed = await db.execute<Row<{ id: string }>>(sql`
-      UPDATE report_run SET sent_at = now()
-      WHERE id = ${id}::uuid AND sent_at IS NULL
-      RETURNING id
-    `);
-    if (rowsOf(claimed).length === 0) {
-      const existing = await this.findById(id);
-      if (!existing) throw new NotFoundError("Report");
-      return { sent: false, recipients: (existing.recipients as string[] | null) ?? [] };
-    }
-
-    try {
-      const { buffer, filename, run } = await this.pdf(id);
-      const row = await this.findById(id);
-      const values = placeholdersFor(run, row?.totals ?? {});
-      const result = await mailer.send(config, {
-        to: config.recipients,
-        subject: renderTemplate(config.subjectTemplate, values),
-        text: renderTemplate(config.bodyTemplate, values),
-        attachments: [{ filename, content: buffer, contentType: "application/pdf" }],
-      });
-
-      await db.execute(sql`
-        UPDATE report_run
-        SET recipients = ${JSON.stringify(result.accepted)}::jsonb, delivery_error = NULL
-        WHERE id = ${id}::uuid
-      `);
-      logger.info({ reportId: id, recipients: result.accepted.length }, "monthly report sent");
-      return { sent: true, recipients: result.accepted };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      await db.execute(sql`
-        UPDATE report_run SET sent_at = NULL, delivery_error = ${message}
-        WHERE id = ${id}::uuid
-      `);
-      logger.error({ reportId: id, err }, "monthly report delivery failed");
-      return { sent: false, recipients: [], error: message };
-    }
-  }
-
   // -- internals -------------------------------------------------------------
 
   private summaryOf(row: RunRow): ReportRunSummary {
@@ -419,11 +381,11 @@ export class ReportService {
     return rowsOf(rows)[0] ?? null;
   }
 
-  private async findMonthly(scope: ReadScope, periodStart: Date): Promise<RunRow | null> {
+  private async findMonthly(scope: ReadScope, periodStart: Date, accessKey: string): Promise<RunRow | null> {
     const rows = await this.deps.db.execute<Row<RunRow>>(sql`
       SELECT ${RUN_COLUMNS} FROM report_run r
       WHERE r.kind = 'monthly' AND r.environment_id = ${scope.id}::uuid
-        AND r.period_start = ${periodStart.toISOString()}::timestamptz
+        AND r.period_start = ${periodStart.toISOString()}::timestamptz AND r.access_key = ${accessKey}
     `);
     return rowsOf(rows)[0] ?? null;
   }
@@ -442,12 +404,13 @@ export class ReportService {
     totals: StoredTotals;
     vulnDbBuiltAt: string | null;
     actor: { id: string; email: string } | undefined;
+    accessKey: string;
   }): Promise<RunRow | null> {
     try {
       const rows = await this.deps.db.execute<Row<RunRow>>(sql`
         INSERT INTO report_run (
           environment_id, kind, period_start, period_end, period_label, time_zone,
-          generated_by_user_id, generated_by_email, vuln_db_built_at, report, totals
+          generated_by_user_id, generated_by_email, vuln_db_built_at, report, totals, access_key
         ) VALUES (
           ${input.scope.id}::uuid,
           ${input.kind},
@@ -459,7 +422,8 @@ export class ReportService {
           ${input.actor?.email ?? null},
           ${input.vulnDbBuiltAt}::timestamptz,
           ${JSON.stringify(input.report)}::jsonb,
-          ${JSON.stringify(input.totals)}::jsonb
+          ${JSON.stringify(input.totals)}::jsonb,
+          ${input.accessKey}
         )
         RETURNING ${RUN_COLUMNS_BARE}
       `);

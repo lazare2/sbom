@@ -1,3 +1,4 @@
+import { emailAddressSchema } from "./report-settings.js";
 import { z } from "zod";
 import { uuidSchema } from "./common.js";
 import { authProviderNameSchema, userRoleSchema, type AuthProviderName } from "../enums.js";
@@ -34,6 +35,8 @@ export const createUserRequestSchema = z.object({
   firstName: personNameSchema.optional(),
   lastName: personNameSchema.optional(),
   role: userRoleSchema.default("user"),
+  /** Where automatic emails go. The login email never receives mail. */
+  notificationEmail: emailAddressSchema.optional(),
   /**
    * Which backend owns this account's credentials.
    *
@@ -60,16 +63,27 @@ export const updateUserRequestSchema = z
     /** Null clears the name; omitted leaves it alone. */
     firstName: personNameSchema.optional(),
     lastName: personNameSchema.optional(),
+    /** Null clears it, and the directory then leaves it empty. */
+    notificationEmail: emailAddressSchema.nullable().optional(),
   })
   .refine(
     (v) =>
       v.role !== undefined ||
       v.isActive !== undefined ||
       v.firstName !== undefined ||
-      v.lastName !== undefined,
-    { message: "at least one of role, isActive, firstName or lastName must be provided" },
+      v.lastName !== undefined ||
+      v.notificationEmail !== undefined,
+    { message: "at least one of role, isActive, firstName, lastName or notificationEmail must be provided" },
   );
 export type UpdateUserRequest = z.infer<typeof updateUserRequestSchema>;
+
+/** My Profile: the one thing a person decides about their emails. The address is an administrator's to set. */
+export const updateProfileSchema = z.strictObject({ dailySummary: z.boolean() });
+export interface UserProfile {
+  email: string;
+  notificationEmail: string | null;
+  dailySummary: boolean;
+}
 
 /**
  * Changing how an existing account signs in.
@@ -150,6 +164,9 @@ export interface UserSummary {
   firstName: string | null;
   lastName: string | null;
   role: "admin" | "user";
+  notificationEmail: string | null;
+  /** From the directory's mail attribute, or typed by an administrator. */
+  notificationEmailSource: "manual" | "directory" | null;
   /*
     The shared union, not a copy of it. Spelled out, this narrowed every consumer to
     whatever the providers happened to be on the day it was written, so adding one broke

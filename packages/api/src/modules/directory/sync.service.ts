@@ -1,8 +1,9 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import { jsonSafe } from "../../lib/json-safe.js";
 import {
   directorySyncSettingsSchema,
+  emailAddressSchema,
   type DirectoryGroup,
   type DirectoryPerson,
   type DirectorySyncPerson,
@@ -53,6 +54,8 @@ type LinkStatus = "ok" | "gone" | "unmatched";
 
 /** The work a plan stands for, kept beside it so applying never recomputes something different. */
 interface Work {
+  /** The directory\'s mail address of each matched account. */
+  mail: Map<string, string>;
   plan: DirectorySyncPlan;
   /** Every link as the directory has it now: name, DN and whether it still stands. */
   links: Array<{ squadId: string; groupId: string; groupName: string; groupDn: string; status: LinkStatus }>;
@@ -144,6 +147,17 @@ function additionsOnly(work: Work): Work {
     deactivate: [],
     plan: { ...work.plan, emailUpdates: [], deactivate: [] },
   };
+}
+
+/**
+ * Fills the notification email from the directory's `mail`, and follows it from then on. An address an
+ * administrator typed, or cleared, is never touched.
+ */
+export function fillNotificationEmail(userId: string, mail: string): SQL {
+  const address = emailAddressSchema.safeParse(mail);
+  return sql`UPDATE "user" SET notification_email = ${address.success ? address.data : null}, notification_email_source = 'directory', updated_at = now()
+             WHERE id = ${userId}::uuid AND notification_email_source IS DISTINCT FROM 'manual' AND ${address.success}
+               AND notification_email IS DISTINCT FROM ${address.success ? address.data : null}`;
 }
 
 export class DirectorySyncService {
@@ -305,6 +319,7 @@ export class DirectorySyncService {
         } else m = { kind: "matched", account, firstMatch: true, newEmail: null };
       }
       matches.set(p.id, m);
+      if (m.kind === "matched" && p.mail) work.mail.set(m.account.id, p.mail);
       return m;
     };
 
@@ -331,6 +346,7 @@ export class DirectorySyncService {
         status: (l.status as LinkStatus) ?? "ok",
       })),
       setDirectoryId: [],
+      mail: new Map(),
       changes: [],
       deactivate: [],
       candidates: null,
@@ -572,6 +588,7 @@ export class DirectorySyncService {
   private async applyDiscovery(work: Work): Promise<void> {
     await this.deps.db.transaction(async (tx) => {
       await writeSnapshot(tx, work.snapshot);
+      for (const [userId, mail] of work.mail) await tx.execute(fillNotificationEmail(userId, mail));
       for (const l of work.links) {
         await tx.execute(sql`UPDATE squad_directory_link
                                 SET group_name = ${l.groupName}, group_dn = ${l.groupDn},
@@ -764,6 +781,7 @@ export class DirectorySyncService {
       const deactivate = !person.enabled && account.is_active && account.auth_provider === "oidc" && account.role !== "admin";
 
       await db.transaction(async (tx) => {
+        if (person.mail) await tx.execute(fillNotificationEmail(userId, person.mail));
         // Stored once; the unique index makes a second account with the same person impossible.
         await tx.execute(sql`UPDATE "user" SET directory_id = ${person.id}
                                WHERE id = ${userId}::uuid AND directory_id IS NULL

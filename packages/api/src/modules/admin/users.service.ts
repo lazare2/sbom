@@ -171,6 +171,7 @@ export class AdminUsersService {
           firstName: input.firstName ?? null,
           lastName: input.lastName ?? null,
           role: input.role,
+          ...(input.notificationEmail ? { notificationEmail: input.notificationEmail, notificationEmailSource: "manual" as const } : {}),
           authProvider: input.authProvider,
           passwordHash,
           mustChangePassword: directory ? false : input.mustChangePassword,
@@ -227,6 +228,11 @@ export class AdminUsersService {
     // self-protection above is about access, and a name grants nothing.
     if (input.firstName !== undefined) patch.firstName = input.firstName;
     if (input.lastName !== undefined) patch.lastName = input.lastName;
+    if (input.notificationEmail !== undefined && input.notificationEmail !== existing.notificationEmail) {
+      patch.notificationEmail = input.notificationEmail;
+      // Also when cleared, so that the directory does not put it back.
+      patch.notificationEmailSource = "manual";
+    }
 
     const [updated] = await this.deps.db.update(user).set(patch).where(eq(user.id, id)).returning();
     if (!updated) throw new NotFoundError("User");
@@ -249,12 +255,14 @@ export class AdminUsersService {
           isActive: existing.isActive,
           firstName: existing.firstName,
           lastName: existing.lastName,
+          notificationEmail: existing.notificationEmail,
         },
         after: {
           role: updated.role,
           isActive: updated.isActive,
           firstName: updated.firstName,
           lastName: updated.lastName,
+          notificationEmail: updated.notificationEmail,
         },
       },
     });
@@ -522,6 +530,7 @@ const HAS_ACCESS: SQL = sql`(
 /** The columns every summary query selects, so the list and the single read cannot drift. */
 const USER_COLUMNS: SQL = sql`
   u.id, u.email, u.first_name, u.last_name, u.role, u.auth_provider, u.is_active,
+  u.notification_email, u.notification_email_source,
   u.must_change_password, u.project_access_restricted,
   u.last_login_at, u.created_at,
   (SELECT count(*) FROM session s WHERE s.user_id = u.id AND s.expires_at > now())::int
@@ -543,6 +552,8 @@ interface UserQueryRow {
   email: string;
   first_name: string | null;
   last_name: string | null;
+  notification_email: string | null;
+  notification_email_source: "manual" | "directory" | null;
   role: "admin" | "user";
   /*
     The shared union, not a copy of it. Spelling the providers out here meant adding one
@@ -568,6 +579,8 @@ function toUserSummary(row: UserQueryRow): UserSummary {
     email: row.email,
     firstName: row.first_name,
     lastName: row.last_name,
+    notificationEmail: row.notification_email,
+    notificationEmailSource: row.notification_email_source,
     role: row.role,
     authProvider: row.auth_provider,
     isActive: row.is_active,

@@ -15,7 +15,8 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Latest release **0.14.1** (2026-12-22): fix versions never older than the installed one (`fix-versions.ts`),
+- Latest release **0.14.1** (2026-12-22): Automatic Emails (`modules/automatic-emails`: `registry.ts` has every
+  template type, block and placeholder; `engine.ts` plans and sends), fix versions never older than the installed one (`fix-versions.ts`),
   Package Search "Check a version", a warning when Xray's data is outdated (`xray-lane.ts`), grouped
   columns resized as one. 0.14.0 (2026-12-22): Secrets Trends page, secret scanning of chosen GitLab groups,
   one-off scans (`one-off.service.ts`, own tables). 0.13.0 (2026-12-22): new uploads are checked first, Xray works at its own pace
@@ -44,6 +45,8 @@ which files to touch for common changes. Other documents, when needed:
 - `packages/api/src/modules/secrets`: secret scanning (`git-scan.ts` one scan, `secrets.service.ts`
   settings, rules, queue, storing; `secrets-read.service.ts` what the pages read). Web:
   `pages/SecretsPages.tsx`, `pages/admin/AdminSecretScanningPage.tsx`.
+- `packages/api/src/modules/automatic-emails`: scheduled emails and alerts. Web:
+  `pages/admin/automatic-emails`.
 - `packages/web/src/pages`, `components/ui.tsx`, `lib/queries.ts`: the web app.
 
 ## Words
@@ -91,7 +94,8 @@ removals, deactivations and address changes for approval past the safety limits.
 - No invented risk score.
 - Every query over project data takes a `ReadScope` and uses `instanceInScope`.
 - The screen, PDF and export of one thing come from one service call.
-- Account emails are only user names; never send mail to them.
+- Account emails are only user names; never send mail to them. Automatic emails go to a user's notification
+  email, which only administrators and the directory's `mail` attribute fill.
 - Title Case for page titles, headings, popup titles and the side menu. Sentence case elsewhere.
 - Write help texts in plain, short English.
 - American spelling in visible text ("organization"). Stored ids keep their old spelling (`organisation`).
@@ -107,6 +111,7 @@ removals, deactivations and address changes for approval past the safety limits.
 npm run build --workspace=@sbom/shared   # after changing packages/shared
 npm run typecheck
 npm test
+TEST_DATABASE_URL=postgres://sbom:sbom@127.0.0.1:5434/postgres npm run test:integration --workspace=@sbom/api   # automatic emails, own databases
 docker start sbom-envdev-db              # demo database
 bash scripts/demo-api.sh --build         # demo API from this checkout, http://127.0.0.1:3310
 cd packages/web && npx vite --config vite.envdemo.config.ts   # demo web, http://localhost:5190
