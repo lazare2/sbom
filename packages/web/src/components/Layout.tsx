@@ -35,6 +35,7 @@ const SECRETS_NAV: NavItem[] = [
   { to: "/secrets", label: "Overview", end: true, section: "estate" },
   { to: "/secrets/findings", label: "Findings", end: false, section: "estate" },
   { to: "/secrets/projects", label: "Projects", end: false, section: "estate" },
+  { to: "/secrets/trends", label: "Trends", end: false, section: "reports" },
 ];
 
 /** Which area this browser tab was last in, for the pages both areas share. */

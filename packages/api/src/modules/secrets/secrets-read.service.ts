@@ -16,6 +16,8 @@ import {
   type SecretRepositoryRow,
   type SecretScanState,
   type SecretsOverview,
+  type SecretTrends,
+  type SecretTrendsQuery,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { ForbiddenError, NotFoundError } from "../../lib/errors.js";
@@ -25,6 +27,7 @@ import { visibleProjects } from "../access/project-access.service.js";
 import type { ReadAccess } from "../environments/environment.service.js";
 import { MANAGED_TRIBE_PROJECTS, SQUAD_PEOPLE, SQUAD_PROJECTS } from "../squads/reach.js";
 import type { SecretScanningService, SecretViewer } from "./secrets.service.js";
+import { buildTrends, filterRepositories, trendMonths, type TrendRepository } from "./trends.js";
 
 /**
  * What the Secrets area shows. Every query starts from the repositories this person may see:
@@ -441,6 +444,59 @@ export class SecretsReadService {
       coverage,
       lastScanAt: iso(rowsOf(lastScan)[0]?.at ?? null),
     };
+  }
+
+  // ---- trends -------------------------------------------------------------------------------------
+
+  /**
+   * New, closed and open findings by month, in all and by squad and tribe. Built from when each
+   * finding was first seen and when its latest decision was made (a finding closed and opened
+   * again counts as open all along). Findings hidden by detection rules are left out, and squads
+   * and tribes are the ones the projects have now.
+   */
+  async trends(reader: SecretReader, q: SecretTrendsQuery): Promise<SecretTrends> {
+    const scope = this.visibleRepo(reader);
+    const before = Number(q.months) - 1;
+    const [events, repos] = await Promise.all([
+      this.deps.db.execute<Row<{ id: string; month: string; found: number; first_scan: number; closed: number }>>(sql`
+        WITH period AS (SELECT date_trunc('month', now()) - make_interval(months => ${before}::int) AS start),
+        first_scan AS (SELECT repository_id, min(finished_at) AS at FROM secret_scan_run WHERE status = 'done' GROUP BY repository_id),
+        f AS (
+          SELECT f.repository_id, f.first_seen_at, COALESCE(f.first_seen_at <= s.at, FALSE) AS at_first_scan,
+                 CASE WHEN f.status <> 'open' THEN COALESCE(f.status_at, f.first_seen_at) END AS closed_at
+            FROM secret_finding f JOIN secret_repository sr ON sr.id = f.repository_id
+            LEFT JOIN first_scan s ON s.repository_id = f.repository_id
+           WHERE f.hidden_by IS NULL AND ${scope}),
+        e AS (
+          SELECT repository_id, first_seen_at AS at, NOT at_first_scan AS is_found, at_first_scan AS is_first, FALSE AS is_closed FROM f
+          UNION ALL
+          SELECT repository_id, closed_at, FALSE, FALSE, TRUE FROM f WHERE closed_at IS NOT NULL)
+        SELECT e.repository_id AS id, CASE WHEN e.at < p.start THEN '' ELSE to_char(e.at, 'YYYY-MM') END AS month,
+               count(*) FILTER (WHERE is_found)::int AS found, count(*) FILTER (WHERE is_first)::int AS first_scan,
+               count(*) FILTER (WHERE is_closed)::int AS closed
+          FROM e CROSS JOIN period p GROUP BY 1, 2`),
+      this.deps.db.execute<Row<{ id: string; month: string; projects: TrendRepository["projects"] }>>(sql`
+        SELECT sr.id, to_char(now(), 'YYYY-MM') AS month, COALESCE((
+                 SELECT json_agg(json_build_object(
+                          'squads', ARRAY(SELECT s.name FROM squad_project sp JOIN squad s ON s.id = sp.squad_id WHERE sp.project_id = p.id),
+                          'tribes', ARRAY(SELECT t.name FROM tribe_project tp JOIN tribe t ON t.id = tp.tribe_id WHERE tp.project_id = p.id)))
+                   FROM project_repository pr JOIN project p ON p.id = pr.project_id
+                  WHERE pr.server_id = sr.server_id AND pr.repo_id = sr.repo_id AND ${visibleProjects(reader.access.projects, "p")}), '[]'::json) AS projects
+          FROM secret_repository sr WHERE ${scope}`),
+    ]);
+    const all = new Map<string, TrendRepository>(rowsOf(repos).map((r) => [r.id, { id: r.id, projects: r.projects, months: new Map() }]));
+    for (const e of rowsOf(events)) all.get(e.id)?.months.set(e.month, { found: e.found, firstScan: e.first_scan, closed: e.closed });
+    const list = [...all.values()];
+    const months = trendMonths(rowsOf(repos)[0]?.month ?? new Date().toISOString().slice(0, 7), Number(q.months));
+    const ids = JSON.stringify(filterRepositories(list, q).map((r) => r.id));
+    const median = await this.deps.db.execute<Row<{ days: number | null }>>(sql`
+      SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY greatest(0, extract(epoch FROM f.status_at - f.first_seen_at)) / 86400)::float8 AS days
+        FROM secret_finding f
+       WHERE f.status <> 'open' AND f.hidden_by IS NULL
+         AND f.status_at >= date_trunc('month', now()) - make_interval(months => ${before}::int)
+         AND f.repository_id IN (SELECT x::uuid FROM json_array_elements_text(${ids}::json) AS t(x))`);
+    const days = rowsOf(median)[0]?.days ?? null;
+    return { ...buildTrends(list, months, q), medianDaysToClose: days === null ? null : Math.max(1, Math.ceil(days)) };
   }
 
   // ---- projects -----------------------------------------------------------------------------------

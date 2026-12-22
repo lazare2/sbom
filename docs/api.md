@@ -301,6 +301,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /dashboard/vulnerabilities` | Estate posture for the overview. `null` when disabled. `?scope=app\|os\|all&severity=critical,high,…` |
 | `GET /secrets-access` | Whether secret scanning is on and whether this person may see the Secrets area. Readable when off |
 | `GET /secrets/overview[?mine=1]` | Open findings, new and closed per month, scan coverage. 403 when the person's role may not see secrets; 409 when off |
+| `GET /secrets/trends` | New, closed and open findings by month, in all and by squad and tribe. `months` (3, 6, 12), `squad`, `tribe` (names) |
 | `GET /secrets/findings` | Findings, `{ items, page, pageSize, total, totalPages, rules }`. Filters: `status` (open, closed, all, or one), `q`, `rule`, `kind`, `where` (current, history), `allowed` (yes, no), `project`, `repository`, `mine=1`. A masked hint, never the secret |
 | `GET /secrets/findings/:id`, `PUT /secrets/findings/:id/decision` | One finding in full; mark it `{ status, reason, everywhere }` (reason needed except for open). Administrators and leads of the project's squads; `everywhere: true` (every copy of the value, and later ones) administrators only. `status=hidden` on the list gives what the detection rules hide |
 | `GET /secrets/projects`, `GET /secrets/projects/:id`, `POST /secrets/projects/:id/scan` | Projects with scanned repositories, ranked; one project's repositories; scan them now (202) |

@@ -13,6 +13,8 @@ import type {
   SecretRepositoriesPage,
   SecretsAccess,
   SecretsOverview,
+  SecretTrends,
+  SecretTrendsQuery,
   RoleLabelsResponse,
   RolesOverviewResponse,
   UserRoles,
@@ -1077,6 +1079,14 @@ export function useSecretsOverview(mine: boolean) {
   return useQuery({
     queryKey: ["secrets", "overview", mine],
     queryFn: () => api.get<SecretsOverview>(`/secrets/overview${toQueryString({ mine: mine ? "1" : undefined })}`),
+  });
+}
+
+export function useSecretTrends(query: SecretTrendsQuery) {
+  return useQuery({
+    queryKey: ["secrets", "trends", query],
+    queryFn: () => api.get<SecretTrends>(`/secrets/trends${toQueryString(query)}`),
+    placeholderData: (previous) => previous,
   });
 }
 

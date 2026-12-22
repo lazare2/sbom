@@ -131,6 +131,7 @@ const PATHS: Record<string, ReactNode> = {
 PATHS["/secrets"] = PATHS["/"];
 PATHS["/secrets/projects"] = PATHS["/projects"];
 PATHS["/secrets/my-teams"] = PATHS["/my-teams"];
+PATHS["/secrets/trends"] = PATHS["/analytics"];
 PATHS["/secrets/findings"] = (
   <>
     <circle cx="7.5" cy="15.5" r="5.5" />

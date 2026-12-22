@@ -2,6 +2,22 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## 0.14.0 (not released yet)
+
+### Added
+
+- **Secrets, Trends:** how many findings were open at the end of each month, how many were new and
+  closed, and the same for each squad and tribe, over 3, 6 or 12 months. Secrets already there when a
+  repository was first scanned are shown apart from new ones.
+
+### Changed
+
+- On a phone, the name column of a table that scrolls sideways stays readable.
+
+### Packages
+
+- Vite 8.4.5.
+
 ## 0.13.0 (2026-12-22)
 
 ### Changed
@@ -47,7 +63,7 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ### Packages
 
-- osv-scanner 2.8.1, nodemailer 10.6.10, Vite 8.4.5 and @fastify/rate-limit 11.3.1.
+- osv-scanner 2.8.1, nodemailer 10.6.10 and @fastify/rate-limit 11.3.1.
 
 ## 0.12.1 (2026-12-22)
 

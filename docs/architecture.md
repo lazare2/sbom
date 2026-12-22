@@ -198,6 +198,7 @@ The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `component
 - `secrets-read.service.ts` (`SecretsReadService`): everything the pages read, each query limited by
   `visibleRepo` (administrators everything, others repositories linked to projects they can open),
   and decisions (`decide`, including "everywhere").
+- `trends.ts`: the Trends page's figures from each repository's months (pure, tested).
 - `secrets.routes.ts`: `/admin/secrets` (settings, rules, preview, scan all), `/secrets-access` (may
   this person see the area), `/secrets/...` (the pages). `module.ts` wires them and the job.
 - Schemas in `packages/shared/src/schemas/secrets.ts`. Web: `pages/SecretsPages.tsx` (every Secrets

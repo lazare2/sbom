@@ -6,6 +6,7 @@ import {
   secretListQuerySchema,
   secretRulesSchema,
   secretScanningConfigSchema,
+  secretTrendsQuerySchema,
   setSecretScanningSchema,
 } from "@sbom/shared";
 import { ForbiddenError } from "../../lib/errors.js";
@@ -88,6 +89,11 @@ export function secretsRoutes(service: () => SecretScanningService, read: () => 
     fastify.get("/overview", async (request, reply) => {
       const { mine } = parseOrThrow(mineQuery, request.query);
       return reply.send(await read().overview(await reader(request), mine === "1"));
+    });
+
+    fastify.get("/trends", async (request, reply) => {
+      const query = parseOrThrow(secretTrendsQuerySchema, request.query);
+      return reply.send(await read().trends(await reader(request), query));
     });
 
     fastify.get("/findings", async (request, reply) => {

@@ -411,6 +411,40 @@ export interface SecretsOverview {
   lastScanAt: string | null;
 }
 
+/** The Trends page: how many months, and one squad and / or tribe by name. */
+export const secretTrendsQuerySchema = z.object({
+  months: z.enum(["3", "6", "12"]).default("6"),
+  squad: z.string().trim().min(1).max(200).optional(),
+  tribe: z.string().trim().min(1).max(200).optional(),
+});
+export type SecretTrendsQuery = z.infer<typeof secretTrendsQuerySchema>;
+
+export interface SecretTrendsRow {
+  /** The squad or tribe; null for repositories without one. */
+  name: string | null;
+  openAtStart: number;
+  open: number;
+  /** First seen after the repository's first scan. */
+  found: number;
+  /** Already there when the repository was first scanned. */
+  firstScan: number;
+  closed: number;
+  /** Open at the end of each month of the period, oldest first. */
+  openByMonth: number[];
+}
+
+export interface SecretTrends {
+  /** Oldest first ("2026-12"); the last one is the current month so far. */
+  months: { month: string; found: number; firstScan: number; closed: number; open: number }[];
+  totals: Omit<SecretTrendsRow, "name" | "openByMonth">;
+  /** Half of the findings closed in the period were closed within this many days; null when none were. */
+  medianDaysToClose: number | null;
+  squads: SecretTrendsRow[];
+  tribes: SecretTrendsRow[];
+  /** What the filters offer: every squad and tribe of the repositories this person may see. */
+  options: { squads: string[]; tribes: string[] };
+}
+
 export interface SecretRepositoryRow extends SecretRepositoryRef {
   projects: SecretProjectRef[];
   open: number;

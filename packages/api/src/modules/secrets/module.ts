@@ -118,6 +118,12 @@ export const secretsModule: PlatformModule = {
       auth: "session",
       notes: "403 when findings are not shown to the person's role; 409 module_disabled when switched off.",
     },
+    "GET /api/v1/secrets/trends": {
+      summary: "New, closed and open findings by month, in all and by squad and tribe. ?months=3, 6 or 12, ?squad=, ?tribe=.",
+      tag: "Secret scanning",
+      auth: "session",
+      notes: "A repository of two squads counts for both rows and once in the totals.",
+    },
     "GET /api/v1/secrets/findings": {
       summary: "Findings, 50 a page, filtered: status, q, rule, kind, where, allowed, project, repository, mine.",
       tag: "Secret scanning",
