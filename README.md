@@ -81,5 +81,5 @@ real server, including one with no internet, see [deploy/README.md](deploy/READM
 
 ## Built with
 
-PostgreSQL 16, Fastify 5 and TypeScript, Drizzle ORM, React 19 with Vite and Tailwind 4. One npm
+PostgreSQL 19, Fastify 5 and TypeScript, Drizzle ORM, React 19 with Vite and Tailwind 4. One npm
 workspace with three packages: `shared` (the API's types and validation), `api` and `web`.

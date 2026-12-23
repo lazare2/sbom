@@ -84,10 +84,10 @@ Install the 'nftables' or 'iptables' package from this server's operating-system
 install_platform_files() {
   src="$1"; dst="$2"
   install -d -m 0750 "$dst" "$dst/ca"
-  for f in docker-compose.yml start.sh images.env images.txt README.md; do
+  for f in docker-compose.yml start.sh move-database.sh remove-old-database.sh images.env images.txt README.md; do
     [ -f "$src/$f" ] && install -m 0644 "$src/$f" "$dst/$f"
   done
-  chmod 0755 "$dst/start.sh"
+  chmod 0755 "$dst/start.sh" "$dst/remove-old-database.sh"
   [ -f "$src/ca/README.md" ] && install -m 0644 "$src/ca/README.md" "$dst/ca/README.md"
   install -m 0755 "$src/linux/backup.sh" "$dst/backup.sh"
   install -m 0755 "$src/linux/restore.sh" "$dst/restore.sh"
@@ -108,8 +108,9 @@ install_units() {
 # Waits until the platform answers on its health endpoint (or the API container is healthy).
 wait_healthy() {
   dir="$1"; port="$(env_value "$dir/.env" SBOM_PORT)"; [ -n "$port" ] || port=8080
-  i=0
-  while [ "$i" -lt 200 ]; do   # up to ten minutes
+  # Ten minutes by the clock: a request to a platform that is down can itself take seconds.
+  until_time=$(($(date +%s) + 600))
+  while [ "$(date +%s)" -lt "$until_time" ]; do
     if command -v curl >/dev/null 2>&1; then
       curl -fsS -m 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return 0
     elif command -v wget >/dev/null 2>&1; then
@@ -117,7 +118,7 @@ wait_healthy() {
     else
       [ "$(cd "$dir" && docker compose ps --format '{{.Health}}' api 2>/dev/null)" = "healthy" ] && return 0
     fi
-    i=$((i + 1)); sleep 3
+    sleep 3
   done
   return 1
 }

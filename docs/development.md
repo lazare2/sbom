@@ -39,9 +39,24 @@ and stop everything with `bash scripts/demo-stop.sh`, which touches nothing but 
 | Scanner databases | volumes `sbom-demo_grype-db`, `sbom-demo_trivy-db`, `sbom-demo_osv-db` |
 | Its secrets | `var/demo-api.env`, not in git: `SESSION_SECRET` and `SECRETS_KEY`, any long random values |
 
-To build it from nothing: start a `postgres:16-alpine` container on port 5434 with user, password and
+To build it from nothing: start a `postgres:19-alpine` container on port 5434 with user, password and
 database `sbom`, then run `npm run db:migrate`, `npm run db:seed` and
 `npm run db:seed:environments --workspace=@sbom/api` with `DATABASE_URL` pointing at it.
+
+## PostgreSQL 19
+
+Since 0.15.0. `docker-compose.yml` here refuses to start its database while an old PostgreSQL 16 volume
+has not been copied. To copy it, as `deploy/start.sh` does on a server:
+
+```bash
+docker compose stop api web db
+docker compose --profile move-database up -d --wait db16
+docker compose --profile move-database run --rm --no-deps db-move move
+docker compose --profile move-database rm -sf db16
+docker compose --profile move-database run --rm --no-deps db-move finish
+```
+
+`deploy/move-database.sh` explains each step. The old volume is never written to by the platform again.
 
 ## Checking a change
 

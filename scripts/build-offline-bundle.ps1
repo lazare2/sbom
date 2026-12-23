@@ -113,7 +113,7 @@ if (-not $Version) {
     $Version = (Get-Content (Join-Path $repoRoot "package.json") | ConvertFrom-Json).version
 }
 
-$postgresImage = "postgres:16-alpine"
+$postgresImage = "postgres:19-alpine"
 $apiImage = "sbom-platform/api:$Version"
 $webImage = "sbom-platform/web:$Version"
 
@@ -168,7 +168,7 @@ Write-Step "Copying the deployment files"
 # this script has to run under the Windows PowerShell 5.1 that ships with
 # Windows.
 $deployDir = Join-Path $repoRoot "deploy"
-foreach ($file in @("docker-compose.yml", "start.ps1", "start.sh", "README.md")) {
+foreach ($file in @("docker-compose.yml", "start.ps1", "start.sh", "move-database.sh", "remove-old-database.sh", "README.md")) {
     $source = Join-Path $deployDir $file
     if (-not (Test-Path $source)) { throw "Missing deployment file: $source" }
     Copy-Item $source (Join-Path $bundleDir $file)
@@ -284,7 +284,7 @@ if (-not $NoWindows) {
     $winSource = Join-Path $deployDir "windows"
     $winTarget = Join-Path $bundleDir "windows"
     New-Item -ItemType Directory -Path $winTarget -Force | Out-Null
-    foreach ($f in @("install-windows.ps1", "upgrade-windows.ps1", "uninstall-windows.ps1", "common.ps1")) {
+    foreach ($f in @("install-windows.ps1", "upgrade-windows.ps1", "update-debian.ps1", "uninstall-windows.ps1", "common.ps1")) {
         Copy-Item (Join-Path $winSource $f) (Join-Path $winTarget $f)
     }
     $vmPins = @{}
@@ -320,7 +320,23 @@ if (-not $NoWindows) {
     (@("Debian image: $($vmPins.DEBIAN_IMAGE_URL)", "SHA-512: $($vmPins.DEBIAN_IMAGE_SHA512)", "Added packages:") +
         $(if (Test-Path $vmPackages) { Get-Content $vmPackages } else { @() })) -join "`n" | Write-LfFile -Path (Join-Path $winTarget "VM-IMAGE.txt")
 
-    foreach ($name in @("install-windows", "upgrade-windows")) {
+    <#
+      Debian updates for machines that are already installed (update-debian.ps1). Collected anew
+      for every bundle, by asking each disk shipped so far what it is missing today.
+    #>
+    Write-Step "Collecting the Debian updates for installed machines"
+    $shipped = @(1..9 | ForEach-Object { $vmPins["SHIPPED_$($_)_URL"] } | Where-Object { $_ } | ForEach-Object {
+            $tag = ($_ -split '/')[-1] -replace '\.qcow2$', ''
+            $found = Get-ChildItem $vmCache -Filter "sbom-vm-$tag-*.vhdx" | Sort-Object LastWriteTime | Select-Object -First 1
+            if (-not $found) { throw "The disk shipped as $tag is not in $vmCache, so its updates cannot be collected. Take sbom-vm.vhdx from a bundle that carried it." }
+            "/w/$($found.Name)"
+        })
+    Invoke-Docker (@("run", "--rm", "--privileged", "-v", "$($vmCache -replace '\\', '/'):/w", "-v", "$((Split-Path $bakeScript -Parent) -replace '\\', '/'):/s:ro",
+            "debian:trixie", "bash", "/s/updates.sh", "/w/debian-updates") + $shipped) "Collecting the Debian updates failed."
+    Copy-Item (Join-Path $vmCache "debian-updates") (Join-Path $winTarget "debian-updates") -Recurse
+    Write-Note ("windows/debian-updates ({0} packages)" -f @(Get-ChildItem (Join-Path $winTarget "debian-updates") -Filter *.deb).Count)
+
+    foreach ($name in @("install-windows", "upgrade-windows", "update-debian")) {
 @"
 @echo off
 REM Runs windows\$name.ps1 where the PowerShell policy blocks script files.

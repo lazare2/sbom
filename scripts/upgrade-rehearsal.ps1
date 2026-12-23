@@ -366,7 +366,7 @@ SELECT '$table' || chr(9) || md5(coalesce((SELECT jsonb_object_agg(c.name, e.val
     }
 
     $blobLines = Invoke-Docker -DockerArgs @("run", "--rm", "-v", "$($project)_sbom-blobs:/data:ro", "--entrypoint", "sh",
-        "postgres:16-alpine", "-c", "cd /data && find . -type f -exec md5sum {} + | sort")
+        $oldPostgres, "-c", "cd /data && find . -type f -exec md5sum {} + | sort")
     return [pscustomobject]@{ Columns = $current; Rows = $rows; Blobs = @($blobLines | Where-Object { $_ -match '^[0-9a-f]{32}\s' }) }
 }
 
@@ -430,10 +430,13 @@ foreach ($line in Get-Content (Join-Path $bundle "images.env")) {
     if ($line -match '^\s*([A-Z_][A-Z0-9_]*)=(.*)$') { $imagesEnv[$Matches[1]] = $Matches[2].Trim() }
 }
 $fromApi = $imagesEnv["SBOM_IMAGE_API"]; $fromWeb = $imagesEnv["SBOM_IMAGE_WEB"]; $fromVersion = $imagesEnv["APP_VERSION"]
+# PostgreSQL 16 before 0.15.0: that upgrade also moves the database into a new volume.
+$oldPostgres = ((Get-Content (Join-Path $bundle "docker-compose.yml")) -match '^\s*image:\s*postgres:' | Select-Object -First 1) -replace '^\s*image:\s*', ''
+$movesDatabase = $oldPostgres -like "postgres:16*"
 
 Write-Step "Loading the $fromVersion images if they are missing"
 $needLoad = $false
-foreach ($img in @("postgres:16-alpine", $fromApi, $fromWeb)) {
+foreach ($img in @($oldPostgres, $fromApi, $fromWeb)) {
     $null = Invoke-Docker -DockerArgs @("image", "inspect", $img) -AllowFail
     if ($LASTEXITCODE -ne 0) { $needLoad = $true }
 }
@@ -591,7 +594,14 @@ $attention = (Assert-Status (Invoke-Api GET "/api/v1/admin/settings/attention") 
 $attentionBody = if ($attention.settings) { $attention.settings } else { $attention }
 $attentionBody.criticalFixDays = 21
 $null = Assert-Status (Invoke-Api PUT "/api/v1/admin/settings/attention" $attentionBody) 200 "change attention settings"
-$null = Assert-Status (Invoke-Api PATCH "/api/v1/admin/malicious/settings" @{ alertRecipients = @("security@example.test") }) 200 "change malicious-package settings"
+if ([version]$fromVersion -ge [version]"0.14.1") {
+    # Since 0.14.1 the alert is an automatic email. Switched off: a rehearsal sends no mail.
+    $template = (Invoke-Sql -Sql "SELECT id FROM email_template WHERE builtin_key = 'malicious_package';") | Select-Object -Last 1
+    $envId = (Invoke-Sql -Sql "SELECT id FROM environment WHERE name = '$mainEnvName';") | Select-Object -Last 1
+    $null = Assert-Status (Invoke-Api POST "/api/v1/admin/automatic-emails" @{ name = "Rehearsal alert"; templateId = "$template"; environmentId = "$envId"
+            enabled = $false; recipients = @{ addresses = @("security@example.test") } }) 201 "create an automatic email"
+}
+else { $null = Assert-Status (Invoke-Api PATCH "/api/v1/admin/malicious/settings" @{ alertRecipients = @("security@example.test") }) 200 "change malicious-package settings" }
 $report = (Assert-Status (Invoke-Api POST "/api/v1/admin/reports" @{ kind = "adhoc" }) 200, 201 "generate report").Json.run.id
 Write-Note "4 applications (1 left unconfirmed), $($scanIds.Count + 1) builds, 3 users, tribe, squad, group, 2 ingest tokens, API token, accepted risk, settings, report"
 
@@ -627,7 +637,7 @@ $null = Invoke-Compose -ComposeArgs @("exec", "-T", "db", "pg_dump", "-U", "sbom
 $null = Invoke-Compose -ComposeArgs @("cp", "db:/tmp/rehearsal.dump", (Join-Path $backup "sbom.dump"))
 $entries = (Invoke-Compose -ComposeArgs @("exec", "-T", "db", "pg_restore", "-l", "/tmp/rehearsal.dump")).Count
 $null = Invoke-Docker -DockerArgs @("run", "--rm", "-v", "$($project)_sbom-blobs:/data:ro", "-v", "$($backup):/backup", "--entrypoint", "tar",
-    "postgres:16-alpine", "czf", "/backup/sbom-blobs.tar.gz", "-C", "/data", ".")
+    $oldPostgres, "czf", "/backup/sbom-blobs.tar.gz", "-C", "/data", ".")
 Copy-Item (Join-Path $old ".env") (Join-Path $backup ".env")
 Add-Result "backup is readable" ($entries -gt 50 -and (Get-Item (Join-Path $backup "sbom-blobs.tar.gz")).Length -gt 0) "$entries entries in the dump"
 
@@ -635,10 +645,24 @@ Add-Result "backup is readable" ($entries -gt 50 -and (Get-Item (Join-Path $back
 Write-Step "Upgrading: same project, same volumes, same .env; new compose file and images"
 $null = Invoke-Compose -ComposeArgs @("down")     # containers only; the volumes stay
 Copy-Item (Join-Path $repoRoot "deploy\docker-compose.yml") $new
+Copy-Item (Join-Path $repoRoot "deploy\move-database.sh") $new
 Copy-Item (Join-Path $old "ca") $new -Recurse
 Copy-Item (Join-Path $old ".env") $new             # the procedure keeps the old .env as it is
 $composeFile = Join-Path $new "docker-compose.yml"
 $env:SBOM_IMAGE_API = $ToApiImage; $env:SBOM_IMAGE_WEB = $ToWebImage; $env:APP_VERSION = "rehearsal"
+if ($movesDatabase) {
+    # The same steps as start.sh and start.ps1.
+    $mover = @("--env-file", (Join-Path $new ".env"), "--profile", "move-database")
+    $moveStep = $mover + @("run", "-T", "--rm", "--no-deps", "db-move")
+    $null = Invoke-Compose -ComposeArgs ($moveStep + "check") -AllowFail
+    Add-Result "the old database is recognised" ($LASTEXITCODE -eq 10)
+    $null = Invoke-Compose -ComposeArgs ($mover + @("up", "-d", "--wait", "db16"))
+    $moveLog = Invoke-Compose -ComposeArgs ($moveStep + "move")
+    $null = Invoke-Compose -ComposeArgs ($mover + @("stop", "db16"))
+    $null = Invoke-Compose -ComposeArgs ($mover + @("rm", "-f", "db16"))
+    $null = Invoke-Compose -ComposeArgs ($moveStep + "finish")
+    Add-Result "database moved to PostgreSQL 19 and identical" (($moveLog -match "Identical:").Count -gt 0) "$(($moveLog -match 'Identical:') -join '')".Trim()
+}
 $null = Invoke-Compose -ComposeArgs @("--env-file", (Join-Path $new ".env"), "up", "-d")
 $healthy = Wait-Healthy
 Add-Result "upgraded version starts and answers" $healthy
@@ -660,7 +684,8 @@ Save-Fingerprint $after "2-after-upgrade"
 $linksAfter = Get-ProjectLinks
 $linksDiffer = @(Compare-Object @($linksBefore) @($linksAfter) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
 Add-Result "every grant and decision is on its project" ($linksBefore.Count -gt 0 -and $linksDiffer.Count -eq 0) $(if ($linksDiffer.Count) { $linksDiffer -join "; " } else { "$($linksBefore.Count) compared" })
-$problems = Compare-Fingerprint $before $after
+# Migration 0059 renames one built-in email template.
+$problems = Compare-Fingerprint $before $after -AllowChanged @("public.email_template")
 Add-Result "no row lost or changed" ($problems.Count -eq 0) $(if ($problems.Count) { $problems -join "; " } else { "$rowCount rows checked" })
 Add-Result "every stored SBOM intact" (@($problems | Where-Object { $_ -like "stored SBOM*" }).Count -eq 0) "$($before.Blobs.Count) files"
 
@@ -738,12 +763,17 @@ $composeFile = Join-Path $old "docker-compose.yml"
 $env:SBOM_IMAGE_API = $fromApi; $env:SBOM_IMAGE_WEB = $fromWeb; $env:APP_VERSION = $fromVersion
 $null = Invoke-Compose -ComposeArgs @("--env-file", (Join-Path $old ".env"), "up", "-d", "db")
 Wait-DbReady
+if ($movesDatabase) {
+    # Going back needs no restore: the upgrade only read this database.
+    $untouched = Compare-Fingerprint $before (Get-Fingerprint)
+    Add-Result "the old database is as it was before the upgrade" ($untouched.Count -eq 0) $(if ($untouched.Count) { $untouched -join "; " } else { "$rowCount rows checked" })
+}
 $null = Invoke-Compose -ComposeArgs @("cp", (Join-Path $backup "sbom.dump"), "db:/tmp/restore.dump")
 $null = Invoke-Compose -ComposeArgs @("exec", "-T", "db", "dropdb", "-U", "sbom", "sbom")
 $null = Invoke-Compose -ComposeArgs @("exec", "-T", "db", "createdb", "-U", "sbom", "-O", "sbom", "sbom")
 $null = Invoke-Compose -ComposeArgs @("exec", "-T", "db", "pg_restore", "-U", "sbom", "-d", "sbom", "/tmp/restore.dump")
 $null = Invoke-Docker -DockerArgs @("run", "--rm", "-v", "$($project)_sbom-blobs:/data", "-v", "$($backup):/backup:ro", "--entrypoint", "sh",
-    "postgres:16-alpine", "-c", "find /data -mindepth 1 -delete && tar xzf /backup/sbom-blobs.tar.gz -C /data")
+    $oldPostgres, "-c", "find /data -mindepth 1 -delete && tar xzf /backup/sbom-blobs.tar.gz -C /data")
 $null = Invoke-Compose -ComposeArgs @("--env-file", (Join-Path $old ".env"), "up", "-d")
 Add-Result "$fromVersion starts on the restored backup" (Wait-Healthy)
 # Fingerprint first: signing in updates the account's last-login time, which is a change

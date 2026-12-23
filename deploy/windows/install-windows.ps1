@@ -221,7 +221,7 @@ if ($MigrateFrom) {
         # The stored SBOMs, packed in a throwaway container that sees the volume read-only.
         $packer = "sbom-migrate-blobs"
         & docker rm -f $packer *> $null
-        & docker run --name $packer -v "$($MigrateProject)_sbom-blobs:/data:ro" --entrypoint tar postgres:16-alpine czf /tmp/sbom-blobs.tar.gz -C /data .
+        & docker run --name $packer -v "$($MigrateProject)_sbom-blobs:/data:ro" --entrypoint tar (& docker inspect --format "{{.Config.Image}}" $db) czf /tmp/sbom-blobs.tar.gz -C /data .
         if ($LASTEXITCODE -ne 0) { & docker rm -f $packer *> $null; Stop-WithError "Packing the stored SBOM files failed." }
         & docker cp "$($packer):/tmp/sbom-blobs.tar.gz" (Join-Path $migrate "sbom-blobs.tar.gz") | Out-Null
         $copied = $LASTEXITCODE

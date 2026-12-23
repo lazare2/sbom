@@ -7,7 +7,7 @@
   .env - instead of a copy of the repository.
 
   Postgres is deliberately not pushed. It is an unmodified upstream image and the target
-  pulls `postgres:16-alpine` itself; re-hosting someone else's image under your account
+  pulls `postgres:19-alpine` itself; re-hosting someone else's image under your account
   means inheriting responsibility for keeping it patched.
 
   Usage:

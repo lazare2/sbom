@@ -94,7 +94,7 @@ $common = Read-Ast (Join-Path $WindowsDir "common.ps1")
 $commonBody = Convert-Body $common "common.ps1"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-foreach ($name in @("install-windows", "upgrade-windows", "uninstall-windows")) {
+foreach ($name in @("install-windows", "upgrade-windows", "update-debian", "uninstall-windows")) {
     $ast = Read-Ast (Join-Path $WindowsDir "$name.ps1")
     $settings = @(Convert-Params $ast) -join "`n"
     $body = Convert-Body $ast "$name.ps1"

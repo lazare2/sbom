@@ -48,7 +48,7 @@ project="$(docker compose config --format json 2>/dev/null | sed -n 's/.*"name":
 [ -n "$project" ] || project="sbom-platform"
 pg_image="$(docker compose config --images 2>/dev/null | grep '^postgres' | head -n 1)"
 docker run --rm -v "${project}_sbom-blobs:/data:ro" -v "$dest:/backup" --entrypoint tar \
-  "${pg_image:-postgres:16-alpine}" czf /backup/sbom-blobs.tar.gz -C /data .
+  "${pg_image:-postgres:19-alpine}" czf /backup/sbom-blobs.tar.gz -C /data .
 
 install -m 0600 .env "$dest/env.txt"
 chmod 0600 "$dest"/*

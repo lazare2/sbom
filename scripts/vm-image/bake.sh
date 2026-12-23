@@ -20,7 +20,7 @@ set -euo pipefail
 
 SRC="$1"
 OUT="$2"
-RAW="$(dirname "$OUT")/bake-work.raw"
+RAW=/tmp/bake-work.raw   # inside the container: a loop device on a shared Windows folder misreads
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -54,6 +54,8 @@ cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
 in_root() { chroot "$ROOT" /usr/bin/env DEBIAN_FRONTEND=noninteractive "$@"; }
 
 in_root apt-get update -qq
+# Everything Debian has fixed since the image was made.
+in_root apt-get dist-upgrade -y -qq >/dev/null
 in_root apt-get install -y -qq --no-install-recommends nftables chrony hyperv-daemons >/dev/null
 in_root apt-get purge -y -qq unattended-upgrades systemd-timesyncd >/dev/null || true
 in_root apt-get clean

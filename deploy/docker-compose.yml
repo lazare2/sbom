@@ -31,7 +31,7 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     logging: *logging
     environment:
@@ -41,7 +41,24 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env - run start.ps1 or start.sh}
       POSTGRES_DB: sbom
     volumes:
-      - db-data:/var/lib/postgresql/data
+      - db19-data:/var/lib/postgresql
+      # The PostgreSQL 16 database of versions before 0.15.0, only to see whether it was copied.
+      - db-data:/old-postgres-16:ro
+    # Never starts empty beside an old database that has not been copied yet.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ -f /old-postgres-16/PG_VERSION ] && [ ! -f /var/lib/postgresql/moved-from-16 ]; then
+          echo "The data is still in the PostgreSQL 16 database and was not copied yet. Nothing is lost." >&2
+          echo "Start the platform with start.sh, start.ps1 or the upgrade script: they copy it." >&2
+          sleep 20; exit 1
+        fi
+        exec docker-entrypoint.sh "$$@"
+      - db
+    command: ["postgres"]
+    # Room to write everything to disk before Docker stops it.
+    stop_grace_period: 2m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sbom -d sbom"]
       interval: 5s
@@ -51,6 +68,39 @@ services:
     # network needs Postgres, and exposing 5432 on a shared machine is a bigger
     # risk than the debugging convenience is worth. To inspect the database:
     #   docker compose exec db psql -U sbom -d sbom
+
+  # Used once, by the start scripts, when an installation from before 0.15.0 starts: db16 runs the
+  # old database, db-move copies it into the new one and compares them. See move-database.sh.
+  db16:
+    profiles: ["move-database"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: sbom
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    # Only ever opens an existing database, never creates one.
+    entrypoint: ["sh", "-c", "[ -f /var/lib/postgresql/data/PG_VERSION ] || exit 1; exec docker-entrypoint.sh postgres"]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sbom -d sbom"]
+      interval: 2s
+      timeout: 5s
+      retries: 150
+    stop_grace_period: 5m
+
+  db-move:
+    profiles: ["move-database"]
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: sbom
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: sbom
+      SBOM_MOVE_AGAIN: ${SBOM_MOVE_AGAIN:-}
+    entrypoint: ["sh", "/move-database.sh"]
+    volumes:
+      - db19-data:/var/lib/postgresql
+      - db-data:/old-postgres-16:ro
+      - ./move-database.sh:/move-database.sh:ro
 
   api:
     # Defaults to the published image, so a registry deployment needs no image
@@ -167,6 +217,8 @@ services:
       - "${SBOM_PORT:-8080}:80"
 
 volumes:
+  db19-data:
+  # PostgreSQL 16, before 0.15.0. Kept until remove-old-database.sh.
   db-data:
   sbom-blobs:
   grype-db:

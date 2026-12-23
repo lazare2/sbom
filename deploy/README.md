@@ -20,6 +20,9 @@ Copy just **two files** to the target - `docker-compose.yml` and a `.env` - then
 docker compose up -d
 ```
 
+(From a version before 0.15.0, also copy `move-database.sh`, `remove-old-database.sh` and `start.sh`, and run
+`start.sh` once instead: it moves the database to PostgreSQL 19.)
+
 That pulls PostgreSQL, the API and the web image, creates the database, applies
 migrations, and creates the admin account. Nothing else is needed on the machine.
 
@@ -116,6 +119,7 @@ sudo sh ./linux/install.sh            # or: --port 9000
 | Upgrade (from the new bundle) | `sudo sh ./linux/upgrade.sh` - backs up first, rolls back by itself if the new version does not start |
 | Back up now | `sudo /opt/sbom-platform/backup.sh` |
 | Restore a backup | `sudo sh /opt/sbom-platform/restore.sh /var/backups/sbom-platform/<folder>` |
+| Delete the old database after the move to 0.15.0 | `sudo sh /opt/sbom-platform/remove-old-database.sh` - see [The old database](#the-old-database) |
 | Remove the service | `sudo sh ./linux/uninstall.sh` - keeps all data |
 
 ## Option 4 - Windows Server, in Hyper-V
@@ -195,7 +199,15 @@ In **PowerShell as Administrator**, from the unpacked bundle:
 
 **Upgrade:** from the new bundle, `.\upgrade-windows.cmd`, or `windows\upgrade-windows-paste.txt`
 (see *Before you start*, step 3). It backs up first and rolls back by itself if the new
-version does not start. Forwarded ports, the override and its files are kept.
+version does not start. Forwarded ports, the override and its files are kept. It first checks that the
+drive has enough free space, and changes nothing if not. If it was cut off (power, a closed window), run
+it again: it starts over from the previous version and its database.
+
+**Debian updates** for the machine itself are a separate step, after the upgrade or on another day:
+`.\update-debian.cmd`, or `windows\update-debian-paste.txt`. It shuts the machine down, copies its system
+disk, installs the updates carried by the bundle (no internet), restarts the machine, and puts the copied
+disk back by itself if the platform does not answer. The data disk is not touched. The platform is off for a
+few minutes. It refuses while the machine has Hyper-V checkpoints: delete them first.
 
 **Inside the machine** it is the Linux service of Option 3: backups at 02:30 to
 `/var/backups/sbom-platform`. A shell:
@@ -211,8 +223,10 @@ Everything that matters is on the data disk (`sbom-data.vhdx`).
 2. `docker load` the bundled images, skipping it if they are already present.
 3. On the first run only, generates a session secret, a CI ingest token, a
    database password, and an admin password, into `.env` and `CREDENTIALS.txt`.
-4. `docker compose up -d`.
-5. Waits until the application actually answers, not merely until the containers
+4. From a version before 0.15.0: copies the database from PostgreSQL 16 to 19 and compares
+   every row. The old database is not changed.
+5. `docker compose up -d`.
+6. Waits until the application actually answers, not merely until the containers
    are created - the API migrates and seeds the database on first boot.
 
 **Secrets are generated on the target, not shipped in this bundle.** Copying the
@@ -616,13 +630,14 @@ Two Docker volumes hold everything:
 
 | Volume | Contents | Back up |
 |---|---|---|
-| `sbom-platform_db-data` | Projects, scans, components, users, audit trail | **yes** |
+| `sbom-platform_db19-data` | Projects, scans, components, users, audit trail | **yes** |
+| `sbom-platform_db-data` | The PostgreSQL 16 database of versions before 0.15.0, no longer used | no |
 | `sbom-platform_sbom-blobs` | The original CycloneDX files, gzipped | **yes** |
 | `sbom-platform_grype-db` | Grype's vulnerability database | no - reproducible, and stale within a day |
 | `sbom-platform_trivy-db` | Trivy's vulnerability database | no - re-downloaded from `mirror.gcr.io` |
 | `sbom-platform_osv-db` | OSV.dev's per-ecosystem databases | no - re-downloaded from `osv-vulnerabilities.storage.googleapis.com` |
 
-Back up the first **two**. Scan rows reference blobs by key and cannot regenerate them, so
+Back up the **two** marked yes. Scan rows reference blobs by key and cannot regenerate them, so
 a database restored without its blobs loses every raw SBOM download.
 
 ```sh
@@ -654,6 +669,34 @@ The compose project name is the same, so the new containers attach to the
 existing volumes and your data carries over. Migrations run automatically on
 startup and are transactional - a failed migration rolls back rather than
 leaving a half-applied schema.
+
+**The first upgrade to 0.15.0 or later** moves the database from PostgreSQL 16 to 19: a copy into a new
+database, compared row by row, before the new version starts. If it fails, the old database is
+unchanged and the previous version can be started again. The platform is off during the copy. It needs
+the image `postgres:16-alpine` once more, which every earlier installation already has.
+
+### The old database
+
+The PostgreSQL 16 database stays on the disk, unused, until you delete it. When everything has worked for
+a while:
+
+```sh
+sudo sh /opt/sbom-platform/remove-old-database.sh          # shows its size, deletes nothing
+sudo sh /opt/sbom-platform/remove-old-database.sh --yes    # deletes it
+```
+
+On Windows Server, run it in the machine:
+
+```powershell
+ssh -i C:\SBOM-Platform\state\vm-ssh-key sbomadmin@192.168.250.10 "sudo sh /opt/sbom-platform/remove-old-database.sh --yes"
+```
+
+The space is then free inside the machine. The file `sbom-data.vhdx` itself does not get smaller, but
+does not have to grow for what comes next.
+
+**Going back to a version before 0.15.0 later** starts it on the old database: everything added since the
+upgrade is missing there. If you do go back and then upgrade again, the upgrade script copies the
+old database again and keeps the other one aside.
 
 **The first upgrade to 0.14.1 or later** turns the monthly report's recipients, time and text, and the
 malicious-package alert, into automatic emails, one per environment. Check them under **Admin → Reports &

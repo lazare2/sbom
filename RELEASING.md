@@ -21,7 +21,10 @@ years old because the Dockerfiles named fixed tags and the build reused cached c
 2. Check the `FROM` lines (`packages/api/Dockerfile`, `packages/web/Dockerfile`) against the
    newest Node LTS, nginx stable and Alpine, and the scanner versions (Grype, Trivy,
    osv-scanner - also in `scripts/install-*.mjs`, with their published checksums).
-   PostgreSQL stays on its major version: a new major needs a data migration of its own.
+   PostgreSQL stays on its major version: a new major needs a data migration of its own, as
+   `deploy/move-database.sh` was for 16 to 19.
+   `deploy/windows/VM-IMAGE`: take the newest Debian image, and add the one it replaces to the
+   SHIPPED list, so installed machines get their updates (`windows/debian-updates` in the bundle).
 3. Build with `docker build --pull --no-cache` (the bundle script does) so base images and
    operating system packages are fetched fresh, then scan the result:
    ```powershell
@@ -60,7 +63,7 @@ years old because the Dockerfiles named fixed tags and the build reused cached c
 All checks must pass. When `deploy/windows` or `deploy/linux` changed, also install into
 Hyper-V on a test server: a new install, a move with `-MigrateFrom` from a Docker Desktop
 installation that has a `docker-compose.override.yml` (HTTPS on 443 with files outside its
-folder), an upgrade, and `-Resume` after a start that failed for lack of memory.
+folder), an upgrade, `update-debian`, and `-Resume` after a start that failed for lack of memory.
 
 ## 4. Publish
 

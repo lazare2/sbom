@@ -2,8 +2,29 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Not released yet
+## 0.15.0 - 2026-12-23
 
+**Before upgrading.** The database moves from PostgreSQL 16 to 19. The upgrade scripts do it by themselves:
+
+1. The data is copied into a new, empty database. The old one is only read.
+2. Every table, row by row, is compared between the two, and so are sequences, indexes and constraints.
+   Only an identical copy is used.
+3. If anything fails, the previous version starts again on the old database.
+4. If the upgrade is cut off (power, a restart), run it again: it starts over from the old database.
+
+The platform is off during the copy. It needs free disk space of about twice the database, plus 7 GB; the
+Windows upgrade checks this first and changes nothing when there is too little. Use the start or upgrade
+script, not a plain `docker compose up`: with an old database that was not copied, the new one refuses to
+start instead of showing an empty platform. The old database stays until you delete it
+([The old database](deploy/README.md#the-old-database)). Going back to an earlier version later means going
+back to the data of the day of the upgrade.
+
+- PostgreSQL 19.
+- **Debian updates for the Windows Server installation:** `update-debian.cmd` installs the updates carried
+  by the bundle in the virtual machine, without internet. It copies the system disk first and puts it back
+  if the platform does not come up. A separate step after the upgrade.
+- The Windows upgrade checks the free disk space before it changes anything.
+- Docker waits up to two minutes for the database to write everything down when it stops (was 10 seconds).
 - Documents brought up to date with 0.14.1: automatic emails, notification emails, One-Off Scan, Trends,
   chosen GitLab groups, setting up the mail server. `docs/api.md` lists every address, kept complete by a
   test.

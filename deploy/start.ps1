@@ -308,6 +308,36 @@ if (Test-Path $imagesEnv) {
     $lines | Out-File -FilePath $envPath -Encoding ascii
 }
 
+# --- 3b. the database of versions before 0.15.0 ------------------------------
+# PostgreSQL 16 up to 0.14.1, 19 since. The old database is copied and compared, never changed.
+$mover = @("compose", "--profile", "move-database")
+$moveStep = $mover + @("run", "-T", "--rm", "--no-deps", "db-move")
+if ($env:SBOM_KEEP_DATABASE -eq "1") {
+    if ((Invoke-Docker ($moveStep + "keep")) -ne 0) { exit 3 }
+}
+$check = Invoke-Docker ($moveStep + "check")
+if ($check -eq 10) {
+    Write-Step "Moving the database from PostgreSQL 16 to 19"
+    Write-Note "The old database stays as it is. Do not switch this machine off now."
+    if ((Invoke-Docker @("image", "inspect", "postgres:16-alpine") -Quiet) -ne 0 -and
+        (Invoke-Docker @("pull", "-q", "postgres:16-alpine") -Quiet) -ne 0) {
+        Write-Host "The image postgres:16-alpine is needed to read the old database and is not on this machine. Nothing was changed." -ForegroundColor Red
+        exit 3
+    }
+    [void](Invoke-Docker @("compose", "stop", "web", "api", "db"))
+    [void](Invoke-Docker ($mover + @("rm", "-sf", "db16")) -Quiet)   # left over from an attempt that was cut off
+    $moved = (Invoke-Docker ($mover + @("up", "-d", "--wait", "db16"))) -eq 0 -and
+        (Invoke-Docker ($moveStep + "move")) -eq 0
+    if ((Invoke-Docker ($mover + @("stop", "db16"))) -ne 0) { $moved = $false }
+    [void](Invoke-Docker ($mover + @("rm", "-f", "db16")) -Quiet)
+    if (-not $moved -or (Invoke-Docker ($moveStep + "finish")) -ne 0) {
+        Write-Host "The database was not moved. The old one is unchanged: the previous version can be started again." -ForegroundColor Red
+        exit 3
+    }
+    Write-Note "Moved. The old database is kept: see 'The old database' in README.md to delete it."
+}
+elseif ($check -ne 0) { exit 3 }
+
 Write-Step "Starting the stack"
 if ((Invoke-Docker @("compose", "up", "-d")) -ne 0) {
     Write-Host "docker compose up failed. See the output above." -ForegroundColor Red

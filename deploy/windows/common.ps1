@@ -97,9 +97,87 @@ function Invoke-VmCommand {
     return $code
 }
 
+# The output lines of a command in the machine.
+function Get-VmOutput {
+    param([Parameter(Mandatory)]$Machine, [Parameter(Mandatory)][string]$Command)
+    $previous = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try {
+        return @(& ssh.exe -i $Machine.KeyFile -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new `
+                -o "UserKnownHostsFile=$($Machine.KnownHosts)" "sbomadmin@$($Machine.Address)" $Command 2>$null | ForEach-Object { "$_".Trim() })
+    }
+    finally { $ErrorActionPreference = $previous }
+}
+
+<#
+    Finds the installed machine, starts it if it is off, and checks that commands can be run in
+    it. Returns its Address, KeyFile and KnownHosts. Changes nothing else.
+#>
+function Open-SbomMachine {
+    param([Parameter(Mandatory)][string]$InstallRoot)
+    $state = Join-Path $InstallRoot "state"
+    $keyFile = Join-Path $state "vm-ssh-key"
+    $knownHosts = Join-Path $state "known_hosts"
+    $installInfo = Join-Path $state "install.txt"
+    if (-not (Test-Path $keyFile) -or -not (Test-Path $installInfo)) {
+        Stop-WithError "No installation found in $InstallRoot. Pass -InstallRoot, or install with install-windows.cmd first."
+    }
+    $info = @{}
+    foreach ($line in Get-Content $installInfo) { if ($line -match '^([A-Za-z]+)=(.*)$') { $info[$Matches[1]] = $Matches[2] } }
+    $address = $info["VmAddress"]
+    $vm = Get-VM -Name $SbomVmName -ErrorAction SilentlyContinue
+    if (-not $vm) { Stop-WithError "The virtual machine $SbomVmName was not found." }
+    if ($vm.State -ne "Running") {
+        Write-Step "Starting $SbomVmName"
+        Start-VM -Name $SbomVmName
+    }
+    # With a DHCP switch the address can change; the machine reports its current one to Hyper-V.
+    $deadline = (Get-Date).AddMinutes(3)
+    do {
+        $reported = (Get-VMNetworkAdapter -VMName $SbomVmName).IPAddresses | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1
+        if (-not $reported) { Start-Sleep -Seconds 5 }
+    } while (-not $reported -and (Get-Date) -lt $deadline)
+    if ($reported) { $address = $reported }
+    if ((Invoke-VmCommand -Address $address -KeyFile $keyFile -KnownHosts $knownHosts -Command "true" -AllowFail) -ne 0) {
+        Stop-WithError "Cannot open a shell in the machine at $address with $keyFile."
+    }
+    return [pscustomobject]@{ Address = $address; KeyFile = $keyFile; KnownHosts = $knownHosts }
+}
+
+# Shuts the machine down properly. False when it is still running after ten minutes.
+function Stop-SbomMachine {
+    if ((Get-VM -Name $SbomVmName).State -eq "Off") { return $true }
+    try { Stop-VM -Name $SbomVmName -Force -ErrorAction Stop } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+    $deadline = (Get-Date).AddMinutes(10)
+    while ((Get-VM -Name $SbomVmName).State -ne "Off" -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
+    return (Get-VM -Name $SbomVmName).State -eq "Off"
+}
+
+# Waits until the platform answers after a start. With a DHCP switch the machine may come back
+# with another address, so that is read again each time; $Machine.Address is kept up to date.
+function Wait-MachineHealthy {
+    param([Parameter(Mandatory)]$Machine, [int]$Minutes = 15)
+    $deadline = (Get-Date).AddMinutes($Minutes)
+    while ((Get-Date) -lt $deadline) {
+        $reported = (Get-VMNetworkAdapter -VMName $SbomVmName).IPAddresses | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1
+        if ($reported) { $Machine.Address = $reported }
+        if (Wait-PlatformHealthy -Url "http://$($Machine.Address):8080" -Minutes 0.2) { return $true }
+    }
+    return $false
+}
+
+# The disks of the machine grow as it writes. If the drive under them fills up, Hyper-V stops the
+# machine in the middle of its work, so the space is checked before anything begins.
+function Assert-FreeSpace {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][double]$NeedBytes, [Parameter(Mandatory)][string]$What)
+    $drive = [IO.Path]::GetPathRoot($Path)
+    $free = (New-Object IO.DriveInfo $drive).AvailableFreeSpace
+    Write-Note ("{0} needs up to {1:N1} GB; {2} has {3:N1} GB free" -f $What, ($NeedBytes / 1GB), $drive, ($free / 1GB))
+    if ($free -lt $NeedBytes) { Stop-WithError ("Not enough free space on {0} for {1}. Nothing was changed." -f $drive, $What) }
+}
+
 # Waits until the platform answers on its health endpoint.
 function Wait-PlatformHealthy {
-    param([Parameter(Mandatory)][string]$Url, [int]$Minutes = 20)
+    param([Parameter(Mandatory)][string]$Url, [double]$Minutes = 20)
     $deadline = (Get-Date).AddMinutes($Minutes)
     while ((Get-Date) -lt $deadline) {
         try {

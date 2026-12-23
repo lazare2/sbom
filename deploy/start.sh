@@ -221,6 +221,34 @@ if [ -f images.env ]; then
   done < images.env
 fi
 
+# --- 3b. the database of versions before 0.15.0 ------------------------------
+# PostgreSQL 16 up to 0.14.1, 19 since. The old database is copied and compared, never changed.
+# Exit code 3: the copy failed, and the old database is as it was.
+mover() { docker compose --profile move-database "$@"; }
+if [ "${SBOM_KEEP_DATABASE:-}" = "1" ]; then mover run -T --rm --no-deps db-move keep || exit 3; fi
+rc=0; mover run -T --rm --no-deps db-move check || rc=$?
+if [ "$rc" -eq 10 ]; then
+  step "Moving the database from PostgreSQL 16 to 19"
+  note "The old database stays as it is. Do not switch this machine off now."
+  if ! docker image inspect postgres:16-alpine >/dev/null 2>&1 && ! docker pull -q postgres:16-alpine >/dev/null 2>&1; then
+    fail "The image postgres:16-alpine is needed to read the old database and is not on this machine. Nothing was changed."
+    exit 3
+  fi
+  docker compose stop web api db
+  mover rm -sf db16 >/dev/null 2>&1 || true   # left over from an attempt that was cut off
+  moved=0
+  if mover up -d --wait db16 && mover run -T --rm --no-deps db-move move; then moved=1; fi
+  mover stop db16 || moved=0
+  mover rm -f db16 >/dev/null 2>&1 || true
+  if [ "$moved" -ne 1 ] || ! mover run -T --rm --no-deps db-move finish; then
+    fail "The database was not moved. The old one is unchanged: the previous version can be started again."
+    exit 3
+  fi
+  note "Moved. The old database is kept until you run remove-old-database.sh"
+elif [ "$rc" -ne 0 ]; then
+  exit 3
+fi
+
 step "Starting the stack"
 docker compose up -d
 

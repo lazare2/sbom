@@ -42,7 +42,7 @@ project="$(docker compose config --format json 2>/dev/null | sed -n 's/.*"name":
 pg_image="$(docker compose config --images 2>/dev/null | grep '^postgres' | head -n 1)"
 abs_from="$(cd "$FROM" && pwd)"
 docker run --rm -v "${project:-sbom-platform}_sbom-blobs:/data" -v "$abs_from:/backup:ro" --entrypoint sh \
-  "${pg_image:-postgres:16-alpine}" -c "find /data -mindepth 1 -delete && tar xzf /backup/sbom-blobs.tar.gz -C /data && chown -R 1000:1000 /data"
+  "${pg_image:-postgres:19-alpine}" -c "find /data -mindepth 1 -delete && tar xzf /backup/sbom-blobs.tar.gz -C /data && chown -R 1000:1000 /data"
 
 step "Starting the platform"
 docker compose up -d
