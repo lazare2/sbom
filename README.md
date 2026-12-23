@@ -1,6 +1,6 @@
 # Internal SBOM / Dependency Management Platform
 
-The platform answers three questions about everything the company builds:
+The platform answers four questions about everything the company builds:
 
 - **What is inside our software?** Every package in every build, now and in the past.
 - **Which of it is vulnerable or malicious, and what should we upgrade?**
@@ -11,20 +11,22 @@ The platform answers three questions about everything the company builds:
 It works like this: a CI pipeline scans the image it just built with
 [Syft](https://github.com/anchore/syft) and uploads the result, a CycloneDX JSON file called
 an SBOM. The platform stores it permanently, makes it searchable, and keeps checking its
-packages against vulnerability databases as those change.
+packages against vulnerability databases as those change. Reports and alerts can be sent by email
+to the people and teams they concern.
 
 ```
 CI pipeline ── SBOM ──► API ──► PostgreSQL + stored SBOM files
                          │
-                         ├─ background jobs: scanners (Grype, Trivy, OSV), malicious-package
-                         │  feed, nightly history, monthly report, Active Directory sync,
-                         │  GitLab repository checks, secret scanning (git + gitleaks)
+                         ├─ background jobs: scanners (Grype, Trivy, OSV, optionally JFrog
+                         │  Xray), malicious-package feed, nightly history, automatic
+                         │  emails, Active Directory sync, GitLab repository checks,
+                         │  secret scanning (git + gitleaks)
                          ▼
-                      Web app (dashboards, search, reports, admin)
+                      Web app (SBOM and Secrets areas, search, reports, admin)
 ```
 
 Vulnerability scanning, malicious-package checks and secret scanning are built in and **off by
-default**. Without them the platform is a dependency inventory.
+default**. Without them the platform is a dependency inventory. Email needs a mail server, set in the app.
 
 ## Where to read what
 
@@ -35,7 +37,7 @@ default**. Without them the platform is a dependency inventory.
 | Know what every page does | [docs/features.md](docs/features.md) |
 | Know who can see and do what | [docs/access.md](docs/access.md) |
 | Understand vulnerability, malicious-package and secret checks | [docs/scanning.md](docs/scanning.md) |
-| Send SBOMs from CI, or use the API | [docs/api.md](docs/api.md) |
+| Send SBOMs from CI, or use the API | [docs/api.md](docs/api.md); ready-made steps for GitLab and Jenkins in `ci-templates` |
 | Know why something was built the way it is | [docs/design-decisions.md](docs/design-decisions.md) |
 | Install, upgrade or back up a server | [deploy/README.md](deploy/README.md) |
 | Release a new version | [RELEASING.md](RELEASING.md) |
@@ -54,8 +56,9 @@ start of every conversation.
 | **Scan** (or **build**) | One uploaded SBOM. The newest one is the instance's current build; older ones are kept. |
 | **Component** | One exact package version, such as `lodash 4.17.21`. Stored once and shared by every build that has it. |
 | **Finding** | One vulnerability in one package. |
-| **Application dependencies / base image** | Packages the team chose, and packages that came with the operating system image. Always counted apart. |
+| **Application dependencies / runtime image** | Packages the team chose, and packages that came with the operating system image. Always counted apart. |
 | **Squad, tribe, group** | A team; a set of teams; a named set of projects. All three can give people access. |
+| **Automatic email** | A template, one environment and its recipients: a monthly report, a daily summary or an alert. Everybody gets only the projects they can see. |
 | **Accepted risk** | A finding someone decided to live with, with a reason. It leaves the counts but stays on record. |
 
 ## Quick start

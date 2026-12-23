@@ -415,7 +415,7 @@ export class ProgressService {
       const kev = Number(r.kev);
       const what = [
         critical > 0 ? `${critical} critical advisor${critical === 1 ? "y" : "ies"}` : null,
-        kev > 0 ? `${kev} known-exploited` : null,
+        kev > 0 ? `${kev} KEV` : null,
       ]
         .filter(Boolean)
         .join(" and ");

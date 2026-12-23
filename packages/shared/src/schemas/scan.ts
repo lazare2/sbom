@@ -133,6 +133,8 @@ export interface ScanVulnerabilityCounts {
    */
   whenReplaced: ScanSeverityCounts | null;
   replacedAt: string | null;
+  /** Findings on the KEV list at the same two moments. Null when not saved (builds replaced before 0.15.0). */
+  kev: { today: { app: number; os: number } | null; whenReplaced: { app: number; os: number } | null };
 }
 
 /** Sortable columns of a component list - a scan's inventory, or a project's. */

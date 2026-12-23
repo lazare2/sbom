@@ -1,8 +1,8 @@
 # API
 
 Everything is under `/api/v1`. The running server describes every address at `/api/v1/docs`, and as
-an OpenAPI document at `/api/v1/openapi.json`. That list is generated from the code, so trust it
-over the tables below.
+an OpenAPI document at `/api/v1/openapi.json`. [Every address](#every-address) at the end of this page
+is generated from the same source; the tables before it explain the most used ones.
 
 | Who calls | Signs in with |
 |---|---|
@@ -25,8 +25,8 @@ over the tables below.
 | `pipeline_id` | no | |
 | `image_ref` | no | Falls back to the SBOM's `metadata.component` name |
 | `branch` | no | |
-| `repository_id` | no | Since 0.10. GitLab's `CI_PROJECT_ID`. Only used to suggest a repository link |
-| `repository_url` | no | Since 0.10. GitLab's `CI_PROJECT_URL` or Jenkins' `GIT_URL`. A user name or token in it is dropped before storing |
+| `repository_id` | no | GitLab's `CI_PROJECT_ID`. Only used to suggest a repository link |
+| `repository_url` | no | GitLab's `CI_PROJECT_URL` or Jenkins' `GIT_URL`. A user name or token in it is dropped before storing |
 | `environment` | depends | Name of the environment; see below |
 
 **Which environment a build goes to.** A token made for one environment always uploads there, and
@@ -211,7 +211,7 @@ build, and the CI endpoint accepts an unchanged SBOM without complaint, so an im
 that has not moved records another build rather than failing.
 
 **A key that names no existing project creates one**, as `pending_confirmation`
-in Admin → Pending. That is how onboarding is meant to work, but it also means a
+under **Admin → Projects → Awaiting Confirmation**. That is how onboarding is meant to work, but it also means a
 typo makes a second project instead of an error - worth checking that queue
 after a first run. Names match case-insensitively, so `Checkout-Web` and
 `checkout-web` are one project.
@@ -275,6 +275,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /scans/:id/raw` | The original CycloneDX bytes, as uploaded |
 | `GET /components/packages` | Package-first search: one row per package per environment, with usage and advisory counts |
 | `GET /components/packages/detail` | One package in one environment: its versions and every project that uses or used it |
+| `GET /packages/check?ecosystem=&name=&version=` | Asks the scanners about one version of a package, used here or not: its advisories, which scanners answered and which did not, and whether it is reported as malicious. 30 a minute |
 | `GET /components/search` | Cross-project package search, one row per project and version (`scope=current\|historical\|all`) |
 | `POST /components/bulk-search` | Search a pasted package list; returns a verdict per line, the package rows per line (`packages`, the one-package search's rows with a `line`) and a saved-list id. Takes `environments` like the one-package search |
 | `GET /components/bulk-search/:id` | Re-run a saved list, with its original text. Same options |
@@ -283,7 +284,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /dashboard/stats` | Estate counters |
 | `GET /dashboard/top-components` | Packages by project count |
 | `GET /dashboard/platforms` | OS and runtime counts; also the filter options |
-| `GET /inventory/report` | Most-used and most-vulnerable packages, base images, runtimes, ecosystems, fragmentation (`?squad=&tribe=&group=&limit=`) |
+| `GET /inventory/report` | Most-used and most-vulnerable packages, runtime images, runtimes, ecosystems, fragmentation (`?squad=&tribe=&group=&limit=`) |
 | `GET /analytics/management` | The management report as JSON (`?period=last_month\|last_2_weeks\|last_90_days\|custom&from=&to=&history=`, plus `squad`, `tribe`, `group`) |
 | `GET /analytics/management.pdf` | The same report as a four-page PDF |
 | `GET /analytics/report` | The team detail report as JSON (`?periodDays=7\|30\|90\|365`, plus the vulnerability filter) |
@@ -291,7 +292,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /vuln-status` | Whether scanning is enabled, database age, sweep coverage. Readable when disabled |
 | `GET /vulnerabilities` | Estate-wide advisory search - "who is affected by CVE-X". 409 when disabled |
 | `GET /vulnerabilities/:id` | One advisory's blast radius: projects and the packages carrying it |
-| `GET /projects/:id/environments/:environment/vulnerabilities` | Findings for a project's current build, with the app/base-image split |
+| `GET /projects/:id/environments/:environment/vulnerabilities` | Findings for a project's current build, with the app/runtime-image split |
 | `GET /projects/:id/environments/:environment/vulnerabilities/recommendations` | One upgrade target per vulnerable package (`scope=all\|app\|os`, `verify=true\|false`) |
 | `GET /scans/:id/vulnerabilities` | Findings for one build, evaluated against today's database |
 | `GET /malicious` | Malicious-package findings. **409** `malicious_detection_disabled` when off |
@@ -360,3 +361,450 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /admin/vuln/history` | Every update attempt, including the ones with no route to the internet |
 | `GET/POST/DELETE /admin/vuln/suppressions[/:id]` | Accepted risks |
 | `GET /admin/audit-log` | Administrative history |
+
+## Every address
+
+Written by `npm run docs:api` from the server's own list of routes; a test fails when it is out of date.
+Do not edit this part by hand.
+
+<!-- routes:start -->
+### Admin: automatic emails
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/automatic-emails/:id` | Delete an automatic email. Its history stays. | administrators |
+| `DELETE /admin/automatic-emails/templates/:id` | Delete a template nobody uses. | administrators |
+| `GET /admin/automatic-emails` | The automatic emails, with their last result. | administrators |
+| `GET /admin/automatic-emails/choices` | The users, squads and tribes that can be picked as recipients. | administrators |
+| `GET /admin/automatic-emails/history` | Messages of the last 180 days, by email, environment and result. | administrators |
+| `GET /admin/automatic-emails/templates` | Templates, and the blocks and placeholders they can use. | administrators |
+| `POST /admin/automatic-emails` | Create an automatic email. | administrators |
+| `POST /admin/automatic-emails/history/:id/retry` | Send a failed message again. | administrators |
+| `POST /admin/automatic-emails/preview` | Render a template with example data, or as one recipient would get it. | administrators |
+| `POST /admin/automatic-emails/reach` | Who would receive an email now, and why others would not. | administrators |
+| `POST /admin/automatic-emails/templates/:id/duplicate` | Copy a template. | administrators |
+| `POST /admin/automatic-emails/templates/:id/restore` | Give a built-in template its default text back. | administrators |
+| `POST /admin/automatic-emails/test` | Send a template once to your own notification email, marked as a test. | administrators |
+| `PUT /admin/automatic-emails/:id` | Change an automatic email. Messages not sent yet are cancelled. | administrators |
+| `PUT /admin/automatic-emails/:id/enabled` | Switch an automatic email on or off. | administrators |
+| `PUT /admin/automatic-emails/templates/:id` | Change a template, for every automatic email that uses it. | administrators |
+
+### Admin: groups
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/groups/:id` | Delete a group. Its members are untouched. | administrators |
+| `PATCH /admin/groups/:id` | Rename a group or change its description. | administrators |
+| `POST /admin/groups` | Create a project group. | administrators |
+| `PUT /admin/groups/:id/members` | Replace a group's membership wholesale. | administrators |
+
+### Admin: platform
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/errors` | Clear the error log. | administrators |
+| `DELETE /admin/ingest-tokens/:id` | Revoke a CI ingest token, or delete it. | administrators |
+| `GET /admin/audit-log` | The append-only record of admin writes, filterable by actor, action and target. | administrators |
+| `GET /admin/auth/oidc` | The single sign-on connection. Never the client secret. | administrators |
+| `GET /admin/errors` | Recent API failures, with the request shape but never its body. | administrators |
+| `GET /admin/errors/summary` | Failure counts grouped by route and status. | administrators |
+| `GET /admin/ingest-tokens` | CI ingest tokens, with their estate and last use. | administrators |
+| `GET /admin/settings` | Platform settings: the staleness threshold and related values. | administrators |
+| `GET /admin/settings/attention` | When Analytics flags a project as needing attention: build-overdue mode and thresholds. | administrators |
+| `PATCH /admin/ingest-tokens/:id` | Rename a pipeline token, or change its description or which environment it uploads to. | administrators |
+| `PATCH /admin/settings` | Change platform settings. | administrators |
+| `POST /admin/auth/oidc/test` | Probe the provider and report which of the failures happened. | administrators |
+| `POST /admin/ingest-tokens` | Make a pipeline token. The secret is returned once. | administrators |
+| `PUT /admin/auth/oidc` | Save the single sign-on connection. | administrators |
+| `PUT /admin/settings/attention` | Replace the needs-attention thresholds. Audited. | administrators |
+| `PUT /admin/settings/severities` | Choose which severities tables show as columns for everyone: critical-high (default) or all. Audited. | administrators |
+
+### Admin: projects
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/projects/:id` | Delete a project and its scan history, in every environment. | administrators |
+| `DELETE /admin/projects/:id/aliases/:aliasName` | Remove an alias, in every environment. | administrators |
+| `DELETE /admin/projects/:id/environments/:environment` | Delete a project and its scan history, in every environment. | administrators |
+| `DELETE /admin/projects/:id/environments/:environment/aliases/:aliasName` | Remove an alias, in every environment. | administrators |
+| `DELETE /admin/scans/:id` | Delete one build and its stored SBOM. | administrators |
+| `GET /admin/projects/scans` | Each project's last scan in every environment, for Admin -> Projects. | administrators |
+| `GET /admin/scans/backfill-sbom` | How much of the estate still needs that backfill. | administrators |
+| `PATCH /admin/projects/:id` | Change a project's name, status, attributes, squads or tribes, in every environment. | administrators |
+| `PATCH /admin/projects/:id/environments/:environment` | Change a project's status or attributes. Applies in every environment. | administrators |
+| `POST /admin/environments/:environment/projects` | Register a project before any scan arrives. It is created in every environment. | administrators |
+| `POST /admin/projects` | Register a project before any scan arrives. It is created in every environment. | administrators |
+| `POST /admin/projects/:id/aliases` | Add an alias, so a differently-named CI job lands on this project. Applies in every environment. | administrators |
+| `POST /admin/projects/:id/confirm` | Accept an auto-created project, in every environment, optionally renaming it. | administrators |
+| `POST /admin/projects/:id/environments/:environment/aliases` | Add an alias, so a differently-named CI job lands on this project. Applies in every environment. | administrators |
+| `POST /admin/projects/:id/environments/:environment/confirm` | Accept an auto-created project, in every environment, optionally renaming it. | administrators |
+| `POST /admin/projects/:id/environments/:environment/merge` | Merge this project into another, moving its scans in every environment. | administrators |
+| `POST /admin/projects/:id/merge` | Merge an auto-created project into another, moving its scans in every environment. | administrators |
+| `POST /admin/scans/backfill-sbom` | Re-extract stored SBOMs to fill in data added after they were ingested. | administrators |
+
+### Admin: reports
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /admin/reports` | Past report runs, with their period and delivery outcome. | administrators |
+| `GET /admin/reports/:id` | One report run. | administrators |
+| `GET /admin/reports/:id.pdf` | A report run's PDF. | administrators |
+| `GET /admin/reports/settings` | The mail server and time zone that automatic emails use. | administrators |
+| `POST /admin/reports` | Generate a report for a period, or return the existing run for it. | administrators |
+| `POST /admin/reports/settings/test` | Send a test email now. | administrators |
+| `POST /admin/reports/settings/verify` | Check the mail relay answers, without sending anything. | administrators |
+| `PUT /admin/reports/settings` | Change the mail server and time zone. | administrators |
+
+### Admin: scanning
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/malicious/acknowledgements/:id` | Withdraw an acknowledgement. | administrators |
+| `DELETE /admin/vuln/suppressions/:id` | Withdraw a suppression, so its findings count again. | administrators |
+| `GET /admin/malicious/history` | Past feed updates and their outcomes. | administrators |
+| `GET /admin/malicious/settings` | Malicious-package feed settings. | administrators |
+| `GET /admin/vuln/history` | Past database updates and their outcomes. | administrators |
+| `GET /admin/vuln/provider` | Which scanner is active, and how to reach it. Never the token. | administrators |
+| `GET /admin/vuln/status` | Scanner state, database age, sweep progress and ecosystem coverage. | administrators |
+| `GET /admin/vuln/storage` | How much disk the vulnerability database occupies. | administrators |
+| `GET /admin/vuln/suppressions` | Accepted risks, and what each one covers. | administrators |
+| `PATCH /admin/malicious/settings` | Change the malicious-package feed settings. | administrators |
+| `PATCH /admin/vuln/settings` | Turn scanning on or off, and set the update interval. | administrators |
+| `PATCH /admin/vuln/suppressions/:id` | Change a suppression's reason or expiry. | administrators |
+| `POST /admin/malicious/acknowledgements` | Acknowledge a malicious-package match, with a reason. | administrators |
+| `POST /admin/malicious/update` | Fetch the malicious-package feed now. | administrators |
+| `POST /admin/malicious/xray-check` | Run the JFrog Xray malicious-package check now. | administrators |
+| `POST /admin/vuln/import` | Install a vulnerability database from an uploaded archive, for an air-gapped host. | administrators |
+| `POST /admin/vuln/provider/xray/test` | Probe Xray, and measure which ecosystems it actually covers. | administrators |
+| `POST /admin/vuln/suppressions` | Accept a risk, estate-wide or for one project or package version. | administrators |
+| `POST /admin/vuln/sweep` | Re-match every current build against the database now. | administrators |
+| `POST /admin/vuln/update` | Fetch the vulnerability database now. | administrators |
+| `PUT /admin/vuln/provider` | Select the active scanner. | administrators |
+| `PUT /admin/vuln/provider/xray` | Save the JFrog Xray connection. | administrators |
+| `PUT /admin/vuln/provider/xray/parallel` | How many requests go to JFrog Xray at the same time (1 to 8, default 2). | administrators |
+| `PUT /admin/vuln/provider/xray/round` | Within how many hours JFrog Xray is asked about every package once (6 to 168, default 24). | administrators |
+
+### Admin: squads
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/squads/:id` | Delete a squad. Members keep their accounts and lose only what it granted. | administrators |
+| `GET /admin/squads` | Every squad, with member, grant and reach counts. | administrators |
+| `GET /admin/squads/:id` | One squad, with its members and what it is granted. | administrators |
+| `GET /admin/squads/settings` | Squad-wide rules: whether every squad must belong to a tribe. | administrators |
+| `PATCH /admin/squads/:id` | Rename a squad, or change its address or description. | administrators |
+| `POST /admin/squads` | Create a squad. | administrators |
+| `PUT /admin/squads/:id/access` | Replace the groups and projects a squad is granted. | administrators |
+| `PUT /admin/squads/:id/members` | Replace a squad's members. | administrators |
+| `PUT /admin/squads/:id/members/:userId/lead` | Mark a squad member as squad lead, or not. | administrators |
+| `PUT /admin/squads/settings` | Change the squad-wide rules. | administrators |
+
+### Admin: tribes
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/tribes/:id` | Delete a tribe. Its squads stay; their members lose only the tribe's projects. | administrators |
+| `GET /admin/tribes` | Every tribe, with squad, project and member counts. | administrators |
+| `GET /admin/tribes/:id` | One tribe, with its squads and the projects assigned to it. | administrators |
+| `PATCH /admin/tribes/:id` | Rename a tribe, or change its address or description. | administrators |
+| `POST /admin/tribes` | Create a tribe. | administrators |
+| `PUT /admin/tribes/:id/managers` | Replace a tribe's managers. | administrators |
+| `PUT /admin/tribes/:id/projects` | Replace the projects assigned to a tribe directly. | administrators |
+| `PUT /admin/tribes/:id/squads` | Replace the squads under a tribe. | administrators |
+
+### Admin: users
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/users/:id` | Delete an account and end its sessions. Audit entries are kept. | administrators |
+| `GET /admin/access-requests` | People the directory authenticated who have no account here. | administrators |
+| `GET /admin/roles` | The four roles: names, descriptions, what each may do and how many people hold it. | administrators |
+| `GET /admin/sign-ins` | Every sign-in attempt of the last 90 days, newest first. | administrators |
+| `GET /admin/users` | Accounts, paginated, with role, status and live session count. | administrators |
+| `GET /admin/users/:id` | One account. | administrators |
+| `GET /admin/users/:id/project-access` | Which groups and projects an account is narrowed to. | administrators |
+| `GET /admin/users/:id/roles` | One person's roles: account role, squads (and which they lead) and managed tribes. | administrators |
+| `GET /admin/users/:id/squads` | The squads an account is on. | administrators |
+| `PATCH /admin/users/:id` | Change an account's role or active status. | administrators |
+| `POST /admin/access-requests/:id/dismiss` | Set a request aside without creating anything. | administrators |
+| `POST /admin/access-requests/:id/resolve` | Mark a request dealt with, naming the account created for it. | administrators |
+| `POST /admin/users` | Create an account. Returns a one-time password unless it is directory-backed. | administrators |
+| `POST /admin/users/:id/project-access/preview` | Score a candidate grant set without saving it. | administrators |
+| `POST /admin/users/:id/reset-password` | Issue a new password and end every session for that account. | administrators |
+| `POST /admin/users/:id/sign-in-method` | Convert an account between a local password and the directory. | administrators |
+| `PUT /admin/roles` | Rename roles and change their descriptions. What a role may do does not change. | administrators |
+| `PUT /admin/users/:id/project-access` | Replace an account's group and project grants. | administrators |
+| `PUT /admin/users/:id/roles` | Set one person's roles together: account role, squads, squads led and tribes managed. | administrators |
+| `PUT /admin/users/:id/squads` | Replace the squads an account is on. | administrators |
+
+### Analytics
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /analytics/coverage` | Scan coverage on its own: which projects are current, stale or unscanned. | signed in |
+| `GET /analytics/management` | The management report: open vulnerabilities at the end of a period, what was added and fixed, new and removed projects, the top projects, packages, CVEs, squads and tribes, and the same movement for earlier periods. | signed in |
+| `GET /analytics/management.pdf` | The management report as a four-page PDF: overview, projects, packages and CVEs, teams. | signed in |
+| `GET /analytics/report` | The analytics report: progress per project, squad and tribe, projects and packages needing attention, and build-to-build movement. | signed in |
+| `GET /analytics/report.pdf` | The same report, rendered as a PDF. | signed in |
+| `GET /inventory/report` | What the estate is made of: most-used and most-vulnerable packages, distributions, runtimes. | signed in |
+
+### API tokens
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/api-tokens/:id` | Revoke anybody's API token, or delete it. | administrators |
+| `DELETE /auth/api-tokens/:id` | Revoke one of your own tokens, or delete it. Takes effect on the next request. | signed in |
+| `GET /admin/api-tokens` | Every API token on the platform, with its owner, scope and last use. | administrators |
+| `GET /auth/api-access` | The API's base URL, the spec's address, and how many live tokens you hold. | signed in |
+| `GET /auth/api-tokens` | Your own API tokens. Never the secrets - only hashes are stored. | signed in |
+| `PATCH /auth/api-tokens/:id` | Rename one of your own tokens. The secret, scope and expiry stay the same. | signed in |
+| `POST /auth/api-tokens` | Mint a token for yourself. The secret is returned exactly once. | signed in |
+
+### Attributes
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/attribute-definitions/:id` | Remove an attribute definition. | administrators |
+| `GET /attribute-definitions` | The attribute keys projects can carry, and their types. | signed in |
+| `PATCH /admin/attribute-definitions/:id` | Change an attribute's label, type or select options. | administrators |
+| `POST /admin/attribute-definitions` | Define a new project attribute. | administrators |
+
+### Authentication
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /auth/me` | The calling account: id, email, role and whether a password change is pending. | signed in (browser only) |
+| `GET /auth/oidc/callback` | Where the provider returns. Verifies the token and issues a session. | anyone |
+| `GET /auth/oidc/enabled` | Whether single sign-on is offered, and whether the password form takes AD passwords. Two booleans and nothing else. | anyone |
+| `GET /auth/oidc/start` | Begin a directory sign-in. Redirects the browser to the provider. | anyone |
+| `GET /auth/profile` | Your own notification email and whether you get the Daily Summary. | signed in (browser only) |
+| `GET /auth/role-labels` | The roles' names and descriptions as configured, for labelling screens. | signed in (browser only) |
+| `PATCH /auth/profile` | Turn your own Daily Summary on or off. | signed in (browser only) |
+| `POST /auth/change-password` | Change your own password, which also ends your other sessions. | signed in (browser only) |
+| `POST /auth/login` | Exchange an email and password for a session cookie. | anyone |
+| `POST /auth/logout` | End the calling session. Idempotent - 204 whether or not one existed. | anyone |
+| `POST /auth/logout-all` | End every session for the calling account, including this one. | signed in (browser only) |
+
+### Components
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /components/bulk-search` | Recently submitted bulk searches, so one can be reopened. | signed in |
+| `GET /components/bulk-search/:id` | The results of a previously submitted bulk search. | signed in |
+| `GET /components/bulk-search/:id/export.xlsx` | A bulk search's results as an Excel workbook. | signed in |
+| `GET /components/ecosystems` | Ecosystems present in the estate, for filter options. | signed in |
+| `GET /components/packages` | Find packages by name: one row per package per environment, with where each is used. | signed in |
+| `GET /components/packages/detail` | One package in one environment: its versions and every project that uses or used it. | signed in |
+| `GET /components/search` | Find a package across the estate, by exact name or substring. | signed in |
+| `GET /components/suggest` | Name completions for a partial package name. | signed in |
+| `GET /components/versions` | Versions of one package, and which projects ship each. | signed in |
+| `POST /components/bulk-search` | Look up many packages at once from a pasted list or purl set. | signed in |
+
+### Dashboard
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /dashboard/ecosystems` | Package counts per ecosystem across the estate. | signed in |
+| `GET /dashboard/malicious` | Malicious-package exposure across the estate. | signed in |
+| `GET /dashboard/platforms` | Which OS and language runtime each project currently ships. | signed in |
+| `GET /dashboard/stats` | Estate totals: projects, scans, packages and staleness. | signed in |
+| `GET /dashboard/top-components` | The most widely deployed packages. | signed in |
+| `GET /dashboard/vulnerabilities` | Estate vulnerability figures, split application versus runtime image. | signed in |
+
+### Developer view
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /admin/developer/targets` | Target dates: days to fix a KEV vulnerability (used in real attacks), a critical one and a high one. | administrators |
+| `GET /find` | One search box: projects, packages and vulnerabilities (CVE, GHSA) matching the text. | signed in |
+| `GET /my-projects` | The caller's own projects - through their squads or granted to them - most urgent first. | signed in |
+| `GET /my-teams` | For each squad the caller leads: projects by status, late actions, accepted risks and the four-week trend. | signed in |
+| `GET /my-teams/pdf` | The same as a PDF. | signed in |
+| `GET /my-teams/squads` | The squads My Teams shows, each with its project count in the selected environment. Light: no reports. | signed in |
+| `GET /my-teams/squads/:id` | One squad's My Teams report: projects by status, late actions, accepted risks and the four-week trend. | signed in |
+| `GET /projects/:id/environments/:environment/action-plan` | One project's status in one environment and its action plan: one line per thing to do. | signed in |
+| `PUT /admin/developer/targets` | Change the target dates. Applies at once to every project's action plan and status. | administrators |
+
+### Directory
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/directory/squad-links/:id` | Unlinks a squad. Its members stay, as hand-added members. | administrators |
+| `GET /admin/directory` | The directory connection and whether the module is on. Never the password, only whether one is stored. | administrators |
+| `GET /admin/directory/candidates` | Groups the squad-group rule found that no squad is linked to, waiting for approval. ?dismissed=true lists the dismissed ones. | administrators |
+| `GET /admin/directory/groups` | Searches the directory's groups by name (q, at least two characters), for linking squads. | administrators |
+| `GET /admin/directory/groups/:id` | One directory group: everybody in it (nested groups included), each with their account here, and its squad. | administrators |
+| `GET /admin/directory/people/:id` | One directory person: every group they are in (nested included), and their squads here and how they got there. | administrators |
+| `GET /admin/directory/search` | Searches the directory's people (name, email, sign-in name) and groups (name), q at least two characters. | administrators |
+| `GET /admin/directory/squad-links` | Every squad that takes its members from a directory group, with the group as last seen. | administrators |
+| `GET /admin/directory/sync` | The sync's settings (hours between runs, squad-group rule, removal limits), the server's time zone, and the last run with its plan. | administrators |
+| `POST /admin/directory/candidates/:groupId/approve` | Makes a waiting group a squad and fills it from the group at once. | administrators |
+| `POST /admin/directory/candidates/:groupId/dismiss` | Hides a waiting group. It stays hidden on later syncs until restored. | administrators |
+| `POST /admin/directory/candidates/:groupId/restore` | Puts a dismissed group back on the waiting list. | administrators |
+| `POST /admin/directory/detect-base-dn` | Asks the directory server for its domain (defaultNamingContext), to fill in the base DN. | administrators |
+| `POST /admin/directory/rule/preview` | Tries a squad-group rule on the directory now: the groups it matches, with any squad already linked. Changes nothing. | administrators |
+| `POST /admin/directory/sync` | Sync now: linked squads' members made equal to their directory groups, and the waiting list refreshed. | administrators |
+| `POST /admin/directory/sync/preview` | What a sync would do now - per squad who joins and who leaves, accounts deactivated, people not matched. Changes nothing. | administrators |
+| `POST /admin/directory/test` | Connects, signs in with the service account, checks the base DN and runs one sample group search. | administrators |
+| `PUT /admin/directory` | Saves the directory connection (Active Directory over LDAPS, StartTLS or plain LDAP). | administrators |
+| `PUT /admin/directory/password-sign-in` | Switches signing in with the AD user name and password on the login form. | administrators |
+| `PUT /admin/directory/squad-links/:id` | Links a squad to a directory group (or moves its link): its members then come from the group. | administrators |
+| `PUT /admin/directory/sync/settings` | Sets the hours between syncs, the squad-group rule and the limits above which a sync waits for approval. | administrators |
+
+### Environments
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/environments/:id` | Delete an empty environment. | administrators |
+| `GET /admin/environments/comparison` | Every estate's figures side by side. Never summed. | administrators |
+| `GET /environments` | Environments this account may read. | signed in |
+| `GET /environments/:id` | One environment, by id or by name. | signed in |
+| `GET /environments/overview` | Every visible project across every environment, in stage order. | signed in |
+| `GET /projects` | Projects this account can see, with the environments each is deployed to. | signed in |
+| `GET /projects/:id` | One project across its environments: each build, and every open finding listed once. | signed in |
+| `GET /projects/:id/deploy-diff` | What deploying one environment's build to another would change. | signed in |
+| `PATCH /admin/environments/:id` | Rename an environment or change its description. | administrators |
+| `POST /admin/environments` | Create an environment. | administrators |
+
+### Exports
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /exports/groups/:id` | A group's combined inventory as CycloneDX JSON. | signed in |
+| `GET /exports/groups/:id/vex` | A group's findings as a CycloneDX VEX document. | signed in |
+| `GET /exports/projects/:id/environments/:environment` | A project's current inventory in one environment, as CycloneDX JSON. | signed in |
+| `GET /exports/projects/:id/environments/:environment/vex` | A project's findings in one environment, as a CycloneDX VEX document. | signed in |
+| `GET /exports/scans/:id` | One build's inventory as CycloneDX JSON. | signed in |
+| `GET /exports/scans/:id/vex` | One build's findings as a CycloneDX VEX document. | signed in |
+
+### Groups
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /groups` | Project groups. Platform-wide; `?environment=` adds that environment's figures. | signed in |
+| `GET /groups/:id` | One group and its member projects. `?environment=` adds that environment's figures. | signed in |
+| `GET /groups/:id/advisories` | Distinct advisories affecting a group's members. | signed in |
+
+### Health
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /health` | Liveness probe. Answers 200 as soon as the process is serving. | anyone |
+| `GET /health/ready` | Readiness probe. Answers 200 only once the database is reachable. | anyone |
+
+### Malicious packages
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /malicious` | Known-malicious packages matched against the estate. | signed in |
+| `GET /malicious-status` | Whether malicious-package matching is on, and how fresh the feed is. | signed in |
+| `GET /malicious/:id` | One malicious package, its corroboration and where it was found. | signed in |
+
+### Modules
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /modules` | The platform's modules and which of them are switched on. | signed in |
+| `PATCH /admin/modules/:id` | Switch a module on or off. Its data is kept either way. | administrators |
+
+### Projects
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /environments/:environment/attribute-values/:key` | Distinct values in use for one attribute, for building a filter. | signed in |
+| `GET /environments/:environment/projects` | Projects in one environment, paginated, filterable and sortable. | signed in |
+| `GET /project-instances/:id` | The project and environment an instance id stands for. | signed in |
+| `GET /projects/:id/environments/:environment` | One project in one environment, with its current build, platform and attributes. | signed in |
+| `GET /projects/:id/environments/:environment/components` | Packages in the project's current build there. | signed in |
+| `GET /projects/:id/environments/:environment/diff` | Added, removed and changed packages between two builds. | signed in |
+| `GET /projects/:id/environments/:environment/ecosystems` | Package counts per ecosystem for the current build. | signed in |
+| `GET /projects/:id/environments/:environment/removed-components` | Packages the current build dropped relative to the previous one. | signed in |
+| `GET /projects/:id/environments/:environment/scans` | Build history, newest first, badged by source. | signed in |
+
+### Reference
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /docs` | A browsable reference, rendered from this document. | anyone |
+| `GET /openapi.json` | This document, as OpenAPI 3.0 JSON. | anyone |
+
+### Repositories
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /admin/repositories/links/:id` | Removes a link. Audited as project_repository.unlink. | administrators |
+| `DELETE /admin/repositories/servers/:id` | Removes a server and its stored token. | administrators |
+| `GET /admin/repositories/check` | The scheduled check of linked repositories: its settings, last run, next run, and the links with a problem. | administrators |
+| `GET /admin/repositories/links/:projectId` | A project's repositories in full: server, GitLab id, path, state, who linked it and when. | administrators |
+| `GET /admin/repositories/projects` | Projects whose names contain q, platform-wide, to choose one to link (20 at most). | administrators |
+| `GET /admin/repositories/search` | One page (20) of a server's repositories whose names contain q, as GitLab ranks them. | administrators |
+| `GET /admin/repositories/servers` | The connected repository servers (GitLab). Never a token, only whether one is stored. | administrators |
+| `GET /admin/repositories/suggestions` | Links the platform proposes, strongest first, and the state of the look for them. ?project= for one project. | administrators |
+| `GET /admin/repositories/two-repositories` | Projects whose builds named more than one repository (repository_id or repository_url) in the last 90 days. | administrators |
+| `PATCH /admin/repositories/servers/:id` | Changes a server's name, address, token or CA certificate. An omitted token keeps the stored one. | administrators |
+| `POST /admin/repositories/check/run` | Starts a check now, in the background. 202; nothing happens while one runs. | administrators |
+| `POST /admin/repositories/links` | Links a project to a repository: { projectId, serverId, repoId }. Platform-wide, not per environment. | administrators |
+| `POST /admin/repositories/servers` | Adds a GitLab server: a name, its address and a token (read_api is enough). | administrators |
+| `POST /admin/repositories/servers/test` | Tests a server: reaches it, checks the token and reads one repository. | administrators |
+| `POST /admin/repositories/suggestions/:id/accept` | Accepts a suggestion: the link is made as with POST /links. | administrators |
+| `POST /admin/repositories/suggestions/:id/dismiss` | Dismisses a suggestion. It is kept, so the same repository is not proposed for the project again. | administrators |
+| `POST /admin/repositories/suggestions/scan` | Starts looking for suggestions in the background, one GitLab request at a time. | administrators |
+| `PUT /admin/repositories/check/settings` | Switches the scheduled check, sets how often (6, 12, 24, 48 or 168 hours) and whether it also looks for suggestions. | administrators |
+
+### Scans
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /scans/:id` | One build, with its provenance, platform and tooling. | signed in |
+| `GET /scans/:id/components` | Packages in one build. | signed in |
+| `GET /scans/:id/ecosystems` | Package counts per ecosystem for one build. | signed in |
+| `GET /scans/:id/raw` | The original SBOM as submitted, decompressed. | signed in |
+| `GET /scans/recent` | The most recent builds across the estate. | signed in |
+| `POST /projects/:id/environments/:environment/scans` | Upload an SBOM for this project, in this environment, by hand. | signed in |
+| `POST /scans` | The CI ingest endpoint. Submit a CycloneDX SBOM for a build. | pipeline token |
+
+### Secret scanning
+
+| Address | What it does | Who |
+|---|---|---|
+| `DELETE /secrets/one-off/:id` | Deletes a one-off scan and its results. 204. | signed in (browser only) |
+| `GET /admin/secrets` | Secret scanning: on or off, its settings, gitleaks and git on the server, coverage and the queue. | administrators |
+| `GET /admin/secrets/groups` | GitLab groups whose name contains ?q= on ?server=, for the chosen-groups setting. 20 at most. | administrators |
+| `GET /admin/secrets/rules` | The detection rules, how many open findings they hide, and the rules seen among findings. | administrators |
+| `GET /secrets-access` | Whether secret scanning is on and whether this person may see the Secrets area. | signed in (browser only) |
+| `GET /secrets/findings` | Findings, 50 a page, filtered: status, q, rule, kind, where, allowed, project, repository, mine. | signed in (browser only) |
+| `GET /secrets/findings/:id` | One finding: where in the code, who introduced it, gitleaks:allow, the same secret elsewhere, the decision. | signed in (browser only) |
+| `GET /secrets/one-off` | One-off scans of the last 30 days, newest first. | signed in (browser only) |
+| `GET /secrets/one-off/:id/findings` | What a one-off scan found, 50 a page. | signed in (browser only) |
+| `GET /secrets/one-off/regular` | Whether the regular scans already cover a repository: ?server= and ?repository= (GitLab's id). | signed in (browser only) |
+| `GET /secrets/overview` | Open findings, new and closed per month, scan coverage. ?mine=1 for the person's own squads. | signed in (browser only) |
+| `GET /secrets/projects` | Projects with scanned repositories, most open findings in the current code first. 10 a page. | signed in (browser only) |
+| `GET /secrets/projects/:id` | A project's repositories and how their scans went. | signed in (browser only) |
+| `GET /secrets/repositories` | Repositories in scope with their findings and last scan. ?unlinked=1: only those linked to no project, while every repository is in scope. | signed in (browser only) |
+| `GET /secrets/trends` | New, closed and open findings by month, in all and by squad and tribe. ?months=3, 6 or 12, ?squad=, ?tribe=. | signed in (browser only) |
+| `POST /admin/secrets/groups/preview` | How many repositories chosen groups hold and would add. Changes nothing. | administrators |
+| `POST /admin/secrets/rules/preview` | What a set of rules would hide among the findings stored now. Changes nothing. | administrators |
+| `POST /admin/secrets/scan-all` | Puts every repository in scope in the queue now. 202 with how many. | administrators |
+| `POST /secrets/one-off` | Scans one repository of a connected GitLab server once: serverId, repoId, and a branch (default: its default branch). 202. | signed in (browser only) |
+| `POST /secrets/projects/:id/scan` | Scans every repository of the project now (to the front of the queue). 202. | signed in (browser only) |
+| `POST /secrets/repositories/:id/scan` | Scans one repository now (to the front of the queue). 202. | signed in (browser only) |
+| `PUT /admin/secrets/config` | Who sees findings, which repositories are scanned, the schedule and the limits. | administrators |
+| `PUT /admin/secrets/enabled` | Switches secret scanning on or off. | administrators |
+| `PUT /admin/secrets/rules` | Rules turned off, skipped paths, placeholder words, skip test folders. | administrators |
+| `PUT /secrets/findings/:id/decision` | Marks a finding open, revoked, false_positive or test_data. A reason is needed except for open. | signed in (browser only) |
+
+### Vulnerabilities
+
+| Address | What it does | Who |
+|---|---|---|
+| `GET /packages/check` | Is this version safe to add? Puts one package version to the scanner. | signed in |
+| `GET /packages/recommendation` | The recommended version of a package in the selected environment - the same one every action plan names. | signed in |
+| `GET /projects/:id/environments/:environment/vulnerabilities` | Findings for one project in one environment, split into its own dependencies and the runtime image. | signed in |
+| `GET /projects/:id/environments/:environment/vulnerabilities/recommendations` | Which version to upgrade each vulnerable package to, for the current build. | signed in |
+| `GET /scans/:id/vulnerabilities` | Findings for one build. | signed in |
+| `GET /vuln-status` | Whether scanning is on, which provider is active, how fresh its data is, and which severities tables show. | signed in |
+| `GET /vulnerabilities` | Advisories affecting the estate, filterable by severity and scope. | signed in |
+| `GET /vulnerabilities/:vulnerabilityId` | One advisory, and everywhere it lands. | signed in |
+| `GET /vulnerabilities/affected-projects` | The advisory search as one row per advisory and project - every project that has a given CVE. | signed in |
+| `POST /projects/:id/accepted-risks` | Accept a risk on one project, in every environment: for its squad leads, its tribe managers and administrators. | signed in |
+<!-- routes:end -->

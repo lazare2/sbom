@@ -15,17 +15,24 @@
 
 ## Secrets
 
-Who sees the Secrets area is a setting (Administration -> Security -> Secret Scanning):
+Who sees the Secrets area is a setting (**Admin → Security → Secret Scanning**):
 administrators only, or administrators and chosen roles. Those roles see the secrets of
 repositories linked to projects they can open, nothing else; a repository linked to no project is
 for administrators only. Administrators and the leads of a project's squads (or managers of its
-tribe) can mark its findings Revoked, False positive or Test data.
+tribe) can mark its findings Revoked, False positive or Test data. **One-Off Scan** and its
+results are for administrators only.
+
+## Automatic emails
+
+Only administrators open or change them. A user, squad or tribe on the list gets only the projects it
+can see in the platform, checked again each time an email is sent. Other addresses get the whole
+environment, so add them with care. Nobody sees who else received an email.
 
 ## The four roles
 
 | Role | Sees | Can also |
 |---|---|---|
-| Administrator | Everything | Change every setting, person and team; accept risks anywhere |
+| Administrator | Everything | Change every setting, person and team; accept risks anywhere; automatic emails, one-off secret scans |
 | Tribe manager | Every project of the tribes they manage | Use My Teams for every squad in them; accept risks on those projects |
 | Squad lead | The projects of the squads they lead | Use My Teams for those squads; accept risks on those projects |
 | Member | The projects of the squads they are on | Use Projects and each project's action plan |
@@ -88,6 +95,12 @@ the provider sends only that (Entra's default), and are filled only while empty,
 correction typed by an admin is never overwritten. The creation is audited as
 `user.provision` with no actor.
 
+An optional domain list limits which addresses get an account; anything outside it,
+or a token with no address, goes to the access-request queue as before. An address
+already held by a *password* account is refused (`local_account`) rather than taken
+over - converting it is an admin decision. With the box unticked, the old
+pre-provisioning behaviour applies unchanged.
+
 **Squad members from AD** get an account at their first sign-in whatever that setting says, and
 whatever the allowed domains: an administrator approved their squad's AD group, and that is the
 decision. The account is a Member on its AD squads, sees their projects and nothing else, and is
@@ -123,12 +136,6 @@ method or result (signed in, refused, account created). On a refused attempt the
 whatever was typed, so it proves nothing about who tried. Passwords are never kept. Older rows are
 removed as new ones arrive.
 
-An optional domain list limits which addresses get an account; anything outside it,
-or a token with no address, goes to the access-request queue as before. An address
-already held by a *password* account is refused (`local_account`) rather than taken
-over - converting it is an admin decision. With the box unticked, the old
-pre-provisioning behaviour applies unchanged.
-
 ## Squads
 
 A squad is a team of people with a name, an optional team email and a set of granted
@@ -139,8 +146,8 @@ re-ticked. Group grants follow the group, so a project added to it later is
 visible to every member.
 
 Squads are managed under **Admin → People → Squads**, or from the person's side in
-their **Manage** window. The team email is stored for reporting about the squad's
-projects; nothing is sent to it yet.
+their **Manage** window. [Automatic emails](features.md#automatic-emails) sent to the squad go to
+its team email and cover the squad's projects only.
 
 A squad belongs to **one tribe**. A new squad has none until an administrator sets it (Squads →
 Manage → Access → Tribe, or by adding the squad on a tribe's Squads tab, which moves it from the
@@ -156,7 +163,7 @@ end of their row. Their table rows do not open a popup. The window has two or th
 
 | Window | Tabs |
 |---|---|
-| User | **Access**: *Sees* (Only what is granted, or All projects), then Squads, Projects, Groups and Has Access To (a plain list of every project the person will see). **Role**: the role, with the squads they lead or tribes they manage when the role needs them. **Details**: name, sign-in method (and reset password for local accounts), deactivate or reactivate |
+| User | **Access**: *Sees* (Only what is granted, or All projects), then Squads, Projects, Groups and Has Access To (a plain list of every project the person will see). **Role**: the role, with the squads they lead or tribes they manage when the role needs them. **Details**: name, notification email, sign-in method (and reset password for local accounts), deactivate or reactivate |
 | Squad | **Access**: Members, Projects (groups and projects granted), Tribe (one, or none), AD Group when a directory is set up. **Details**: name, email, description |
 | Tribe | **Access**: Squads, Projects, Tribe managers. **Details**: name, email, description |
 

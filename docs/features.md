@@ -34,6 +34,9 @@ same controls, so a value set in either place shows in both.
 
 ## Your Work
 
+**My Profile** shows your login name and your notification email, where automatic emails go (only an
+administrator can change it), and turns the Daily Summary sent to you on or off.
+
 Members start on **Projects**, which lists only the projects they may see. (My Projects was folded
 into it after 0.8.0; old `/my-projects` links open Projects.)
 
@@ -88,9 +91,9 @@ project ranked by its findings, the projects that need attention, and recent sca
 **Projects** lists the projects of the chosen environment with filters for name, squad, tribe, owner,
 operating system, runtime, status and staleness. Unconfirmed projects are shown to everyone with a
 badge; inactive ones are hidden until asked for. The table is laid out like the Overview's
-**Vulnerable Projects**: squad and tribe, then **App** (the project's own dependencies) and **Runtime
+**Vulnerable Projects**: squad and tribe, then **Application** (the project's own dependencies) and **Runtime
 image** apart, each with packages, the severity columns (**C, H**, plus **M, L** when an
-administrator shows Medium and Low) and exploited findings, and the last scan at the end. The two
+administrator shows Medium and Low) and **KEV** findings, and the last scan at the end. The two
 halves are never added together. Every column sorts; "–" means not checked. Under each project's
 name, in grey, is its GitLab repository: the address without the server (`storefront/checkout-web`),
 linking to the full address and ending in "…" at the column's edge, "+N" for more, with a warning
@@ -117,11 +120,11 @@ same check.
 
 **Inventory** answers *what is the estate made of?* The application dependencies in
 the most projects and the ones with the most critical and high advisories against
-the versions in use (distinct advisories, accepted risks left out), the base images by
-how many projects run them with those projects' base-image findings and the
+the versions in use (distinct advisories, accepted risks left out), the runtime images by
+how many projects run them with those projects' runtime-image findings and the
 average per project, language runtimes, the ecosystem mix, version fragmentation,
 and the largest projects by package count (a size ranking, not a risk one).
-Base-image packages appear only in the base-image table: ranked beside
+Runtime-image packages appear only in the runtime-image table: ranked beside
 dependencies they would take every row. Everything describes current builds of the
 projects the reader can see in the selected environment, and can be narrowed to
 some squads, tribes or groups (`?squad=…&tribe=…&group=…`, by name).
@@ -144,13 +147,13 @@ several projects at a stroke.
 
 | Tab | What it shows |
 |---|---|
-| Action plan | What to do now, one line per action, most urgent first. "Upgrade the base image" is one action even when it clears forty findings. Malicious packages in the current build come first ("Remove X: it is malware") and make the project **Fix now** |
+| Action plan | What to do now, one line per action, most urgent first. "Upgrade the runtime image" is one action even when it clears forty findings. Malicious packages in the current build come first ("Remove X: it is malware") and make the project **Fix now** |
 | Current components | The latest build's dependencies |
 | Latest build changes | Removed / version-changed / added against the previous build |
-| Vulnerabilities | *Findings* (opens on all packages; narrow to application dependencies or base image) and *Recommendations* - one upgrade target per package, see [Fix recommendations](scanning.md#fix-recommendations). Shown only while scanning is on. The tab shows the number of findings |
+| Vulnerabilities | *Findings* (opens on all packages; narrow to application dependencies or runtime image) and *Recommendations* - one upgrade target per package, see [Fix recommendations](scanning.md#fix-recommendations). Shown only while scanning is on. The tab shows the number of findings |
 | Malicious packages | Malicious packages in the current build, then those only in older builds, with who found them. The count is red from 1, green at 0, "not checked" while detection is off |
 | No longer used | Everything ever shipped that the current build does not contain, each with the build it was last seen in |
-| Scan history | Every build that submitted an SBOM, with its application and image vulnerabilities as Critical / High / Medium / Low (see below), plus **Upload SBOM** and, for admins, per-build **Delete**. Clicking a row opens its popup: the image, one **Vulnerabilities** tile with the application and the runtime image side by side (packages and the severities the tables show), and the SBOM size, which downloads it. The date opens the full build page |
+| Scan history | Every build that submitted an SBOM, with its application and image vulnerabilities as Critical / High / Medium / Low (see below), plus **Upload SBOM** and, for admins, per-build **Delete**. Clicking a row opens its popup: the image, the [Vulnerabilities box](#the-vulnerabilities-box), and the SBOM size, which downloads it. The date opens the full build page |
 
 Any historical build opens its own page with that build's component list and
 provenance - commit, branch, image, Syft version, and the SBOM SHA-256, so a
@@ -158,7 +161,7 @@ downloaded SBOM can be verified against what was uploaded. "Compare with previou
 opens a diff of any two builds, with the pair in the URL.
 
 **Vulnerabilities per build.** Each row of the Scan history tab shows the build's own
-dependencies (*Application vulns*) and its base image (*Image vulns*) separately, each as
+dependencies (**Application**) and its runtime image (**Runtime image**) separately, each as
 Critical / High / Medium / Low. A replaced build shows two lines: **Today**, counted
 against the current vulnerability database and moving with every update, and
 **Replaced**, the count saved at the moment a newer build became current and never
@@ -315,8 +318,8 @@ The last active administrator cannot be demoted, deactivated or deleted, and nob
 their own account. Old admin addresses redirect to the new ones (`/admin/configuration` opens Fix
 Rules).
 
-On/off switches stay beside the information needed to decide: scanning on its own page, report
-sending beside its history. Each settings card saves on its own.
+On/off switches stay beside the information needed to decide: scanning on its own page, each
+automatic email in its row beside its last result. Each settings card saves on its own.
 
 ## Runtime platform
 
@@ -327,10 +330,10 @@ properties, and language runtimes from Syft's binary classifier. It surfaces as
 
 | Where | What |
 |---|---|
-| **Inventory → Base Images / Language Runtimes** | Project counts per OS and per runtime; every row links to the filtered list |
+| **Inventory → Runtime Images / Language Runtimes** | Project counts per OS and per runtime; every row links to the filtered list |
 | **Projects list → "Runs on"** | Per-project chips, plus **Operating system** and **Runtime** filters |
 | **Project detail → Runs on** | The current build's platform; chips link to "what else runs this" |
-| **Scan detail → Build provenance** | That build's platform, so a base-image bump is visible between two scans |
+| **Scan detail → Build provenance** | That build's platform, so a runtime-image bump is visible between two scans |
 
 The filters are the point: `?runtime=node&runtimeVersion=18.20.5` answers "which
 projects are still on Node 18".
@@ -398,7 +401,7 @@ once instead of per table.
 
 Every one of those lists is produced by the **same aggregate, under the same WHERE clause and
 the same FILTER, as the number it opens from**. That is a correctness constraint rather than a
-convenience. The app/base-image split is a shared SQL predicate rather than a column, so a
+convenience. The app/runtime-image split is a shared SQL predicate rather than a column, so a
 list fetched from a separate endpoint could not be narrowed to the count's scope, and a
 scoped count of 3 above an unscoped list of 8 is a contradiction the reader cannot resolve.
 Entries are keyed to match what the count counts - name *and* version for packages, because
@@ -474,9 +477,10 @@ Every table sizes its columns the same way (`measureLayout` in `components/ui.ts
 - A column counts as a buttons column only when its cells hold nothing but buttons or a dropdown. A
   name with small filter buttons beside it (group chips) is a text column and can be cut like one.
 
-Drag the right edge of a heading to resize a column, to any width down to 5px. The edge follows the
-pointer; the room comes from the columns to its right that have more than they need, so the table
-keeps fitting its box where it can. A dragged column keeps its width: it is remembered in the
+Drag the right edge of a heading to resize a column. The edge follows the pointer; the room comes
+from the columns to its right that have more than they need, so the table keeps fitting its box where
+it can. A column stops at its minimum (60px for text; numbers are never cut), and dragging on shrinks
+the one before it. Columns under one heading (App, Runtime image) are resized together. A dragged column keeps its width: it is remembered in the
 browser, keyed by the table's column headings (so the same list keeps its layout across projects),
 and after a reload or a window resize the other columns size themselves around it. Double-click
 an edge to go back to the default layout.
@@ -495,6 +499,43 @@ a table can instead place each cell on the left (lists, long text) or the right 
 line up in pairs; `data-detail-columns` on any element of the row makes each side stack on its
 own instead, so a long list on the left does not push the right side down. The code is
 `readRowDetails` and `SidedDetails` in `components/ui.tsx`.
+
+### The Vulnerabilities box
+
+Every table with **Application** and **Runtime image** columns (Overview, Projects, My Teams, Groups,
+Scan History) shows the same box in its row popup:
+
+| | Application | Runtime image |
+|---|---|---|
+| PKGs | n | n |
+| Critical, High (and Medium, Low when an administrator shows them) | n | n |
+| KEV | n | n |
+
+Each severity has its own color, the same as in tables, badges and charts. "-" means not known, never
+zero. A build replaced before KEV was saved shows "-" there.
+
+The layout is settled: change it only when the owner asks. The headings, cells and box are one set of
+components, `components/VulnerabilitySides.tsx`; `vulnerabilitySides.test.tsx` fails when a table draws
+its own, and `scripts/ui-drive.mjs` compares each box with its row, with two and with four severities.
+
+The popups of packages (Inventory, Package Search, Recommendations) use the same box with one column of
+figures, **Advisories** or **Findings**: all, the shown severities, KEV, and what is fixable where that is
+known. "All" counts every severity, also those the administrator does not show.
+
+### One shared view for each thing
+
+| What | How it looks everywhere | Component |
+|---|---|---|
+| The two sides of a build | **Application** and **Runtime image**; in Excel `Application: Critical` | `VulnerabilitySides.tsx` |
+| Squad or tribe | The names, or "No squad" / "No tribe" | `TeamCell.tsx` |
+| Last seen build | `build 42` and its date; how long ago on hover | `LastSeen.tsx` |
+| Number tiles | Label, number, a line under it | `StatTile.tsx` |
+
+`vulnerabilitySides.test.tsx` fails when a page makes its own copy.
+
+**KEV** stands for Known Exploited Vulnerabilities, CISA's list of vulnerabilities used in real attacks.
+The app, PDFs, exports and emails all use this word. API fields keep their names (`knownExploited`,
+`exploited`).
 
 ## Exporting a table
 
@@ -617,8 +658,8 @@ read: four PDF pages.
 
 | Page | Contents |
 |---|---|
-| **Overview** | Projects scanned, new projects, open critical / high / medium / low with the change over the period, findings known to be exploited; the **what changed** table; open, added and fixed per severity for each period |
-| **Projects** | Top 10 projects by critical + high (with squad, tribe and exploited count); projects with exploited vulnerabilities and their CVEs |
+| **Overview** | Projects scanned, new projects, open critical / high / medium / low with the change over the period, KEV findings; the **what changed** table; open, added and fixed per severity for each period |
+| **Projects** | Top 10 projects by critical + high (with squad, tribe and KEV count); projects with KEV findings and their CVEs |
 | **Packages and CVEs** | Top 10 packages by critical and high CVEs, with versions in use, projects and the fixed version; top 10 CVEs by how many projects have them |
 | **Teams** | Top 10 squads by critical + high, with how many of their projects have any; every tribe with its squads, projects and critical / high; the 5 squads with the most fixes and the 5 with the fewest |
 
@@ -679,17 +720,17 @@ groups (`?squad=...&tribe=...&group=...`); the narrowing reaches every section. 
 
 | Section | What it measures |
 |---|---|
-| **Projects that need attention** | Projects with at least one flag, each with the sentence that explains it: an open known-exploited advisory; a critical finding with a fix open longer than the configured days; a build overdue against the project's own pace (or a fixed limit); builds in the window that introduced more findings than they fixed |
+| **Projects that need attention** | Projects with at least one flag, each with the sentence that explains it: an open KEV advisory; a critical finding with a fix open longer than the configured days; a build overdue against the project's own pace (or a fixed limit); builds in the window that introduced more findings than they fixed |
 | **Progress** | Per project, squad or tribe (a toggle): findings fixed and introduced by builds in the window, the net, open critical / high now and the change since the start of the window, builds in the window, the average days between builds, and the mean days a critical or high finding stayed before a build removed it |
-| **Build to build** | What each build did to the findings of the build before it - fixed, introduced and unchanged, with critical and high apart - averaged per build over the window and for the latest build, application dependencies and base image separately |
-| **Packages to upgrade first** | Application dependencies with critical or known-exploited advisories that have a fix, by how many projects one upgrade clears |
+| **Build to build** | What each build did to the findings of the build before it - fixed, introduced and unchanged, with critical and high apart - averaged per build over the window and for the latest build, application dependencies and runtime image separately |
+| **Packages to upgrade first** | Application dependencies with critical or KEV advisories that have a fix, by how many projects one upgrade clears |
 | **Fragmentation getting worse** | Dependencies now run in more versions than at the start of the window |
 | **Dependency churn**, **New to the estate**, **Coverage gaps** | As before: package churn against each project's last build before the window, the supply-chain review queue, and the longest-silent projects |
 
 Three rules decide what the vulnerability figures mean:
 
 - **Today's knowledge.** Every build is compared using today's database, so "introduced"
-  means a change to a project's dependencies or base image brought a finding in. An
+  means a change to a project's dependencies or runtime image brought a finding in. An
   advisory published between two builds appears in both and counts as unchanged.
 - **Finding identity** is a package name within its ecosystem plus an advisory, so an
   upgrade from one affected version to another is unchanged rather than one fixed and one
@@ -713,8 +754,8 @@ both, so what you print is what you were looking at.
 
 ## The monthly management report
 
-**Admin → Reports & Email → Reports**; it is sent by an [automatic email](#automatic-emails). The monthly report *is* the management report: the
-same payload and the same four-page PDF as **Analytics → Report → Download PDF**, generated
+Listed under **Admin → Reports & Email → Reports** and sent by an [automatic
+email](#automatic-emails). The monthly report *is* the management report: the same payload and the same four-page PDF as **Analytics → Report → Download PDF**, generated
 for one environment over the month that just finished, with four months of history, and
 emailed with the headline figures in the body. One document, so what management is sent
 never disagrees with what the screen shows.
@@ -746,7 +787,7 @@ template, exactly one environment, its recipients and, for scheduled ones, a tim
 |---|---|---|
 | Monthly Report | First working day of the month, for the month before | The headline figures, with the PDF attached |
 | Daily Summary | Every day, or weekdays only (Monday then covers Friday to Sunday) | Malicious packages, totals, and the projects with changes, critical findings or malicious packages |
-| Exploited Vulnerability | After a check | Vulnerabilities known to be used in real attacks, the projects and versions they affect, and the version to upgrade to |
+| KEV Alert | After a check | Vulnerabilities on the KEV list (used in real attacks), the projects and versions they affect, and the version to upgrade to |
 | Malicious Package | After a check | The package, the projects that have it, and what to do |
 
 **Recipients** are users, squads, tribes and other addresses. *All* includes those added later, with
@@ -810,7 +851,7 @@ a typo is seen rather than sent as a blank.
 ### Filtering the vulnerability figures
 
 The overview has one filter: **scope** (application dependencies
-/ base image / both) and **severity** (Critical, High, Medium, Low, Other). It is URL
+/ runtime image / both) and **severity** (Critical, High, Medium, Low, Other). It is URL
 state (`?scope=app&severity=critical,high`), so a filtered dashboard can be pasted into a
 ticket, and the unfiltered totals are printed alongside as the reference point.
 
@@ -823,11 +864,11 @@ Four properties are load-bearing, each pinned by a test:
   findings count *is* its critical count, and the rankings reorder accordingly - so "worst
   on criticals" is answerable, not just "which projects have a critical".
 - **An excluded scope reads as excluded, never as zero.** `app` and `baseImage` come back
-  `null`, the base-image exposure section is dropped rather than shown empty, and the page
+  `null`, the runtime-image exposure section is dropped rather than shown empty, and the page
   says "nothing here was counted, so this is not a statement that there are none". Same
   rule as the feature flag, one level down.
 - **Rankings never use the combined total.** Application dependencies unless the filter
-  asks for base image alone. See [Application dependencies vs base image](scanning.md#application-dependencies-vs-base-image).
+  asks for runtime image alone. See [Application dependencies vs runtime image](scanning.md#application-dependencies-vs-runtime-image).
 
 `Other` folds negligible together with advisories no upstream feed has rated, so the five
 visible buckets always sum to the total. Unrated is a real answer rather than missing

@@ -1,10 +1,10 @@
 import { projectHref } from "../lib/projectPaths.ts";
 import { Link } from "react-router";
 import type { ComponentSearchHit, componentSearchSort } from "@sbom/shared";
-import { formatDateTime, formatRelative } from "../lib/format.ts";
 import type { SortControl } from "../lib/useSort.ts";
 import { exportDate, type ExportColumn } from "./ExportTable.tsx";
 import { Badge, EcosystemBadge, StatusBadge, Table, TableWrap, Td, Th, Tr } from "./ui.tsx";
+import { LastSeen } from "./LastSeen.tsx";
 
 type HitSortField = (typeof componentSearchSort)["fields"][number];
 
@@ -120,14 +120,7 @@ export function ComponentHitsTable({
                   The concrete answer to "when did this app last ship this
                   package": build number plus date, linked to that exact scan.
                 */}
-                <Link
-                  to={`/scans/${hit.lastSeenScanId}`}
-                  className="text-accent hover:underline"
-                  title={formatDateTime(hit.lastSeenAt)}
-                >
-                  {hit.lastSeenBuildNumber ? `build ${hit.lastSeenBuildNumber}` : "scan"}
-                </Link>
-                <span className="ml-1.5 text-xs text-text-faint">{formatRelative(hit.lastSeenAt)}</span>
+                <LastSeen scanId={hit.lastSeenScanId} buildNumber={hit.lastSeenBuildNumber} at={hit.lastSeenAt} />
               </Td>
             </Tr>
           ))}

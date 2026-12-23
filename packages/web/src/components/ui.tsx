@@ -25,7 +25,7 @@ import { ApiError } from "../lib/api.ts";
 
 // --- badges ----------------------------------------------------------------
 
-export type BadgeTone = "neutral" | "ok" | "warn" | "danger" | "info" | "accent";
+export type BadgeTone = "neutral" | "ok" | "warn" | "danger" | "info" | "accent" | "critical" | "high" | "medium" | "low";
 
 const BADGE_TONES: Record<BadgeTone, string> = {
   neutral: "bg-neutral-subtle text-text-muted",
@@ -34,6 +34,11 @@ const BADGE_TONES: Record<BadgeTone, string> = {
   danger: "bg-danger-subtle text-danger",
   info: "bg-info-subtle text-info",
   accent: "bg-accent-subtle text-accent",
+  // Severities, in the colors of every count and chart.
+  critical: "bg-sev-critical/12 text-sev-critical-text",
+  high: "bg-sev-high/15 text-sev-high-text",
+  medium: "bg-sev-medium/20 text-sev-medium-text",
+  low: "bg-sev-low/18 text-sev-low-text",
 };
 
 /** JFrog Xray flags the advisory as a malicious package (the Xray malicious check is on). */

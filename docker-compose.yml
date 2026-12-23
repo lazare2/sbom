@@ -39,10 +39,8 @@ services:
       timeout: 5s
       retries: 10
 
-  # No mail service. User "emails" are login identifiers rather than mailboxes,
-  # so nothing is ever sent - password recovery is an admin issuing a credential
-  # through the admin panel. An earlier revision ran mailpit here to catch
-  # reset links; there are none to catch.
+  # No mail service here: automatic emails go through your own mail server, set in
+  # the app under Admin > Reports & Email > Mail Server.
 
   api:
     build:

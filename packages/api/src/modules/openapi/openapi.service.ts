@@ -234,7 +234,7 @@ export function buildOpenApiDocument(
         "## Absent data is never zero",
         "",
         "Where the platform has not measured something it says so, rather than reporting zero.",
-        "Vulnerability figures come back `null` when scanning is off, and the base-image half",
+        "Vulnerability figures come back `null` when scanning is off, and the runtime-image half",
         "comes back `null` when the active scanner holds no data for operating-system",
         "packages. A zero means it looked and found nothing.",
       ].join("\n"),

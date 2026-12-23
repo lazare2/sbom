@@ -701,7 +701,8 @@ export class IngestionService {
     if (becameLatest && replaced !== null && replaced !== args.scanId) {
       await tx.execute(sql`
         UPDATE scan_vuln_summary
-           SET superseded_at = now(), superseded_counts = counts
+           SET superseded_at = now(), superseded_counts = counts || jsonb_build_object(
+                 'exploited', jsonb_build_object('app', app_known_exploited, 'os', os_known_exploited))
          WHERE scan_id = ${replaced}::uuid
            AND superseded_at IS NULL
            AND counts IS NOT NULL

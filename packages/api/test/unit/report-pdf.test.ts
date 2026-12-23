@@ -304,7 +304,7 @@ describe("renderReportPdf", () => {
       "Progress by project",
       "Progress by squad",
       "Build to build: application dependencies",
-      "Build to build: base image",
+      "Build to build: runtime image",
       "Packages to upgrade first",
       "Fragmentation getting worse",
       "Coverage gaps",

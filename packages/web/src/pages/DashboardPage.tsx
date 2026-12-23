@@ -18,7 +18,7 @@ import {
 } from "../components/VulnFilter.tsx";
 import { useUrlState } from "../lib/useUrlState.ts";
 import { ExportTableButton, exportDate, FullListsProvider } from "../components/ExportTable.tsx";
-import { formatDate, formatDateTime, formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
+import { formatDateTime, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import {
   useCoverageGaps,
   useDashboardStats,
@@ -42,68 +42,7 @@ import {
   Th,
   Tr,
 } from "../components/ui.tsx";
-
-/**
- * A tile whose whole surface is a link into a pre-filtered list.
- *
- * The number is not the point - "14 stale projects" is only useful if the
- * next click shows you which fourteen. Every counter here that can be filtered
- * for is a link, and the ones that cannot be are rendered plainly rather than
- * as dead links that look clickable.
- */
-function StatTile({
-  label,
-  value,
-  hint,
-  to,
-  tone,
-}: {
-  label: string;
-  value: number | string;
-  hint?: string;
-  to?: string;
-  tone?: "warn" | "danger" | "ok";
-}) {
-  const toneClass =
-    tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : tone === "ok" ? "text-ok" : "text-text-base";
-
-  const body = (
-    <>
-      <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">{label}</p>
-      <p className={`nums mt-1 text-2xl font-semibold ${toneClass}`}>
-        {typeof value === "number" ? formatNumber(value) : value}
-      </p>
-      {hint ? <p className="mt-0.5 text-xs text-text-muted">{hint}</p> : null}
-    </>
-  );
-
-  if (!to) {
-    return <div className="rounded-lg border border-border-base bg-bg-raised px-4 py-3">{body}</div>;
-  }
-
-  return (
-    <Link
-      to={to}
-      className="block rounded-lg border border-border-base bg-bg-raised px-4 py-3 transition-colors hover:border-border-strong hover:bg-bg-subtle"
-    >
-      {body}
-    </Link>
-  );
-}
-
-/** Horizontal proportion bar. Cheaper and more legible than a chart library. */
-function ShareBar({ value, total }: { value: number; total: number }) {
-  const pct = total > 0 ? Math.max(1, Math.round((value / total) * 100)) : 0;
-  return (
-    <div className="flex items-center gap-2">
-      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-neutral-subtle">
-        <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
-      </div>
-      <span className="nums w-9 text-right text-xs text-text-muted">{pct}%</span>
-    </div>
-  );
-}
-
+import { StatTile } from "../components/StatTile.tsx";
 
 /*
  * The overview had no URL state before the vulnerability filter existed. It has some now
@@ -257,7 +196,7 @@ export function DashboardPage() {
             <Link to="/analytics" className="text-accent hover:underline">
               Analytics
             </Link>{" "}
-            ranks the packages and advisories behind these findings, and separates base-image
+            ranks the packages and advisories behind these findings, and separates runtime-image
             exposure from application dependencies.
           </p>
         </section>

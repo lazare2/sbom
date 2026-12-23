@@ -69,13 +69,16 @@ export function locationColumns<T>(locationOf: (row: T) => ComponentLocation): E
   ];
 }
 
-/** A build's Critical / High / Medium / Low counts as four sortable columns. */
-export function severityColumns<T>(prefix: string, countsOf: (row: T) => SeverityCounts | null | undefined): ExportColumn<T>[] {
-  return (["critical", "high", "medium", "low"] as const).map((level) => ({
-    header: prefix ? `${prefix} ${level}` : level[0]!.toUpperCase() + level.slice(1),
-    value: (r: T) => countsOf(r)?.[level] ?? null,
-    width: Math.max(10, prefix.length + level.length + 2),
-  }));
+/** Critical / High / Medium / Low counts as sortable columns: "Critical", or "Application: Critical Today". */
+export function severityColumns<T>(
+  prefix: string,
+  countsOf: (row: T) => Partial<SeverityCounts> | null | undefined,
+  { suffix = "", levels = ["critical", "high", "medium", "low"] }: { suffix?: string; levels?: ReadonlyArray<"critical" | "high" | "medium" | "low"> } = {},
+): ExportColumn<T>[] {
+  return levels.map((level) => {
+    const header = [prefix, level[0]!.toUpperCase() + level.slice(1), suffix].filter(Boolean).join(" ");
+    return { header, value: (r: T) => countsOf(r)?.[level] ?? null, width: Math.max(10, header.length + 2) };
+  });
 }
 
 /**

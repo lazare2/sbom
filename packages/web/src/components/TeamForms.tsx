@@ -161,7 +161,7 @@ export function SquadFormModal({
         <FormRow
           label="Team email (optional)"
           htmlFor="squad-email"
-          hint="The squad's shared mailbox, kept for reports about its projects. Nothing is sent to it yet."
+          hint="The squad's shared mailbox. Automatic emails for the squad go here."
         >
           <TextInput id="squad-email" value={email} onChange={setEmail} placeholder="payments-team@example.com" />
         </FormRow>
@@ -237,7 +237,7 @@ export function TribeFormModal({
         <FormRow
           label="Tribe email (optional)"
           htmlFor="tribe-email"
-          hint="Kept for reports about the tribe's projects. Nothing is sent to it yet."
+          hint="Automatic emails for the tribe go here."
         >
           <TextInput id="tribe-email" value={email} onChange={setEmail} placeholder="retail-tribe@example.com" />
         </FormRow>

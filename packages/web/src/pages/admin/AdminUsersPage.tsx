@@ -206,7 +206,7 @@ function AccountsTab() {
       <Card>
         <CardHeader
           title="Accounts"
-          subtitle="Sign-in identifiers are usernames, not mailboxes - the platform never sends email. Passwords are issued here and handed over directly."
+          subtitle="The login name never receives mail; automatic emails go to the notification email. Passwords are issued here and handed over directly."
           actions={
             <>
               <Button
@@ -725,13 +725,13 @@ function CreateUserModal({
           <FormRow
             label="Sign-in identifier"
             htmlFor="new-user-email"
-            hint="Usually a work email, but nothing is ever sent to it - any unique identifier works."
+            hint="Usually a work email, but only a login name: it never receives mail. Any unique name works."
           >
             <TextInput
               id="new-user-email"
               value={email}
               onChange={setEmail}
-              placeholder="person@company.com"
+              placeholder="person@example.com"
               autoFocus
               required
             />
@@ -752,14 +752,14 @@ function CreateUserModal({
 
           {/*
             Says where access is narrowed, because it is not here: it is granted per project,
-            across every environment the project is in, from Edit Access on the finished account.
+            across every environment the project is in, under Manage, Access on the finished account.
           */}
           <FormRow
             label="Role"
             htmlFor="new-user-role"
             hint={
               role === "user"
-                ? "Sees every project to begin with. To limit that, create the account, then use Edit Access."
+                ? "Sees nothing until you give access: create the account, then use Manage, Access."
                 : undefined
             }
           >
@@ -768,8 +768,8 @@ function CreateUserModal({
               value={role}
               onChange={(v) => setRole(v as "admin" | "user")}
               options={[
-                { value: "user", label: "User - read everything" },
-                { value: "admin", label: "Admin - read everything and manage" },
+                { value: "user", label: "Member - sees what is granted" },
+                { value: "admin", label: "Administrator - sees and manages everything" },
               ]}
             />
           </FormRow>

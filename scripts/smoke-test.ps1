@@ -1503,7 +1503,7 @@ try {
             return $false
         }
         if ($null -eq $v.app) { return $false }
-        if ($v.filter.label -ne "Application libraries") { return $false }
+        if ($v.filter.label -ne "Application") { return $false }
 
         # And the mirror image: base image only, with the rankings switching to it because
         # there is no application half left to rank.

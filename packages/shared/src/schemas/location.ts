@@ -277,7 +277,7 @@ export function formatDependant(name: string, version: string | null): string {
  * for those packages there is no path to give and saying so plainly is the honest rendering.
  */
 export const COMPONENT_ORIGIN_LABELS: Record<ComponentOrigin, string> = {
-  os_package: "Base image (OS package)",
+  os_package: "Runtime image (OS package)",
   image: "Image",
   application: "Application",
   unknown: "Unknown",
@@ -287,7 +287,7 @@ export const COMPONENT_ORIGIN_HINTS: Record<ComponentOrigin, string> = {
   os_package:
     "Installed by the distribution's package manager. Its files are tracked in the package database rather than at a single path, so no location is recorded.",
   image:
-    "Found outside the application's own directory tree, so it was almost certainly inherited from the base image rather than declared by this application.",
+    "Found outside the application's own directory tree, so it was almost certainly inherited from the runtime image rather than declared by this application.",
   application:
     "Found inside the application's own directory tree - a dependency this application pulled in.",
   unknown: "This SBOM recorded no location for the package, so no claim is made either way.",

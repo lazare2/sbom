@@ -5,7 +5,7 @@ import { useUpdateTargetDates } from "../../lib/mutations.ts";
 import { useTargetDates } from "../../lib/queries.ts";
 
 const FIELDS: Array<{ key: keyof TargetDates; label: string; hint: string }> = [
-  { key: "usedInAttacksDays", label: "Used in real attacks, fix available", hint: `Starts at ${DEFAULT_TARGET_DATES.usedInAttacksDays} days.` },
+  { key: "usedInAttacksDays", label: "KEV (used in real attacks), fix available", hint: `Starts at ${DEFAULT_TARGET_DATES.usedInAttacksDays} days.` },
   {
     key: "criticalDays",
     label: "Critical, fix available",

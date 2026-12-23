@@ -6,10 +6,15 @@
 //
 //     sbomScan(image: "registry.internal.example.com/payments/api:${env.BUILD_NUMBER}")
 //
-// Override the application name when the job name does not match the platform's
-// application name:
+// Override the project name when the job name does not match the project's name on
+// the platform:
 //
 //     sbomScan(image: imageRef, app: "payments-api")
+//
+// A token made for one environment needs nothing more. A token for any environment must be
+// told where the build goes:
+//
+//     sbomScan(image: imageRef, environment: "Production")
 //
 // Requires:
 //   - `syft` on the agent's PATH (or set `syftImage` to run it via docker)
@@ -26,11 +31,15 @@ def call(Map config = [:]) {
     String credentialsId = config.credentialsId ?: 'sbom-ingest-token'
     String syftImage     = config.syftImage ?: ''
     // A failed SBOM upload should not normally break a release build. Set
-    // `required: true` for applications where the inventory is a gate.
+    // `required: true` for projects where the inventory is a gate.
     boolean required     = config.get('required', false)
     // The repository, so the platform can suggest linking the project to it. A user name or token
     // in the clone address is dropped: it must never leave the build.
     String repositoryUrl = (config.repositoryUrl ?: env.GIT_URL ?: '').replaceAll('://[^@/]+@', '://')
+
+    // Empty with a token tied to one environment.
+    String environment      = config.environment ?: (env.SBOM_ENVIRONMENT ?: '')
+    String environmentField = environment ? "-F 'environment=${environment}'" : ''
 
     String sbomFile = "sbom-${UUID.randomUUID().toString().take(8)}.json"
 
@@ -79,6 +88,7 @@ def call(Map config = [:]) {
                       -F "image_ref=${image}" \
                       -F "branch=${env.BRANCH_NAME ?: env.GIT_BRANCH ?: ''}" \
                       -F "repository_url=${repositoryUrl}" \
+                      ${environmentField} \
                       "${endpoint}/api/v1/scans"
                 """
             }
@@ -97,10 +107,10 @@ def call(Map config = [:]) {
 }
 
 /**
- * Derives the application name from the job name.
+ * Derives the project name from the job name.
  *
  * JOB_NAME carries the full folder path, e.g. `platform/payments/api/main`. For a
- * multibranch pipeline the last segment is the branch, so the application is the
+ * multibranch pipeline the last segment is the branch, so the project is the
  * segment before it; otherwise it is the last segment.
  */
 private String defaultAppName() {

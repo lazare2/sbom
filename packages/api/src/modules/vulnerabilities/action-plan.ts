@@ -142,11 +142,11 @@ function mostUrgent(findings: readonly PlanFinding[]): Urgency {
   return findings.map(urgencyOf).sort((a, b) => URGENCY_RANK[a] - URGENCY_RANK[b])[0] ?? "none";
 }
 
-/** "1 used in real attacks, 2 critical, 3 high" - what an action clears, worst first. */
+/** "1 KEV, 2 critical, 3 high" - what an action clears, worst first. */
 export function describeFindings(findings: readonly PlanFinding[]): string {
   const parts: string[] = [];
   const attacks = findings.filter((f) => f.knownExploited).length;
-  if (attacks > 0) parts.push(`${attacks} used in real attacks`);
+  if (attacks > 0) parts.push(`${attacks} KEV`);
   const counts = countsOf(findings);
   for (const s of SEVERITY_ORDER) {
     if (counts[s] === 0) continue;
@@ -278,7 +278,7 @@ export function buildActionPlan(
   if (osFixable.length > 0) {
     const urgency = mostUrgent(osFixable);
     const packages = new Set(osFixable.map((f) => `${f.ecosystem}:${f.name}`)).size;
-    const base = context.osPretty ?? "base image";
+    const base = context.osPretty ?? "runtime image";
     const programs = programUpgrades(osFixable);
     items.push({
       key: "base-image",

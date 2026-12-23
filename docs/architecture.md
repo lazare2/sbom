@@ -50,6 +50,8 @@ project ──< project_instance >── environment
 | `vulnerability_suppression` | Accepted risks. |
 | `vuln_snapshot_day`, `vuln_finding_span` | Nightly history behind the Analytics report. |
 | `user`, `squad`, `tribe`, `project_group` and their link tables | People and what they can reach. |
+| `email_template`, `automatic_email`, `automatic_email_recipient` | Email templates, automatic emails (one environment each) and who receives them. |
+| `automatic_email_message`, `automatic_email_alert_sent` | Every message with its result (kept 180 days), and which problem was already reported to whom. |
 | `setting` | Everything an administrator can change at runtime. |
 | `repository_server`, `project_repository`, `repository_link_suggestion` | GitLab servers (token sealed), project-to-repository links by GitLab's numeric id, suggested links. |
 | `secret_repository`, `secret_scan_run`, `secret_finding` | Secret scanning: repositories in scope and their last scan, the scan queue, and findings (a hash and a masked hint, never the secret). Not tied to an environment. |
@@ -108,6 +110,7 @@ Administrators see everything. Routes under `/admin` are protected as a whole.
 | `modules/index.tsx` | Pages and menu entries that belong to modules |
 | `pages`, `pages/admin` | One file per page |
 | `components/ui.tsx` | Buttons, tables, popups, badges: use these before making new ones |
+| `components/VulnerabilitySides.tsx` | Application / Runtime image columns and the popup's Vulnerabilities box: the only place that draws them |
 | `components/ExportTable.tsx` | The Export table button |
 | `components/AdvisoryId.tsx` | Shows an advisory, CVE first |
 | `lib/queries.ts`, `lib/mutations.ts` | Every call to the API |
@@ -120,12 +123,12 @@ Administrators see everything. Routes under `/admin` are protected as a whole.
 1. **Never add numbers up across environments.** Test and Production are different things.
    Package search shows several, but one row each.
 2. **"Not checked" is never shown as zero.** With scanning off, the API answers 409 or `null`.
-3. **Application dependencies and base image are counted apart**, and rankings never use the sum.
+3. **Application dependencies and runtime image are counted apart**, and rankings never use the sum.
 4. **CVE first.** Show an advisory by its CVE and keep the other ids behind it, with `preferCve`
    or `<AdvisoryId>`. Links, accepted risks and exports use the id the platform stores.
 5. **Different findings are never merged.** Two scanners' records become one only when they are
    clearly the same flaw.
-6. **No risk score of our own.** Show severity, CVSS, EPSS and "used in attacks" as published.
+6. **No risk score of our own.** Show severity, CVSS, EPSS and KEV as published.
 7. **Screen, PDF and export come from the same service call**, so they cannot disagree.
 8. **Accepted risks leave every count but stay on record.**
 9. **Account emails are only user names.** Never send mail to them; automatic emails go to the notification
@@ -186,6 +189,17 @@ finds projects whose builds named more than one repository. Project answers carr
 the scheduled check (the module's job, a timer that looks once a minute whether it is due; settings and
 last run in the `setting` row `repositories.check`).
 The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `components/PartsLayout.tsx`.
+
+**Automatic emails**: `modules/automatic-emails`.
+- `registry.ts`: every template type, block and placeholder. A new one is added here.
+- `engine.ts`: a pass every minute and after each check plans what is due (`schedule.ts`), works out the
+  recipients (`recipients.ts`), writes one `automatic_email_message` per recipient, sends two at a time
+  and retries. Unique indexes stop anything going out twice.
+- `email-data.ts`, `email-data.service.ts`: what one recipient may see, through a `ReadScope`. `render.ts`
+  and `html.ts` turn it into HTML and plain text; every value is escaped.
+- `automatic-emails.service.ts` and `.routes.ts`: the admin pages (`/admin/automatic-emails`). Web:
+  `pages/admin/automatic-emails`, `pages/ProfilePage.tsx`.
+- The mail server is a setting; `modules/reports/mailer.ts` is the only code that sends mail.
 
 **Secret scanning**: `modules/secrets`.
 - `git-scan.ts` is one scan of one repository, start to finish: `ls-remote`, a clone into a temporary

@@ -311,14 +311,7 @@ the API are two different clients, and a container inherits nothing from the hos
 system proxy settings. Set `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in `.env` - both compose
 files pass them through - and add `GRYPE_DB_CA_CERT` if the proxy inspects TLS.
 
-Setting those variables is necessary but was not sufficient before this release, and the
-reason is worth knowing if you are debugging a similar tool: the update runs a reachability
-check before downloading, and that check used Node's `fetch`, which ignores the proxy
-variables entirely (built-in support arrived in Node 24 behind `NODE_USE_ENV_PROXY`; the
-runtime image is Node 26). Grype is a Go binary and honoured the proxy perfectly well - but
-the check refused first, so the downloader that would have worked never ran, and no amount
-of correct proxy configuration changed the outcome. The check now runs `grype db check`
-whenever a proxy is configured, so the probe and the download use the same client. Uploading the
+With a proxy configured, the check before a download goes through the proxy too. Uploading the
 archive by hand stays a fully supported path either way; it is what the offline install exists
 for, not a workaround.
 
@@ -398,8 +391,7 @@ same port for `POST /api/v1/scans`.
 Behind a proxy, set `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in `.env` and restart. Every
 outbound call then goes through the proxy, except the hosts in `NO_PROXY`: keep
 `localhost,127.0.0.1,db,api,web` there and add internal systems reached directly, such as an
-internal JFrog Xray or mail relay. (JFrog Xray follows these from 0.9.1; before, it always
-connected directly.)
+internal JFrog Xray or mail relay.
 
 ---
 
@@ -460,7 +452,7 @@ It is the **Directory** module, off until you switch it on (Admin → Sign-in & 
    squad on its own. For each: **Make a squad** (named after the group; you can change the name),
    **Use a squad I have** (an existing squad then takes the group's members), or **Dismiss**.
    A squad made here starts in no tribe: add it to one under Squads. You can still link a squad to
-   any group by hand: **Squads** → **Members & access** → **AD Group**.
+   any group by hand: **Squads** → **Manage** → **Access** → **AD Group**.
 5. The first sync always waits: check its plan (who joins and leaves which squad, which accounts
    are deactivated, who is not in the platform yet) and **Approve and apply**. Approving a group
    fills its new squad at once.
@@ -493,7 +485,7 @@ It is the **Directory** module, off until you switch it on (Admin → Sign-in & 
   people or more than 25 % of a squad, or would leave a squad empty (limits adjustable). Only what
   takes something away waits: removals, deactivations and changed addresses. People joining their
   squads are added straight away. A sync that cannot read AD completely changes nothing.
-- **Who is in the group but not on the squad**: a squad's **Members & access** lists them after its
+- **Who is in the group but not on the squad**: a squad's **Manage** window lists them after its
   members, as *In AD only*: *never signed in* (they get an account at their first sign-in),
   *joins at next sync*, or *email taken* (an account here has their email but belongs to another AD
   person; the sync plan shows it). Members who have an account but never signed in are marked too.
@@ -558,7 +550,7 @@ repository address is looked up directly.
 
 **Linking projects.** Once a server works, **Suggestions → Look for Suggestions** proposes a
 repository for each project that has none. It sends one request at a time with a pause, so a few
-hundred projects take a few minutes. Pipelines built from the 0.10 templates also send their
+hundred projects take a few minutes. Pipelines built from the templates in `ci-templates` also send their
 repository (`repository_id`, `repository_url`), which gives the surest suggestions; older pipelines
 keep working unchanged and are matched by name and commit instead.
 
@@ -575,8 +567,8 @@ the API image). **Off after install and after an upgrade.** To switch it on:
 
 1. Connect GitLab (above) with a token that has `read_repository` as well as `read_api`, and the
    Reporter role. **Test connection** says when `read_repository` is missing.
-2. Link repositories to projects. By default only linked repositories are scanned; a setting scans
-   every repository the token can read.
+2. Link repositories to projects. By default only linked repositories are scanned; a setting adds
+   every repository of chosen GitLab groups, or scans every one the token can read.
 3. **Admin → Security → Secret Scanning**: choose who sees findings, the schedule (optionally only in
    a time window, for the long first round), then **Switch on**. **Scan all now** starts at once.
 
@@ -593,6 +585,28 @@ What the server needs:
 The secret itself is never stored, only a hash and a masked hint. Findings, decisions and settings are
 in the database and in the normal backup. Switching off stops scanning and hides the Secrets area;
 findings are kept. How it works: [docs/scanning.md](../docs/scanning.md#secret-scanning).
+
+---
+
+## Email
+
+Optional. The platform can send monthly reports, daily summaries and alerts. It needs a mail server
+(relay) that accepts mail from this server **without a user name and password**; it has no field for them.
+
+1. Ask IT to let this server send through the relay (on Windows Server the mail leaves through the
+   server's address), and for a sender address the relay accepts.
+2. **Admin → Reports & Email → Mail Server**: server, port (25 for most internal relays), encryption,
+   sender address and time zone. *Automatic* encrypts when the relay offers it and accepts a self-signed
+   certificate. **Test connection**, then **Send test**: only the second shows whether the relay accepts
+   the sender and the recipient.
+3. Give people a **notification email**: Users → Manage → Details. With Active Directory connected it is
+   filled from `mail` at the next sync. Squads and tribes have an email address in their own Details.
+   Login names never receive mail.
+4. **Admin → Reports & Email → Automatic Emails** → **Create Automatic Email**. The form shows how many
+   people will receive it, and who will not and why. **Send test to me** first.
+
+The **History** tab shows every message and, for a failed one, what the mail server answered. How it works:
+[docs/features.md](../docs/features.md#automatic-emails).
 
 ---
 
@@ -640,6 +654,11 @@ The compose project name is the same, so the new containers attach to the
 existing volumes and your data carries over. Migrations run automatically on
 startup and are transactional - a failed migration rolls back rather than
 leaving a half-applied schema.
+
+**The first upgrade to 0.14.1 or later** turns the monthly report's recipients, time and text, and the
+malicious-package alert, into automatic emails, one per environment. Check them under **Admin → Reports &
+Email → Automatic Emails**. Nothing already sent is sent again. Users have no notification email until an
+administrator or a directory sync fills it.
 
 **The first upgrade to 0.9.0 or later** (platform-wide projects) puts every
 project in every environment and makes their status and attributes agree; see *Before

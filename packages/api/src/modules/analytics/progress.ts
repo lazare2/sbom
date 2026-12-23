@@ -201,8 +201,8 @@ export function attentionFlags(
     flags.push({
       kind: "known_exploited",
       reason:
-        `${plural(count, "known-exploited advisory", "known-exploited advisories")} open in the current build ` +
-        `(${named}${count > 3 ? ", …" : ""}). These are on CISA's list of vulnerabilities being exploited in the wild.`,
+        `${plural(count, "KEV advisory", "KEV advisories")} open in the current build ` +
+        `(${named}${count > 3 ? ", …" : ""}). These are on CISA's list of Known Exploited Vulnerabilities.`,
     });
   }
 

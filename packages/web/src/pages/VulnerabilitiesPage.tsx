@@ -25,7 +25,7 @@ import {
 import { useDebounced } from "../lib/useDebounced.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
 import { readBool, readEnum, readEnumList, readNumber, readString, readStringList, useUrlState } from "../lib/useUrlState.ts";
-import { SEVERITY_ORDER, SeverityBadge, ScanningDisabledNotice } from "../components/Severity.tsx";
+import { KevBadge, KEV_TITLE, SEVERITY_ORDER, SeverityBadge, ScanningDisabledNotice } from "../components/Severity.tsx";
 import { advisorySort, attackVectorFilterValues, cvssVersionFilterValues, parseCvssFilter, type CvssVersionFilter, describeExploitability, findingUrgency, isOpenRemoteAttack, osPackageEcosystems, type Urgency, sortDirections, VULN_SCANNER_LABELS, type AttackVectorFilter } from "@sbom/shared";
 import { ATTACK_VECTOR_OPTIONS, AttackVectorBadge, attackVectorOptionLabel, exportAttackVector } from "../components/AttackVector.tsx";
 import { useServerSort } from "../lib/useSort.ts";
@@ -36,8 +36,7 @@ import { useAuth } from "../auth/AuthProvider.tsx";
 import {
   Badge,
   MaliciousBadge,
-  Button,
-  Card,
+    Card,
   CardHeader,
   Checkbox,
   EcosystemBadge,
@@ -57,6 +56,7 @@ import {
   Th,
   Tr,
 } from "../components/ui.tsx";
+import { LastSeen } from "../components/LastSeen.tsx";
 
 const SCOPES = ["all", "app", "os"] as const;
 
@@ -275,7 +275,7 @@ export function VulnerabilitiesPage() {
                       Severity
                     </Th>
                     <Th width="70px">
-                      <span title="KEV: Known Exploited Vulnerabilities. Yes means CISA lists this vulnerability as used in real attacks." className="cursor-help">
+                      <span title={KEV_TITLE} className="cursor-help">
                         KEV
                       </span>
                     </Th>
@@ -312,7 +312,7 @@ export function VulnerabilitiesPage() {
                       {/* In the popup KEV is part of Attack from. */}
                       <Td detail="skip">
                         {advisory.knownExploited ? (
-                          <span className="font-medium text-danger" title="On CISA's Known Exploited Vulnerabilities list.">Yes</span>
+                          <span className="font-medium text-danger" title={KEV_TITLE}>Yes</span>
                         ) : (
                           <span className="text-xs text-text-faint">No</span>
                         )}
@@ -324,7 +324,7 @@ export function VulnerabilitiesPage() {
                           <span className="nums text-xs text-text-muted">
                             CVSS {advisory.cvssBaseScore === null ? "not scored" : advisory.cvssBaseScore.toFixed(1)}
                           </span>
-                          <span className="text-xs text-text-muted" title="KEV: Known Exploited Vulnerabilities. Yes means CISA lists this vulnerability as used in real attacks.">
+                          <span className="text-xs text-text-muted" title={KEV_TITLE}>
                             KEV:{" "}
                             {advisory.knownExploited ? <span className="font-medium text-danger">Yes</span> : "No"}
                           </span>
@@ -412,9 +412,7 @@ export function AdvisoryDetailPage() {
             <SeverityBadge severity={advisory.severity} />
             {advisory.malicious ? <MaliciousBadge /> : null}
             {advisory.knownExploited ? (
-              <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
-                used in real attacks
-              </Badge>
+              <KevBadge />
             ) : null}
           </span>
         }
@@ -592,13 +590,7 @@ function ImpactTable({
                     </span>
                   </Td>
                   <Td>
-                    <Link
-                      to={`/scans/${row.lastSeenScanId}`}
-                      className="text-xs text-accent hover:underline"
-                      title={formatDateTime(row.lastSeenAt)}
-                    >
-                      {formatRelative(row.lastSeenAt)}
-                    </Link>
+                    <LastSeen scanId={row.lastSeenScanId} at={row.lastSeenAt} />
                   </Td>
                 </Tr>
               ))}
@@ -619,7 +611,7 @@ const AFFECTED_PROJECT_COLUMNS: ExportColumn<AdvisoryProjectRow>[] = [
   { header: "CVSS", value: (r) => r.cvssBaseScore, width: 7 },
   { header: "Attack From", value: (r) => exportAttackVector(r.exploitability), width: 30 },
   { header: "CVSS Vector", value: (r) => r.cvssVector, width: 44 },
-  { header: "Used In Real Attacks", value: (r) => (r.knownExploited ? "yes" : "no"), width: 12 },
+  { header: "KEV", value: (r) => (r.knownExploited ? "yes" : "no"), width: 12 },
   { header: "Project", value: (r) => r.projectName, width: 32 },
   { header: "In Current Build", value: (r) => (r.current ? "yes" : "no"), width: 12 },
   { header: "Squads", value: (r) => exportList(r.squads), width: 24 },
@@ -637,7 +629,7 @@ const ADVISORY_EXPORT_COLUMNS: ExportColumn<AdvisorySummary>[] = [
   { header: "Aliases", value: (a) => exportList(otherIds(a)), width: 22 },
   { header: "CVSS", value: (a) => a.cvssBaseScore, width: 7 },
   { header: "EPSS", value: (a) => a.epssScore, width: 8 },
-  { header: "Used In Real Attacks", value: (a) => (a.knownExploited ? "yes" : "no"), width: 14 },
+  { header: "KEV", value: (a) => (a.knownExploited ? "yes" : "no"), width: 14 },
   { header: "Attack From", value: (a) => exportAttackVector(a.exploitability), width: 34 },
   { header: "CVSS Vector", value: (a) => a.cvssVector, width: 44 },
   { header: "Summary", value: (a) => a.summary, width: 40 },
@@ -721,7 +713,7 @@ function InPlainWords({
   const why =
     urgency === "now"
       ? advisory.knownExploited
-        ? "it is used in real attacks and a fix is available."
+        ? "it is on the KEV list (used in real attacks) and a fix is available."
         : "it is critical, can be attacked remotely, and a fix is available."
       : urgency === "soon"
         ? `it is ${advisory.severity} and a fix is available.`
@@ -861,7 +853,7 @@ function AdvisoryAboutCard({ advisory }: { advisory: AdvisoryDetail }) {
         ) : null}
         {advisory.knownExploited ? (
           <p className="rounded-md border border-danger/40 bg-danger-subtle px-3 py-2 text-xs text-danger">
-            On CISA's Known Exploited Vulnerabilities catalogue: attackers are already using this in
+            KEV: on CISA's Known Exploited Vulnerabilities list. Attackers are already using this in
             the wild. Treat it as urgent regardless of its score.
           </p>
         ) : null}
@@ -1073,7 +1065,7 @@ const PRESET_VIEWS: FilterView[] = [
     query: viewQuery({ ...DEFAULTS, attackVector: ["network"], noPrerequisites: true }),
   },
   {
-    name: "Used in real attacks",
+    name: "KEV",
     title: "On CISA's Known Exploited Vulnerabilities list",
     query: viewQuery({ ...DEFAULTS, knownExploited: true }),
   },
@@ -1085,8 +1077,8 @@ const PRESET_VIEWS: FilterView[] = [
 ];
 
 const SCOPE_LABELS: Record<(typeof SCOPES)[number], string> = {
-  app: "Application libraries",
-  os: "Runtime image libraries",
+  app: "Application",
+  os: "Runtime image",
   all: "Everything",
 };
 
@@ -1142,7 +1134,7 @@ function AdvisoryFilters({
     ...cvssChips(state, set),
     ...one(state.cvssMin !== "", "cvssMin", "CVSS", `${state.cvssMin} or higher`, { cvssMin: "" }),
     ...one(state.epssMin !== "", "epssMin", "EPSS", `${state.epssMin}% or higher`, { epssMin: "" }),
-    ...one(state.knownExploited, "knownExploited", "Used in real attacks", "Yes", { knownExploited: false }),
+    ...one(state.knownExploited, "knownExploited", "KEV", "Yes", { knownExploited: false }),
     ...list("Project", "project", state.project),
     ...list("Squad", "squad", state.squad),
     ...list("Tribe", "tribe", state.tribe),
@@ -1303,11 +1295,11 @@ function AdvisoryFilters({
                 ]}
               />
             </FilterField>
-            <FilterField label="Used in real attacks">
+            <FilterField label="KEV">
               <Select
                 value={state.knownExploited ? "yes" : ""}
                 onChange={(v) => set({ knownExploited: v === "yes" })}
-                ariaLabel="Used in real attacks"
+                ariaLabel="KEV"
                 options={[
                   { value: "", label: "Any" },
                   { value: "yes", label: "Only on CISA's KEV list" },

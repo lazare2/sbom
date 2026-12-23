@@ -98,7 +98,7 @@ describe("normalizeVulnFilter", () => {
   it("is active when the scope narrows even with every severity selected", () => {
     const filter = normalizeVulnFilter(vulnFilterQuerySchema.parse({ scope: "os" }));
     expect(filter.active).toBe(true);
-    expect(filter.label).toBe("Runtime image libraries");
+    expect(filter.label).toBe("Runtime image");
   });
 
   it("describes scope and severity in one line, for the page and the PDF cover alike", () => {
@@ -107,7 +107,7 @@ describe("normalizeVulnFilter", () => {
     const filter = normalizeVulnFilter(
       vulnFilterQuerySchema.parse({ scope: "app", severity: "high,critical" }),
     );
-    expect(filter.label).toBe("Application libraries · Critical, High");
+    expect(filter.label).toBe("Application · Critical, High");
   });
 });
 
@@ -209,7 +209,7 @@ describe("normalizeVulnFilter - group", () => {
       "Public Facing",
     );
 
-    expect(filter.label).toBe("Group: Public Facing · Runtime image libraries · Critical");
+    expect(filter.label).toBe("Group: Public Facing · Runtime image · Critical");
   });
 
   it("stays inert when no group is given", () => {

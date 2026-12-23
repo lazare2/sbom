@@ -197,7 +197,7 @@ function coverBlock(ctx: Layout, report: AnalyticsReport): void {
   if (meta.vulnScanningEnabled) {
     ctx.gap(3);
     ctx.paragraph(
-      "Every build is judged by today's vulnerability database, so 'introduced' means a change to a project's dependencies or base image brought a finding in; an advisory published between two builds is not counted against the team. Accepted risks are excluded throughout.",
+      "Every build is judged by today's vulnerability database, so 'introduced' means a change to a project's dependencies or runtime image brought a finding in; an advisory published between two builds is not counted against the team. Accepted risks are excluded throughout.",
       { color: COLOR.muted, size: 8 },
     );
   }
@@ -209,7 +209,7 @@ function attentionSection(ctx: Layout, report: AnalyticsReport): void {
   const projects = report.attention.projects;
   ctx.heading(
     "Projects that need attention",
-    "A project is flagged for an open known-exploited advisory, a critical finding with a fix left open too long, a build overdue against its usual pace, or builds that introduced more than they fixed. Each flag states its reason.",
+    "A project is flagged for an open KEV advisory, a critical finding with a fix left open too long, a build overdue against its usual pace, or builds that introduced more than they fixed. Each flag states its reason.",
   );
   if (projects.length === 0) {
     ctx.emptyNote("No project is flagged.");
@@ -358,7 +358,7 @@ function countsCell(c: BuildDeltaCounts | undefined): string {
 function buildDeltaSection(ctx: Layout, report: AnalyticsReport, half: "app" | "os"): void {
   const section = report.buildDeltas;
   if (!section) return;
-  const name = half === "app" ? "application dependencies" : "base image";
+  const name = half === "app" ? "application dependencies" : "runtime image";
   ctx.heading(
     `Build to build: ${name}`,
     "What each build did to the findings of the build before it, on average per build inside the window and for the latest build. " +
@@ -406,11 +406,11 @@ function attentionPackagesSection(ctx: Layout, report: AnalyticsReport): void {
   if (!report.meta.vulnScanningEnabled) return;
   ctx.heading(
     "Packages to upgrade first",
-    "Application dependencies with critical or known-exploited advisories that have a fixed version, ranked by how many projects one upgrade clears.",
+    "Application dependencies with critical or KEV advisories that have a fixed version, ranked by how many projects one upgrade clears.",
   );
   const rows = report.attention.packages;
   if (rows.length === 0) {
-    ctx.emptyNote("No application dependency carries a critical or known-exploited advisory with a fix.");
+    ctx.emptyNote("No application dependency carries a critical or KEV advisory with a fix.");
     ctx.gap(10);
     return;
   }

@@ -16,16 +16,16 @@ import { Badge, Td, Th, type DetailSide } from "./ui.tsx";
  * finding, and colouring it as low invents an assessment nobody made.
  */
 
-const SEVERITY_TONE: Record<VulnSeverity, "danger" | "warn" | "info" | "neutral"> = {
-  critical: "danger",
-  high: "danger",
-  medium: "warn",
-  low: "info",
+const SEVERITY_TONE: Record<VulnSeverity, "critical" | "high" | "medium" | "low" | "neutral"> = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  low: "low",
   negligible: "neutral",
   unknown: "neutral",
 };
 
-const SEVERITY_LABEL: Record<VulnSeverity, string> = {
+export const SEVERITY_LABEL: Record<VulnSeverity, string> = {
   critical: "Critical",
   high: "High",
   medium: "Medium",
@@ -116,10 +116,7 @@ export function SeverityBar({
 /**
  * Just the critical and high counts, for places too narrow for a full breakdown.
  *
- * Lives here rather than at the call site so the tones stay governed by `SEVERITY_TONE` -
- * both are `danger`, which is deliberate: a reader scanning a column by colour should see one
- * signal for "act on this", and the letter distinguishes which. Splitting them into two
- * colours here would quietly contradict every other severity display in the app.
+ * Lives here rather than at the call site so the tones stay governed by `SEVERITY_TONE`.
  *
  * A zero is omitted rather than shown as "0 critical". The row already carries the total, so
  * an empty space means "none of these" without spending width to say it.
@@ -152,7 +149,7 @@ export function SeverityCountsInline({ counts }: { counts: SeverityCounts }) {
       {present.map((key, i) => (
         <span key={key}>
           {i > 0 ? " · " : ""}
-          <span className={key === "critical" || key === "high" ? "font-medium text-text-base" : ""}>
+          <span className={SEVERITY_TEXT[key]}>
             {SEVERITY_LABEL[key][0]} {counts[key]}
           </span>
         </span>
@@ -221,13 +218,25 @@ export function useShownSeverities(): ColumnSeverity[] {
 
 const COLUMN_SHORT: Record<ColumnSeverity, string> = { critical: "Crit", high: "High", medium: "Med", low: "Low" };
 
-/** Text colour for a non-zero count: the same tones as the severity badges. */
-const COUNT_TONE: Record<ColumnSeverity, string> = {
-  critical: "font-semibold text-danger",
-  high: "font-semibold text-danger",
-  medium: "font-medium text-warn",
-  low: "font-medium text-info",
+/** Text color of a non-zero count, in every table and popup: the same hues as the badges and bars. */
+export const SEVERITY_TEXT: Record<ColumnSeverity, string> = {
+  critical: "font-semibold text-sev-critical-text",
+  high: "font-semibold text-sev-high-text",
+  medium: "font-medium text-sev-medium-text",
+  low: "font-medium text-sev-low-text",
 };
+
+/** What KEV means, on hover wherever it is shown. */
+export const KEV_TITLE = "Known Exploited Vulnerabilities: on CISA's list of vulnerabilities used in real attacks.";
+
+/** Marks a vulnerability on the KEV list, or how many of something are. */
+export function KevBadge({ count }: { count?: number }) {
+  return (
+    <Badge tone="danger" title={KEV_TITLE}>
+      {count === undefined ? "KEV" : `${count.toLocaleString()} KEV`}
+    </Badge>
+  );
+}
 
 /**
  * One heading per shown severity. `narrow` uses the single letters C, H, M, L for tables short
@@ -300,88 +309,12 @@ export function SeverityCells({
             align="right"
             detail={detail}
             title={title ?? (n === undefined ? undefined : `${n} ${SEVERITY_LABEL[severity].toLowerCase()}`)}
-            className={`nums ${title ? "cursor-help" : ""} ${n ? COUNT_TONE[severity] : "text-text-faint"} ${i === 0 ? first : ""}`}
+            className={`nums ${title ? "cursor-help" : ""} ${n ? SEVERITY_TEXT[severity] : "text-text-faint"} ${i === 0 ? first : ""}`}
           >
             {n === undefined ? "-" : n.toLocaleString()}
           </Td>
         );
       })}
-    </>
-  );
-}
-
-const ALL_SEVERITIES: ColumnSeverity[] = ["critical", "high", "medium", "low"];
-
-/**
- * Counts by severity, one line each, for a row popup:
- *
- *   Findings - n    Fixable - n
- *   ----------------------------
- *   Critical - n    Fixable - n
- *
- * The Fixable column and the totals line appear only when given.
- */
-export function SeverityBreakdown({
-  counts,
-  fixable,
-  total,
-  note,
-}: {
-  counts: Partial<Record<ColumnSeverity, number>>;
-  fixable?: Partial<Record<ColumnSeverity, number>>;
-  total?: { findings: number; fixable: number };
-  note?: ReactNode;
-}) {
-  const cols = fixable ? "grid-cols-[auto_auto_auto_auto]" : "grid-cols-[auto_auto]";
-  const num = (n: number | undefined, tone = "") => (
-    <span className={`nums text-right ${n ? tone : "text-text-faint"}`}>{(n ?? 0).toLocaleString()}</span>
-  );
-  return (
-    <span className="block">
-      <span className={`grid ${cols} items-baseline justify-start gap-x-4 gap-y-1`}>
-        {total ? (
-          <>
-            <span className="text-text-muted">Findings</span>
-            {num(total.findings, "font-semibold")}
-            {fixable ? (
-              <>
-                <span className="text-text-muted">Fixable</span>
-                {num(total.fixable, "font-semibold")}
-              </>
-            ) : null}
-            <span className="col-span-full my-0.5 border-t border-border-base" />
-          </>
-        ) : null}
-        {ALL_SEVERITIES.map((sev) => (
-          <SeverityLine key={sev} sev={sev} n={counts[sev]} fix={fixable ? (fixable[sev] ?? 0) : undefined} num={num} />
-        ))}
-      </span>
-      {note ? <span className="mt-1.5 block text-[11px] font-normal text-text-faint">{note}</span> : null}
-    </span>
-  );
-}
-
-function SeverityLine({
-  sev,
-  n,
-  fix,
-  num,
-}: {
-  sev: ColumnSeverity;
-  n: number | undefined;
-  fix: number | undefined;
-  num: (n: number | undefined, tone?: string) => ReactNode;
-}) {
-  return (
-    <>
-      <span>{SEVERITY_LABEL[sev]}</span>
-      {num(n, COUNT_TONE[sev])}
-      {fix === undefined ? null : (
-        <>
-          <span className="text-text-muted">Fixable</span>
-          {num(fix)}
-        </>
-      )}
     </>
   );
 }

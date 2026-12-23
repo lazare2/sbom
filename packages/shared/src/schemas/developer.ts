@@ -118,7 +118,7 @@ export function projectStatus(input: ProjectStatusInput): { status: ProjectStatu
     (input.stale ? ` No recent build: ${built}.` : "");
   if (c.now > 0) {
     const parts: string[] = [];
-    if (c.nowUsedInAttacks > 0) parts.push(`${plural(c.nowUsedInAttacks, "vulnerability", "vulnerabilities")} used in real attacks`);
+    if (c.nowUsedInAttacks > 0) parts.push(`${plural(c.nowUsedInAttacks, "KEV vulnerability", "KEV vulnerabilities")}`);
     const remote = c.now - c.nowUsedInAttacks;
     if (remote > 0) parts.push(`${remote} critical that can be attacked remotely`);
     return { status: "fix-now", reason: `${parts.join(" and ")}, with a fix available.${staleNote}` };
@@ -176,7 +176,7 @@ export function targetFor(
 ): TargetRule | null {
   if (!f.fixable) return null;
   const rules: TargetRule[] = [];
-  if (f.usedInAttacks) rules.push({ days: t.usedInAttacksDays, rule: `used in real attacks, fix available: ${t.usedInAttacksDays} days` });
+  if (f.usedInAttacks) rules.push({ days: t.usedInAttacksDays, rule: `KEV, fix available: ${t.usedInAttacksDays} days` });
   if (f.severity === "critical") rules.push({ days: t.criticalDays, rule: `critical, fix available: ${t.criticalDays} days` });
   if (f.severity === "high") rules.push({ days: t.highDays, rule: `high, fix available: ${t.highDays} days` });
   return rules.sort((a, b) => a.days - b.days)[0] ?? null;

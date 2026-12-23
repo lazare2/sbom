@@ -1,7 +1,7 @@
 import { AdvisoryId } from "./AdvisoryId.tsx";
 import { otherIds, shownId } from "@sbom/shared";
 import { projectHref } from "../lib/projectPaths.ts";
-import { ExportTableButton, exportList } from "./ExportTable.tsx";
+import { ExportTableButton, exportList, severityColumns } from "./ExportTable.tsx";
 import { Link } from "react-router";
 import {
   bucketize,
@@ -25,9 +25,8 @@ import {
   AdvisoryPackagesCell,
   ProjectsCell,
 } from "./ExpandableCounts.tsx";
-import { SeverityBar, SeverityBadge, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "./Severity.tsx";
+import { KevBadge, SeverityBar, SeverityBadge, useShownSeverities, type ColumnSeverity } from "./Severity.tsx";
 import {
-  GroupTh,
   Badge,
   Card,
   CardHeader,
@@ -42,6 +41,8 @@ import {
   Tr,
 } from "./ui.tsx";
 import { RepositoryLine, withRepositoryLine } from "./ProjectSidesTable.tsx";
+import { EXPORT_SIDE, NO_FIGURES, SideCells, SideGroups, SideHeads, VulnerabilitiesPart, type SideColumn, type SideFigures } from "./VulnerabilitySides.tsx";
+import { TeamCell } from "./TeamCell.tsx";
 
 /**
  * Vulnerability summary blocks shared by the overview page and the analytics page.
@@ -169,7 +170,7 @@ function ScopePanel({
           <>
             {" · "}
             <span className="font-medium text-danger">
-              {formatNumber(totals.knownExploited)} used in real attacks
+              {formatNumber(totals.knownExploited)} KEV
             </span>
           </>
         ) : null}
@@ -222,14 +223,14 @@ export function VulnBreakdownBlock({ report }: { report: VulnerabilityReport }) 
 
       <div className="grid gap-3 md:grid-cols-2">
         <ScopePanel
-          label="Application libraries"
+          label="Application"
           hint="fixed by changing a version"
           totals={report.app}
           scopeParam="app"
           excluded={report.filter.scope === "os"}
         />
         <ScopePanel
-          label="Runtime image libraries"
+          label="Runtime image"
           hint="fixed by rebuilding on a newer image"
           totals={report.baseImage}
           scopeParam="os"
@@ -255,8 +256,8 @@ function UnfilteredReference({
   unfiltered: { app: SeverityCounts; baseImage: SeverityCounts };
 }) {
   const rows: Array<[string, SeverityCounts]> = [
-    ["Application libraries", unfiltered.app],
-    ["Runtime image libraries", unfiltered.baseImage],
+    ["Application", unfiltered.app],
+    ["Runtime image", unfiltered.baseImage],
   ];
   return (
     <div className="mt-3 rounded-lg border border-border-base bg-bg-subtle px-3 py-2">
@@ -343,7 +344,7 @@ export function TopAdvisoriesCard() {
               { header: "Severity", value: (a) => a.severity, width: 10 },
               { header: "Advisory", value: (a) => shownId(a), width: 22 },
               { header: "Aliases", value: (a) => exportList(otherIds(a)), width: 22 },
-              { header: "Used In Real Attacks", value: (a) => (a.knownExploited ? "yes" : "no"), width: 14 },
+              { header: "KEV", value: (a) => (a.knownExploited ? "yes" : "no"), width: 14 },
               { header: "Packages", value: (a) => a.affectedPackages, width: 10 },
               { header: "Package Versions", value: (a) => exportList(a.affectedPackageList), width: 40 },
               { header: "Projects", value: (a) => a.currentProjects, width: 12 },
@@ -357,7 +358,7 @@ export function TopAdvisoriesCard() {
       ) : rows.length === 0 ? (
         <EmptyState
           title="No advisory affects an application dependency"
-          hint="Base-image findings are reported separately."
+          hint="Runtime-image findings are reported separately."
         />
       ) : (
         <TableWrap>
@@ -405,9 +406,7 @@ export function TopAdvisoriesCard() {
                   <Td>
                     <AdvisoryId id={advisory.vulnerabilityId} aliases={advisory.aliases} />
                     {advisory.knownExploited ? (
-                      <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
-                        used in attacks
-                      </Badge>
+                      <KevBadge />
                     ) : null}
                   </Td>
                   <AdvisoryPackagesCell advisory={advisory} />
@@ -467,29 +466,9 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
   const severities = useShownSeverities();
   const severityField = (prefix: "app" | "image", severity: ColumnSeverity) =>
     `${prefix}${severity[0]!.toUpperCase()}${severity.slice(1)}` as `${"app" | "image"}${"Critical" | "High" | "Medium" | "Low"}`;
-  const side = (prefix: "app" | "image") => {
-    const packages = `${prefix}Packages` as const;
-    return (
-      <>
-        <Th align="right" width="60px" className="border-l" onSort={() => sort.toggle(packages)} sorted={sort.stateOf(packages)}>
-          <span title="Packages" className="normal-case">PKGs</span>
-        </Th>
-        <SeverityHeads
-          severities={severities}
-          narrow={severities.length > 2}
-          onSort={(severity) => sort.toggle(severityField(prefix, severity))}
-          sorted={(severity) => sort.stateOf(severityField(prefix, severity))}
-        />
-        <Th
-          align="right"
-          width="64px"
-          onSort={() => sort.toggle(`${prefix}Exploited`)}
-          sorted={sort.stateOf(`${prefix}Exploited`)}
-        >
-          <span title="Findings known to be exploited in real attacks">Expl</span>
-        </Th>
-      </>
-    );
+  const sortSide = (prefix: "app" | "image") => {
+    const field = (c: SideColumn) => (c === "packages" ? (`${prefix}Packages` as const) : c === "kev" ? (`${prefix}Exploited` as const) : severityField(prefix, c));
+    return { toggle: (c: SideColumn) => sort.toggle(field(c)), stateOf: (c: SideColumn) => sort.stateOf(field(c)) };
   };
 
   return (
@@ -510,16 +489,16 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
               { header: "Project", value: (r) => r.name, width: 36 },
               { header: "Squad", value: (r) => r.squads.join(", ") || null, width: 18 },
               { header: "Tribe", value: (r) => r.tribes.join(", ") || null, width: 18 },
-              { header: "App: Vulnerable Packages", value: (r) => r.app?.vulnerablePackages ?? null, width: 14 },
-              { header: "App: Packages", value: (r) => r.app?.packages ?? null, width: 12 },
-              ...severities.map((sev) => ({ header: `App: ${sev}`, value: (r: TopVulnerableProject) => r.app?.bySeverity[sev] ?? null, width: 12 })),
-              { header: "App: Findings", value: (r) => r.app?.findings ?? null, width: 12 },
-              { header: "App: Exploited", value: (r) => r.app?.exploited ?? null, width: 12 },
-              { header: "Runtime Image: Vulnerable Packages", value: (r) => r.runtimeImage?.vulnerablePackages ?? null, width: 16 },
-              { header: "Runtime Image: Packages", value: (r) => r.runtimeImage?.packages ?? null, width: 14 },
-              ...severities.map((sev) => ({ header: `Runtime image: ${sev}`, value: (r: TopVulnerableProject) => r.runtimeImage?.bySeverity[sev] ?? null, width: 16 })),
-              { header: "Runtime Image: Findings", value: (r) => r.runtimeImage?.findings ?? null, width: 14 },
-              { header: "Runtime Image: Exploited", value: (r) => r.runtimeImage?.exploited ?? null, width: 14 },
+              { header: `${EXPORT_SIDE.app} Vulnerable Packages`, value: (r) => r.app?.vulnerablePackages ?? null, width: 24 },
+              { header: `${EXPORT_SIDE.app} Packages`, value: (r) => r.app?.packages ?? null, width: 24 },
+              ...severityColumns<TopVulnerableProject>(EXPORT_SIDE.app, (r) => r.app?.bySeverity, { levels: severities }),
+              { header: `${EXPORT_SIDE.app} Findings`, value: (r) => r.app?.findings ?? null, width: 24 },
+              { header: `${EXPORT_SIDE.app} KEV`, value: (r) => r.app?.exploited ?? null, width: 24 },
+              { header: `${EXPORT_SIDE.os} Vulnerable Packages`, value: (r) => r.runtimeImage?.vulnerablePackages ?? null, width: 24 },
+              { header: `${EXPORT_SIDE.os} Packages`, value: (r) => r.runtimeImage?.packages ?? null, width: 24 },
+              ...severityColumns<TopVulnerableProject>(EXPORT_SIDE.os, (r) => r.runtimeImage?.bySeverity, { levels: severities }),
+              { header: `${EXPORT_SIDE.os} Findings`, value: (r) => r.runtimeImage?.findings ?? null, width: 24 },
+              { header: `${EXPORT_SIDE.os} KEV`, value: (r) => r.runtimeImage?.exploited ?? null, width: 24 },
             ]}
           />
         }
@@ -541,12 +520,7 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
               <thead>
                 <tr>
                   <th colSpan={4} className="border-b border-border-base bg-bg-subtle" />
-                  <GroupTh span={2 + severities.length} title="The application's own dependencies">
-                    App
-                  </GroupTh>
-                  <GroupTh span={2 + severities.length} title="The runtime (base) image the application is built on">
-                    Runtime image
-                  </GroupTh>
+                  <SideGroups severities={severities} />
                 </tr>
                 <tr>
                   <Th fit align="right" className="!pl-3 !pr-0">#</Th>
@@ -559,8 +533,8 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
                   <Th width="110px" onSort={() => sort.toggle("tribe")} sorted={sort.stateOf("tribe")}>
                     Tribe
                   </Th>
-                  {side("app")}
-                  {side("image")}
+                  <SideHeads severities={severities} sort={sortSide("app")} />
+                  <SideHeads severities={severities} sort={sortSide("image")} />
                 </tr>
               </thead>
               <tbody>
@@ -575,11 +549,23 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
                         {row.name}
                       </Link>
                       <RepositoryLine repositories={row.repositories} />
+                      <VulnerabilitiesPart
+                        app={figures(row.app)}
+                        os={figures(row.runtimeImage)}
+                        note={row.app && row.runtimeImage ? undefined : `"-": ${EXCLUDED.toLowerCase()}.`}
+                      />
                     </Td>
-                    <TeamCell names={row.squads} />
-                    <TeamCell names={row.tribes} />
-                    <SideCells side={row.app} severities={severities} />
-                    <SideCells side={row.runtimeImage} severities={severities} />
+                    <TeamCell names={row.squads} kind="squad" />
+                    <TeamCell names={row.tribes} kind="tribe" />
+                    {[row.app, row.runtimeImage].map((side, h) => (
+                      <SideCells
+                        key={h}
+                        side={figures(side)}
+                        severities={severities}
+                        title={side ? undefined : EXCLUDED}
+                        packagesTitle={side ? `${formatNumber(side.vulnerablePackages)} of ${formatNumber(side.packages)} packages have a finding` : EXCLUDED}
+                      />
+                    ))}
                   </Tr>
                 ))}
               </tbody>
@@ -597,6 +583,8 @@ export function TopVulnerableProjectsCard({ report }: { report: VulnerabilityRep
     </Card>
   );
 }
+
+const EXCLUDED = "Excluded by the current filter";
 
 const VULNERABLE_APP_COLUMNS = {
   project: "text",
@@ -619,52 +607,9 @@ const VULNERABLE_APP_COLUMNS = {
   imageExploited: "number",
 } as const;
 
-/** A project's squads or tribes; a project granted to several lists them all. */
-function TeamCell({ names }: { names: string[] }) {
-  return names.length === 0 ? (
-    <Td className="text-text-faint">–</Td>
-  ) : (
-    <Td className="truncate text-text-muted" title={names.join(", ")}>
-      {names.join(", ")}
-    </Td>
-  );
-}
-
-/** Packages, then one cell per shown severity, for one half; the first cell rules the group off. */
-function SideCells({ side, severities }: { side: VulnerableProjectSide | null; severities: ColumnSeverity[] }) {
-  if (side === null) {
-    return (
-      <>
-        <Td align="right" className="border-l text-text-faint" title="Excluded by the current filter">
-          –
-        </Td>
-        <SeverityCells severities={severities} counts={null} title="Excluded by the current filter" />
-        <Td align="right" className="text-text-faint">
-          –
-        </Td>
-      </>
-    );
-  }
-  return (
-    <>
-      <Td
-        align="right"
-        className="nums border-l text-text-muted"
-        title={`${formatNumber(side.vulnerablePackages)} of ${formatNumber(side.packages)} packages have a finding`}
-      >
-        {formatNumber(side.packages)}
-      </Td>
-      <SeverityCells severities={severities} counts={side.bySeverity} />
-      <Td
-        align="right"
-        title="Findings known to be exploited in real attacks"
-        className={`nums ${side.exploited > 0 ? "font-semibold text-danger" : "text-text-faint"}`}
-      >
-        {formatNumber(side.exploited)}
-      </Td>
-    </>
-  );
-}
+/** One half's figures for the row and its popup. */
+const figures = (side: VulnerableProjectSide | null): SideFigures =>
+  side ? { packages: side.packages, counts: side.bySeverity, kev: side.exploited } : NO_FIGURES;
 
 /** The worst packages in current use by advisory count, sortable within that ranked set. */
 export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityReport }) {
@@ -711,7 +656,7 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
         title={`Vulnerable Packages${rows.length > 0 ? ` · top ${rows.length}` : ""}`}
         subtitle={`${
           baseImageList
-            ? "Base-image packages present in some current build"
+            ? "Runtime-image packages present in some current build"
             : "Application dependencies present in some current build"
         }, by number of distinct advisories against that exact version. The project count is the blast radius of fixing it.${capNote}`}
         actions={
@@ -724,7 +669,7 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
               { header: "Version", value: (r) => r.version, width: 16 },
               { header: "Advisories", value: (r) => r.findings, width: 11 },
               { header: "Critical", value: (r) => r.critical, width: 10 },
-              { header: "Used In Real Attacks", value: (r) => r.knownExploited, width: 14 },
+              { header: "KEV", value: (r) => r.knownExploited, width: 14 },
               { header: "Projects", value: (r) => r.projects, width: 12 },
               { header: "Project Names", value: (r) => exportList(r.projectList), width: 40 },
               { header: "Fixed In", value: (r) => exportList(r.fixVersions), width: 20 },
@@ -791,9 +736,7 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
                       {row.name}
                     </Link>
                     {row.knownExploited > 0 ? (
-                      <Badge tone="danger" title="Has an advisory on CISA's known-exploited list.">
-                        used in attacks
-                      </Badge>
+                      <KevBadge />
                     ) : null}
                   </Td>
                   <Td>
@@ -804,7 +747,7 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
                   </Td>
                   <Td
                     align="right"
-                    className={`nums ${row.critical > 0 ? "text-danger" : "text-text-muted"}`}
+                    className={`nums ${row.critical > 0 ? "text-sev-critical-text" : "text-text-muted"}`}
                   >
                     {formatNumber(row.critical)}
                   </Td>
@@ -849,15 +792,15 @@ export function BaseImageExposureCard({ report }: { report: VulnerabilityReport 
   return (
     <Card>
       <CardHeader
-        title="Base Image Exposure"
+        title="Runtime Image Exposure"
         subtitle="Findings from distribution packages and language runtimes. Usually the largest number here, and usually fixed by rebuilding on a newer image rather than by changing any dependency."
         actions={
           <ExportTableButton
-            title="Base image exposure"
-            filename="base-image-exposure"
+            title="Runtime image exposure"
+            filename="runtime-image-exposure"
             rows={rows}
             columns={[
-              { header: "Base Image", value: (r) => [r.osName ?? "unknown", r.osVersion].filter(Boolean).join(" "), width: 28 },
+              { header: "Runtime Image", value: (r) => [r.osName ?? "unknown", r.osVersion].filter(Boolean).join(" "), width: 28 },
               { header: "Projects", value: (r) => r.projects, width: 12 },
               { header: "Vulnerabilities", value: (r) => r.findings, width: 10 },
               { header: "Critical", value: (r) => r.critical, width: 10 },
@@ -870,8 +813,8 @@ export function BaseImageExposureCard({ report }: { report: VulnerabilityReport 
         <EmptyState
           title={
             report.filter.active
-              ? "No base-image package has a finding matching this filter"
-              : "No base-image package has a known vulnerability"
+              ? "No runtime-image package has a finding matching this filter"
+              : "No runtime-image package has a known vulnerability"
           }
         />
       ) : (
@@ -879,7 +822,7 @@ export function BaseImageExposureCard({ report }: { report: VulnerabilityReport 
           <Table>
             <thead>
               <tr>
-                <Th>Base Image</Th>
+                <Th>Runtime Image</Th>
                 <Th align="right" width="120px">
                   Projects
                 </Th>
@@ -915,7 +858,7 @@ export function BaseImageExposureCard({ report }: { report: VulnerabilityReport 
                   </Td>
                   <Td
                     align="right"
-                    className={`nums ${row.critical > 0 ? "text-danger" : "text-text-muted"}`}
+                    className={`nums ${row.critical > 0 ? "text-sev-critical-text" : "text-text-muted"}`}
                   >
                     {formatNumber(row.critical)}
                   </Td>

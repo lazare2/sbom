@@ -74,7 +74,9 @@ interface ScanQueryRow extends PlatformRow {
   dependencies_extracted_at: Date | string | null;
   /** Only selected by the history list; absent elsewhere. */
   vuln_counts?: ScanSeverityCounts | null;
-  superseded_counts?: ScanSeverityCounts | null;
+  app_known_exploited?: number | string | null;
+  os_known_exploited?: number | string | null;
+  superseded_counts?: (ScanSeverityCounts & { exploited?: { app: number; os: number } }) | null;
   superseded_at?: Date | string | null;
   total?: number | string;
 }
@@ -128,7 +130,7 @@ export class ScansService {
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
         s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at,
         (s.id = a.latest_scan_id) AS is_latest,
-        vs.counts AS vuln_counts, vs.superseded_counts, vs.superseded_at,
+        vs.counts AS vuln_counts, vs.app_known_exploited, vs.os_known_exploited, vs.superseded_counts, vs.superseded_at,
         count(*) OVER () AS total
       FROM scan s
       JOIN project_instance a ON a.id = s.instance_id
@@ -314,8 +316,12 @@ function toScanSummary(row: ScanQueryRow): ScanSummary {
     vulnerabilities: row.vuln_counts
       ? {
           today: row.vuln_counts,
-          whenReplaced: row.superseded_counts ?? null,
+          whenReplaced: row.superseded_counts ? { app: row.superseded_counts.app, os: row.superseded_counts.os } : null,
           replacedAt: toIso(row.superseded_at ?? null),
+          kev: {
+            today: { app: Number(row.app_known_exploited ?? 0), os: Number(row.os_known_exploited ?? 0) },
+            whenReplaced: row.superseded_counts?.exploited ?? null,
+          },
         }
       : null,
   };

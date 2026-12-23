@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { OverviewEnvironment, ProjectFinding, ProjectFindingState } from "@sbom/shared";
 import { BuildCell, Legend, promotionPath } from "../components/ProjectBuilds.tsx";
-import { SeverityBadge } from "../components/Severity.tsx";
+import { KevBadge, SeverityBadge } from "../components/Severity.tsx";
 import {
   Badge,
   Button,
@@ -190,7 +190,7 @@ export function ProjectPage() {
                   <tr>
                     <Th>Vulnerability</Th>
                     <Th width="100px">Severity</Th>
-                    <Th width="90px">Where</Th>
+                    <Th width="120px">Where</Th>
                     <Th>Package</Th>
                     {deployed.map((env) => (
                       <Th key={env.id}>{env.name}</Th>
@@ -252,9 +252,7 @@ function FindingRow({
           <AdvisoryId id={f.vulnerabilityId} aliases={f.aliases} />
           {f.knownExploited ? (
             <span className="ml-1.5">
-              <Badge tone="danger" title="Listed as exploited in real attacks">
-                exploited
-              </Badge>
+              <KevBadge />
             </span>
           ) : null}
         </div>
@@ -263,7 +261,7 @@ function FindingRow({
       <Td>
         <SeverityBadge severity={f.severity} />
       </Td>
-      <Td className="text-xs text-text-muted">{f.side === "os" ? "Image" : "App"}</Td>
+      <Td className="text-xs text-text-muted">{f.side === "os" ? "Runtime image" : "Application"}</Td>
       <Td className="font-mono text-xs">{packageName}</Td>
       {deployed.map((env) => {
         const pkg = f.packages.find((p) => p.environmentId === env.id);

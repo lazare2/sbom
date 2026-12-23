@@ -216,7 +216,7 @@ function tiles(ctx: Layout, report: ManagementReport): void {
 
   const w3 = widths[3]!;
   box(w3);
-  label("Known to be exploited", w3);
+  label("KEV findings", w3);
   big(fmt(report.exploited.findings), w3, report.exploited.findings > 0 ? BAD : GOOD);
   note(`${fmt(report.exploited.vulnerabilities)} CVEs in ${fmt(report.exploited.projects)} projects`, w3);
 
@@ -322,29 +322,29 @@ function projects(ctx: Layout, report: ManagementReport, label: string): void {
       [
         { header: "#", width: 0.05, value: (_r, i) => String(i + 1) },
         { header: "Project", width: 0.29, value: (r) => r.name },
-        { header: "Squad", width: 0.22, value: (r) => list(r.squads) },
-        { header: "Tribe", width: 0.13, value: (r) => list(r.tribes) },
+        { header: "Squad", width: 0.22, value: (r) => list(r.squads, "No squad") },
+        { header: "Tribe", width: 0.13, value: (r) => list(r.tribes, "No tribe") },
         { header: "Critical", width: 0.09, align: "right", value: (r) => fmt(r.critical) },
         { header: "High", width: 0.08, align: "right", value: (r) => fmt(r.high) },
-        { header: "Exploited", width: 0.14, align: "right", value: (r) => fmt(r.exploited) },
+        { header: "KEV", width: 0.14, align: "right", value: (r) => fmt(r.exploited) },
       ],
       report.topProjects,
     );
 
   ctx.heading(
-    "Projects with exploited vulnerabilities",
-    "Findings the scanners mark as known to be exploited in real attacks, most first.",
+    "Projects with KEV findings",
+    "Findings on CISA's list of Known Exploited Vulnerabilities (used in real attacks), most first.",
   );
-  if (report.exploitedProjects.length === 0) ctx.emptyNote("No project has an open finding known to be exploited.");
+  if (report.exploitedProjects.length === 0) ctx.emptyNote("No project has an open finding on the KEV list.");
   else
     table(
       ctx,
       [
         { header: "#", width: 0.05, value: (_r, i) => String(i + 1) },
         { header: "Project", width: 0.23, value: (r) => r.name },
-        { header: "Squad", width: 0.15, value: (r) => list(r.squads) },
-        { header: "Tribe", width: 0.12, value: (r) => list(r.tribes) },
-        { header: "Exploited", width: 0.12, align: "right", value: (r) => fmt(r.exploited) },
+        { header: "Squad", width: 0.15, value: (r) => list(r.squads, "No squad") },
+        { header: "Tribe", width: 0.12, value: (r) => list(r.tribes, "No tribe") },
+        { header: "KEV", width: 0.12, align: "right", value: (r) => fmt(r.exploited) },
         { header: "CVEs", width: 0.33, mono: true, value: (r) => r.vulnerabilities.join(", ") },
       ],
       report.exploitedProjects,
@@ -392,7 +392,7 @@ function packages(ctx: Layout, report: ManagementReport): void {
         { header: "#", width: 0.05, value: (_r, i) => String(i + 1) },
         { header: "CVE", width: 0.2, mono: true, value: (r) => r.id },
         { header: "Severity", width: 0.1, value: (r) => (r.severity === "critical" ? "Critical" : "High") },
-        { header: "Exploited", width: 0.12, value: (r) => (r.exploited ? "Exploited" : "-") },
+        { header: "KEV", width: 0.12, value: (r) => (r.exploited ? "KEV" : "-") },
         { header: "Package", width: 0.29, mono: true, value: (r) => r.packages.join(", ") },
         { header: "Projects", width: 0.1, align: "right", value: (r) => fmt(r.projects) },
         { header: "Fix", width: 0.14, value: (r) => (r.fixAvailable ? "Available" : "Not yet") },
@@ -421,7 +421,7 @@ function teams(ctx: Layout, report: ManagementReport, label: string): void {
       [
         { header: "#", width: 0.05, value: (_r, i) => String(i + 1) },
         { header: "Squad", width: 0.28, value: (r) => r.name },
-        { header: "Tribe", width: 0.23, value: (r) => list(r.tribes) },
+        { header: "Tribe", width: 0.23, value: (r) => list(r.tribes, "No tribe") },
         { header: "Projects", width: 0.1, align: "right", value: (r) => fmt(r.projects) },
         { header: "With crit. / high", width: 0.15, align: "right", value: (r) => `${fmt(r.projectsWithCriticalHigh)} of ${fmt(r.projects)}` },
         { header: "Critical", width: 0.1, align: "right", value: (r) => fmt(r.critical) },
@@ -543,8 +543,8 @@ function niceMax(v: number): number {
   return ([1, 2, 2.5, 5, 10].find((m) => m * p >= v) ?? 10) * p;
 }
 
-function list(values: string[]): string {
-  return values.length > 0 ? values.join(", ") : "-";
+function list(values: string[], none = "-"): string {
+  return values.length > 0 ? values.join(", ") : none;
 }
 
 function plural(n: number, word: string): string {

@@ -7,7 +7,7 @@ import type { FixRecommendation, FixRecommendationReport } from "@sbom/shared";
 import { useFixRecommendations } from "../lib/queries.ts";
 import { formatDate, formatNumber } from "../lib/format.ts";
 import { FINDINGS_SCOPE_OPTIONS, type FindingsFilters } from "./Findings.tsx";
-import { SeverityBadge, SeverityBreakdown, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "./Severity.tsx";
+import { KevBadge, SeverityBadge, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "./Severity.tsx";
 import {
   Badge,
   Card,
@@ -27,6 +27,7 @@ import {
   Th,
   Tr,
 } from "./ui.tsx";
+import { PackageVulnerabilities } from "./VulnerabilitySides.tsx";
 
 /**
  * One upgrade per vulnerable package, instead of one "fixed in" per advisory.
@@ -58,7 +59,7 @@ export function FixRecommendationsCard({
 }) {
   const report = useFixRecommendations(projectId, scope);
   /*
-    Packages with no fix are hidden by default. On a base image they are routinely the large
+    Packages with no fix are hidden by default. On a runtime image they are routinely the large
     majority, and a list of things nobody can act on pushes the handful that can be off the
     first screen. The count stays visible on the toggle, so hiding them is never silent.
   */
@@ -110,12 +111,12 @@ export function FixRecommendationsCard({
               columns={[
                 { header: "Package", value: (r) => r.name, width: 32 },
                 { header: "Ecosystem", value: (r) => r.ecosystem, width: 12 },
-                { header: "Origin", value: (r) => (r.origin === "app" ? "Application" : "Base image"), width: 12 },
+                { header: "Origin", value: (r) => (r.origin === "app" ? "Application" : "Runtime image"), width: 12 },
                 { header: "Installed", value: (r) => exportList(r.installedVersions), width: 18 },
                 { header: "Vulnerabilities", value: (r) => r.findings, width: 10 },
                 ...severityColumns<FixRecommendation>("", (r) => r.counts),
                 { header: "Highest Severity", value: (r) => r.highestSeverity, width: 15 },
-                { header: "Used In Real Attacks", value: (r) => r.knownExploited, width: 14 },
+                { header: "KEV", value: (r) => r.knownExploited, width: 14 },
                 { header: "Minimum Fix", value: (r) => r.minimumVersion, width: 16 },
                 { header: "Upgrade To", value: (r) => r.recommendedVersion, width: 16 },
                 { header: "Status", value: (r) => STATUS_EXPORT_LABELS[r.status], width: 24 },
@@ -277,9 +278,9 @@ function RecommendationRow({
           {rec.origin === "os" ? (
             <Badge
               tone="neutral"
-              title="Part of the base image: fixed by rebuilding on a newer image, not by changing a dependency."
+              title="Part of the runtime image: fixed by rebuilding on a newer image, not by changing a dependency."
             >
-              base image
+              runtime image
             </Badge>
           ) : null}
         </div>
@@ -312,7 +313,7 @@ function RecommendationRow({
             <SeverityBadge severity={rec.highestSeverity} />
             <span className="text-xs font-normal text-text-muted">highest</span>
           </span>
-          <SeverityBreakdown counts={rec.counts} total={{ findings: rec.findings, fixable: 0 }} />
+          <PackageVulnerabilities what="Findings" all={rec.findings} counts={rec.counts} kev={rec.knownExploited} />
         </span>
         <span data-detail-part="left" data-detail-label="Upgrade To" hidden>
           <UpgradeTo rec={rec} moved={moved} />
@@ -472,7 +473,7 @@ function RecommendationDetail({ rec }: { rec: FixRecommendation }) {
               <span className="flex items-center gap-2">
                 <SeverityBadge severity={advisory.severity} />
                 <AdvisoryId id={advisory.vulnerabilityId} aliases={advisory.aliases} />
-                {advisory.knownExploited ? <Badge tone="danger">used in attacks</Badge> : null}
+                {advisory.knownExploited ? <KevBadge /> : null}
                 {rec.installedVersions.length > 1 && advisory.on.length > 0 ? (
                   <span className="text-text-faint">
                     {advisory.on.length === rec.installedVersions.length

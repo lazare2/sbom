@@ -2,8 +2,9 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { PackageSearchRow, VulnSeverity } from "@sbom/shared";
 import { formatNumber } from "../lib/format.ts";
-import { SeverityBadge, SeverityBreakdown } from "./Severity.tsx";
+import { KevBadge, SeverityBadge } from "./Severity.tsx";
 import { Badge, Button, EcosystemBadge, Modal, TextInput } from "./ui.tsx";
+import { PackageVulnerabilities } from "./VulnerabilitySides.tsx";
 
 /** From this many projects up, the list gets a filter box. */
 const FILTER_FROM = 12;
@@ -43,7 +44,7 @@ export function PackageRowDialog({
           <span className="block text-lg font-semibold [overflow-wrap:anywhere]">{row.name}</span>
           {row.kind !== "library" ? (
             <span className="mt-1.5 flex text-xs font-normal">
-              <Badge tone="info" title="Part of the base image rather than an application dependency.">
+              <Badge tone="info" title="Part of the runtime image rather than an application dependency.">
                 {row.kind === "os" ? "operating system" : "runtime"}
               </Badge>
             </span>
@@ -72,7 +73,7 @@ export function PackageRowDialog({
                         {a.display}
                       </Link>
                       <SeverityBadge severity={a.severity as VulnSeverity} />
-                      {a.knownExploited ? <span className="text-[11px] font-medium text-danger">KEV</span> : null}
+                      {a.knownExploited ? <KevBadge /> : null}
                     </span>
                   ))}
                 </span>
@@ -118,7 +119,7 @@ export function PackageRowDialog({
         <div className="flex min-w-0 flex-col gap-2.5">
           {counted ? (
             <Tile label="Vulnerabilities">
-              <SeverityBreakdown counts={counted} />
+              <PackageVulnerabilities what="Advisories" all={counted.advisories} counts={counted} kev={counted.knownExploited} />
             </Tile>
           ) : null}
           <Tile label={`Versions In Use – ${formatNumber(row.versionsInUse)}`}>

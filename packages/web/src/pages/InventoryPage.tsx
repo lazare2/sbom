@@ -14,7 +14,7 @@ import type {
 import { ProjectsCell } from "../components/ExpandableCounts.tsx";
 import { ExportTableButton, exportDate, exportList, FullListsProvider, type ExportColumn } from "../components/ExportTable.tsx";
 import { osLabel, runtimeLabel } from "../components/Platform.tsx";
-import { ScanningDisabledNotice, SeverityBreakdown, SeverityCells, SeverityHeads, useShownSeverities } from "../components/Severity.tsx";
+import { KevBadge, ScanningDisabledNotice, SeverityCells, SeverityHeads, useShownSeverities } from "../components/Severity.tsx";
 import { ShareBar, StatTile } from "../components/StatTile.tsx";
 import { EnvironmentMultiPicker } from "../components/EnvironmentMultiPicker.tsx";
 import {
@@ -31,8 +31,7 @@ import { useInventoryReport } from "../lib/queries.ts";
 import { useClientSort } from "../lib/useSort.ts";
 import { useUrlState } from "../lib/useUrlState.ts";
 import {
-  Badge,
-  Card,
+    Card,
   CardHeader,
   EcosystemBadge,
   EmptyState,
@@ -46,6 +45,7 @@ import {
   Th,
   Tr,
 } from "../components/ui.tsx";
+import { PackageVulnerabilities } from "../components/VulnerabilitySides.tsx";
 
 /**
  * What the estate is made of.
@@ -87,7 +87,7 @@ export function InventoryPage() {
         subtitle={
           query.data ? (
             <>
-              What {query.data.environmentName} is made of: the packages, base images and runtimes in each
+              What {query.data.environmentName} is made of: the packages, runtime images and language runtimes in each
               project's current build, and what is known against them. Built {formatDateTime(query.data.generatedAt)}
               {query.isFetching ? <span className="ml-2 text-text-faint">updating…</span> : null}
             </>
@@ -137,7 +137,7 @@ function InventoryBody({ report, isAdmin }: { report: InventoryReport; isAdmin: 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label="Projects" value={totals.projects} hint="With a current build" to="/projects" />
         <StatTile label="Packages In Use" value={totals.packages} hint="Application dependencies, by name" />
-        <StatTile label="Base Images" value={totals.operatingSystems} hint="Distribution and version pairs" />
+        <StatTile label="Runtime Images" value={totals.operatingSystems} hint="Distribution and version pairs" />
         <StatTile
           label="Runtimes"
           value={totals.runtimes}
@@ -162,7 +162,7 @@ function InventoryBody({ report, isAdmin }: { report: InventoryReport; isAdmin: 
         <PackagesCard
           variant="usage"
           title="Most used packages"
-          subtitle="Application dependencies in the most projects' current builds - the blast radius if one turns out to be a problem. Base-image packages are counted under base images below."
+          subtitle="Application dependencies in the most projects' current builds - the blast radius if one turns out to be a problem. Runtime-image packages are counted under runtime images below."
           filename="most-used-packages"
           rows={report.mostUsedPackages}
           initialSort="projects"
@@ -350,7 +350,7 @@ function PackagesCard({
           { header: "Package", value: (r) => r.name, width: 32 },
           { header: "Provider", value: (r) => r.ecosystem, width: 12 },
           ...severities.map((sev) => ({ header: sev[0]!.toUpperCase() + sev.slice(1), value: (r: InventoryPackageEntry) => v(r)?.[sev] ?? null, width: 10 })),
-          { header: "Used In Real Attacks", value: (r) => v(r)?.knownExploited ?? null, width: 10 },
+          { header: "KEV", value: (r) => v(r)?.knownExploited ?? null, width: 10 },
           { header: "Vulnerable Projects", value: (r) => v(r)?.vulnerableProjects ?? null, width: 12 },
           { header: "Projects", value: (r) => r.projects, width: 12 },
         ];
@@ -426,15 +426,13 @@ function PackagesCard({
                             {vulns && vulns.knownExploited > 0 ? (
                               <>
                                 {" "}
-                                <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list">
-                                  {vulns.knownExploited} KEV
-                                </Badge>
+                                <KevBadge count={vulns.knownExploited} />
                               </>
                             ) : null}
                             {/* Popup only: every severity in one tile, on the right. */}
                             {vulns ? (
                               <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
-                                <SeverityBreakdown counts={vulns} />
+                                <PackageVulnerabilities what="Advisories" all={vulns.advisories} counts={vulns} kev={vulns.knownExploited} />
                               </span>
                             ) : null}
                           </>
@@ -535,16 +533,16 @@ function OperatingSystemsCard({ rows, showVulns }: { rows: InventoryOsEntry[]; s
   return (
     <Card>
       <CardHeader
-        title="Base Images"
+        title="Runtime Images"
         subtitle={
           withVulns
-            ? "Distributions in current builds, by how many projects run them, with the base-image findings of those projects. Findings are package and advisory pairs per project, so the average per project is the figure to compare - twelve services on one old distribution are one base-image upgrade."
+            ? "Distributions in current builds, by how many projects run them, with the runtime-image findings of those projects. Findings are package and advisory pairs per project, so the average per project is the figure to compare - twelve services on one old distribution are one runtime-image upgrade."
             : "Distributions in current builds, by how many projects run them."
         }
         actions={
           <ExportTableButton
-            title="Base images"
-            filename="base-images"
+            title="Runtime images"
+            filename="runtime-images"
             rows={sort.rows}
             columns={[
               { header: "Distribution", value: (r) => osLabel(r.name), width: 18 },
@@ -558,7 +556,7 @@ function OperatingSystemsCard({ rows, showVulns }: { rows: InventoryOsEntry[]; s
                     { header: "Vulnerabilities", value: (r: InventoryOsEntry) => r.vulnerabilities?.findings ?? null, width: 10 },
                     ...severities.map((sev) => ({ header: sev[0]!.toUpperCase() + sev.slice(1), value: (r: InventoryOsEntry) => r.vulnerabilities?.[sev] ?? null, width: 10 })),
                     { header: "Fixable", value: (r: InventoryOsEntry) => r.vulnerabilities?.fixable ?? null, width: 10 },
-                    { header: "Used In Real Attacks", value: (r: InventoryOsEntry) => r.vulnerabilities?.knownExploited ?? null, width: 10 },
+                    { header: "KEV", value: (r: InventoryOsEntry) => r.vulnerabilities?.knownExploited ?? null, width: 10 },
                   ]
                 : []),
             ]}
@@ -567,7 +565,7 @@ function OperatingSystemsCard({ rows, showVulns }: { rows: InventoryOsEntry[]; s
       />
       {showVulns && !withVulns && rows.length > 0 ? (
         <p className="border-b border-border-base px-4 py-2 text-[11px] text-text-faint">
-          The active vulnerability database holds no data for operating-system packages, so base-image findings are not
+          The active vulnerability database holds no data for operating-system packages, so runtime-image findings are not
           shown rather than shown as zero.
         </p>
       ) : null}
@@ -617,10 +615,12 @@ function OperatingSystemsCard({ rows, showVulns }: { rows: InventoryOsEntry[]; s
                       {/* Popup only: findings and what is fixable, by severity, on the right. */}
                       {withVulns && vulns && vulns.assessedProjects > 0 ? (
                         <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
-                          <SeverityBreakdown
+                          <PackageVulnerabilities
+                            what="Findings"
+                            all={vulns.findings}
                             counts={vulns}
-                            fixable={vulns.fixableBySeverity}
-                            total={{ findings: vulns.findings, fixable: vulns.fixable }}
+                            kev={vulns.knownExploited}
+                            fixable={{ all: vulns.fixable, counts: vulns.fixableBySeverity }}
                             note={partial ? `Counted over the ${vulns.assessedProjects} of ${r.projects} projects already matched.` : undefined}
                           />
                         </span>
@@ -760,7 +760,7 @@ function EcosystemCard({ rows: all }: { rows: EcosystemBreakdownEntry[] }) {
     <Card>
       <CardHeader
         title="Ecosystem Mix"
-        subtitle="Distinct application dependencies in current builds, by package manager. Base-image packages are counted under base images."
+        subtitle="Distinct application dependencies in current builds, by package manager. Runtime-image packages are counted under runtime images."
         actions={
           <ExportTableButton
             title="Ecosystem mix"

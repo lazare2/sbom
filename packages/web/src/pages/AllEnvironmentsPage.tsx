@@ -12,16 +12,17 @@ import {
   PageHeader,
   Table,
   TableWrap,
-  Td,
-  TextInput,
+    TextInput,
   Th,
 } from "../components/ui.tsx";
 import { useEnvironment } from "../environments/EnvironmentProvider.tsx";
-import { formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
+import { formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import { useAttributeDefinitions, useProjectMatrix } from "../lib/queries.ts";
 import { MultiSelect } from "../components/MultiSelect.tsx";
 import { FilterBar, FilterField, PanelSection, TogglePills, type FilterChip } from "../components/FilterBar.tsx";
 import { BuildCell, Legend } from "../components/ProjectBuilds.tsx";
+import { TeamNames } from "../components/TeamCell.tsx";
+import { StatTile } from "../components/StatTile.tsx";
 
 /** Per environment: no condition, runs there, or does not. */
 type Presence = "any" | "deployed" | "missing";
@@ -158,20 +159,20 @@ export function AllEnvironmentsPage() {
       ) : data ? (
         <>
           <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Stat label="Projects" value={summary.projects} />
-            <Stat
+            <StatTile label="Projects" value={summary.projects} />
+            <StatTile
               label="Not on the same build everywhere"
               value={summary.waiting}
               tone={summary.waiting > 0 ? "warn" : undefined}
               hint="At least one stage runs a different build from the stage before it."
             />
-            <Stat
+            <StatTile
               label="Stale builds"
               value={summary.stale}
               tone={summary.stale > 0 ? "warn" : undefined}
               hint="Builds older than the platform's staleness threshold, in any environment."
             />
-            <Stat
+            <StatTile
               label="Production builds with critical findings"
               value={summary.productionCritical}
               tone={summary.productionCritical > 0 ? "danger" : undefined}
@@ -305,16 +306,6 @@ export function AllEnvironmentsPage() {
   );
 }
 
-function Stat({ label, value, tone, hint }: { label: string; value: number; tone?: "warn" | "danger"; hint?: string }) {
-  const colour = tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : "text-text-base";
-  return (
-    <div className="rounded-md border border-border-base bg-bg-raised px-4 py-3" title={hint}>
-      <div className={`text-2xl font-semibold nums ${colour}`}>{formatNumber(value)}</div>
-      <div className="mt-0.5 text-xs text-text-muted">{label}</div>
-    </div>
-  );
-}
-
 function ProjectRow({
   project,
   environments,
@@ -342,7 +333,7 @@ function ProjectRow({
             {project.name}
           </Link>
         </div>
-        <div className="mt-0.5 text-[11px] text-text-faint">{project.squads.length > 0 ? project.squads.join(", ") : "No squad"}</div>
+        <div className="mt-0.5 text-[11px] text-text-faint"><TeamNames names={project.squads} kind="squad" /></div>
       </td>
       {environments.map((env) => {
         const cell = byEnv.get(env.id);

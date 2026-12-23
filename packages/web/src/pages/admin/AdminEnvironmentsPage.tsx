@@ -9,7 +9,7 @@ import {
   useUpdateEnvironment,
 } from "../../lib/mutations.ts";
 import { useEnvironment } from "../../environments/EnvironmentProvider.tsx";
-import { formatDateTime, formatDayMonthYear, formatNumber, formatRelative } from "../../lib/format.ts";
+import { formatDateTime, formatNumber, formatRelative } from "../../lib/format.ts";
 import {
   Badge,
   Button,
@@ -400,9 +400,9 @@ function ComparisonCard() {
                     { header: "Assessed Projects", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.assessedProjects ?? null, width: 20 },
                     { header: "Critical", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.critical ?? null, width: 10 },
                     { header: "High", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.high ?? null, width: 8 },
-                    { header: "App Findings", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.appFindings ?? null, width: 12 },
+                    { header: "Application: Findings", value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.appFindings ?? null, width: 12 },
                     {
-                      header: "Base Image Findings",
+                      header: "Runtime Image: Findings",
                       value: (r: EnvironmentComparisonRow) => r.vulnerabilities?.baseImageFindings ?? null,
                       width: 18,
                     },
@@ -461,13 +461,13 @@ function ComparisonCard() {
             />
             <VulnRow label="High" rows={rows} enabled={scanningEnabled} value={(v) => v.high} />
             <VulnRow
-              label="Findings, own dependencies"
+              label="Findings, application"
               rows={rows}
               enabled={scanningEnabled}
               value={(v) => v.appFindings}
             />
             <VulnRow
-              label="Findings, base image"
+              label="Findings, runtime image"
               rows={rows}
               enabled={scanningEnabled}
               value={(v) => v.baseImageFindings}

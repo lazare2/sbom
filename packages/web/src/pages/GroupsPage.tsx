@@ -12,9 +12,9 @@ import {
   useUrlState,
 } from "../lib/useUrlState.ts";
 import { formatNumber } from "../lib/format.ts";
-import { SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
+import { useShownSeverities } from "../components/Severity.tsx";
+import { EXPORT_SIDE, NO_FIGURES, SideCells, SideGroups, SideHeads, VulnerabilitiesPart, type SideFigures } from "../components/VulnerabilitySides.tsx";
 import {
-  GroupTh,
   Card,
   EmptyState,
   ErrorBanner,
@@ -119,17 +119,17 @@ export function GroupsPage() {
               { header: "Members", value: (g) => exportList(g.memberNames), width: 50 },
               ...(showAdvisories
                 ? [
-                    { header: "App: Packages", value: (g: ProjectGroupSummary) => g.vulnerabilities?.app.packages ?? null, width: 12 },
-                    ...severityColumns<ProjectGroupSummary>("App:", (g) => g.vulnerabilities?.app.bySeverity),
-                    { header: "App: Exploited", value: (g: ProjectGroupSummary) => g.vulnerabilities?.app.exploited ?? null, width: 12 },
+                    { header: `${EXPORT_SIDE.app} Packages`, value: (g: ProjectGroupSummary) => g.vulnerabilities?.app.packages ?? null, width: 12 },
+                    ...severityColumns<ProjectGroupSummary>(EXPORT_SIDE.app, (g) => g.vulnerabilities?.app.bySeverity),
+                    { header: `${EXPORT_SIDE.app} KEV`, value: (g: ProjectGroupSummary) => g.vulnerabilities?.app.exploited ?? null, width: 12 },
                     {
-                      header: "Runtime Image: Packages",
+                      header: `${EXPORT_SIDE.os} Packages`,
                       value: (g: ProjectGroupSummary) => g.vulnerabilities?.runtimeImage.packages ?? null,
                       width: 14,
                     },
-                    ...severityColumns<ProjectGroupSummary>("Runtime image:", (g) => g.vulnerabilities?.runtimeImage.bySeverity),
+                    ...severityColumns<ProjectGroupSummary>(EXPORT_SIDE.os, (g) => g.vulnerabilities?.runtimeImage.bySeverity),
                     {
-                      header: "Runtime Image: Exploited",
+                      header: `${EXPORT_SIDE.os} KEV`,
                       value: (g: ProjectGroupSummary) => g.vulnerabilities?.runtimeImage.exploited ?? null,
                       width: 14,
                     },
@@ -186,12 +186,11 @@ export function GroupsPage() {
                   {showAdvisories ? (
                     <tr>
                       <th colSpan={2} className="border-b border-border-base bg-bg-subtle" />
-                      <GroupTh span={2 + severities.length} title="The members' own dependencies">
-                        App
-                      </GroupTh>
-                      <GroupTh span={2 + severities.length} title="The runtime (base) images the members are built on">
-                        Runtime image
-                      </GroupTh>
+                      <SideGroups
+                        severities={severities}
+                        appTitle="The members' own dependencies"
+                        osTitle="The runtime (base) images the members are built on"
+                      />
                     </tr>
                   ) : null}
                   <tr>
@@ -211,8 +210,8 @@ export function GroupsPage() {
                     </Th>
                     {showAdvisories ? (
                       <>
-                        <SideHeads severities={severities} />
-                        <SideHeads severities={severities} />
+                        <SideHeads severities={severities} packagesTitle="Distinct packages across the members' current builds" />
+                        <SideHeads severities={severities} packagesTitle="Distinct packages across the members' current builds" />
                       </>
                     ) : null}
                   </tr>
@@ -230,14 +229,25 @@ export function GroupsPage() {
                         {group.description ? (
                           <span className="ml-2 text-[11px] text-text-faint">{group.description}</span>
                         ) : null}
+                        {showAdvisories ? (
+                          <VulnerabilitiesPart
+                            app={figures(group.vulnerabilities?.app)}
+                            os={figures(group.vulnerabilities?.runtimeImage)}
+                            note={
+                              group.vulnerabilities
+                                ? `${assessed(group)}. A vulnerability in several projects counts once.`
+                                : "No project of this group has been checked yet."
+                            }
+                          />
+                        ) : null}
                       </Td>
                       <Td align="right" className="nums text-text-muted">
                         {formatNumber(group.projectCount)}
                       </Td>
                       {showAdvisories ? (
                         <>
-                          <SideCells severities={severities} group={group} side={group.vulnerabilities?.app} />
-                          <SideCells severities={severities} group={group} side={group.vulnerabilities?.runtimeImage} />
+                          <SideCells severities={severities} side={figures(group.vulnerabilities?.app)} title={assessed(group)} />
+                          <SideCells severities={severities} side={figures(group.vulnerabilities?.runtimeImage)} title={assessed(group)} />
                         </>
                       ) : null}
                     </Tr>
@@ -260,54 +270,16 @@ export function GroupsPage() {
   );
 }
 
-/** Pkgs, one column per shown severity, and exploited: the overview's per-side layout. */
-function SideHeads({ severities }: { severities: ColumnSeverity[] }) {
-  return (
-    <>
-      <Th align="right" width="60px" className="border-l border-border-base">
-        <span title="Distinct packages across the members' current builds" className="normal-case">PKGs</span>
-      </Th>
-      <SeverityHeads severities={severities} narrow={severities.length > 2} />
-      <Th align="right" width="64px">
-        <span title="Distinct advisories known to be exploited in real attacks">Expl</span>
-      </Th>
-    </>
-  );
-}
-
 /**
  * One side of a group's figures. Advisories are distinct across members: a CVE in six
- * members' images counts once.
- *
- * "-" rather than zero when no member has been matched against the database: zero would claim
- * the group is clean when nobody has looked.
+ * members' images counts once. Nulls, not zeros, when no member has been matched against the
+ * database: zero would claim the group is clean when nobody has looked.
  */
-function SideCells({
-  severities,
-  group,
-  side,
-}: {
-  severities: ColumnSeverity[];
-  group: ProjectGroupSummary;
-  side: GroupVulnSide | undefined;
-}) {
-  const counts = group.vulnerabilities;
-  const title = counts
-    ? `${counts.affectedProjectCount} of ${counts.assessedProjectCount} assessed members affected (${group.projectCount} members)`
+const figures = (side: GroupVulnSide | undefined): SideFigures =>
+  side ? { packages: side.packages, counts: side.bySeverity, kev: side.exploited } : NO_FIGURES;
+
+/** How many members the figures cover. */
+const assessed = ({ vulnerabilities: v, projectCount }: ProjectGroupSummary): string =>
+  v
+    ? `${v.affectedProjectCount} of ${v.assessedProjectCount} assessed members affected (${projectCount} members)`
     : "No member of this group has a build that has been matched against the vulnerability database. This is not the same as having no advisories.";
-  return (
-    <>
-      <Td align="right" className="nums border-l border-border-base text-text-muted" title={title}>
-        {side ? formatNumber(side.packages) : "-"}
-      </Td>
-      <SeverityCells severities={severities} counts={side?.bySeverity} title={title} />
-      <Td
-        align="right"
-        title="Distinct advisories known to be exploited in real attacks"
-        className={`nums ${side && side.exploited > 0 ? "font-semibold text-danger" : "text-text-faint"}`}
-      >
-        {side ? formatNumber(side.exploited) : "-"}
-      </Td>
-    </>
-  );
-}

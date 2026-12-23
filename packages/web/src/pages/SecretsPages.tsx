@@ -36,7 +36,7 @@ import {
   Th,
   Tr,
 } from "../components/ui.tsx";
-import { formatDateTime, formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
+import { formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import { useDecideSecret, useScanSecrets } from "../lib/mutations.ts";
 import {
   useSecretFinding,
@@ -48,6 +48,7 @@ import {
   useSecretsOverview,
 } from "../lib/queries.ts";
 import { readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
+import { TeamCell } from "../components/TeamCell.tsx";
 
 /*
   The Secrets area: what gitleaks found in the GitLab repositories linked to projects. Pages show
@@ -440,12 +441,8 @@ function ProjectsCard({ mine, pageSize, title, search = false }: { mine: boolean
                       </span>
                     ) : null}
                   </Td>
-                  <Td title={p.squads.join(", ") || undefined}>
-                    {p.squads.length > 0 ? p.squads.join(", ") : <span className="text-text-faint">Not set</span>}
-                  </Td>
-                  <Td title={p.tribes.join(", ") || undefined}>
-                    {p.tribes.length > 0 ? p.tribes.join(", ") : <span className="text-text-faint">Not set</span>}
-                  </Td>
+                  <TeamCell names={p.squads} kind="squad" />
+                  <TeamCell names={p.tribes} kind="tribe" />
                   <Td align="right" className={`nums ${p.open > 0 ? "font-semibold text-danger" : ""}`}>
                     {formatNumber(p.open)}
                   </Td>

@@ -59,7 +59,7 @@ describe("project status", () => {
   it("fix now names what makes it urgent", () => {
     expect(projectStatus({ ...base, counts: counts({ total: 5, now: 3, nowUsedInAttacks: 1 }) })).toEqual({
       status: "fix-now",
-      reason: "1 vulnerability used in real attacks and 2 critical that can be attacked remotely, with a fix available.",
+      reason: "1 KEV vulnerability and 2 critical that can be attacked remotely, with a fix available.",
     });
   });
 
@@ -211,7 +211,7 @@ describe("target dates (step 5)", () => {
   it("take the shorter rule when two apply, and say which", () => {
     expect(targetFor({ fixable: true, usedInAttacks: true, severity: "critical" }, t)).toEqual({
       days: 7,
-      rule: "used in real attacks, fix available: 7 days",
+      rule: "KEV, fix available: 7 days",
     });
   });
 

@@ -599,7 +599,7 @@ function CoverageSummary({ coverage }: { coverage: XrayCoverage }) {
       {osUncovered.length > 0 ? (
         <p className="text-warn">
           Operating-system packages ({osUncovered.join(", ")}) are not covered, and on a
-          container image those are most of the packages. Base-image findings will read as not
+          container image those are most of the packages. Runtime-image findings will read as not
           assessed rather than as zero.
         </p>
       ) : null}

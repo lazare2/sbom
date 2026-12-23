@@ -1,6 +1,6 @@
-# Vulnerability and malicious-package checks
+# Vulnerability, malicious-package and secret checks
 
-Two separate features, each with its own switch under **Admin → Security**, both off at first.
+Three separate features, each with its own switch under **Admin → Security**, all off at first.
 
 ## Vulnerability scanning
 
@@ -9,7 +9,8 @@ Built in, using [Grype](https://github.com/anchore/grype), Trivy and OSV.dev tog
 Enable it under **Admin → Security → Vulnerability Scanning**; the update interval is on the
 same page.
 
-Grype ships inside the container image (`COPY --from=anchore/grype:v0.124.0`), pinned so
+Grype ships inside the container image, built there from its source at a fixed version (0.124.0) with
+a current Go, so that fixes in Go and its libraries do not have to wait for a Grype release. Pinned so
 findings are reproducible - results shift between releases, and the database schema is
 tied to the binary version. On a native install, `npm run grype:install` fetches the same
 pinned build into `var/bin/` after verifying its SHA-256 against a checksum committed in
@@ -73,9 +74,7 @@ How it works:
   or version; the other scanners' stored answers are merged with it as they are. A new package, or
   one reset because what is sent for it changed, is asked of every scanner. A version checked on
   the side (a recommended upgrade, `transient`) has an id that means nothing outside its call: no
-  stored answer is read or written for it. (0.11.0 did both, so a candidate could take an
-  unrelated package's answer and overwrite it; 0.11.1 clears those caches once and re-checks
-  every package.)
+  stored answer is read or written for it.
 - **Everything matches locally.** Each scanner downloads its database through the service's
   proxy settings and matches offline. Nothing about the estate leaves the network except,
   for OSV, the names of the ecosystems in use. Firewall openings needed:
@@ -151,8 +150,7 @@ packages, and prints neither the address nor the token. When the forms change, r
 **Connecting.** An Xray whose certificate comes from the organization's own CA is trusted once
 that root CA is in the installation's `ca` folder (PEM or DER), as for Active Directory; **Accept
 a private certificate authority** switches the check off instead, for when no CA can be had.
-`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` apply to Xray as to everything else. Up to
-0.9.0 Xray was left out of every match although its connection test passed.
+`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` apply to Xray as to everything else.
 
 **Xray's own pace** (`xray-lane.ts`, since 0.13.0). Xray publishes no database date, so nothing says
 when its answers change. It has a queue of its own, and the local scanners, uploads and database
@@ -176,16 +174,11 @@ Xray has answered for. If Xray misses all of the newest 5, it says **Xray data m
 fewer than 5 to compare it says so. **Test connection** also asks about one recent CVE
 (`XRAY_RECENT_CONTROL` in `xray-coordinates.ts`); replace it with a newer one now and then.
 
-Up to 0.12.1 Xray answered inside every batch and re-queued the whole estate once per update
-interval, so with many packages a re-check never ended and uploads waited behind it.
-
-Trivy (`aquasec/trivy:0.77.0`) and osv-scanner (2.8.1, SHA-256-checked) ship in the API
-image beside Grype. On a native install, `npm run scanners:install` fetches both into
+Trivy (0.77.0) and osv-scanner (2.8.1) are built into the API image from source in the same way. On a native install, `npm run scanners:install` fetches both into
 `var/bin/`, checksum-verified. **Import from file** accepts Grype's `.tar.zst` or Trivy's
 `db.tar.gz`. OSV's databases can only be downloaded.
 
-gitleaks (8.30.1, SHA-256-checked against the project's published checksums) also ships in the
-API image, at `/usr/local/bin/gitleaks`, with git (from Alpine), for secret scanning. Upgrading
+gitleaks (8.30.1, also built from source) ships in the API image too, at `/usr/local/bin/gitleaks`, with git (from Alpine), for secret scanning. Upgrading
 it is an edit of the `gitleaks` stage in `packages/api/Dockerfile` and of
 `GITLEAKS_PINNED_VERSION` in `packages/shared/src/schemas/secrets.ts` (a test checks that they
 agree).
@@ -334,17 +327,17 @@ batch: one that arrives half-way is used from there on and does not start the re
 its turn a package keeps its previous result, and a new build's figures appear as soon as all its
 packages have been checked, against whichever database.
 
-### Application dependencies vs base image
+### Application dependencies vs runtime image
 
 Every count is reported in two groups. Measured on a realistic container SBOM: **2,845
-findings, 2,817 of them (99%) from base-image OS packages.**
+findings, 2,817 of them (99%) from runtime-image OS packages.**
 
 The dashboards show a combined total *and* the split, with the split given the visual
 weight - the combined figure is the one that gets quoted in a meeting, and on a typical
-estate it is mostly a statement about base-image age. **No ranking is ever computed on the
+estate it is mostly a statement about runtime-image age. **No ranking is ever computed on the
 combined figure**: **Vulnerable Projects** ranks on application dependencies (or on
-base image alone, if the filter excludes dependencies), because ranking on the sum would
-order projects by base-image age and bury the handful of findings a team actually chose
+runtime image alone, if the filter excludes dependencies), because ranking on the sum would
+order projects by runtime-image age and bury the handful of findings a team actually chose
 and can act on. Each row shows both halves in one column - `38 / 28` - so the pair reads as
 a pair rather than as two numbers to add up.
 
@@ -375,14 +368,14 @@ deb   /var/lib/dpkg/status           87 more
 
 One deb package carried 81 such locations, none of which tell you where its files are.
 Showing them would send the reader to the wrong file, so they are dropped and the finding is
-labelled *Base image (OS package)* instead. That also removes nearly all the storage cost,
+labelled *Runtime image (OS package)* instead. That also removes nearly all the storage cost,
 since OS packages are the overwhelming majority of components in a container image.
 
 #### The four origins
 
 | Origin | How it is decided |
 |---|---|
-| **Base image (OS package)** | The ecosystem is a distro package manager. Certain, not inferred. |
+| **Runtime image (OS package)** | The ecosystem is a distro package manager. Certain, not inferred. |
 | **Image** | The path is under a system prefix - `/usr/lib`, `/usr/local/lib`, `/opt`, … |
 | **Application** | Anything else, including `/app` and `/usr/src/app`. |
 | **Unknown** | No location was recorded. Never rendered as either of the two above. |
@@ -454,7 +447,7 @@ from older builds.
 The package cell is a **count that expands to the packages behind it**, and the reason it is
 a count at all is that one advisory affects many packages - there is no single name to put in
 the cell. The list travels on the row rather than being fetched when opened, which is a
-correctness constraint rather than an optimisation: the app/base-image split is a shared SQL
+correctness constraint rather than an optimisation: the app/runtime-image split is a shared SQL
 predicate rather than a column, so a list fetched from the per-advisory endpoint could not be
 narrowed to the same scope, and a scoped count of 3 above an unscoped list of 8 is a
 contradiction the reader cannot resolve. One query, one WHERE clause, no disagreement
@@ -464,16 +457,16 @@ finding.
 
 The project count opens the same way.
 
-Both halves report the same figures, including fix availability and known-exploited counts.
+Both halves report the same figures, including fix availability and KEV counts.
 That symmetry is why `scan_vuln_summary` carries `os_fixable` and `os_known_exploited`: "is
-a rebuild going to fix this" is the first question a reader has when they select base image
+a rebuild going to fix this" is the first question a reader has when they select runtime image
 as a scope, and it cannot be answered from a severity breakdown.
 
 The split is by **ecosystem**, not by `component.kind`, and that distinction is subtle
 enough to be worth stating: only the distro *marker* (`alpine 3.20`) is stored as
 `kind = 'os'`. The ~1,500 individual `pkg:deb/debian/...` entries in a real Syft SBOM are
 ordinary CycloneDX `library` components. Splitting on `kind` looks right on synthetic data
-and silently files the entire base image under "application dependencies" on real data.
+and silently files the entire runtime image under "application dependencies" on real data.
 One definition lives in `modules/vulnerabilities/scope.ts` and every query uses it.
 
 ### Filtering the advisory list
@@ -624,14 +617,14 @@ the build ships):
 
 Statuses: *no known vulnerabilities*, *N unfixed remain* (the best version still carries
 advisories with no fix), *not checked*, and *no fix published*. Packages with no fix are
-hidden behind a toggle, since on a base image they are usually most of the list. The
-scope filter (show all / application dependencies / base image) is shared with the
+hidden behind a toggle, since on a runtime image they are usually most of the list. The
+scope filter (show all / application dependencies / runtime image) is shared with the
 Findings view, and accepted risks are excluded as everywhere else.
 
 The table is drawn first from stored findings, then the checked answer replaces it.
 Checks are cached in `fix_candidate_check`, keyed on the purl and the database
 watermark, so a new database re-checks and an unchanged one answers instantly. The first
-check of a large base image costs a scanner run per round (about 45 s for 76 Debian
+check of a large runtime image costs a scanner run per round (about 45 s for 76 Debian
 packages here); at most 400 packages are checked per request.
 
 Version ordering is a cross-ecosystem heuristic (numeric runs, pre-release words, Debian
@@ -655,7 +648,7 @@ the two are distinguished at the status-code level and the client has to handle 
 explicitly rather than being able to fall into a plausible-looking zero.
 
 The same rule applies to the dashboard filter, one level down. A scope the filter excluded
-comes back as `null` rather than as zeros, the base-image exposure section is dropped rather
+comes back as `null` rather than as zeros, the runtime-image exposure section is dropped rather
 than rendered empty, and the panel says *"nothing here was counted, so this is not a
 statement that there are none"*. Nullable types are what enforce it: a consumer cannot read
 `app.counts.critical` without first deciding what to do when `app` is absent.
@@ -679,7 +672,7 @@ statement that there are none"*. Nullable types are what enforce it: a consumer 
 | `GITLEAKS_PATH` | unset | Explicit gitleaks binary path; otherwise `var/bin`, then `PATH`. |
 | `GIT_PATH` | unset | Explicit git binary path for secret scanning; otherwise `var/bin`, then `PATH`. |
 | `OSV_DB_DIR` | `./var/osv-db` | The per-ecosystem OSV archives. **A volume in a container.** |
-| `OSV_SKIP_DISTROS` | `ubuntu` | Distributions not sent to OSV (or downloaded for it). See below. |
+| `OSV_SKIP_DISTROS` | `ubuntu` | Distributions not sent to OSV (or downloaded for it). See above. |
 
 The timeouts and the CA directory (`GRYPE_DB_CA_DIR`) apply to all three local scanners.
 
@@ -804,7 +797,7 @@ credentials.
 
 Sent by a *Malicious Package* [automatic email](features.md#automatic-emails), once per package,
 project and recipient: a package reaching a *second* project is news, the same pair found again is
-not. *Exploited Vulnerability* does the same for vulnerabilities known to be used in real attacks.
+not. *KEV Alert* does the same for vulnerabilities on the KEV list (used in real attacks).
 Alerts wait for a running check to finish (at most half an hour), so what it finds is one email.
 
 ### What this is not

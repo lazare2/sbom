@@ -12,7 +12,7 @@ import {
   type TeamFilter,
 } from "@sbom/shared";
 import { StatTile } from "../components/StatTile.tsx";
-import { useShownSeverities } from "../components/Severity.tsx";
+import { KEV_TITLE, KevBadge, useShownSeverities } from "../components/Severity.tsx";
 import { TeamFilterBanner, TeamFilterBar, teamFilterQuery } from "../components/TeamFilter.tsx";
 import { formatDate, formatDateTime, formatDayMonthYear, formatNumber } from "../lib/format.ts";
 import { managementReportPdfUrl, useManagementReport } from "../lib/queries.ts";
@@ -36,6 +36,7 @@ import {
   Tr,
   Select,
 } from "../components/ui.tsx";
+import { TeamNames } from "../components/TeamCell.tsx";
 
 /**
  * The management report: where the estate stood at the end of a period, what changed during
@@ -291,7 +292,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
         </div>
         <div className="col-span-2 lg:col-span-1">
           <StatTile
-            label="Known To Be Exploited"
+            label="KEV Findings"
             value={report.exploited.findings}
             hint={`${formatNumber(report.exploited.vulnerabilities)} CVEs in ${formatNumber(report.exploited.projects)} projects`}
             tone={report.exploited.findings > 0 ? "danger" : "ok"}
@@ -354,7 +355,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                       <Th align="right">Low</Th>
                     </>
                   ) : null}
-                  <Th align="right">Exploited</Th>
+                  <Th align="right"><span title={KEV_TITLE}>KEV</span></Th>
                 </tr>
               </thead>
               <tbody>
@@ -364,9 +365,9 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     <Td>
                       <ProjectLink project={r} />
                     </Td>
-                    <Td>{names(r.squads)}</Td>
-                    <Td className="text-text-muted">{names(r.tribes)}</Td>
-                    <Td align="right" className="nums font-semibold text-danger">{num(r.critical)}</Td>
+                    <Td><TeamNames names={r.squads} kind="squad" /></Td>
+                    <Td className="text-text-muted"><TeamNames names={r.tribes} kind="tribe" /></Td>
+                    <Td align="right" className="nums font-semibold text-sev-critical-text">{num(r.critical)}</Td>
                     <Td align="right" className="nums">{num(r.high)}</Td>
                     {showMediumLow ? (
                       <>
@@ -385,11 +386,11 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
 
       <Card>
         <CardHeader
-          title="Top 10 Projects With Exploited Vulns"
-          subtitle="Findings the scanners mark as known to be exploited in real attacks, most first."
+          title="Top 10 Projects With KEV Findings"
+          subtitle="Findings on CISA's list of Known Exploited Vulnerabilities (used in real attacks), most first."
         />
         {report.exploitedProjects.length === 0 ? (
-          <EmptyState title="None" hint="No project has an open finding known to be exploited." />
+          <EmptyState title="None" hint="No project has an open finding on the KEV list." />
         ) : (
           <TableWrap>
             <Table>
@@ -399,7 +400,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Th>Project</Th>
                   <Th>Squad</Th>
                   <Th>Tribe</Th>
-                  <Th align="right">Exploited</Th>
+                  <Th align="right"><span title={KEV_TITLE}>KEV</span></Th>
                 </tr>
               </thead>
               <tbody>
@@ -409,8 +410,8 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     <Td>
                       <ProjectLink project={r} />
                     </Td>
-                    <Td>{names(r.squads)}</Td>
-                    <Td className="text-text-muted">{names(r.tribes)}</Td>
+                    <Td><TeamNames names={r.squads} kind="squad" /></Td>
+                    <Td className="text-text-muted"><TeamNames names={r.tribes} kind="tribe" /></Td>
                     <Td align="right" className="nums font-semibold">{formatNumber(r.exploited)}</Td>
                   </Tr>
                 ))}
@@ -457,7 +458,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     </Td>
                     <Td className="text-text-muted">{r.ecosystem}</Td>
                     <Td align="right" className="nums">{formatNumber(r.versions)}</Td>
-                    <Td align="right" className="nums font-semibold text-danger">{num(r.critical)}</Td>
+                    <Td align="right" className="nums font-semibold text-sev-critical-text">{num(r.critical)}</Td>
                     <Td align="right" className="nums">{num(r.high)}</Td>
                     {showMediumLow ? (
                       <>
@@ -486,7 +487,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Th width="2.5rem">#</Th>
                   <Th>CVE</Th>
                   <Th>Severity</Th>
-                  <Th>Exploited</Th>
+                  <Th><span title={KEV_TITLE}>KEV</span></Th>
                   <Th>Package</Th>
                   <Th align="right">Projects</Th>
                   <Th width="3.5rem">Fix</Th>
@@ -504,7 +505,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     <Td>
                       <Badge tone={r.severity === "critical" ? "danger" : "warn"}>{r.severity === "critical" ? "Critical" : "High"}</Badge>
                     </Td>
-                    <Td>{r.exploited ? <Badge tone="danger">Exploited</Badge> : <span className="text-text-faint">–</span>}</Td>
+                    <Td>{r.exploited ? <KevBadge /> : <span className="text-text-faint">–</span>}</Td>
                     <Td>
                       <Mono>{r.packages.join(", ")}</Mono>
                     </Td>
@@ -551,12 +552,12 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                   <Tr key={r.name}>
                     <Td className="text-text-faint">{i + 1}</Td>
                     <Td className="font-medium">{r.name}</Td>
-                    <Td className="text-text-muted">{names(r.tribes)}</Td>
+                    <Td className="text-text-muted"><TeamNames names={r.tribes} kind="tribe" /></Td>
                     <Td align="right" className="nums">{formatNumber(r.projects)}</Td>
                     <Td align="right" className="nums">
                       {formatNumber(r.projectsWithCriticalHigh)} of {formatNumber(r.projects)}
                     </Td>
-                    <Td align="right" className="nums font-semibold text-danger">{num(r.critical)}</Td>
+                    <Td align="right" className="nums font-semibold text-sev-critical-text">{num(r.critical)}</Td>
                     <Td align="right" className="nums">{num(r.high)}</Td>
                     {showMediumLow ? (
                       <>
@@ -600,7 +601,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     <Td className="font-medium">{r.name}</Td>
                     <Td align="right" className="nums">{formatNumber(r.squads)}</Td>
                     <Td align="right" className="nums">{formatNumber(r.projects)}</Td>
-                    <Td align="right" className="nums font-semibold text-danger">{num(r.critical)}</Td>
+                    <Td align="right" className="nums font-semibold text-sev-critical-text">{num(r.critical)}</Td>
                     <Td align="right" className="nums">{num(r.high)}</Td>
                     {showMediumLow ? (
                       <>
@@ -896,10 +897,6 @@ function ProjectLink({ project }: { project: ProjectRow & { name: string } }) {
   );
 }
 
-function names(list: string[]): ReactNode {
-  return list.length > 0 ? list.join(", ") : <span className="text-text-faint">–</span>;
-}
-
 function num(n: number): ReactNode {
   return n === 0 ? <span className="text-text-faint">0</span> : formatNumber(n);
 }
@@ -998,8 +995,8 @@ function ProjectListModal({
                         </Link>
                       )}
                     </Td>
-                    <Td className="text-text-muted">{r.squads.join(", ") || " - "}</Td>
-                    <Td className="text-text-muted">{(r.tribes ?? []).join(", ") || " - "}</Td>
+                    <Td className="text-text-muted"><TeamNames names={r.squads} kind="squad" /></Td>
+                    <Td className="text-text-muted"><TeamNames names={r.tribes ?? []} kind="tribe" /></Td>
                     <Td className="text-text-muted">
                       {r.exists === false ? (
                         "Deleted"

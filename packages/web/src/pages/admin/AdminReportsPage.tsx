@@ -1,3 +1,4 @@
+import { KEV_TITLE } from "../../components/Severity.tsx";
 import { ExportTableButton, exportDate, exportList } from "../../components/ExportTable.tsx";
 import { Link } from "react-router";
 import type { ReportRunSummary } from "@sbom/shared";
@@ -126,7 +127,7 @@ function HistoryCard() {
               { header: "Projects", value: (r) => r.totals.projects, width: 12 },
               { header: "Fixed", value: (r) => r.totals.fixed, width: 10 },
               { header: "Introduced", value: (r) => r.totals.introduced, width: 10 },
-              { header: "Exploited", value: (r) => r.totals.exploited, width: 12 },
+              { header: "KEV", value: (r) => r.totals.exploited, width: 12 },
               { header: "Sent", value: (r) => exportDate(r.sentAt), width: 18 },
               { header: "Recipients", value: (r) => exportList(r.recipients), width: 40 },
               { header: "Delivery Error", value: (r) => r.deliveryError, width: 40 },
@@ -154,7 +155,7 @@ function HistoryCard() {
                 <Th>Generated</Th>
                 <Th align="right">Projects</Th>
                 <Th align="right">Fixed / Introduced</Th>
-                <Th align="right">Exploited</Th>
+                <Th align="right"><span title={KEV_TITLE}>KEV</span></Th>
                 <Th>Delivery</Th>
                 <Th />
               </tr>

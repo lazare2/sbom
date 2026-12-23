@@ -209,7 +209,7 @@ export const developerModule: PlatformModule = {
       auth: "user",
     },
     "GET /api/v1/admin/developer/targets": {
-      summary: "Target dates: days to fix a vulnerability used in real attacks, a critical one and a high one.",
+      summary: "Target dates: days to fix a KEV vulnerability (used in real attacks), a critical one and a high one.",
       tag: "Developer view",
       auth: "admin",
     },
@@ -237,7 +237,7 @@ export const developerModule: PlatformModule = {
       auth: "user",
       notes:
         "Every vulnerability in the current build (accepted risks left out) is in exactly one line: " +
-        "a package upgrade, the base-image rebuild, or the closing 'no fix yet' line.",
+        "a package upgrade, the runtime-image rebuild, or the closing 'no fix yet' line.",
     },
   },
 };

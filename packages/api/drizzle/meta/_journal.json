@@ -414,6 +414,13 @@
       "when": 1797953748701,
       "tag": "0058_automatic_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797957348701,
+      "tag": "0059_kev_alert_template",
+      "breakpoints": true
     }
   ]
 }

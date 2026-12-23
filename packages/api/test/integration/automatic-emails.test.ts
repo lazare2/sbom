@@ -332,7 +332,8 @@ describe.skipIf(!SERVER)("automatic emails", () => {
     const history = (await call("GET", "/history?result=failed")).json();
     expect(history).toMatchObject({ total: 1, items: [{ recipientName: "ann", canRetry: true }] });
     expect((await call("POST", `/history/${history.items[0].id}/retry`)).statusCode).toBe(204);
-    await tick(new Date());
+    // A minute on: Retry uses the clock of the database, which may be a little ahead of this one.
+    await tick(minutes(new Date(), 1));
     expect((await one(sql`SELECT status FROM automatic_email_message WHERE id = ${history.items[0].id}::uuid`)).status).toBe("sent");
     expect((await call("POST", `/history/${history.items[0].id}/retry`)).statusCode).toBe(409);
   });
@@ -515,6 +516,26 @@ describe.skipIf(!SERVER)("automatic emails", () => {
     expect(res.json()).toMatchObject({ example: false });
     expect(res.json().html).not.toMatch(/beta|gamma/);
     expect((await call("POST", "/preview", { templateId: templates.monthly_report })).json()).toMatchObject({ example: true });
+  });
+
+  it("names the built-in alert KEV Alert, and keeps a name someone chose", async () => {
+    const step = readFileSync(path.join(migrations, "0059_kev_alert_template.sql"), "utf8");
+    const name = async () => (await pool.query("SELECT name FROM email_template WHERE builtin_key = 'exploited_vulnerability'")).rows[0].name as string;
+    const rename = (to: string) => pool.query("UPDATE email_template SET name = $1 WHERE builtin_key = 'exploited_vulnerability'", [to]);
+    expect(await name()).toBe("KEV Alert");
+    try {
+      await rename("Our own name");
+      await pool.query(step);
+      expect(await name()).toBe("Our own name");
+      await rename("Exploited Vulnerability");
+      await pool.query("INSERT INTO email_template (type, name) VALUES ('exploited_vulnerability', 'KEV alert')");
+      await pool.query(step);
+      expect(await name()).toBe("Exploited Vulnerability");
+    } finally {
+      await pool.query("DELETE FROM email_template WHERE name = 'KEV alert'");
+      await pool.query(step);
+    }
+    expect(await name()).toBe("KEV Alert");
   });
 
   it("templates: edit, warn, restore, copy, delete only what is unused, and record it", async () => {

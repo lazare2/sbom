@@ -2,7 +2,7 @@ import { ScanDate } from "../components/ScanDate.tsx";
 import { projectApi } from "../lib/projectPaths.ts";
 import { SupportMarks } from "../components/SupportMarks.tsx";
 import { ActionPlanPanel } from "../components/ActionPlan.tsx";
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { MaliciousTabLabel, ProjectMaliciousTab } from "../components/ProjectMaliciousTab.tsx";
 import { Link, useParams } from "react-router";
 import type { RemovedComponent, ScanComponentEntry, ScanSummary, SeverityCounts, SortDirection } from "@sbom/shared";
@@ -27,7 +27,8 @@ import {
   severityColumns,
 } from "../components/ExportTable.tsx";
 import { useDebounced } from "../lib/useDebounced.ts";
-import { DiffView, LastSeen, PackageLink } from "../components/DiffView.tsx";
+import { DiffView, PackageLink } from "../components/DiffView.tsx";
+import { LastSeen } from "../components/LastSeen.tsx";
 import { ComponentLocationCell } from "../components/ComponentLocationCell.tsx";
 import { ExportMenu } from "../components/ExportMenu.tsx";
 import { PlatformChips } from "../components/Platform.tsx";
@@ -46,11 +47,11 @@ import {
   useFindingsSort,
   type FindingsFilters,
 } from "../components/Findings.tsx";
-import { ScanningDisabledNotice, SeverityCells, SeverityHeads, useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
+import { ScanningDisabledNotice, useShownSeverities } from "../components/Severity.tsx";
+import { EXPORT_SIDE, SideCells, SideGroups, SideHeads, VulnerabilitiesPart, type SideFigures } from "../components/VulnerabilitySides.tsx";
 import { FixRecommendationsCard } from "../components/FixRecommendations.tsx";
 import { useActionPlan, useProjectVulnerabilities, useModules, useVulnStatus } from "../lib/queries.ts";
 import {
-  GroupTh,
   Badge,
   Button,
   Card,
@@ -853,8 +854,8 @@ function VulnerabilitiesTab({
 
   /*
     The view sits in the URL, so a link to "the upgrades for this service" opens on them. The
-    scope is shared by both views on purpose: narrowing to the base image and switching to
-    recommendations should show the base image's upgrades, not quietly widen back out.
+    scope is shared by both views on purpose: narrowing to the runtime image and switching to
+    recommendations should show the runtime image's upgrades, not quietly widen back out.
   */
   const viewSwitch = (
     <div role="tablist" aria-label="Vulnerability views" className="mb-3 flex gap-1 rounded-md bg-bg-subtle p-1 sm:w-fit">
@@ -899,7 +900,7 @@ function VulnerabilitiesTab({
       {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
       <FindingsCard
         title="Vulnerabilities in the current build"
-        hint="Matched against the installed vulnerability database. Application dependencies and base-image packages are counted separately - the base image usually contributes far more findings, and it is fixed by a rebuild rather than a dependency change."
+        hint="Matched against the installed vulnerability database. Application dependencies and runtime-image packages are counted separately - the runtime image usually contributes far more findings, and it is fixed by a rebuild rather than a dependency change."
         filters={filters}
         onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
         exportFrom={{ path: projectApi(projectId, "/vulnerabilities"), filename: "findings" }}
@@ -928,91 +929,36 @@ function VulnerabilitiesTab({
  * database is on hover, because an old build no longer runs and that figure only grows as new
  * CVEs are published. Medium and low are on hover too.
  */
-function buildSide(scan: ScanSummary, side: "app" | "os"): { packages: number | undefined; counts: SeverityCounts | null; title: string } {
-  const packages = scan.packages?.[side];
+function buildSide(scan: ScanSummary, side: "app" | "os"): SideFigures & { title: string } {
+  const packages = scan.packages?.[side] ?? null;
   const vulns = scan.vulnerabilities;
   const label = side === "app" ? "Application" : "Runtime image";
   const full = (c: SeverityCounts) => `${c.critical} critical, ${c.high} high, ${c.medium} medium, ${c.low} low`;
-  if (!vulns) return { packages, counts: null, title: `${label}: not matched against a vulnerability database yet.` };
+  if (!vulns) return { packages, counts: null, kev: null, title: `${label}: not matched against a vulnerability database yet.` };
   if (scan.isLatest) {
     const counts = vulns.today[side];
-    return { packages, counts, title: `${label}, current build, against today's database: ${full(counts)}` };
+    return { packages, counts, kev: vulns.kev.today?.[side] ?? null, title: `${label}, current build, against today's database: ${full(counts)}` };
   }
   const then = vulns.whenReplaced?.[side];
   if (then) {
     return {
       packages,
       counts: then,
+      kev: vulns.kev.whenReplaced?.[side] ?? null,
       title: `${label}, when replaced${vulns.replacedAt ? ` (${formatDateTime(vulns.replacedAt)})` : ""}: ${full(then)}
 Against today's database: ${full(vulns.today[side])}`,
     };
   }
-  return { packages, counts: null, title: `${label}: not saved when this build was replaced. Against today's database: ${full(vulns.today[side])}` };
+  return { packages, counts: null, kev: null, title: `${label}: not saved when this build was replaced. Against today's database: ${full(vulns.today[side])}` };
 }
 
-/**
- * One side of a build as three cells - packages, critical, high - under its "Application" or
- * "Runtime image" heading, the same grouping as the Overview. The first cell rules the group off.
- */
-function BuildSideCells({ scan, side, severities }: { scan: ScanSummary; side: "app" | "os"; severities: ColumnSeverity[] }) {
-  const { packages, counts, title } = buildSide(scan, side);
-  return (
-    <>
-      <Td align="right" className="nums border-l text-text-muted" detail="skip">
-        {packages === undefined ? "-" : formatNumber(packages)}
-      </Td>
-      <SeverityCells severities={severities} counts={counts} title={title} detail="skip" />
-    </>
-  );
-}
-
-const POPUP_SEVERITY_NAME = { critical: "Critical", high: "High", medium: "Medium", low: "Low" } as const;
-
-/**
- * The row popup's Vulnerabilities tile: the application and the runtime image side by side, each
- * with its packages and the severities the tables show (the administrator's setting). A side
- * with no figures shows "-" rather than zeros.
- */
-function BuildVulnerabilities({ scan, severities }: { scan: ScanSummary; severities: ColumnSeverity[] }) {
-  const app = buildSide(scan, "app");
-  const os = buildSide(scan, "os");
-  const vulns = scan.vulnerabilities;
-  const when = !vulns
-    ? "Not checked against a vulnerability database yet."
-    : scan.isLatest
-      ? "Current build, against today's database."
-      : vulns.whenReplaced
-        ? `As saved when the next build replaced it${vulns.replacedAt ? `, ${formatDateTime(vulns.replacedAt)}` : ""}.`
-        : "Not saved when the next build replaced it.";
-  const n = (v: number | undefined | null, tone = "") => (
-    <span className={`nums text-right ${v ? tone || "text-text-base" : "text-text-faint"}`}>{v === undefined || v === null ? "-" : formatNumber(v)}</span>
-  );
-  const total = (c: SeverityCounts | null) => (c ? severities.reduce((sum, sev) => sum + c[sev], 0) : null);
-  return (
-    <span className="block">
-      <span className="grid grid-cols-[auto_auto_auto] items-baseline justify-start gap-x-6 gap-y-1">
-        <span />
-        <span className="text-right text-[11px] text-text-muted">Application</span>
-        <span className="text-right text-[11px] text-text-muted">Runtime image</span>
-        <span className="text-text-muted">Packages</span>
-        {n(app.packages)}
-        {n(os.packages)}
-        <span className="col-span-full my-0.5 border-t border-border-base" />
-        {severities.map((sev) => (
-          <span key={sev} className="contents">
-            <span className="text-text-muted">{POPUP_SEVERITY_NAME[sev]}</span>
-            {app.counts ? n(app.counts[sev], sev === "critical" || sev === "high" ? "font-semibold text-text-base" : "") : n(null)}
-            {os.counts ? n(os.counts[sev], sev === "critical" || sev === "high" ? "font-semibold text-text-base" : "") : n(null)}
-          </span>
-        ))}
-        <span className="col-span-full my-0.5 border-t border-border-base" />
-        <span className="text-text-muted">Total</span>
-        {n(total(app.counts), "font-semibold text-text-base")}
-        {n(total(os.counts), "font-semibold text-text-base")}
-      </span>
-      <span className="mt-2 block text-xs font-normal text-text-faint">{when}</span>
-    </span>
-  );
+/** Which moment a build's figures are from, under its popup's Vulnerabilities box. */
+function buildFiguresNote({ vulnerabilities: v, isLatest }: ScanSummary): string {
+  if (!v) return "Not checked against a vulnerability database yet.";
+  if (isLatest) return "Current build, against today's database.";
+  if (!v.whenReplaced) return "Not saved when the next build replaced it.";
+  const when = `As saved when the next build replaced it${v.replacedAt ? `, ${formatDateTime(v.replacedAt)}` : ""}.`;
+  return v.kev.whenReplaced ? when : `${when} KEV was not saved then.`;
 }
 
 function HistoryTab({
@@ -1075,12 +1021,12 @@ function HistoryTab({
                 columns={[
                   { header: "Scanned", value: (s) => exportDate(s.createdAt), width: 18 },
                   { header: "Current Build", value: (s) => (s.isLatest ? "yes" : "no"), width: 12 },
-                  { header: "App Packages", value: (s) => s.packages?.app ?? null, width: 12 },
-                  { header: "Image Packages", value: (s) => s.packages?.os ?? null, width: 14 },
-                  ...severityColumns<ScanSummary>("App today", (s) => s.vulnerabilities?.today.app),
-                  ...severityColumns<ScanSummary>("Image today", (s) => s.vulnerabilities?.today.os),
-                  ...severityColumns<ScanSummary>("App when replaced", (s) => s.vulnerabilities?.whenReplaced?.app),
-                  ...severityColumns<ScanSummary>("Image when replaced", (s) => s.vulnerabilities?.whenReplaced?.os),
+                  { header: `${EXPORT_SIDE.app} Packages`, value: (s) => s.packages?.app ?? null, width: 24 },
+                  { header: `${EXPORT_SIDE.os} Packages`, value: (s) => s.packages?.os ?? null, width: 24 },
+                  ...severityColumns<ScanSummary>(EXPORT_SIDE.app, (s) => s.vulnerabilities?.today.app, { suffix: "Today" }),
+                  ...severityColumns<ScanSummary>(EXPORT_SIDE.os, (s) => s.vulnerabilities?.today.os, { suffix: "Today" }),
+                  ...severityColumns<ScanSummary>(EXPORT_SIDE.app, (s) => s.vulnerabilities?.whenReplaced?.app, { suffix: "When Replaced" }),
+                  ...severityColumns<ScanSummary>(EXPORT_SIDE.os, (s) => s.vulnerabilities?.whenReplaced?.os, { suffix: "When Replaced" }),
                   { header: "Runs On", value: (s) => s.platform.summary, width: 32 },
                   { header: "Image", value: (s) => s.imageRef, width: 50 },
                   { header: "Source", value: (s) => s.source, width: 10 },
@@ -1106,26 +1052,15 @@ function HistoryTab({
                   {/* The same grouping as the Overview: each side's packages and its critical and high findings. */}
                   <tr>
                     <th className="border-b border-border-base bg-bg-subtle" />
-                    <GroupTh span={1 + severities.length} title="The application's own dependencies">
-                      Application
-                    </GroupTh>
-                    <GroupTh span={1 + severities.length} title="The runtime (base) image the application is built on">
-                      Runtime image
-                    </GroupTh>
+                    <SideGroups severities={severities} kev={false} />
                     <th colSpan={isAdmin ? 3 : 2} className="border-b border-l border-border-base bg-bg-subtle" />
                   </tr>
                   <tr>
                     <Th onSort={() => sort.toggle("scannedAt")} sorted={sort.stateOf("scannedAt")} width="170px">
                       Scanned
                     </Th>
-                    {(["app", "os"] as const).map((side) => (
-                      <Fragment key={side}>
-                        <Th align="right" width="60px" className="border-l">
-                          <span title="Packages" className="normal-case">PKGs</span>
-                        </Th>
-                        <SeverityHeads severities={severities} narrow={severities.length > 2} />
-                      </Fragment>
-                    ))}
+                    <SideHeads severities={severities} kev={false} />
+                    <SideHeads severities={severities} kev={false} />
                     <Th className="border-l" onSort={() => sort.toggle("imageRef")} sorted={sort.stateOf("imageRef")}>
                       Image
                     </Th>
@@ -1157,9 +1092,7 @@ function HistoryTab({
                         <span data-detail-part="left" data-detail-label="Image" hidden>
                           <Mono>{scan.imageRef ?? "-"}</Mono>
                         </span>
-                        <span data-detail-part="left" data-detail-label="Vulnerabilities" hidden>
-                          <BuildVulnerabilities scan={scan} severities={severities} />
-                        </span>
+                        <VulnerabilitiesPart side="left" app={buildSide(scan, "app")} os={buildSide(scan, "os")} note={buildFiguresNote(scan)} />
                         <span data-detail-part="left" data-detail-label="SBOM" hidden>
                           <a
                             href={`/api/v1/scans/${scan.id}/raw`}
@@ -1186,8 +1119,10 @@ function HistoryTab({
                           </span>
                         ) : null}
                       </Td>
-                      <BuildSideCells scan={scan} side="app" severities={severities} />
-                      <BuildSideCells scan={scan} side="os" severities={severities} />
+                      {(["app", "os"] as const).map((h) => {
+                        const { title, ...side } = buildSide(scan, h);
+                        return <SideCells key={h} side={side} severities={severities} kev={false} title={title} packagesTitle="Packages" />;
+                      })}
                       <Td className="border-l" title={scan.imageRef ?? undefined} detail="skip">
                         <Mono>{scan.imageRef ?? "-"}</Mono>
                       </Td>

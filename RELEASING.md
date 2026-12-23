@@ -76,6 +76,10 @@ On the GitHub release `vX.Y.Z`:
       dist-offline\upgrade-to-X.Y.Z.cmd dist-offline\upgrade-to-X.Y.Z-manual.txt
   ```
 
+From this PC the zip takes 20 to 30 minutes to upload, and `gh release create` with the zip has failed
+halfway (HTTP 408). Create the release as a **draft** first, upload, compare the digest GitHub shows with
+the `.sha256` file, and only then publish (`gh release edit vX.Y.Z --draft=false --latest`).
+
 ## 5. Release notes: what a server administrator needs
 
 - whether the database changes (and from which versions the upgrade starts);

@@ -113,10 +113,10 @@ export function isVulnFilterActive(filter: VulnFilterUrlState): boolean {
 }
 
 const BUCKET_TONE: Record<DashboardSeverityBucket, string> = {
-  critical: "border-danger text-danger",
-  high: "border-warn text-warn",
-  medium: "border-info text-info",
-  low: "border-accent text-accent",
+  critical: "border-sev-critical text-sev-critical-text",
+  high: "border-sev-high text-sev-high-text",
+  medium: "border-sev-medium text-sev-medium-text",
+  low: "border-sev-low text-sev-low-text",
   other: "border-border-strong text-text-muted",
 };
 
@@ -209,7 +209,7 @@ export function VulnFilterControl({
         {vulnScopes.map((scope) => (
           <Chip
             key={scope}
-            label={scope === "all" ? "Both" : scope === "app" ? "App deps" : "Base image"}
+            label={scope === "all" ? "Both" : scope === "app" ? "Application" : "Runtime image"}
             title={VULN_SCOPE_LABELS[scope]}
             pressed={filter.scope === scope}
             onClick={() => onChange({ ...filter, scope })}

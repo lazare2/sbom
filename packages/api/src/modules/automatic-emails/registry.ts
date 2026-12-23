@@ -274,8 +274,8 @@ export const BLOCKS: readonly BlockDefinition[] = [
   },
   {
     type: "exploited_vulnerabilities",
-    label: "Exploited vulnerabilities",
-    description: "Open findings known to be used in real attacks. Only shown when there are some.",
+    label: "KEV vulnerabilities",
+    description: "Open findings on the KEV list (Known Exploited Vulnerabilities, used in real attacks). Only shown when there are some.",
     fits: SCHEDULED,
     options: [{ key: "limit", label: "At most this many rows", kind: "number", default: 10, min: 1, max: 50 }],
     async render({ data }, options) {
@@ -287,10 +287,10 @@ export const BLOCKS: readonly BlockDefinition[] = [
       const columns = ["Vulnerability", "Severity", "Projects"];
       return {
         html:
-          heading("Known to be exploited") +
+          heading("Known Exploited Vulnerabilities (KEV)") +
           table([{ label: columns[0]! }, { label: columns[1]! }, { label: columns[2]!, right: true }], cells.map((r) => r.map(esc))) +
           (more ? paragraph(esc(more)) : ""),
-        text: `KNOWN TO BE EXPLOITED\n${rows(columns, cells)}${more ? `\n  ${more}` : ""}`,
+        text: `KNOWN EXPLOITED VULNERABILITIES (KEV)\n${rows(columns, cells)}${more ? `\n  ${more}` : ""}`,
       };
     },
   },
@@ -427,7 +427,7 @@ export const TEMPLATE_TYPES: readonly TemplateTypeDefinition[] = [
     footer: "Sent by SBOM Platform. Figures cover the projects you can see in this environment.",
     defaultSubject: "Dependency and vulnerability report - {{environment}} - {{period}}",
     defaultBlocks: [
-      block("text", { text: "Dear all,\n\nAttached is the vulnerability report for {{period}}.\n\nProjects scanned: {{projects}}\nKnown to be exploited: {{exploited}}" }),
+      block("text", { text: "Dear all,\n\nAttached is the vulnerability report for {{period}}.\n\nProjects scanned: {{projects}}\nKnown exploited (KEV): {{exploited}}" }),
       block("totals"),
       block("text", { text: "The PDF shows what changed compared with earlier periods, the most vulnerable projects and packages, and the figures per squad and tribe." }, "text2"),
       block("report_pdf"),
@@ -452,14 +452,14 @@ export const TEMPLATE_TYPES: readonly TemplateTypeDefinition[] = [
   },
   {
     type: "exploited_vulnerability",
-    label: "Exploited Vulnerability",
+    label: "KEV Alert",
     scope: "environment",
     trigger: "check",
-    title: () => "A vulnerability used in real attacks affects your projects",
+    title: () => "A known exploited vulnerability (KEV) affects your projects",
     footer: "Sent by SBOM Platform. You get this because you can see these projects.",
-    defaultSubject: "Exploited vulnerability - {{environment}} - {{vulnerability}}",
+    defaultSubject: "Known exploited vulnerability (KEV) - {{environment}} - {{vulnerability}}",
     defaultBlocks: [
-      block("text", { text: "These vulnerabilities are known to be used in real attacks. Fix them first." }),
+      block("text", { text: "These vulnerabilities are on the KEV list (Known Exploited Vulnerabilities): they are used in real attacks. Fix them first." }),
       block("vulnerability_details"),
       block("affected_projects"),
       block("what_to_do"),
@@ -512,7 +512,7 @@ export const PLACEHOLDERS: readonly PlaceholderDefinition[] = [
   { key: "introduced", description: "Findings added in the period", example: "24", fits: SCHEDULED },
   { key: "fixed", description: "Findings fixed in the period", example: "25", fits: SCHEDULED },
   { key: "net", description: "Introduced minus fixed", example: "-1", fits: SCHEDULED },
-  { key: "exploited", description: "Open findings known to be exploited", example: "2", fits: SCHEDULED },
+  { key: "exploited", description: "Open findings on the KEV list", example: "2", fits: SCHEDULED },
   { key: "newProjects", description: "Projects first scanned in the period", example: "1", fits: SCHEDULED },
   { key: "generatedAt", description: "Time the figures were taken", example: "2026-12-21 07:00 UTC", fits: ALL },
   { key: "vulnerability", description: "The vulnerability, or the first and how many more", example: "CVE-0000-0001 and 2 more", fits: ["exploited_vulnerability"] },

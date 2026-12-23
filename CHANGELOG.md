@@ -2,6 +2,33 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Not released yet
+
+- Documents brought up to date with 0.14.1: automatic emails, notification emails, One-Off Scan, Trends,
+  chosen GitLab groups, setting up the mail server. `docs/api.md` lists every address, kept complete by a
+  test.
+- The GitLab and Jenkins templates can name the environment (`SBOM_ENVIRONMENT`), needed with a token for
+  any environment.
+- Squad, tribe and user forms no longer say that no email is sent.
+- **One Vulnerabilities box** in the row popup of the Overview, Projects, My Teams, Groups and Scan History:
+  Application and Runtime image side by side, with packages, the severities the administrator shows, and
+  KEV. The Overview and Groups showed them as loose, unnamed tiles. Tests now protect the layout.
+- **KEV** (Known Exploited Vulnerabilities) replaces "Expl", "Exploited" and "Used in real attacks" in
+  the app, PDFs, Excel exports and the standard emails. Export columns are renamed; API fields are not.
+  Email templates you edited keep your wording.
+- Critical, high, medium and low each have their own color, the same everywhere. Critical and high
+  were the same red.
+- The built-in email template "Exploited Vulnerability" is now called "KEV Alert" (migration 0059).
+- Package popups (Inventory, Package Search, Recommendations) use the same box and follow the severity setting.
+- The two sides of a build are called **Application** and **Runtime image** everywhere. "App", "App deps",
+  "Application libraries", "Base image" and "Image" are gone. The Excel columns match: `Application: Critical`,
+  `Runtime Image: KEV`. A script that reads these files by column name needs the new names.
+- A project without a squad or tribe shows "No squad" or "No tribe" everywhere, the last seen build shows its
+  number and date everywhere, and all number tiles look the same.
+- A replaced build also keeps its KEV count from that moment.
+- The form for a new account said it sees every project. It sees only what is granted, as before; the
+  text now says so.
+
 ## 0.14.1 (2026-12-22)
 
 ### Added

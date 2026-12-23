@@ -2040,7 +2040,7 @@ export const scanVulnSummary = pgTable(
       this column existed.
     */
     supersededAt: timestamp("superseded_at", { withTimezone: true }),
-    supersededCounts: jsonb("superseded_counts").$type<{ app: SeverityCounts; os: SeverityCounts }>(),
+    supersededCounts: jsonb("superseded_counts").$type<{ app: SeverityCounts; os: SeverityCounts; exploited?: { app: number; os: number } }>(),
   },
   (t) => [
     index("scan_vuln_summary_instance_idx").on(t.instanceId, t.computedAt.desc()),

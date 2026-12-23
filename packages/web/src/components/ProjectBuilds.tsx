@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { MatrixSeverityCounts, ProjectMatrixCell } from "@sbom/shared";
-import { formatDateTime, formatDayMonthYear, shortSha, formatDayMonthYearTime } from "../lib/format.ts";
+import { formatDateTime, shortSha, formatDayMonthYearTime } from "../lib/format.ts";
 import { Badge } from "./ui.tsx";
 
 /*
@@ -147,15 +147,20 @@ const SEVERITY_CLASSES: Array<{ key: "critical" | "high" | "medium" | "low"; let
 export function Findings({ counts }: { counts: ProjectMatrixCell["vulnerabilities"] }) {
   if (!counts) return <div className="mt-1 text-[11px] text-text-faint">not assessed yet</div>;
   return (
-    <div className="mt-1.5 grid grid-cols-[3rem_1fr] items-center gap-x-1.5 gap-y-1 rounded border border-border-base/70 bg-bg-subtle/50 px-1.5 py-1 text-[11px]">
-      <span className="text-text-muted" title="Dependencies the application chose: fixed in its lockfile">
-        App
-      </span>
-      <Severities counts={counts.app} />
-      <span className="text-text-muted" title="Base-image and runtime packages: fixed by rebuilding on a newer image">
-        Image
-      </span>
-      <Severities counts={counts.image} />
+    <div className="mt-1.5 space-y-1 rounded border border-border-base/70 bg-bg-subtle/50 px-1.5 py-1 text-[11px]">
+      {/* In a narrow column the numbers go under the name instead of breaking apart. */}
+      <div className="flex flex-wrap items-center gap-x-1.5">
+        <span className="min-w-[74px] text-text-muted" title="Dependencies the application chose: fixed in its lockfile">
+          Application
+        </span>
+        <Severities counts={counts.app} />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-1.5">
+        <span className="min-w-[74px] text-text-muted" title="Runtime-image packages: fixed by rebuilding on a newer image">
+          Runtime image
+        </span>
+        <Severities counts={counts.image} />
+      </div>
     </div>
   );
 }
@@ -164,9 +169,9 @@ export function Severities({ counts }: { counts: MatrixSeverityCounts }) {
   const total = counts.critical + counts.high + counts.medium + counts.low;
   if (total === 0) return <span className="text-ok">no findings</span>;
   return (
-    <span className="inline-flex items-center gap-2 nums" title="Findings by severity: critical, high, medium, low">
+    <span className="inline-flex flex-wrap items-center gap-x-2 nums" title="Findings by severity: critical, high, medium, low">
       {SEVERITY_CLASSES.map(({ key, letter, dot }) => (
-        <span key={key} className={`inline-flex items-center gap-1 ${counts[key] === 0 ? "text-text-faint" : "text-text-base"}`}>
+        <span key={key} className={`inline-flex items-center gap-1 whitespace-nowrap ${counts[key] === 0 ? "text-text-faint" : "text-text-base"}`}>
           <span className={`inline-block size-1.5 rounded-full ${counts[key] === 0 ? "bg-border-strong" : dot}`} aria-hidden="true" />
           {letter} {counts[key]}
         </span>

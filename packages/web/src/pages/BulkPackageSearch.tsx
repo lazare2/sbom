@@ -41,6 +41,7 @@ import {
   Textarea,
   Th,
 } from "../components/ui.tsx";
+import { StatTile } from "../components/StatTile.tsx";
 
 /**
  * Bulk package list search.
@@ -260,8 +261,8 @@ export function BulkPackageSearch() {
           <ParseNotices result={result} />
 
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Tile label="Packages searched" value={result.parse.entries} />
-            <Tile
+            <StatTile label="Packages searched" value={result.parse.entries} />
+            <StatTile
               label="In a current build"
               value={result.summary.inCurrentUse}
               tone={result.summary.inCurrentUse > 0 ? "warn" : "ok"}
@@ -271,7 +272,7 @@ export function BulkPackageSearch() {
               counts here even though the package itself is deployed, so the
               stronger wording would overclaim.
             */}
-            <Tile label="No match" value={result.summary.notFound} tone="ok" />
+            <StatTile label="No match" value={result.summary.notFound} tone="ok" />
             <AffectedTile summary={result.summary} />
           </div>
 
@@ -368,31 +369,13 @@ function urlParams(options: BulkSearchOptions): URLSearchParams {
   return params;
 }
 
-function Tile({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: number;
-  tone?: "warn" | "ok";
-}) {
-  const toneClass = tone === "warn" ? "text-warn" : tone === "ok" ? "text-ok" : "text-text-base";
-  return (
-    <div className="rounded-lg border border-border-base bg-bg-raised px-4 py-3">
-      <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">{label}</p>
-      <p className={`nums mt-1 text-2xl font-semibold ${toneClass}`}>{formatNumber(value)}</p>
-    </div>
-  );
-}
-
 /**
  * Projects affected. One figure when one environment was searched; with several, one line per
  * environment - a single figure would add environments up.
  */
 function AffectedTile({ summary }: { summary: BulkSearchResult["summary"] }) {
   const byEnv = summary.affectedByEnvironment;
-  if (byEnv.length <= 1) return <Tile label="Projects affected" value={summary.projectsAffected} />;
+  if (byEnv.length <= 1) return <StatTile label="Projects affected" value={summary.projectsAffected} />;
   return (
     <div className="rounded-lg border border-border-base bg-bg-raised px-4 py-3">
       <p className="text-[11px] font-medium uppercase tracking-wide text-text-faint">Projects affected</p>

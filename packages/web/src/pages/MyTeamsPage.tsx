@@ -10,14 +10,7 @@ import { useMyTeam, useMyTeamsIndex, useRoleName } from "../lib/queries.ts";
 import { formatNumber } from "../lib/format.ts";
 import { useClientSort } from "../lib/useSort.ts";
 import { ProjectSidesTable, sidesExportColumns, type SidesRow, type SidesSortField } from "../components/ProjectSidesTable.tsx";
-import { useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
-
-const SEVERITY_TEXT: Record<ColumnSeverity, string> = {
-  critical: "text-danger",
-  high: "text-danger",
-  medium: "text-warn",
-  low: "text-info",
-};
+import { SEVERITY_TEXT, useShownSeverities, type ColumnSeverity } from "../components/Severity.tsx";
 
 const date = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
@@ -118,7 +111,7 @@ function TeamCards({ team, severities }: { team: MyTeam; severities: ColumnSever
               {sev[0]!.toUpperCase()}
             </span>
           ))}
-          {line("App", totals.app)}
+          {line("Application", totals.app)}
           {line("Runtime image", totals.os)}
         </div>
       </Card>

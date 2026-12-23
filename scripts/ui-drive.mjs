@@ -424,16 +424,6 @@ log("11a. a build's popup");
   const want = ["IMAGE", "VULNERABILITIES", "SBOM"];
   if (JSON.stringify(labels) !== JSON.stringify(want)) problems.push(`the build popup shows ${labels.join(", ")}, not ${want.join(", ")}`);
   else log("  OK   the popup shows Image, Vulnerabilities and SBOM, in that order");
-  const tile = await dialog.innerText();
-  for (const text of ["Application", "Runtime image", "Packages", "Total"]) {
-    if (!tile.includes(text)) problems.push(`the build popup's Vulnerabilities tile has no "${text}"`);
-  }
-  // The table's severity setting decides the rows: every heading in the table is in the popup.
-  const heads = await page.locator("thead tr").last().locator("th").allInnerTexts();
-  for (const sev of ["Critical", "High", "Medium", "Low"]) {
-    const inTable = heads.some((h) => h.trim().toLowerCase().startsWith(sev[0].toLowerCase()) && h.trim().length <= sev.length);
-    if (inTable && !tile.includes(sev)) problems.push(`the build popup leaves out ${sev}, which the table shows`);
-  }
   await shot("scan-history-popup");
   await dialog.getByRole("button", { name: "Close" }).last().click();
   await page.waitForTimeout(300);
@@ -513,7 +503,7 @@ log("13c. inventory page");
 await page.getByRole("link", { name: "Inventory" }).click();
 await page.waitForURL(/\/inventory/, { timeout: 15000 });
 await settled();
-for (const title of ["Most used packages", "Base Images", "Language Runtimes", "Ecosystem Mix"]) {
+for (const title of ["Most used packages", "Runtime Images", "Language Runtimes", "Ecosystem Mix"]) {
   await expectText(title);
 }
 await shot("inventory");
@@ -1436,7 +1426,7 @@ await expectText("Other addresses");
 await shot("admin-automatic-emails-form");
 await page.keyboard.press("Escape");
 await page.getByRole("link", { name: "Templates", exact: true }).or(page.getByRole("tab", { name: "Templates" })).or(page.getByRole("button", { name: "Templates", exact: true })).first().click();
-await expectText("Exploited Vulnerability");
+await expectText("KEV Alert");
 await expectText("Malicious Package");
 await shot("admin-automatic-emails-templates");
 await page.getByRole("link", { name: "History", exact: true }).or(page.getByRole("tab", { name: "History" })).or(page.getByRole("button", { name: "History", exact: true })).first().click();
@@ -1773,12 +1763,36 @@ if (swept) {
   // The combined total, then the split that explains it. All three have to be present:
   // the total alone would be a base-image-age figure wearing a dependency label.
   await expectText("findings in total");
-  await expectText("Application libraries");
-  await expectText("Runtime image libraries");
+  await expectText("Application");
+  await expectText("Runtime image");
   await shot("overview-with-vulnerabilities");
 
-  await driveSort("/", "Project", { markerColumn: "Expl" });
-  await driveSort("/", "High", { markerColumn: "Expl" });
+  log("22e-0. the Vulnerabilities box in the popup of every table with both sides");
+  {
+    // Both values of the administrator's severity setting, by changing only what this browser is told.
+    for (const mode of ["critical-high", "all"]) {
+      await page.route("**/api/v1/vuln-status*", async (route) => {
+        const res = await route.fetch();
+        await route.fulfill({ response: res, json: { ...(await res.json()), severities: mode } });
+      });
+      await checkVulnBox("/", mode);
+      await checkVulnBox("/projects", mode);
+      await checkVulnBox("/groups", mode);
+      await checkVulnBox("/my-teams", mode);
+      await page.goto(`${BASE}/projects`, { waitUntil: "networkidle" });
+      // A project with a build: one that has a package count.
+      const built = page.locator("tbody tr").filter({ has: page.locator("td.nums.border-l", { hasText: /^[1-9]/ }) });
+      const href = await built.locator('a[href^="/projects/"]').first().getAttribute("href", { timeout: 10000 }).catch(() => null);
+      if (href) await checkVulnBox(`${href.split("?")[0]}?tab=history`, mode, { kevColumn: false });
+      else problems.push("no project to open for the scan history's Vulnerabilities box");
+      await checkPackageBox("/inventory", "Vulnerable Projects", "Advisories", mode);
+      await checkPackageBox("/inventory", "Distribution", "Findings", mode);
+      await page.unroute("**/api/v1/vuln-status*");
+    }
+  }
+
+  await driveSort("/", "Project", { markerColumn: "KEV" });
+  await driveSort("/", "High", { markerColumn: "KEV" });
   await driveSort("/inventory", "Package", { markerColumn: "Vulnerable Projects" });
   await driveSort("/inventory", "Findings", { markerColumn: "Distribution" });
   await driveSort("/vulnerabilities", "Advisory");
@@ -1823,7 +1837,7 @@ if (swept) {
   await shot("overview-filtered-severity");
 
   log("22e-3. filtering to application dependencies only");
-  await page.getByRole("group", { name: "Package scope" }).getByRole("button", { name: "App deps" }).click();
+  await page.getByRole("group", { name: "Package scope" }).getByRole("button", { name: "Application" }).click();
   await page.waitForURL(/scope=app/, { timeout: 10000 });
   await page.waitForTimeout(1800);
   // Excluded, not zero. This is the invariant the whole feature is built around, one level
@@ -1854,7 +1868,7 @@ if (swept) {
   // Asserted on copy unique to the tiles: the filter dropdown carries the same two
   // labels as <option> elements, and an unselected option is not visible, so a plain
   // text match resolves to the hidden one and times out.
-  await expectText("Fixed by rebuilding on a newer base image", "the base-image tile");
+  await expectText("Fixed by rebuilding on a newer runtime image", "the base-image tile");
   await expectText("across", "the affected-package count on the app tile");
   await shot("project-vulnerabilities");
 
@@ -2391,6 +2405,97 @@ log("24. dark colour scheme");
   screen reader gets, so a passing check means the control is announced correctly too - and
   it does not break the next time the arrows are restyled.
 */
+/**
+ * Opens the first row's popup of the table with Application and Runtime image columns and compares
+ * its Vulnerabilities box with the row: same rows, same order, same numbers.
+ */
+async function checkVulnBox(route, mode, { kevColumn = true } = {}) {
+  const label = `${route.replace(/[0-9a-f-]{36}/, "…")} (${mode})`;
+  await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
+  await page.waitForTimeout(800);
+  // My Teams loads a squad's table when the squad is opened.
+  if (route === "/my-teams") {
+    const squad = page.locator('main button[aria-expanded="false"]').first();
+    if ((await squad.count()) > 0) {
+      await squad.click();
+      await page.locator("table").filter({ hasText: "Runtime image" }).first().waitFor({ timeout: 10000 }).catch(() => {});
+    }
+  }
+  const table = page.locator("table").filter({ hasText: "Runtime image" }).first();
+  if (route !== "/my-teams" && route !== "/groups") await table.waitFor({ timeout: 10000 }).catch(() => {});
+  if ((await table.count()) === 0) {
+    // My Teams and Groups can be empty here; the other pages always have the table.
+    if (route === "/my-teams" || route === "/groups") log(`  note: ${label} has no such table to check`);
+    else problems.push(`${label} has no table with Application and Runtime image`);
+    return;
+  }
+  const keys = ["packages", "critical", "high", ...(mode === "all" ? ["medium", "low"] : []), "kev"];
+  const columns = keys.length - (kevColumn ? 0 : 1);
+  const groups = (await table.locator("thead tr").first().locator("th").allInnerTexts()).map((t) => t.trim()).filter(Boolean);
+  if (groups.join().toLowerCase() !== "application,runtime image") problems.push(`${label} groups its columns as ${groups.join(", ")}`);
+
+  const row = table.locator("tbody tr").first();
+  const cells = (await row.locator("td").allInnerTexts()).map((t) => t.trim());
+  const first = await table.locator("thead tr").last().locator("th").evaluateAll((ths) => ths.findIndex((th) => /^PKGs/.test(th.textContent.trim())));
+  await row.locator("td").nth(first).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.waitFor({ timeout: 5000 });
+  const boxes = await dialog.locator("[data-vuln-box]").evaluateAll((all) =>
+    all.map((box) =>
+      [...box.querySelectorAll("[data-vuln-row]")].map((r) => ({
+        key: r.dataset.vulnRow,
+        app: r.querySelector('[data-vuln-side="app"]').textContent.trim(),
+        os: r.querySelector('[data-vuln-side="os"]').textContent.trim(),
+      })),
+    ),
+  );
+  const before = problems.length;
+  if (boxes.length !== 1) problems.push(`${label}: the popup has ${boxes.length} Vulnerabilities boxes, not 1`);
+  else {
+    const box = boxes[0];
+    if (box.map((r) => r.key).join() !== keys.join()) problems.push(`${label}: the box shows ${box.map((r) => r.key).join(", ")}, not ${keys.join(", ")}`);
+    box.slice(0, columns).forEach((r, i) => {
+      if (r.app !== cells[first + i] || r.os !== cells[first + columns + i])
+        problems.push(`${label}: ${r.key} is ${r.app} / ${r.os} in the box and ${cells[first + i]} / ${cells[first + columns + i]} in the row`);
+    });
+  }
+  const loose = (await dialog.locator("dt").allInnerTexts()).filter((t) => /^(PKGs|C|H|M|L|Crit|High|Med|Low|KEV)$/i.test(t.trim()));
+  if (loose.length > 0) problems.push(`${label}: the popup also has loose tiles ${loose.join(", ")}`);
+  if (problems.length === before) log(`  OK   ${label}: the box matches the row`);
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+}
+
+/** The same for a package or distribution: its popup's box against the severity columns of its row. */
+async function checkPackageBox(route, column, what, mode) {
+  const label = `${route} [${column}] (${mode})`;
+  await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
+  const table = page.locator("table").filter({ has: page.getByRole("columnheader", { name: new RegExp(column, "i") }) }).first();
+  await table.waitFor({ timeout: 10000 }).catch(() => {});
+  if ((await table.count()) === 0) {
+    problems.push(`${label} has no such table`);
+    return;
+  }
+  const keys = ["critical", "high", ...(mode === "all" ? ["medium", "low"] : [])];
+  const row = table.locator("tbody tr").first();
+  const cells = (await row.locator("td").allInnerTexts()).map((t) => t.trim());
+  const first = await table.locator("thead tr").last().locator("th").evaluateAll((ths) => ths.findIndex((th) => /^C(rit|ritical)?\W*$/.test(th.textContent.trim())));
+  await row.locator("td").nth(first).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.waitFor({ timeout: 5000 });
+  const box = await dialog.locator('[data-vuln-box="package"] [data-vuln-row]').evaluateAll((rows) =>
+    rows.map((r) => ({ key: r.dataset.vulnRow, n: r.querySelector('[data-vuln-side="all"]').textContent.trim() })),
+  );
+  const before = problems.length;
+  const want = ["all", ...keys, "kev"];
+  if (box.map((r) => r.key).join() !== want.join()) problems.push(`${label}: the box shows ${box.map((r) => r.key).join(", ") || "nothing"}, not ${want.join(", ")}`);
+  else keys.forEach((k, i) => {
+    if (box[i + 1].n !== cells[first + i]) problems.push(`${label}: ${k} is ${box[i + 1].n} in the box and ${cells[first + i]} in the row`);
+  });
+  if (!(await dialog.innerText()).includes(what)) problems.push(`${label}: the box does not say ${what}`);
+  if (problems.length === before) log(`  OK   ${label}: the box matches the row`);
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+}
+
 async function driveSort(route, headerName, { expectRowsChange = true, markerColumn = null } = {}) {
   await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
   await page.locator("tbody tr").first().waitFor({ timeout: 15000 });

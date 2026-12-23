@@ -36,6 +36,7 @@ import {
   Th,
   Tr,
 } from "./ui.tsx";
+import { LastSeen } from "./LastSeen.tsx";
 
 /**
  * One malicious package in full.
@@ -303,10 +304,8 @@ function ImpactTable({
                 <Td className="text-text-muted" title={formatDateTime(impact.firstSeenAt)}>
                   {formatRelative(impact.firstSeenAt)}
                 </Td>
-                <Td className="text-text-muted" title={formatDateTime(impact.lastSeenAt)}>
-                  <Link to={`/scans/${impact.lastScanId}`} className="text-accent hover:underline">
-                    {formatRelative(impact.lastSeenAt)}
-                  </Link>
+                <Td>
+                  <LastSeen scanId={impact.lastScanId} at={impact.lastSeenAt} />
                 </Td>
               </Tr>
             ))}

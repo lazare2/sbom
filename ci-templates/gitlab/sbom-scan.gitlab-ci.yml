@@ -16,6 +16,9 @@
 #
 # Requires a group-level CI/CD variable `SBOM_INGEST_TOKEN` (masked, protected)
 # and `SBOM_PLATFORM_URL`.
+#
+# A token made for one environment needs nothing more. A token for any environment must be told
+# where the build goes: set `SBOM_ENVIRONMENT` to the environment's name, such as "Production".
 
 .sbom_scan:
   stage: test
@@ -24,11 +27,13 @@
     entrypoint: [""]
   variables:
     # Override per project when the GitLab project name does not match the
-    # application name registered on the platform.
+    # project's name on the platform.
     SBOM_APP_NAME: "$CI_PROJECT_NAME"
     SBOM_PLATFORM_URL: "$SBOM_PLATFORM_URL"
     SBOM_FILE: "sbom.cdx.json"
-    # Set to "true" for applications where a failed upload should fail the pipeline.
+    # The environment this build is for. Leave empty with a token tied to one environment.
+    SBOM_ENVIRONMENT: ""
+    # Set to "true" for projects where a failed upload should fail the pipeline.
     SBOM_REQUIRED: "false"
   before_script:
     - |
@@ -71,6 +76,7 @@
         -F "branch=${CI_COMMIT_REF_NAME}" \
         -F "repository_id=${CI_PROJECT_ID}" \
         -F "repository_url=${CI_PROJECT_URL}" \
+        ${SBOM_ENVIRONMENT:+-F "environment=${SBOM_ENVIRONMENT}"} \
         "${SBOM_PLATFORM_URL}/api/v1/scans"
       UPLOAD_STATUS=$?
       set -e

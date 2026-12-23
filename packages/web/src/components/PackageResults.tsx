@@ -11,12 +11,12 @@ import type {
   VulnSeverity,
 } from "@sbom/shared";
 import { usePackageDetail } from "../lib/queries.ts";
-import { formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
+import { formatNumber } from "../lib/format.ts";
 import type { SortControl } from "../lib/useSort.ts";
 import { useClientSort } from "../lib/useSort.ts";
 import { exportDate, ExportTableButton, type ExportColumn } from "./ExportTable.tsx";
 import { PackageRowDialog } from "./PackageRowDialog.tsx";
-import { SeverityBadge, SeverityBreakdown, SeverityCells, SeverityHeads, useShownSeverities } from "./Severity.tsx";
+import { KevBadge, SeverityBadge, SeverityCells, SeverityHeads, useShownSeverities } from "./Severity.tsx";
 import {
   Badge,
   EcosystemBadge,
@@ -29,6 +29,9 @@ import {
   Th,
   Tr,
 } from "./ui.tsx";
+import { PackageVulnerabilities } from "./VulnerabilitySides.tsx";
+import { LastSeen } from "./LastSeen.tsx";
+import { TeamCell, TeamNames } from "./TeamCell.tsx";
 
 type PackageSortField = (typeof packageSearchSort)["fields"][number];
 
@@ -51,7 +54,7 @@ export const PACKAGE_EXPORT_COLUMNS: ExportColumn<PackageSearchRow>[] = [
   { header: "Advisories (Current Use)", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.advisories : null), width: 12 },
   { header: "Critical", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.critical : null), width: 10 },
   { header: "High", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.high : null), width: 10 },
-  { header: "Used In Real Attacks", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.knownExploited : null), width: 10 },
+  { header: "KEV", value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.knownExploited : null), width: 10 },
   {
     header: "Vulnerable Projects",
     value: (r) => (r.vulnerabilities?.assessed ? r.vulnerabilities.vulnerableProjects : null),
@@ -207,7 +210,7 @@ export function PackagesTable<R extends PackageSearchRow>({
                     </button>
                     {row.kind !== "library" ? (
                       <span className="ml-1.5">
-                        <Badge tone="info" title="Part of the base image rather than an application dependency.">
+                        <Badge tone="info" title="Part of the runtime image rather than an application dependency.">
                           {row.kind === "os" ? "operating system" : "runtime"}
                         </Badge>
                       </span>
@@ -314,9 +317,7 @@ function AdvisoryCounts({ counts }: { counts: PackageAdvisoryCounts }) {
         {formatNumber(counts.advisories)}
       </span>
       {counts.knownExploited > 0 ? (
-        <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list">
-          {counts.knownExploited} KEV
-        </Badge>
+        <KevBadge count={counts.knownExploited} />
       ) : null}
     </span>
   );
@@ -330,7 +331,7 @@ function advisoryEntry(a: PackageAdvisoryRef) {
         {a.display}
       </Link>
       <SeverityBadge severity={a.severity as VulnSeverity} />
-      {a.knownExploited ? <span className="text-[11px] font-medium text-danger">KEV</span> : null}
+      {a.knownExploited ? <KevBadge /> : null}
     </span>
   );
 }
@@ -348,32 +349,10 @@ const APP_EXPORT_COLUMNS: ExportColumn<PackageProjectEntry>[] = [
   { header: "Versions", value: (a) => versionsText(a.versions), width: 30 },
   { header: "Critical", value: (a) => a.vulnerabilities?.critical ?? null, width: 10 },
   { header: "High", value: (a) => a.vulnerabilities?.high ?? null, width: 10 },
-  { header: "Used In Real Attacks", value: (a) => a.vulnerabilities?.knownExploited ?? null, width: 10 },
+  { header: "KEV", value: (a) => a.vulnerabilities?.knownExploited ?? null, width: 10 },
   { header: "Last Seen In Build", value: (a) => a.lastSeenBuildNumber, width: 14 },
   { header: "Last Seen", value: (a) => exportDate(a.lastSeenAt), width: 18 },
 ];
-
-/** Squad or tribe names: one line, cut with "…" when they do not fit, every name on hover. */
-function TeamCell({ names, empty }: { names: string[]; empty: string }) {
-  const text = names.join(", ");
-  return (
-    <Td title={text || empty} detail="skip">
-      {names.length ? <span className="block truncate">{text}</span> : <span className="text-text-faint">{empty}</span>}
-    </Td>
-  );
-}
-
-/** The last build that shipped the package, and when. */
-function LastSeen({ entry: a }: { entry: PackageProjectEntry }) {
-  return (
-    <>
-      <Link to={`/scans/${a.lastSeenScanId}`} className="text-accent hover:underline" title={formatDateTime(a.lastSeenAt)}>
-        {a.lastSeenBuildNumber ? `build ${a.lastSeenBuildNumber}` : "scan"}
-      </Link>
-      <span className="ml-1.5 text-xs text-text-faint">{formatRelative(a.lastSeenAt)}</span>
-    </>
-  );
-}
 
 /**
  * Where one package is used, in one estate.
@@ -596,7 +575,7 @@ export function PackageDetailPanel({
                     ) : null}
                     {/* Popup only: squad · tribe under the project's name. */}
                     <span data-detail-subtitle="" hidden>
-                      {(a.squads.length ? a.squads.join(", ") : "No squad") + " · " + (a.tribes.length ? a.tribes.join(", ") : "No tribe")}
+                      <TeamNames names={a.squads} kind="squad" /> · <TeamNames names={a.tribes} kind="tribe" />
                     </span>
                     {/* Popup only: the advisories, then usage under them; the package and version, then severities, on the right. */}
                     {a.vulnerabilities ? (
@@ -611,7 +590,7 @@ export function PackageDetailPanel({
                       </span>
                     ) : null}
                     <span data-detail-part="left" data-detail-label="Last Seen In" hidden>
-                      <LastSeen entry={a} />
+                      <LastSeen scanId={a.lastSeenScanId} buildNumber={a.lastSeenBuildNumber} at={a.lastSeenAt} />
                     </span>
                     <span data-detail-part="right" data-detail-label="Package" hidden>
                       <span className="font-mono">
@@ -620,12 +599,17 @@ export function PackageDetailPanel({
                     </span>
                     {a.vulnerabilities ? (
                       <span data-detail-part="right" data-detail-label="Vulnerabilities" hidden>
-                        <SeverityBreakdown counts={a.vulnerabilities} />
+                        <PackageVulnerabilities
+                          what="Advisories"
+                          all={a.vulnerabilities.advisories}
+                          counts={a.vulnerabilities}
+                          kev={a.vulnerabilities.knownExploited}
+                        />
                       </span>
                     ) : null}
                   </Td>
-                  <TeamCell names={a.squads} empty="No squad" />
-                  <TeamCell names={a.tribes} empty="No tribe" />
+                  <TeamCell names={a.squads} kind="squad" detail="skip" />
+                  <TeamCell names={a.tribes} kind="tribe" detail="skip" />
                   <Td className="nums font-mono text-xs text-text-muted" detail="skip">
                     {/* One per line and unbroken: a distro version wraps at its hyphens into nonsense. */}
                     {a.versions.map((v) => (
@@ -636,7 +620,7 @@ export function PackageDetailPanel({
                   </Td>
                   {showVulns ? <SeverityCells severities={severities} counts={a.vulnerabilities} detail="skip" /> : null}
                   <Td detail="skip">
-                    <LastSeen entry={a} />
+                    <LastSeen scanId={a.lastSeenScanId} buildNumber={a.lastSeenBuildNumber} at={a.lastSeenAt} />
                   </Td>
                 </Tr>
               ))}

@@ -9,7 +9,7 @@ which files to touch for common changes. Other documents, when needed:
 - [docs/development.md](docs/development.md): running, the demo, testing, known traps
 - [docs/features.md](docs/features.md): every page. [docs/access.md](docs/access.md): roles and access
 - [docs/scanning.md](docs/scanning.md): scanners, merging, accepted risks, malicious packages, secret scanning
-- [docs/api.md](docs/api.md): addresses, tokens, upload rules. [docs/design-decisions.md](docs/design-decisions.md)
+- [docs/api.md](docs/api.md): addresses, tokens, upload rules. After changing an address: `npm run docs:api`. [docs/design-decisions.md](docs/design-decisions.md)
 - [CHANGELOG.md](CHANGELOG.md): every release since 0.8.0, newest first
 - [deploy/README.md](deploy/README.md): servers, Active Directory. [RELEASING.md](RELEASING.md): releases
 
@@ -88,7 +88,7 @@ removals, deactivations and address changes for approval past the safety limits.
 
 - Never add numbers up across environments.
 - "Not checked" is never shown as zero.
-- Application dependencies and base image are counted apart; rankings never use the sum.
+- Application dependencies and runtime image are counted apart; rankings never use the sum.
 - Show the CVE first (`preferCve`, `<AdvisoryId>`); links and exports use the stored id.
 - Never merge findings that may be different flaws.
 - No invented risk score.
@@ -104,6 +104,12 @@ removals, deactivations and address changes for approval past the safety limits.
   heading holds the row buttons and is never cut. Clicking a row opens its popup (`ui.tsx`); a table
   shapes it with `detail="skip"` on cells and `data-detail-part` tiles.
   Columns under a `<GroupTh>` are resized as one block, and no column goes below its minimum.
+  A table with Application and Runtime image columns uses `components/VulnerabilitySides.tsx`, popup box
+  included. **Its layout is settled: change it, or its test, only when the owner asks.**
+- Say **Application** and **Runtime image** for the two sides, never "App" or "Base image". Squads and tribes,
+  the last seen build and number tiles have one component each: `TeamCell`, `LastSeen`, `StatTile`.
+- Say **KEV**, not "exploited" or "used in real attacks" (`KevBadge`, `KEV_TITLE`). Severity colors come from
+  `components/Severity.tsx`.
 
 ## Commands
 

@@ -37,8 +37,8 @@ export async function renderTeamsPdf(report: MyTeamsResponse, title = "My teams"
     .fillColor(COLOR.muted)
     .text(
       `${report.viewAs === "lead" ? "The squads you lead" : "Every squad"} · generated ${fmtDate(report.generatedAt)}. ` +
-        "App = the project's own dependencies; Runtime image = the image it is built on. The two are " +
-        "never added together. Expl = findings used in real attacks. Accepted risks are left out of every number.",
+        "Application = the project's own dependencies; Runtime image = the image it is built on. The two are " +
+        "never added together. KEV = findings on the list of Known Exploited Vulnerabilities. Accepted risks are left out of every number.",
       { width: CONTENT_WIDTH },
     );
   ctx.gap(12);
@@ -53,7 +53,7 @@ export async function renderTeamsPdf(report: MyTeamsResponse, title = "My teams"
         value: String(team.projectRows.length),
         note: team.totals.notChecked > 0 ? `${team.totals.notChecked} not checked yet` : undefined,
       },
-      totalsTile("App", team.totals.app, report.severities),
+      totalsTile("Application", team.totals.app, report.severities),
       totalsTile("Runtime image", team.totals.os, report.severities),
     ]);
 
@@ -121,7 +121,7 @@ function totalsTile(label: string, totals: TeamSeverityTotals | null, severities
   };
 }
 
-const HALF_LABEL = { app: "App", os: "Runtime image" } as const;
+const HALF_LABEL = { app: "Application", os: "Runtime image" } as const;
 
 /** The page's table for these halves: project, then each half's packages, shown severities and exploited, then the last scan. */
 function projectColumns(severities: Severity[], halves: Array<"app" | "os">): GroupedColumn[] {
@@ -136,7 +136,7 @@ function projectColumns(severities: Severity[], halves: Array<"app" | "os">): Gr
       align: "right" as const,
       value: (r: ProjectInstanceSummary) => num(r.vulnerabilities?.bySide?.[h][sev]),
     })),
-    { header: "Expl", width: w, align: "right", value: (r) => num(r.vulnerabilities?.exploited[h]) },
+    { header: "KEV", width: w, align: "right", value: (r) => num(r.vulnerabilities?.exploited[h]) },
   ];
   return [
     { header: "Project", width: fixed.project, value: (r) => r.name },
@@ -145,7 +145,7 @@ function projectColumns(severities: Severity[], halves: Array<"app" | "os">): Gr
   ];
 }
 
-/** "App" and "Runtime image" over their columns, as on the page. */
+/** "Application" and "Runtime image" over their columns, as on the page. */
 function groupLabels(ctx: Layout, columns: GroupedColumn[]): void {
   const { doc } = ctx;
   // Room for the labels, the header and a couple of rows, so they never end a page alone.

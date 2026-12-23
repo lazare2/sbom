@@ -6,7 +6,7 @@ import { ExportMenu } from "../components/ExportMenu.tsx";
 import { componentListSort, type ScanComponentEntry } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
 import { useScan, useScanComponents } from "../lib/queries.ts";
-import { formatBytes, formatDateTime, formatDayMonthYear, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
+import { formatBytes, formatDateTime, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
 import { readEnum, readNumber, readString, useUrlState } from "../lib/useUrlState.ts";
 import { useDebounced } from "../lib/useDebounced.ts";
 import { ComponentLocationCell } from "../components/ComponentLocationCell.tsx";
@@ -238,7 +238,7 @@ export function ScanDetailPage() {
           <div className="col-span-2 sm:col-span-3 lg:col-span-4">
             {/*
               Per-build, not per-project: comparing this against an earlier
-              scan's value is how a base-image bump becomes visible.
+              scan's value is how a runtime-image bump becomes visible.
             */}
             <Field label="Runs on">
               <PlatformChips platform={scan.platform} emptyLabel="Not detected" />

@@ -300,7 +300,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "walked forward while it is still affected. `scope=all|app|os`. 409 while scanning is off.",
   },
   "GET /api/v1/projects/:id/environments/:environment/vulnerabilities": {
-    summary: "Findings for one project in one environment, split into its own dependencies and the base image.",
+    summary: "Findings for one project in one environment, split into its own dependencies and the runtime image.",
     tag: "Vulnerabilities",
     auth: "user",
     notes:
@@ -541,11 +541,11 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "user",
   },
   "GET /api/v1/dashboard/vulnerabilities": {
-    summary: "Estate vulnerability figures, split application versus base image.",
+    summary: "Estate vulnerability figures, split application versus runtime image.",
     tag: "Dashboard",
     auth: "user",
     notes:
-      "Returns `vulnerabilities: null` when scanning is off, and the base-image half is null " +
+      "Returns `vulnerabilities: null` when scanning is off, and the runtime-image half is null " +
       "when the active scanner holds no data for OS ecosystems. Never zeros.",
   },
   "GET /api/v1/dashboard/malicious": {
@@ -560,7 +560,7 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     notes:
       "Current builds of projects the caller can see, in one environment. `squad`, `tribe` and " +
       "`group` (names, repeatable) narrow it further. Package tables count application dependencies; " +
-      "base-image packages are reported through the distribution table.",
+      "runtime-image packages are reported through the distribution table.",
   },
   "GET /api/v1/analytics/report": {
     summary: "The analytics report: progress per project, squad and tribe, projects and packages needing attention, and build-to-build movement.",

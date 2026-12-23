@@ -48,7 +48,7 @@ database `sbom`, then run `npm run db:migrate`, `npm run db:seed` and
 | Command | Needs | What it checks |
 |---|---|---|
 | `npm run typecheck` | nothing | Types in all three packages |
-| `npm test` | nothing | Over 1,000 unit tests, no database |
+| `npm test` | nothing | Over 1,300 unit tests, no database |
 | `npm run test:integration --workspace=@sbom/api` | `TEST_DATABASE_URL`, a PostgreSQL server | Automatic emails against a real database: access, no duplicates, retries, moving old settings. Makes and drops its own databases |
 | `npm run smoke` | a running API | About 300 checks of the whole API; cleans up after itself |
 | `npm run ui:drive` | API and web running | Opens every page in a real browser and fails on any error; pictures go to `var/ui-shots` |
@@ -87,7 +87,7 @@ Run the smoke test from PowerShell itself: started through `powershell -Command`
 script policy refuses it. Run the two one after the other, never together, and do not edit files
 while `ui-drive` runs: the web server reloads and the run reports errors that are not there.
 
-**Known noise in the results** (each seen at 0.9.1 and 0.9.2, none a fault):
+**Known noise in the results** (none a fault):
 - `ui-drive`: missing "2.14.1" and "3.2.2" (the demo data has moved on since the checks were
   written), and "High" on the Overview has no sort button (the narrow severity headings).
 - `ui-drive`, now and then: a sort on Projects or Vulnerabilities "did not reverse", and
@@ -115,6 +115,7 @@ GitHub runs the types, unit tests, build and a package audit on every push
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:seed` | First administrator and the standard attributes |
 | `npm run db:seed:demo`, `npm run db:seed:drift` | Demo data |
+| `npm run docs:api` | Rewrite the list of addresses in `docs/api.md`, after adding or changing one |
 | `npm run db:studio` | Look at the database in a browser (its page comes from the internet, the data stays local) |
 | `npm run db:backfill:platform` | Fill in operating system and runtime for very old scans |
 | `npm run grype:install`, `npm run scanners:install` | Download the scanners into `var/bin`, checksums verified |
@@ -199,8 +200,8 @@ Set `BOOTSTRAP_ADMIN_EMAIL` before seeding to get a usable admin account. With
 `npm run db:seed` generates one, prints it once, and requires it to be changed at
 first sign-in.
 
-There is no mail configuration, and none is needed. See
-[Accounts and passwords](access.md#accounts-and-passwords).
+Mail is not set here but in the app, under **Admin → Reports & Email → Mail Server**, and is optional. To
+try it, point it at a local mail catcher; never send test mail through a real mail server.
 
 ## Things that have cost time before
 

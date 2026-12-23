@@ -139,7 +139,7 @@ export function AdminAuditPage() {
             { value: "project_instance", label: "Projects" },
             { value: "user", label: "Accounts" },
             { value: "attribute_definition", label: "Attributes" },
-            { value: "ingest_token", label: "CI tokens" },
+            { value: "ingest_token", label: "Pipeline tokens" },
           ]}
         />
         <div className="w-56">

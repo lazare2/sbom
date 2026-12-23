@@ -2,10 +2,9 @@ import { AdvisoryId } from "../components/AdvisoryId.tsx";
 import { Link, useParams, useSearchParams } from "react-router";
 import type { PromotionDiff, PromotionFindingRef, PromotionSide, ScanDiff } from "@sbom/shared";
 import { DiffView } from "../components/DiffView.tsx";
-import { SeverityBadge } from "../components/Severity.tsx";
+import { KevBadge, SeverityBadge } from "../components/Severity.tsx";
 import {
-  Badge,
-  Card,
+    Card,
   CardHeader,
   EmptyState,
   ErrorBanner,
@@ -18,7 +17,7 @@ import {
   Th,
   Tr,
 } from "../components/ui.tsx";
-import { formatDateTime, formatDayMonthYear, formatNumber, shortSha, formatDayMonthYearTime } from "../lib/format.ts";
+import { formatDateTime, formatNumber, shortSha, formatDayMonthYearTime } from "../lib/format.ts";
 import { useProjectDetail, usePromotionDiff } from "../lib/queries.ts";
 
 /**
@@ -184,7 +183,7 @@ function FindingsCard({
               <tr>
                 <Th>Vulnerability</Th>
                 <Th width="100px">Severity</Th>
-                <Th width="80px">Where</Th>
+                <Th width="120px">Where</Th>
                 <Th>Package</Th>
               </tr>
             </thead>
@@ -195,14 +194,14 @@ function FindingsCard({
                     <AdvisoryId id={f.vulnerabilityId} aliases={f.aliases} />
                     {f.knownExploited ? (
                       <span className="ml-1.5">
-                        <Badge tone="danger">exploited</Badge>
+                        <KevBadge />
                       </span>
                     ) : null}
                   </Td>
                   <Td>
                     <SeverityBadge severity={f.severity} />
                   </Td>
-                  <Td className="text-xs text-text-muted">{f.side === "os" ? "Image" : "App"}</Td>
+                  <Td className="text-xs text-text-muted">{f.side === "os" ? "Runtime image" : "Application"}</Td>
                   <Td className="font-mono text-xs">{f.package}</Td>
                 </Tr>
               ))}

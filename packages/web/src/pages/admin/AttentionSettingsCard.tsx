@@ -163,7 +163,7 @@ export function AttentionSettingsCard() {
               </FormRow>
             </div>
             <p className="text-xs text-text-muted">
-              A critical finding with a fixed version available, still open in the current build after this long. Known-exploited
+              A critical finding with a fixed version available, still open in the current build after this long. KEV
               advisories are flagged at any age, and builds that introduce more than they fix are flagged in any window.
             </p>
           </section>

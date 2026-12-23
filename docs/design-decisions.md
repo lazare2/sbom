@@ -152,6 +152,22 @@ restart), rather than in a container of their own as first planned: git and gitl
 processes already, the limits (size, time, how many at once) keep the load bounded, and one fewer
 container keeps the offline install simple. Worth revisiting if scanning ever slows the pages.
 
+## Automatic emails
+
+**One message per recipient.** Each is built from what that recipient may see at the moment it is sent,
+so a change of access counts at once, and nobody learns who else is on the list.
+
+**The database decides what was sent.** One row per email, recipient and period, with a unique index:
+a restart or a second process cannot send twice. A message that was being sent when the process
+stopped is marked *May have been sent* and left alone: a missing email can be sent by hand, a repeated
+alert teaches people to ignore alerts.
+
+**Alerts fire once per problem and project.** A fixed problem that comes back is not sent again. Findings
+come and go with database updates, and each return would be an email.
+
+**A notification email of its own**, set by administrators or the directory and never copied from the
+login name, because login names need not be mailboxes and may belong to somebody else.
+
 ## Capacity notes
 
 At roughly 1000 projects building a few times a day:
@@ -185,10 +201,8 @@ At roughly 1000 projects building a few times a day:
   notification email, and a deployment that leaves mail unconfigured never connects to a relay.
 - **Custom HTML in emails.** Administrators write plain text and choose blocks. HTML would let one
   template break in some mail programs, load pictures that track the reader, or carry a script.
-- **Secret scanning extras, for now**: a Trends page, a one-off scan of any repository address,
-  limiting scans to chosen GitLab groups, checking whether a found key still works, and revoking
-  keys automatically. Verifying a key means using it against its service, which this platform
-  should not do on its own.
+- **Checking whether a found key still works, or revoking it.** Checking a key means using it against
+  its service, which this platform should not do on its own.
 - **Self-service signup with access.** Password accounts are created by an admin
   only. Single sign-on can create an account on first sign-in, but that account
   reaches nothing until an admin grants it something or adds it to a squad.

@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { ScanDiff } from "@sbom/shared";
-import { formatDateTime, formatDayMonthYear, formatNumber, shortSha, formatDayMonthYearTime } from "../lib/format.ts";
+import { formatDateTime, formatNumber, shortSha, formatDayMonthYearTime } from "../lib/format.ts";
 import { useClientSort } from "../lib/useSort.ts";
 
 import { ExportTableButton, exportDate } from "./ExportTable.tsx";
@@ -17,6 +17,7 @@ import {
   Th,
   Tr,
 } from "./ui.tsx";
+import { LastSeen } from "./LastSeen.tsx";
 
 /**
  * Build-to-build dependency changes.
@@ -92,7 +93,7 @@ export function DiffView({ diff, promotion }: { diff: ScanDiff; promotion?: { fr
         {diff.truncated ? (
           <div className="border-t border-border-base px-4 py-2.5 text-xs text-warn">
             This comparison hit its size limit, so the lists below are partial. That normally means the
-            base image changed and swapped out most of the OS packages at once.
+            runtime image changed and swapped out most of the OS packages at once.
           </div>
         ) : null}
 
@@ -325,31 +326,5 @@ export function PackageLink({ name }: { name: string }) {
     >
       {name}
     </Link>
-  );
-}
-
-/**
- * "last seen in build #N, on date D" - the exact phrasing the requirement asks
- * for, rendered as a link to that build's full component list.
- */
-export function LastSeen({
-  scanId,
-  buildNumber,
-  at,
-}: {
-  scanId: string;
-  buildNumber: string | null;
-  at: string;
-}) {
-  if (!scanId) return <span className="text-text-faint">-</span>;
-  return (
-    <span className="flex flex-wrap items-center gap-1.5 text-xs">
-      <Link to={`/scans/${scanId}`} className="text-accent hover:underline">
-        {buildNumber ? `build ${buildNumber}` : "that build"}
-      </Link>
-      <span className="text-text-muted" title={formatDateTime(at)}>
-        {formatDayMonthYearTime(at)}
-      </span>
-    </span>
   );
 }

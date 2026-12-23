@@ -123,7 +123,7 @@ const SETTINGS: Array<[label: string, to: string]> = [
   ["Accepted risks and review dates", "/admin/accepted-risks"],
   ["Malicious feed refresh", "/admin/scanners/malicious"],
   ["Malicious package email alerts", "/admin/automatic-emails"],
-  ["Exploited vulnerability email alerts", "/admin/automatic-emails"],
+  ["KEV (exploited vulnerability) email alerts", "/admin/automatic-emails"],
   ["Daily summary emails", "/admin/automatic-emails"],
   ["Email templates and placeholders", "/admin/automatic-emails?tab=templates"],
   ["Emails sent, skipped and failed", "/admin/automatic-emails?tab=history"],

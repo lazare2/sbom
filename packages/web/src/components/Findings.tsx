@@ -27,7 +27,7 @@ import { FixCell, FoundBy } from "./ScannerSources.tsx";
 import { ExportTableButton, exportList, fetchAllPages, locationColumns, type ExportColumn } from "./ExportTable.tsx";
 import { ATTACK_VECTOR_OPTIONS, AttackVectorBadge, attackVectorOptionLabel, exportAttackVector } from "./AttackVector.tsx";
 import type { AttackVectorFilter } from "@sbom/shared";
-import { SEVERITY_ORDER, SeverityBadge, SeverityBar } from "./Severity.tsx";
+import { KevBadge, SEVERITY_ORDER, SeverityBadge, SeverityBar } from "./Severity.tsx";
 import {
   Badge,
   Button,
@@ -77,7 +77,7 @@ export interface FindingsFilters {
 
 /*
   Opens on everything. It used to open on application dependencies alone, which left the
-  reader looking at a short list with no sign that the base image -- usually most of the
+  reader looking at a short list with no sign that the runtime image -- usually most of the
   findings -- had been filtered out before they arrived. Starting from the whole picture and
   narrowing is the order people actually read in; the split is one click away, and the
   breakdown tiles above keep the two halves apart regardless.
@@ -113,7 +113,7 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
       <div className="grid gap-4 border-b border-border-base p-4 sm:grid-cols-2">
         <div>
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-medium text-text-muted">Application libraries</p>
+            <p className="text-xs font-medium text-text-muted">Application</p>
             <p className="nums text-lg font-semibold text-text-base">{formatNumber(appTotal)}</p>
           </div>
           <SeverityBar counts={breakdown.app} total={scale} className="mt-2" />
@@ -124,7 +124,7 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
               <>
                 {" · "}
                 <span className="font-medium text-danger">
-                  {formatNumber(breakdown.appKnownExploited)} used in real attacks
+                  {formatNumber(breakdown.appKnownExploited)} KEV
                 </span>
               </>
             ) : null}
@@ -137,7 +137,7 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
 
         <div>
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-medium text-text-muted">Runtime image libraries</p>
+            <p className="text-xs font-medium text-text-muted">Runtime image</p>
             <p className="nums text-lg font-semibold text-text-muted">{formatNumber(osTotal)}</p>
           </div>
           <SeverityBar counts={breakdown.os} total={scale} className="mt-2" />
@@ -146,7 +146,7 @@ export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
           </p>
           <p className="mt-0.5 text-xs text-text-faint">
             {/* Says why this is a separate number rather than leaving the reader to wonder. */}
-            Fixed by rebuilding on a newer base image, not by changing a dependency.
+            Fixed by rebuilding on a newer runtime image, not by changing a dependency.
           </p>
         </div>
       </div>
@@ -170,8 +170,8 @@ function StillChecking({ breakdown }: { breakdown: VulnBreakdown }) {
 /** The scope choices, shared with the recommendations view so the two read alike. */
 export const FINDINGS_SCOPE_OPTIONS: Array<{ value: FindingsFilters["scope"]; label: string }> = [
   { value: "all", label: "Show all" },
-  { value: "app", label: "Application libraries" },
-  { value: "os", label: "Runtime image libraries" },
+  { value: "app", label: "Application" },
+  { value: "os", label: "Runtime image" },
 ];
 
 export function FindingsFilterBar({
@@ -257,7 +257,7 @@ function FindingsFiltersButton({
         <Checkbox
           checked={filters.knownExploited}
           onChange={(knownExploited) => onChange({ knownExploited, page: 1 })}
-          label="Used in real attacks"
+          label="KEV (known exploited)"
         />
         <Checkbox
           checked={filters.noPrerequisites}
@@ -395,9 +395,7 @@ export function FindingsTable({
                   <span className="flex flex-wrap items-center gap-1.5">
                     <AdvisoryId id={finding.vulnerabilityId} aliases={finding.aliases} link={false} />
                     {finding.knownExploited ? (
-                      <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
-                        used in attacks
-                      </Badge>
+                      <KevBadge />
                     ) : null}
                     {finding.suppressed ? (
                       <Badge tone="neutral" title={finding.suppressionReason ?? undefined}>
@@ -509,9 +507,7 @@ function FindingDetailModal({
         <div className="flex flex-wrap items-center gap-2">
           <SeverityBadge severity={finding.severity} />
           {finding.knownExploited ? (
-            <Badge tone="danger" title="On CISA's Known Exploited Vulnerabilities list.">
-              used in real attacks
-            </Badge>
+            <KevBadge />
           ) : null}
           {finding.suppressed ? <Badge tone="neutral">accepted risk</Badge> : null}
           {otherIds(finding).length > 0 ? (
@@ -915,7 +911,7 @@ export const FINDING_EXPORT_COLUMNS: ExportColumn<VulnerabilityFinding>[] = [
   },
   { header: "CVSS", value: (f) => f.cvssBaseScore, width: 7 },
   { header: "EPSS", value: (f) => f.epssScore, width: 8 },
-  { header: "Used In Real Attacks", value: (f) => (f.knownExploited ? "yes" : "no"), width: 14 },
+  { header: "KEV", value: (f) => (f.knownExploited ? "yes" : "no"), width: 14 },
   { header: "Attack From", value: (f) => exportAttackVector(f.exploitability), width: 34 },
   { header: "Accepted Risk", value: (f) => (f.suppressed ? "yes" : "no"), width: 13 },
   { header: "Accepted Risk Reason", value: (f) => f.suppressionReason, width: 30 },
