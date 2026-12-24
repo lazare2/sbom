@@ -299,6 +299,15 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
       "then -- with `verify=true`, the default -- that version checked against the scanner and " +
       "walked forward while it is still affected. `scope=all|app|os`. 409 while scanning is off.",
   },
+  "GET /api/v1/projects/:id/environments/:environment/vulnerabilities/by-package": {
+    summary: "The current build's findings by package, with the version that clears them and what to do.",
+    tag: "Vulnerabilities",
+    auth: "user",
+    notes:
+      "One row per package and next step, the application and the runtime image apart, each with its own pages " +
+      "(`page` and `imagePage`). `show=fixable|major|decision|waiting` narrows both views to what can be done; `shows` counts " +
+      "findings, never rows. The findings of a row: the findings address with `row=` and the row's `key`.",
+  },
   "GET /api/v1/projects/:id/environments/:environment/vulnerabilities": {
     summary: "Findings for one project in one environment, split into its own dependencies and the runtime image.",
     tag: "Vulnerabilities",
@@ -364,6 +373,11 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Scans",
     auth: "user",
     notes: "The stored bytes, not a re-rendering - so it round-trips to what the tool produced.",
+  },
+  "GET /api/v1/scans/:id/vulnerabilities/by-package": {
+    summary: "One build's findings by package, with the version that clears them and what to do.",
+    tag: "Vulnerabilities",
+    auth: "user",
   },
   "GET /api/v1/scans/:id/vulnerabilities": {
     summary: "Findings for one build.",

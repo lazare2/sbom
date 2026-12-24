@@ -227,7 +227,7 @@ export const developerModule: PlatformModule = {
       tag: "Developer view",
       auth: "user",
       notes:
-        "Each project has a status (fix-now, fix-soon, no-recent-build, nothing-to-do) and the " +
+        "Each project has a status (fix-now, kev-without-fix, fix-soon, no-recent-build, nothing-to-do) and the " +
         "reason in words. Only projects in the selected environment that the caller may read. " +
         "An administrator on no squad and with no grant gets every project (viewAs: admin).",
     },
@@ -237,7 +237,8 @@ export const developerModule: PlatformModule = {
       auth: "user",
       notes:
         "Every vulnerability in the current build (accepted risks left out) is in exactly one line: " +
-        "a package upgrade, the runtime-image rebuild, or the closing 'no fix yet' line.",
+        "a package upgrade, a rebuild of the runtime image, a KEV without a fix (kev-no-fix), what needs a " +
+        "decision (decision), or what waits for a fix (no-fix).",
     },
   },
 };

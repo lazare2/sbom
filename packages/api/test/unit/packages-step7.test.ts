@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { findCycle, supportStatus } from "@sbom/shared";
+import { findCycle, NO_TARGET, supportStatus } from "@sbom/shared";
 import { buildActionPlan, type PlanFinding } from "../../src/modules/vulnerabilities/action-plan.js";
 import { buildPurl } from "../../src/modules/vulnerabilities/package.routes.js";
-import { packageKey } from "../../src/modules/vulnerabilities/recommend.js";
 
 /** Step 7: packages - the shared recommendation, version checks, out-of-support marks. */
 
@@ -83,16 +82,17 @@ describe("the recommended version", () => {
     ...over,
   });
 
-  it("is the package page's version in the action plan, even above this project's own minimum", () => {
-    const recommended = new Map([[packageKey("npm", "lodash"), { version: "4.17.21" }]]);
-    const plan = buildActionPlan([finding({})], { osPretty: null, imageRef: null, recommended });
+  // Up to 0.15.0 the plan took the package page's version, which looks at every project.
+  it("in the action plan is the project's own, as its vulnerability table names it", () => {
+    const target = { ...NO_TARGET, version: "4.17.21" };
+    const plan = buildActionPlan([finding({ target })], { osPretty: null, imageRef: null });
     expect(plan[0]!.toVersion).toBe("4.17.21");
     expect(plan[0]!.title).toBe("Require lodash 4.17.21 in the application (now 4.17.15)");
     expect(plan[0]!.packageEcosystem).toBe("npm");
   });
 
-  it("falls back to the project's own minimum where the page has none", () => {
-    const plan = buildActionPlan([finding({})], { osPretty: null, imageRef: null, recommended: new Map() });
+  it("falls back to the lowest version that clears all of it", () => {
+    const plan = buildActionPlan([finding({})], { osPretty: null, imageRef: null });
     expect(plan[0]!.toVersion).toBe("4.17.19");
   });
 });

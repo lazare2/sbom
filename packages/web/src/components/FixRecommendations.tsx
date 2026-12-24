@@ -3,7 +3,8 @@ import { shownId } from "@sbom/shared";
 import { ExportTableButton, exportList, severityColumns } from "./ExportTable.tsx";
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router";
-import type { FixRecommendation, FixRecommendationReport } from "@sbom/shared";
+import type { FixRecommendation, FixRecommendationReport, FixRecommendationTarget } from "@sbom/shared";
+import { MajorUpgradeBadge } from "./ScannerSources.tsx";
 import { useFixRecommendations } from "../lib/queries.ts";
 import { formatDate, formatNumber } from "../lib/format.ts";
 import { FINDINGS_SCOPE_OPTIONS, type FindingsFilters } from "./Findings.tsx";
@@ -34,7 +35,7 @@ import { PackageVulnerabilities } from "./VulnerabilitySides.tsx";
  *
  * The findings table lists every advisory with its own fix version, so a package with five of
  * them offers five versions and leaves the reader to work out which one clears them all. This
- * view does that sum: the lowest version clearing everything reported, and then that version
+ * view does that sum, for each installed version on its own: the lowest version clearing everything reported, and then that version
  * checked against the vulnerability database and moved forward while it is still affected.
  *
  * Drawn in two passes. The first is answered from stored findings and arrives at once; the
@@ -47,6 +48,20 @@ const STATUS_EXPORT_LABELS: Record<FixRecommendation["status"], string> = {
   unverified: "Not verified",
   no_fix: "No fix published",
 };
+
+/** One per installed version with a fix. */
+function targetsOf(rec: FixRecommendation): FixRecommendationTarget[] {
+  return (rec.targets ?? []).filter((t) => t.recommendedVersion !== null);
+}
+
+function whatToDo(rec: FixRecommendation): string {
+  const targets = targetsOf(rec);
+  if (targets.length === 0) return [...new Set(rec.advisories.flatMap((a) => a.noFix ?? []))].join("; ") || "No fix yet";
+  if (rec.tool) return `Rebuild on the newest image, or remove ${rec.tool} from the final image.`;
+  if (rec.fromDistribution) return "Rebuild on the newest image.";
+  if (rec.origin === "os") return `Use a newer image with ${rec.name} ${rec.recommendedVersion} or later.`;
+  return `Upgrade ${targets.map((t) => `${targets.length > 1 ? `${t.installedVersion} ` : ""}to ${t.recommendedVersion} or later`).join("; ")}.`;
+}
 
 export function FixRecommendationsCard({
   projectId,
@@ -76,7 +91,7 @@ export function FixRecommendationsCard({
     <Card>
       <CardHeader
         title="Recommended Upgrades"
-        hint="One target version per package: the lowest that clears every advisory reported against it, then checked against the vulnerability database and moved forward if that version is itself affected."
+        hint="The nearest version for each installed one: the lowest that clears every advisory reported against it, then checked against the vulnerability database and moved forward if that version is itself affected."
         actions={
           <>
             <FilterButton
@@ -126,6 +141,8 @@ export function FixRecommendationsCard({
                     exportList(r.advisories.map((a) => `${shownId(a)} (${a.severity}${a.fixedIn ? `, fixed in ${a.fixedIn}` : ", no fix"})`)),
                   width: 60,
                 },
+                { header: "Major upgrade", value: (r) => (targetsOf(r).some((t) => t.majorUpgrade) ? "yes" : "no"), width: 14 },
+                { header: "What to do", value: whatToDo, width: 50 },
               ]}
             />
           </>
@@ -147,7 +164,7 @@ export function FixRecommendationsCard({
               hint={
                 all.length === 0
                   ? "No vulnerabilities are reported against the packages in this scope."
-                  : "Every advisory in this scope is waiting on an upstream fix. Tick “Show packages with no fix” to see them."
+                  : "None of these can be fixed by an upgrade now. Tick “Show packages with no fix” to see them."
               }
             />
           ) : (
@@ -216,8 +233,7 @@ function Summary({
           <>
             {" "}
             <span className="text-warn">
-              {formatNumber(summary.withoutFix)} have no fix available yet, and stay until upstream
-              publishes one.
+              {formatNumber(summary.withoutFix)} have no fix now. The action plan says which need a decision.
             </span>
           </>
         ) : null}
@@ -258,11 +274,6 @@ function RecommendationRow({
   open: boolean;
   onToggle: () => void;
 }) {
-  const moved =
-    rec.recommendedVersion !== null &&
-    rec.minimumVersion !== null &&
-    rec.recommendedVersion !== rec.minimumVersion;
-
   return (
     <Tr>
       <Td>
@@ -287,8 +298,8 @@ function RecommendationRow({
       </Td>
       <Td>
         <div className="flex flex-col gap-0.5">
-          {rec.installedVersions.map((v) => (
-            <Mono key={v}>{v}</Mono>
+          {rec.installedVersions.map((v, i) => (
+            <Mono key={v}>{i < rec.installedVersions.length - 1 ? `${v}, ` : v}</Mono>
           ))}
         </div>
       </Td>
@@ -300,7 +311,7 @@ function RecommendationRow({
       </Td>
       <SeverityCells severities={severities} counts={rec.counts} detail="skip" />
       <Td detail="skip">
-        <UpgradeTo rec={rec} moved={moved} />
+        <UpgradeTo rec={rec} />
       </Td>
       <Td detail="skip">
         <StatusBadge rec={rec} verifying={verifying} />
@@ -316,7 +327,7 @@ function RecommendationRow({
           <PackageVulnerabilities what="Findings" all={rec.findings} counts={rec.counts} kev={rec.knownExploited} />
         </span>
         <span data-detail-part="left" data-detail-label="Upgrade To" hidden>
-          <UpgradeTo rec={rec} moved={moved} />
+          <UpgradeTo rec={rec} />
           <span className="mt-2 block">
             <StatusBadge rec={rec} verifying={verifying} />
           </span>
@@ -338,9 +349,10 @@ function RecommendationRow({
 }
 
 /** The version to take: a version, a newer runtime image, or no fix yet. */
-function UpgradeTo({ rec, moved }: { rec: FixRecommendation; moved: boolean }) {
+function UpgradeTo({ rec }: { rec: FixRecommendation }) {
+  const targets = targetsOf(rec);
   return rec.recommendedVersion === null ? (
-      <span className="text-xs text-text-faint">no fix available</span>
+      <span className="text-xs text-text-faint">{[...new Set(rec.advisories.flatMap((a) => a.noFix ?? []))].join(", ") || "no fix available"}</span>
     ) : rec.origin === "os" ? (
       /* Not a version to install by hand: it arrives with a newer release of the runtime image. */
       <span
@@ -352,17 +364,26 @@ function UpgradeTo({ rec, moved }: { rec: FixRecommendation; moved: boolean }) {
       </span>
     ) : (
       <div className="flex flex-col gap-0.5">
-        <Mono>{rec.recommendedVersion}</Mono>
+        {targets.map((t) => (
+          <Fragment key={t.installedVersion ?? ""}>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <Mono>{t.recommendedVersion}</Mono>
+            {targets.length > 1 ? <span className="text-[11px] text-text-muted">from {t.installedVersion}</span> : null}
+            {t.majorUpgrade ? <MajorUpgradeBadge /> : null}
+          </span>
         {/*
           The case this view exists for: the version that clears today's findings is
           itself affected, so the answer is a later one. Said on the row, because a
           reader who stops at the minimum is the one this protects.
         */}
-        {moved ? (
+        {t.minimumVersion !== null && t.recommendedVersion !== t.minimumVersion ? (
           <span className="text-[11px] text-warn">
-            not {rec.minimumVersion} - it is affected too
+            not {t.minimumVersion} - it is affected too
           </span>
         ) : null}
+          </Fragment>
+        ))}
+        {rec.tool ? <span className="text-[11px] text-text-muted">or remove {rec.tool} from the final image</span> : null}
         {rec.resolvedByMinimum < rec.findings ? (
           <span className="text-[11px] text-text-faint">
             clears {rec.resolvedByMinimum} of {rec.findings}
@@ -489,6 +510,8 @@ function RecommendationDetail({ rec }: { rec: FixRecommendation }) {
                   <>
                     fixed in <Mono>{advisory.fixes.join(" / ")}</Mono>
                   </>
+                ) : advisory.noFix ? (
+                  <span className={advisory.fixState === "wont-fix" ? "text-warn" : "text-text-faint"}>{advisory.noFix}</span>
                 ) : advisory.fixState === "wont-fix" ? (
                   <span className="text-warn">won't fix</span>
                 ) : (
@@ -514,8 +537,21 @@ function RecommendationDetail({ rec }: { rec: FixRecommendation }) {
         <ol className="space-y-2">
           {rec.minimumVersion !== null ? (
             <li className="text-text-muted">
-              <Mono>{rec.minimumVersion}</Mono> is the lowest version that clears every advisory
-              above that has a fix
+              {targetsOf(rec).length > 1 ? (
+                <>
+                  Each installed version goes to the lowest one that clears every advisory with a fix against it:{" "}
+                  {targetsOf(rec).map((t, i) => (
+                    <Fragment key={t.installedVersion ?? ""}>
+                      {i > 0 ? ", " : ""}
+                      <Mono>{t.installedVersion}</Mono> to <Mono>{t.minimumVersion}</Mono>
+                    </Fragment>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <Mono>{rec.minimumVersion}</Mono> is the lowest version that clears every advisory above that has a fix
+                </>
+              )}
               {rec.resolvedByMinimum < rec.findings
                 ? ` (${rec.resolvedByMinimum} of ${rec.findings}; the rest have none)`
                 : ""}
@@ -527,7 +563,7 @@ function RecommendationDetail({ rec }: { rec: FixRecommendation }) {
               yet.
             </li>
           )}
-          {rec.checks.map((check) => (
+          {[...new Map((rec.targets ?? []).flatMap((t) => t.checks).concat(rec.checks).map((c) => [c.version, c])).values()].map((check) => (
             <li key={check.version} className="text-text-muted">
               Checked <Mono>{check.version}</Mono>:{" "}
               {check.advisories.length === 0 ? (

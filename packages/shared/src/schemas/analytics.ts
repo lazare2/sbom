@@ -317,6 +317,12 @@ export interface TopVulnerablePackage {
   fixAvailable: boolean;
   /** Highest fixed version offered across its advisories, when there is one. */
   fixVersions: string[];
+  /** The nearest version that clears every advisory with a fix. */
+  nearestFix?: string | null;
+  /** It is in another major version. */
+  majorUpgrade?: boolean;
+  /** Without any fix: why ("Ubuntu will not fix"). */
+  noFix?: string | null;
 }
 
 /**

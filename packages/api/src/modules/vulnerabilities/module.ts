@@ -1,4 +1,4 @@
-import { acceptRiskSchema } from "@sbom/shared";
+import { acceptRiskSchema, acceptRisksSchema } from "@sbom/shared";
 import type { PlatformModule } from "../platform/module.js";
 import { acceptRiskRoutes } from "./accept-risk.routes.js";
 import { packageRoutes } from "./package.routes.js";
@@ -70,6 +70,16 @@ export const vulnerabilitiesModule: PlatformModule = {
         "for anybody who is neither an administrator nor a squad lead or tribe manager over the " +
         "project; 404 for a project outside the caller's access.",
     },
+    "POST /api/v1/projects/:id/accepted-risks/batch": {
+      summary: "Accept several findings of one project at once: all of them, or none.",
+      tag: "Vulnerabilities",
+      auth: "user",
+      body: acceptRisksSchema,
+      notes:
+        "One reason, end date and VEX status; one accepted risk is stored for each finding, for its exact " +
+        "package version in this project. 409 when one of them is no longer reported here, and nothing is " +
+        "stored. The same people may use it as for one accepted risk.",
+    },
   },
 
   jobs: [
@@ -92,22 +102,15 @@ export const vulnerabilitiesModule: PlatformModule = {
     },
   ],
 
-  /** One line per package to upgrade, one for the base image, one for what has no fix yet. */
+  /** One line per package to upgrade, one for the base image, and what has no fix apart. */
   actionPlan: {
     async actions(ctx, request) {
-      const { findings, context, environmentId } = await planInputFor(ctx.db, request.instanceId);
+      const { findings, context, checking } = await planInputFor(ctx.db, request.instanceId, (scanId) =>
+        ctx.packageRows.stepsOf(scanId, request.instanceId, request.cachedOnly),
+      );
+      if (checking) request.onChecking?.();
       const targets = await ctx.settings.getTargetDates();
-      const soon: typeof ctx.fixAdvisor.walkMany = async (p) => {
-        const { versions, checking } = await ctx.fixAdvisor.walkSoon(p);
-        if (checking) request.onChecking?.();
-        return versions;
-      };
-      const recommended = environmentId
-        ? await recommendedVersions(ctx.db, environmentId, findings.filter((f) => f.origin === "app"), (p) =>
-            request.cachedOnly ? ctx.fixAdvisor.walkCached(p) : soon(p),
-          )
-        : new Map();
-      return buildActionPlan(findings, { ...context, recommended }, { targets, since: request.since, now: new Date() });
+      return buildActionPlan(findings, context, { targets, since: request.since, now: new Date() });
     },
   },
 

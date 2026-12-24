@@ -1,6 +1,7 @@
 import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
 import {
+  endedReleasePattern,
   osPackageEcosystems,
   programFileEcosystems,
   severitiesForBuckets,
@@ -132,6 +133,33 @@ export const NOT_SUPPRESSED: SQL = sql`(NOT EXISTS (
     AND (sup.component_id IS NULL OR sup.component_id = c.id)
     AND (sup.project_id IS NULL OR sup.project_id = a.project_id)
 ) AND ${NOT_MALWARE})`;
+
+/**
+ * No fix, and waiting is not the answer: the SQL twin of `stepGroup(stepOf(...)) === "decision"` in
+ * @sbom/shared, for lists and counts over many projects. `scan` is the build the package was found in.
+ */
+export function needsDecision(of: { component: SQL; finding: SQL; knownExploited: SQL; scan: SQL | null }): SQL {
+  const { component: c, finding: cv } = of;
+  const build = of.scan ? sql`(SELECT s2.os_name || '-' || s2.os_version FROM scan s2 WHERE s2.id = ${of.scan})` : sql`NULL`;
+  return sql`(${cv}.fix_state <> 'fixed' AND (${of.knownExploited} OR ${cv}.fix_state = 'wont-fix' OR (
+    lower(${c}.ecosystem) = ANY(${sql.param([...osPackageEcosystems])}::text[])
+    AND coalesce(lower(coalesce(substring(${c}.purl from '[?&]distro=([^&#]+-[0-9][^&#-]*)'), ${build})) ~ ${endedReleasePattern()}::text, false)
+  )))`;
+}
+
+/** Only the accepted-risk half of `NOT_SUPPRESSED`, for a given instance, for the column that says a finding was accepted. */
+export function notAccepted(componentExpr: SQL, vulnExpr: SQL, instanceExpr: SQL | null): SQL {
+  const appMatch = instanceExpr
+    ? sql`(sup.project_id IS NULL OR sup.project_id = (SELECT project_id FROM project_instance WHERE id = ${instanceExpr}))`
+    : sql`sup.project_id IS NULL`;
+  return sql`NOT EXISTS (
+    SELECT 1 FROM vulnerability_suppression sup
+    WHERE sup.vulnerability_id = ${vulnExpr}
+      AND (sup.expires_at IS NULL OR sup.expires_at > now())
+      AND (sup.component_id IS NULL OR sup.component_id = ${componentExpr})
+      AND ${appMatch}
+  )`;
+}
 
 /**
  * The id an advisory is shown and grouped under: the CVE it is about, else its own id.

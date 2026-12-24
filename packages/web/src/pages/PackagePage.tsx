@@ -31,7 +31,7 @@ export function PackagePage() {
 
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Recommended Version" subtitle="The same version every project's action plan names." />
+          <CardHeader title="Recommended Version" subtitle={`For the whole environment ${current.name}. A project's own page names its nearest version, which can be lower.`} />
           <div className="p-4 text-sm">
             {rec.isLoading ? (
               <LoadingBlock />
@@ -43,7 +43,7 @@ export function PackagePage() {
                 <p className="mt-1 text-text-muted">
                   The lowest version that clears all {rec.data.clears} known {rec.data.clears === 1 ? "advisory" : "advisories"} with a
                   fix, in every version used here, and not older than the newest version already in use.
-                  {rec.data.withoutFix > 0 ? ` ${rec.data.withoutFix} more have no fix yet; no version clears those.` : ""}
+                  {rec.data.withoutFix > 0 ? ` ${rec.data.withoutFix} more have no fix; no version clears those.` : ""}
                 </p>
                 <p className="mt-1 text-xs text-text-muted">
                   {rec.data.checked
@@ -56,7 +56,7 @@ export function PackagePage() {
             ) : (
               <p className="text-text-muted">
                 No recommendation: nothing with a fix is known against the versions used here
-                {rec.data && rec.data.withoutFix > 0 ? ` (${rec.data.withoutFix} without a fix yet)` : ""}.
+                {rec.data && rec.data.withoutFix > 0 ? ` (${rec.data.withoutFix} without a fix)` : ""}.
               </p>
             )}
           </div>

@@ -132,6 +132,33 @@ dependencies they would take every row. Everything describes current builds of t
 projects the reader can see in the selected environment, and can be narrowed to
 some squads, tribes or groups (`?squad=…&tribe=…&group=…`, by name).
 
+### The vulnerabilities table
+
+On a project's Vulnerabilities tab and on a build's page. **By package** (the default) shows one row for each package
+and next step: fourteen findings can be four things to do. **Every finding** is the list with one row per
+package and vulnerability. The choice is remembered on that computer.
+
+- Application and Runtime image are two sections with their own totals, never added together. System packages built from
+  one source (libmount1 and mount from util-linux) are one row.
+- **Fixed in** names the nearest version that clears the whole row, with **Major upgrade** when it is another major
+  version, or says why there is none: "Ubuntu will not fix". **What to do** says the next step in one line.
+- **Details** lists every vulnerability, package, scanner answer and place.
+- The filters **All, Can be fixed now, Major upgrade, Needs a decision** and **Waiting** show numbers of findings for each side.
+- **Accept risk** on a row takes one reason, one assessment and one end date for the vulnerabilities you leave ticked. It covers only
+  this project and these exact versions. What is found later is not covered.
+
+### Project status
+
+| Status | When |
+|---|---|
+| Fix now | A KEV with a fix, or a critical one that can be attacked remotely, with a fix. Or malware |
+| KEV without a fix | A KEV without a known fix. Accepting the risk clears it |
+| Fix soon | Another critical or high one with a fix |
+| No recent build | Nothing urgent, and the build is old |
+| Nothing to do | None of these. The reason still says how many need a decision |
+
+A vulnerability without a fix gets no target date.
+
 **Analytics** answers *how is it moving?* Its **Report** tab is the management report:
 where vulnerabilities stand at the end of a period, what was added and fixed, new and
 removed projects, the top projects, packages, CVEs, squads and tribes, against a few earlier
@@ -150,10 +177,10 @@ several projects at a stroke.
 
 | Tab | What it shows |
 |---|---|
-| Action plan | What to do now, one line per action, most urgent first. "Upgrade the runtime image" is one action even when it clears forty findings. Malicious packages in the current build come first ("Remove X: it is malware") and make the project **Fix now** |
+| Action plan | What to do now, one line per action, most urgent first. "Upgrade the runtime image" is one action even when it clears forty findings. Below the upgrades: KEVs without a fix, what needs a decision, and what waits for a fix, each with a link to its list. Malicious packages in the current build come first ("Remove X: it is malware") and make the project **Fix now** |
 | Current components | The latest build's dependencies |
 | Latest build changes | Removed / version-changed / added against the previous build |
-| Vulnerabilities | *Findings* (opens on all packages; narrow to application dependencies or runtime image) and *Recommendations* - one upgrade target per package, see [Fix recommendations](scanning.md#fix-recommendations). Shown only while scanning is on. The tab shows the number of findings |
+| Vulnerabilities | *Findings*, [by package or one by one](#the-vulnerabilities-table), and *Recommendations* - one upgrade target per package, see [Fix recommendations](scanning.md#fix-recommendations). Shown only while scanning is on. The tab shows the number of findings |
 | Malicious packages | Malicious packages in the current build, then those only in older builds, with who found them. The count is red from 1, green at 0, "not checked" while detection is off |
 | No longer used | Everything ever shipped that the current build does not contain, each with the build it was last seen in |
 | Scan history | Every build that submitted an SBOM, with its application and image vulnerabilities as Critical / High / Medium / Low (see below), plus **Upload SBOM** and, for admins, per-build **Delete**. Clicking a row opens its popup: the image, the version, build job and digest when known, the source, the [Vulnerabilities box](#the-vulnerabilities-box), and the SBOM size, which downloads it. The date opens the full build page |

@@ -223,8 +223,12 @@ export interface ReportTopPackage {
   low: number;
   exploited: number;
   projects: number;
-  /** Versions the advisories name as fixed, a sample. */
+  /** The nearest version that clears every critical and high one, for each installed version. At most 3. */
   fixVersions: string[];
+  /** One of them is in another major version than the installed one. Absent in reports made before 0.16.0. */
+  majorUpgrade?: boolean;
+  /** Without a fix: why. */
+  noFix?: string;
 }
 
 export interface ReportTopVulnerability {
@@ -237,6 +241,8 @@ export interface ReportTopVulnerability {
   packages: string[];
   projects: number;
   fixAvailable: boolean;
+  /** No fix, and waiting will not bring one, or it is a KEV. Absent in reports made before 0.16.0. */
+  needsDecision?: boolean;
 }
 
 export interface ReportSquadRow {

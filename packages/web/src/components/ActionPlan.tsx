@@ -7,6 +7,7 @@ import {
   type ProjectStatus,
   type Urgency,
 } from "@sbom/shared";
+import { MajorUpgradeBadge } from "./ScannerSources.tsx";
 import { useActionPlan } from "../lib/queries.ts";
 import { formatDayMonthYear, formatRelative, formatDayMonthYearTime } from "../lib/format.ts";
 
@@ -17,6 +18,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock,
 
 const STATUS_TONE: Record<ProjectStatus, BadgeTone> = {
   "fix-now": "danger",
+  "kev-without-fix": "danger",
   "fix-soon": "warn",
   "no-recent-build": "neutral",
   "nothing-to-do": "ok",
@@ -34,10 +36,20 @@ const URGENCY_LABEL: Record<Urgency, string> = {
 };
 const URGENCY_TONE: Record<Urgency, BadgeTone> = { now: "danger", soon: "warn", later: "info", none: "neutral" };
 
+/** The lines without a fix say what they are; the others say how soon. */
+function badgeOf(item: Pick<ModuleActionPlanItem, "kind" | "urgency">): { label: string; tone: BadgeTone } {
+  if (item.kind === "kev-no-fix") return { label: "KEV without a fix", tone: "danger" };
+  if (item.kind === "decision") return { label: "Needs a decision", tone: "warn" };
+  return { label: URGENCY_LABEL[item.urgency], tone: URGENCY_TONE[item.urgency] };
+}
+/** Nothing to upgrade: the line opens the list it speaks about instead. */
+const WITHOUT_FIX: ReadonlySet<ModuleActionPlanItem["kind"]> = new Set(["kev-no-fix", "decision", "no-fix"]);
+const SHOWN_AS: Partial<Record<ModuleActionPlanItem["kind"], string>> = { "kev-no-fix": "v-show=decision&v-knownExploited=true", decision: "v-show=decision", "no-fix": "v-show=waiting" };
+
 const SIZE_LABEL: Record<NonNullable<ModuleActionPlanItem["size"]>, string> = {
   patch: "Small step: a patch release",
   minor: "Small step: a minor release",
-  major: "Bigger step: a major release, may need code changes",
+  major: "Major upgrade: may need code changes",
   rebuild: "New runtime image release, no code change",
   unknown: "Version change of unknown size",
 };
@@ -47,7 +59,7 @@ export function planAsText(plan: ActionPlanResponse): string {
   const lines = [`Action plan for ${plan.name}: ${PROJECT_STATUS_LABELS[plan.status]}`, plan.reason, ""];
   if (plan.checking) lines.push("The versions below are still being checked and may change.", "");
   plan.items.forEach((item, i) => {
-    lines.push(`${i + 1}. [${URGENCY_LABEL[item.urgency]}${item.late ? ", LATE" : ""}] ${item.title}`);
+    lines.push(`${i + 1}. [${badgeOf(item).label}${item.late ? ", LATE" : ""}] ${item.title}`);
     if (item.dueAt) lines.push(`   Due ${item.dueAt.slice(0, 10)} (${item.dueRule})`);
     lines.push(`   ${item.reason}`);
     if (item.size) lines.push(`   ${SIZE_LABEL[item.size]}`);
@@ -91,7 +103,7 @@ export function ActionPlanPanel({ projectId, onShowAll }: { projectId: string; o
   if (!data) return null;
 
   // Steps that clear vulnerabilities: malware lines clear none, and are counted apart.
-  const todo = data.items.filter((i) => i.kind !== "no-fix" && i.kind !== "malicious");
+  const todo = data.items.filter((i) => !WITHOUT_FIX.has(i.kind) && i.kind !== "malicious" && i.clears > 0);
   return (
     <Card>
       <CardHeader
@@ -136,9 +148,15 @@ export function ActionPlanPanel({ projectId, onShowAll }: { projectId: string; o
                 {item.kind === "malicious" ? (
                   <Badge tone="danger">Malware</Badge>
                 ) : (
-                  <Badge tone={URGENCY_TONE[item.urgency]}>{URGENCY_LABEL[item.urgency]}</Badge>
+                  <Badge tone={badgeOf(item).tone}>{badgeOf(item).label}</Badge>
                 )}
-                <span className="text-sm font-medium text-text-base">{item.title}</span>
+                <span className="min-w-0 text-sm font-medium break-words text-text-base">{item.title}</span>
+                {item.majorUpgrade ? <MajorUpgradeBadge /> : null}
+                {SHOWN_AS[item.kind] ? (
+                  <Link to={`?tab=vulnerabilities&${SHOWN_AS[item.kind]}`} className="text-xs text-accent hover:underline">
+                    show them
+                  </Link>
+                ) : null}
                 {item.kind === "malicious" ? (
                   <Link to="?tab=malicious" className="text-xs text-accent hover:underline">
                     details
@@ -162,7 +180,7 @@ export function ActionPlanPanel({ projectId, onShowAll }: { projectId: string; o
                     Late
                   </Badge>
                 ) : null}
-                {item.size && item.size !== "unknown" ? (
+                {item.size && item.size !== "unknown" && !item.majorUpgrade ? (
                   <span className="text-xs text-text-muted">· {SIZE_LABEL[item.size]}</span>
                 ) : null}
               </div>

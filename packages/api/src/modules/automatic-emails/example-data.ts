@@ -51,7 +51,7 @@ export function exampleData(type: TemplateTypeId, input: { publicUrl: string; se
             },
             {
               id: "CVE-0000-0002", severity: "high", summary: "Authentication can be bypassed.",
-              projects: [{ name: "catalog-web", packageName: "example-auth", version: "2.0.3", fix: null }],
+              projects: [{ name: "catalog-web", packageName: "example-auth", version: "2.0.3", fix: null, noFix: "No fix known" }],
             },
           ],
     reportPdf: async () => ({ filename: "sbom-report-production-2026-11.pdf", content: Buffer.alloc(0), contentType: "application/pdf" }),

@@ -1,4 +1,4 @@
-import type { FindingSourceDetail, FixState, VulnScanner, VulnSeverity } from "@sbom/shared";
+import type { FindingSourceDetail, FixReason, FixState, VulnScanner, VulnSeverity } from "@sbom/shared";
 
 /**
  * Parsing of Grype's JSON report into normalised findings.
@@ -41,6 +41,8 @@ export interface ParsedFinding {
   namespace: string | null;
   urls: string[];
   fixState: FixState;
+  /** Why there is no fix, when the scanner says. */
+  fixReason?: FixReason;
   fixVersions: string[];
   matchType: string | null;
   /** The scanner that reported it. */

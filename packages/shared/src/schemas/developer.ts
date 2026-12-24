@@ -14,10 +14,11 @@ import type { ProjectInstanceSummary } from "./project-instance.js";
  *          can be attacked remotely (CVSS AV:N)
  *   soon   a fix is available, and it is critical or high
  *   later  a fix is available, lower severity
- *   none   no fix yet: nothing to do but wait
+ *   none   no fix: a decision (see `stepGroup`), or nothing to do but wait
  *
  * Project status:
  *   Fix now          some vulnerability is `now`
+ *   KEV without a fix  otherwise, some KEV has no known fix; accepting the risk clears it
  *   Fix soon         otherwise, some is `soon`
  *   No recent build  otherwise, the last build is older than the "stale" limit, or there is none
  *   Nothing to do    otherwise
@@ -26,11 +27,12 @@ import type { ProjectInstanceSummary } from "./project-instance.js";
 export const urgencies = ["now", "soon", "later", "none"] as const;
 export type Urgency = (typeof urgencies)[number];
 
-export const projectStatuses = ["fix-now", "fix-soon", "no-recent-build", "nothing-to-do"] as const;
+export const projectStatuses = ["fix-now", "kev-without-fix", "fix-soon", "no-recent-build", "nothing-to-do"] as const;
 export type ProjectStatus = (typeof projectStatuses)[number];
 
 export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   "fix-now": "Fix now",
+  "kev-without-fix": "KEV without a fix",
   "fix-soon": "Fix soon",
   "no-recent-build": "No recent build",
   "nothing-to-do": "Nothing to do",
@@ -39,9 +41,10 @@ export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
 /** Sorts "most urgent first". */
 export const PROJECT_STATUS_RANK: Record<ProjectStatus, number> = {
   "fix-now": 0,
-  "fix-soon": 1,
-  "no-recent-build": 2,
-  "nothing-to-do": 3,
+  "kev-without-fix": 1,
+  "fix-soon": 2,
+  "no-recent-build": 3,
+  "nothing-to-do": 4,
 };
 
 export interface UrgencyInput {
@@ -67,8 +70,14 @@ export interface ProjectUrgencyCounts {
   nowUsedInAttacks: number;
   soon: number;
   later: number;
-  /** No fix yet. */
+  /** No fix: `decision` of them need a decision, the rest wait for one. */
   none: number;
+  /** Of `none`: it will not be fixed here, support has ended, or a KEV without a known fix. Absent from an older answer. */
+  decision?: number;
+  /** Of `none`: KEVs. */
+  kevWithoutFix?: number;
+  /** Of `none`: critical or high, and only waiting. */
+  waitingSerious?: number;
   /** Of `none`: critical or high. Said in the reason, because waiting on them is a risk too. */
   noneSerious: number;
   /** Past their target date (see `targetDays`). */
@@ -123,6 +132,14 @@ export function projectStatus(input: ProjectStatusInput): { status: ProjectStatu
     if (remote > 0) parts.push(`${remote} critical that can be attacked remotely`);
     return { status: "fix-now", reason: `${parts.join(" and ")}, with a fix available.${staleNote}` };
   }
+  const kev = c.kevWithoutFix ?? 0;
+  if (kev > 0) {
+    const also = c.soon > 0 ? ` Also ${c.soon} critical or high with a fix available.` : "";
+    return {
+      status: "kev-without-fix",
+      reason: `${plural(kev, "KEV vulnerability", "KEV vulnerabilities")} without a known fix: limit access, replace the package, or accept the risk.${also}${staleNote}`,
+    };
+  }
   if (c.soon > 0) {
     return {
       status: "fix-soon",
@@ -131,7 +148,10 @@ export function projectStatus(input: ProjectStatusInput): { status: ProjectStatu
   }
   const notes: string[] = [];
   if (c.later > 0) notes.push(`${plural(c.later, "lower-severity fix", "lower-severity fixes")} available`);
-  if (c.noneSerious > 0) notes.push(`${c.noneSerious} critical or high without a fix yet`);
+  const decision = c.decision ?? 0;
+  if (decision > 0) notes.push(`${plural(decision, "vulnerability needs a decision", "vulnerabilities need a decision")}`);
+  const waiting = c.waitingSerious ?? c.noneSerious;
+  if (waiting > 0) notes.push(`${waiting} critical or high without a fix yet`);
   const tail = notes.length > 0 ? ` (${notes.join("; ")})` : "";
   if (input.stale) return { status: "no-recent-build", reason: `No recent build: ${built}${tail}.` };
   return {
@@ -215,7 +235,7 @@ export interface MyProjectsResponse {
 export interface ActionPlanItem {
   /** Stable within the module, so a later build can be matched to the same action. */
   key: string;
-  kind: "upgrade" | "base-image" | "no-fix" | "end-of-life" | "malicious";
+  kind: "upgrade" | "base-image" | "kev-no-fix" | "decision" | "no-fix" | "end-of-life" | "malicious";
   /** What to do, in plain words. */
   title: string;
   /** Why, in plain words. */
@@ -239,6 +259,10 @@ export interface ActionPlanItem {
   packageEcosystem?: string;
   fromVersion?: string;
   toVersion?: string;
+  /** The nearest fix is in another major version. */
+  majorUpgrade?: boolean;
+  /** With several installed versions: the version each one goes to. `fromVersion` and `toVersion` are the newest one's. */
+  versions?: Array<{ from: string; to: string }>;
   /** The advisories behind it, for the link to the full list. */
   vulnerabilityIds: string[];
   /** The earliest target date among its vulnerabilities, and the rule that set it. */

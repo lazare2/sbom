@@ -1,3 +1,4 @@
+import { MajorUpgradeBadge } from "./ScannerSources.tsx";
 import { AdvisoryId } from "./AdvisoryId.tsx";
 import { otherIds, shownId } from "@sbom/shared";
 import { projectHref } from "../lib/projectPaths.ts";
@@ -646,7 +647,7 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
                 : // Undefined when there is no published fix, which sorts last in both
                   // directions - so this column answers "what can we actually fix" rather
                   // than burying the fixable rows among the ones with nowhere to go.
-                  row.fixVersions[0],
+                  (row.nearestFix ?? row.fixVersions[0]),
     (row) => row.componentId,
   );
 
@@ -673,6 +674,13 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
               { header: "Projects", value: (r) => r.projects, width: 12 },
               { header: "Project Names", value: (r) => exportList(r.projectList), width: 40 },
               { header: "Fixed In", value: (r) => exportList(r.fixVersions), width: 20 },
+              { header: "Major upgrade", value: (r) => (r.majorUpgrade ? "yes" : "no"), width: 14 },
+              {
+                header: "What to do",
+                value: (r) =>
+                  !r.nearestFix ? (r.noFix ?? null) : r.baseImage ? `Rebuild on a newer image with ${r.name} ${r.nearestFix} or later` : `Upgrade to ${r.nearestFix} or later`,
+                width: 40,
+              },
             ]}
           />
         }
@@ -758,10 +766,13 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
                   />
                   <Td>
                     {row.fixVersions.length > 0 ? (
-                      <Mono title={row.fixVersions.join(", ")}>{row.fixVersions[0]}</Mono>
+                      <span className="flex flex-col items-start gap-0.5">
+                        <Mono title={`Named by the scanners: ${row.fixVersions.join(", ")}`}>{row.nearestFix ?? row.fixVersions[0]}</Mono>
+                        {row.majorUpgrade ? <MajorUpgradeBadge /> : null}
+                      </span>
                     ) : (
                       <span className="text-xs text-text-faint">
-                        {row.fixAvailable ? "yes" : "no fix"}
+                        {row.fixAvailable ? "yes" : (row.noFix ?? "no fix")}
                       </span>
                     )}
                   </Td>

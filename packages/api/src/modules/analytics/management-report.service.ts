@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
-import { highestSeverity, shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { fixOf, looseFinding, looseSteps } from "../vulnerabilities/package-rows.js";
+import { highestSeverity, isMalwareFinding, needsDecision, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import {
   EMPTY_TEAM_FILTER,
   reportPeriods,
@@ -19,6 +20,8 @@ import {
   type ReportTribeRow,
   type SeverityFour,
   type TeamFilter,
+  type FindingSourceDetail,
+  type FixState,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
@@ -49,6 +52,33 @@ const TOP = 10;
 const FIX_ROWS = 5;
 
 type Kind = "start" | "end" | "added" | "newly_visible" | "fixed" | "not_checked" | "new" | "removed";
+
+interface TopPackageFix {
+  component: number;
+  id: string;
+  name: string;
+  version: string | null;
+  purl: string | null;
+  state: FixState;
+  versions: string[];
+  sources: FindingSourceDetail[] | null;
+  kev: boolean;
+}
+
+/** The nearest version for each installed one, worked out as in a project's own table. */
+function fixOfTopPackage(ecosystem: string, fixes: TopPackageFix[]): Pick<ReportTopPackage, "fixVersions" | "majorUpgrade" | "noFix"> {
+  const { groups, steps } = looseSteps(
+    fixes.map((f) =>
+      looseFinding({
+        componentId: f.component, name: f.name, version: f.version, ecosystem, purl: f.purl,
+        vulnerabilityId: f.id, fixState: f.state, fixVersions: f.versions, sources: f.sources ?? [], knownExploited: f.kev,
+      }),
+    ),
+    null,
+  );
+  const { versions, majorUpgrade, noFix } = fixOf(groups, steps);
+  return { fixVersions: versions.slice(-3), ...(majorUpgrade ? { majorUpgrade } : {}), ...(noFix ? { noFix } : {}) };
+}
 
 export class ManagementReportService {
   constructor(private readonly deps: { db: Database; settings: SettingsService }) {}
@@ -338,7 +368,7 @@ export class ManagementReportService {
                count(DISTINCT instance_id)::int AS projects
         FROM fe WHERE known_exploited
       `),
-      this.deps.db.execute<Row<{ name: string; ecosystem: string; members: string[] | null; versions: number; c: number; h: number; m: number; l: number; k: number; projects: number; fixes: string[] | null }>>(sql`
+      this.deps.db.execute<Row<{ name: string; ecosystem: string; members: string[] | null; versions: number; c: number; h: number; m: number; l: number; k: number; projects: number; components: Array<number | string> | null }>>(sql`
         WITH ${base}
         SELECT g.source AS name, g.ecosystem,
                array_agg(DISTINCT g.member ORDER BY g.member) FILTER (WHERE g.ch) AS members,
@@ -349,7 +379,7 @@ export class ManagementReportService {
                count(DISTINCT g.vulnerability_id) FILTER (WHERE g.severity = 'low')::int AS l,
                count(DISTINCT g.vulnerability_id) FILTER (WHERE g.known_exploited AND g.ch)::int AS k,
                count(DISTINCT g.instance_id) FILTER (WHERE g.ch)::int AS projects,
-               (array_agg(DISTINCT fv.v ORDER BY fv.v DESC) FILTER (WHERE fv.v IS NOT NULL AND g.ch))[1:3] AS fixes
+               array_agg(DISTINCT g.component_id) FILTER (WHERE g.ch AND g.component_id IS NOT NULL) AS components
         FROM (
           /*
             Packages built from one source are one row: a distribution splits openssl into
@@ -369,9 +399,6 @@ export class ManagementReportService {
           LEFT JOIN component comp ON comp.id = fe.component_id
           ) x ) one
         ) g
-        LEFT JOIN component_vulnerability cv
-               ON cv.component_id = g.component_id AND cv.vulnerability_id = g.vulnerability_id
-        LEFT JOIN LATERAL unnest(coalesce(cv.fix_versions, '{}')) AS fv(v) ON true
         GROUP BY g.ecosystem, g.source
         /* Medium and low are counted for the row, but ranking stays on critical and high. */
         HAVING bool_or(g.ch)
@@ -379,14 +406,15 @@ export class ManagementReportService {
                  count(DISTINCT g.instance_id) FILTER (WHERE g.ch) DESC, 1
         LIMIT ${TOP}
       `),
-      this.deps.db.execute<Row<{ id: string; vid: string; severity: string; k: boolean; packages: string[]; projects: number; fix: boolean }>>(sql`
+      this.deps.db.execute<Row<{ id: string; vid: string; severity: string; k: boolean; packages: string[]; projects: number; fix: boolean; components: Array<number | string> | null }>>(sql`
         WITH ${base}
         SELECT ${displayId} AS id, min(fe.vulnerability_id) AS vid,
                CASE WHEN bool_or(fe.severity = 'critical') THEN 'critical' ELSE 'high' END AS severity,
                bool_or(fe.known_exploited) AS k,
                (array_agg(DISTINCT coalesce(comp.name, fe.package_name)))[1:3] AS packages,
                count(DISTINCT fe.instance_id)::int AS projects,
-               coalesce(bool_or(cv.fix_state = 'fixed'), false) AS fix
+               coalesce(bool_or(cv.fix_state = 'fixed'), false) AS fix,
+               array_agg(DISTINCT fe.component_id) FILTER (WHERE fe.component_id IS NOT NULL) AS components
         FROM fe
         LEFT JOIN vulnerability v ON v.id = fe.vulnerability_id
         LEFT JOIN component comp ON comp.id = fe.component_id
@@ -465,6 +493,11 @@ export class ManagementReportService {
       exploited: Number(r.k),
       vulnerabilities: [...(r.ids ?? [])].sort(),
     }));
+    // Only for the rows the report shows: over every open finding this took most of a minute.
+    const [fixes, undecided] = await Promise.all([
+      this.fixesOf(rowsOf(packages).flatMap((r) => r.components ?? [])),
+      this.undecided(rowsOf(vulns).filter((r) => !r.fix)),
+    ]);
     const topPackages: ReportTopPackage[] = rowsOf(packages).map((r) => ({
       name: r.name,
       ecosystem: r.ecosystem,
@@ -476,7 +509,7 @@ export class ManagementReportService {
       low: Number(r.l),
       exploited: Number(r.k),
       projects: Number(r.projects),
-      fixVersions: r.fixes ?? [],
+      ...fixOfTopPackage(r.ecosystem, (r.components ?? []).flatMap((c) => fixes.get(Number(c)) ?? [])),
     }));
     const topVulnerabilities: ReportTopVulnerability[] = rowsOf(vulns).map((r) => ({
       id: r.id,
@@ -486,6 +519,7 @@ export class ManagementReportService {
       packages: r.packages ?? [],
       projects: Number(r.projects),
       fixAvailable: Boolean(r.fix),
+      ...(!r.fix && undecided.has(r.vid) ? { needsDecision: true } : {}),
     }));
     const topSquads: ReportSquadRow[] = rowsOf(squads).map((r) => ({
       name: r.name,
@@ -520,6 +554,32 @@ export class ManagementReportService {
       topSquads,
       tribes: tribeRows,
     };
+  }
+
+  /** The critical and high findings of some packages, with what the scanners say about a fix. */
+  private async fixesOf(components: Array<number | string>): Promise<Map<number, TopPackageFix[]>> {
+    const out = new Map<number, TopPackageFix[]>();
+    if (components.length === 0) return out;
+    const rows = await this.deps.db.execute<Row<TopPackageFix>>(sql`
+      SELECT c.id::int AS component, v.id, c.name, c.version, c.purl, cv.fix_state AS state, coalesce(cv.fix_versions, '{}') AS versions,
+             CASE WHEN cv.fix_state = 'wont-fix' THEN cv.source_details END AS sources, v.known_exploited AS kev
+        FROM component c JOIN component_vulnerability cv ON cv.component_id = c.id JOIN vulnerability v ON v.id = cv.vulnerability_id
+       WHERE c.id = ANY(${sql.param(components.map(Number))}::bigint[]) AND cv.severity IN ('critical', 'high')
+         AND NOT ${isMalwareFinding(sql`c.id`, sql`v.id`)}
+    `);
+    for (const r of rowsOf(rows)) out.set(r.component, [...(out.get(r.component) ?? []), r]);
+    return out;
+  }
+
+  /** Which of these CVEs, all without a fix, will not get one by waiting. */
+  private async undecided(vulns: Array<{ vid: string; components: Array<number | string> | null }>): Promise<Set<string>> {
+    if (vulns.length === 0) return new Set();
+    const rows = await this.deps.db.execute<Row<{ id: string }>>(sql`
+      SELECT DISTINCT v.id FROM component_vulnerability cv JOIN component c ON c.id = cv.component_id JOIN vulnerability v ON v.id = cv.vulnerability_id
+       WHERE v.id = ANY(${sql.param(vulns.map((r) => r.vid))}::text[]) AND c.id = ANY(${sql.param(vulns.flatMap((r) => (r.components ?? []).map(Number)))}::bigint[])
+         AND ${needsDecision({ component: sql`c`, finding: sql`cv`, knownExploited: sql`v.known_exploited`, scan: null })}
+    `);
+    return new Set(rowsOf(rows).map((r) => r.id));
   }
 
   /**

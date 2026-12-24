@@ -1,12 +1,15 @@
-import { otherIds, shownId } from "@sbom/shared";
-import { useState } from "react";
+import { otherIds, shownId, stepInWords } from "@sbom/shared";
+import { useCallback, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { AdvisoryId } from "./AdvisoryId.tsx";
 import { Link } from "react-router";
-import type { Paginated, SortDirection, VulnBreakdown, VulnerabilityFinding, VulnSeverity } from "@sbom/shared";
+import type { FindingShow, Paginated, SortDirection, SourceStatus, VulnBreakdown, VulnerabilityFinding, VulnSeverity } from "@sbom/shared";
 import {
   VULN_SCANNER_LABELS,
   isBaseImagePackage,
   findingSort,
+  findingShows,
+  vulnSeverities,
   requiresJustification,
   vexJustifications,
   vexStatuses,
@@ -25,6 +28,9 @@ import { ComponentLocationCell } from "./ComponentLocationCell.tsx";
 import { FromSourceBadge } from "./SourcePackages.tsx";
 import { advisoryHeadline } from "../lib/advisory.ts";
 import { FixCell, FoundBy } from "./ScannerSources.tsx";
+import { PackageRowsTable, ShowFilters, SourceStateLine } from "./PackageRows.tsx";
+import { useFindingsList, usePackageRows } from "../lib/queries.ts";
+import { readBool, readEnum, readNumber } from "../lib/useUrlState.ts";
 import { ExportTableButton, exportList, fetchAllPages, locationColumns, type ExportColumn } from "./ExportTable.tsx";
 import { ATTACK_VECTOR_OPTIONS, AttackVectorBadge, attackVectorOptionLabel, exportAttackVector } from "./AttackVector.tsx";
 import type { AttackVectorFilter } from "@sbom/shared";
@@ -37,6 +43,7 @@ import {
   Checkbox,
   EcosystemBadge,
   EmptyState,
+  ErrorBanner,
   FilterButton,
   FormError,
   FormRow,
@@ -74,6 +81,10 @@ export interface FindingsFilters {
   sortBy: (typeof findingSort)["fields"][number];
   sortDir: SortDirection;
   page: number;
+  /** What can be done about it: the filters above the table. */
+  show: FindingShow;
+  /** The runtime image's page in the table by package; `page` is the application's. */
+  imagePage: number;
 }
 
 /*
@@ -94,7 +105,89 @@ export const DEFAULT_FINDINGS_FILTERS: FindingsFilters = {
   noPrerequisites: false,
   includeSuppressed: false,
   page: 1,
+  show: "all",
+  imagePage: 1,
 };
+
+/** By package, or every finding in a flat list. */
+export type FindingsView = "packages" | "findings";
+const VIEW_KEY = "sbom.findings-view";
+function rememberedView(): FindingsView {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "findings" ? "findings" : "packages";
+  } catch {
+    return "packages";
+  }
+}
+
+/** The addresses' names for the filters. Their own prefix: the pages keep other tables' state there too. */
+const PREFIX = "v-";
+
+/**
+ * The filters and the view, kept in the address so a filtered list can be sent to somebody. The view a
+ * person chose last is remembered on their computer; an address that names one wins.
+ */
+export function useFindingsFilters(): {
+  filters: FindingsFilters;
+  onChange: (patch: Partial<FindingsFilters>) => void;
+  view: FindingsView;
+  setView: (view: FindingsView) => void;
+} {
+  const [params, setParams] = useSearchParams();
+  const filters = useMemo((): FindingsFilters => {
+    const d = DEFAULT_FINDINGS_FILTERS;
+    const k = (name: keyof FindingsFilters) => PREFIX + name;
+    return {
+      scope: readEnum(params, k("scope"), ["app", "os", "all"] as const, d.scope),
+      severity: readEnum(params, k("severity"), ["", ...vulnSeverities] as const, ""),
+      fixable: readBool(params, k("fixable")),
+      knownExploited: readBool(params, k("knownExploited")),
+      attackVector: readEnum(params, k("attackVector"), ["", ...ATTACK_VECTOR_OPTIONS] as const, ""),
+      noPrerequisites: readBool(params, k("noPrerequisites")),
+      includeSuppressed: readBool(params, k("includeSuppressed")),
+      sortBy: readEnum(params, k("sortBy"), findingSort.fields, d.sortBy),
+      sortDir: readEnum(params, k("sortDir"), ["asc", "desc"] as const, d.sortDir),
+      page: readNumber(params, k("page"), 1),
+      show: readEnum(params, k("show"), findingShows, "all"),
+      imagePage: readNumber(params, k("imagePage"), 1),
+    };
+  }, [params]);
+
+  const write = useCallback(
+    (patch: Record<string, unknown>, defaults: Record<string, unknown>) =>
+      setParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          for (const [name, value] of Object.entries(patch)) {
+            if (value === defaults[name] || value === "" || value === undefined) next.delete(PREFIX + name);
+            else next.set(PREFIX + name, String(value));
+          }
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+  const onChange = useCallback(
+    // Every change that is not a page change starts both sides again at their first page.
+    (patch: Partial<FindingsFilters>) => write("imagePage" in patch ? patch : "page" in patch && Object.keys(patch).length === 1 ? patch : { ...patch, page: 1, imagePage: 1 }, { ...DEFAULT_FINDINGS_FILTERS }),
+    [write],
+  );
+  const named = params.get(`${PREFIX}view`);
+  const view: FindingsView = named === "findings" || named === "packages" ? named : rememberedView();
+  const setView = useCallback(
+    (next: FindingsView) => {
+      try {
+        window.localStorage.setItem(VIEW_KEY, next);
+      } catch {
+        // Not remembered in a private window: the address still carries it.
+      }
+      write({ view: next, page: 1, imagePage: 1 }, { page: 1, imagePage: 1 });
+    },
+    [write],
+  );
+  return { filters, onChange, view, setView };
+}
 
 /**
  * Severity totals, split app vs base image.
@@ -278,6 +371,7 @@ function FindingsFiltersButton({
 /** Turns filter state into the query the API expects, dropping defaults. */
 export function findingsParams(filters: FindingsFilters, pageSize = 50): Record<string, unknown> {
   return {
+    show: filters.show === "all" ? undefined : filters.show,
     scope: filters.scope,
     severity: filters.severity || undefined,
     fixable: filters.fixable ? "true" : undefined,
@@ -419,6 +513,7 @@ export function FindingsTable({
                     fixVersions={finding.fixVersions}
                     installed={finding.componentVersion}
                     sources={finding.sources}
+                    step={finding.nextStep}
                   />
                 </Td>
                 <Td align="right">
@@ -543,8 +638,21 @@ function FindingDetailModal({
               fixVersions={finding.fixVersions}
               installed={finding.componentVersion}
               sources={finding.sources}
+              step={finding.nextStep}
             />,
           )}
+          {finding.nextStep
+            ? row(
+                "What to do",
+                <>
+                  <span className="font-medium">{finding.nextStep.title}</span>
+                  <span className="mt-0.5 block text-xs text-text-muted">{finding.nextStep.text}</span>
+                </>,
+              )
+            : null}
+          {finding.mentionedVersion
+            ? row("Mentioned", <span className="text-xs text-text-muted">The description mentions {finding.mentionedVersion}. Not confirmed by a scanner.</span>)
+            : null}
           {row(
             "Scores",
             <span className="nums text-sm">
@@ -924,7 +1032,108 @@ export const FINDING_EXPORT_COLUMNS: ExportColumn<VulnerabilityFinding>[] = [
   { header: "Data Source", value: (f) => f.dataSource, width: 30 },
   { header: "References", value: (f) => exportList(f.urls), width: 50 },
   { header: "Package URL", value: (f) => f.purl, width: 50 },
+  // At the end: scripts read the columns above by position.
+  { header: "Major upgrade", value: (f) => (f.nextStep?.majorUpgrade ? "yes" : "no"), width: 14 },
+  { header: "What to do", value: (f) => (f.nextStep ? stepInWords(f.nextStep) : null), width: 60 },
 ];
+
+/**
+ * A build's vulnerabilities: the totals, the filters, and the findings by package or one by one.
+ * The project page and the build page both show this, so they cannot drift apart.
+ */
+export function BuildFindings({
+  title,
+  subtitle,
+  hint,
+  path,
+  filename,
+  projectId,
+  canAcceptRisk = false,
+  source,
+}: {
+  title: string;
+  subtitle?: string;
+  hint?: string;
+  /** The findings address of the project or the build. */
+  path: string;
+  filename: string;
+  projectId: string | undefined;
+  canAcceptRisk?: boolean;
+  /** Whether the project's own packages were checked for this build. */
+  source: SourceStatus | null | undefined;
+}) {
+  const { isAdmin } = useAuth();
+  const { filters, onChange, view, setView } = useFindingsFilters();
+  const [viewing, setViewing] = useState<VulnerabilityFinding | null>(null);
+  const flatParams = useMemo(() => findingsParams(filters), [filters]);
+  const { sortBy: _by, sortDir: _dir, page: _page, pageSize: _size, ...shared } = flatParams;
+  const sort = useFindingsSort(filters, onChange);
+  const flat = useFindingsList(path, flatParams, view === "findings");
+  const rows = usePackageRows(path, { ...shared, page: filters.page, imagePage: filters.imagePage }, view === "packages");
+  const query = view === "packages" ? rows : flat;
+  const shows = view === "packages" ? rows.data?.report?.shows : flat.data?.shows;
+  const mayAccept = projectId !== undefined && (isAdmin || canAcceptRisk);
+  const filtered = filters.show !== "all" || activeFilterCount(filters) - Number(filters.includeSuppressed) > 0;
+
+  return (
+    <FindingsCard title={title} subtitle={subtitle} hint={hint} filters={filters} onChange={onChange} exportFrom={{ path, filename }}>
+      {query.data ? <BreakdownTiles breakdown={query.data.breakdown} /> : null}
+      <SourceStateLine status={source} />
+      <div className="flex items-start justify-between gap-3 border-b border-border-base px-4 py-3 max-lg:flex-wrap">
+        <ShowFilters shows={shows} scope={filters.scope} value={filters.show} onChange={(show) => onChange({ show })} />
+        <div role="group" aria-label="List" className="flex shrink-0 gap-1 rounded-md bg-bg-subtle p-1">
+          {(
+            [
+              ["packages", "By package"],
+              ["findings", "Every finding"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={view === id}
+              onClick={() => setView(id)}
+              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${view === id ? "bg-bg-raised text-text-base shadow-sm ring-1 ring-border-strong" : "text-text-muted hover:text-text-base"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {view === "packages" ? (
+        <PackageRowsTable
+          report={rows.data?.report}
+          isLoading={rows.isLoading}
+          isFetching={rows.isFetching}
+          error={rows.error}
+          onRetry={() => void rows.refetch()}
+          path={path}
+          params={shared}
+          filtered={filtered}
+          source={source}
+          projectId={projectId}
+          canAccept={mayAccept}
+          onPage={(side, page) => onChange(side === "app" ? { page } : { imagePage: page })}
+          onOpenFinding={setViewing}
+        />
+      ) : flat.error ? (
+        <ErrorBanner error={flat.error} onRetry={() => void flat.refetch()} />
+      ) : (
+        <FindingsTable
+          sort={sort}
+          data={flat.data}
+          isLoading={flat.isLoading}
+          isFetching={flat.isFetching}
+          projectId={projectId}
+          canAcceptRisk={canAcceptRisk}
+          onPageChange={(page) => onChange({ page })}
+        />
+      )}
+      {/* From the details of a row: everything known about one finding, the same popup as the flat list. */}
+      <FindingDetailModal finding={viewing} canAccept={false} onClose={() => setViewing(null)} onAccept={() => undefined} />
+    </FindingsCard>
+  );
+}
 
 /** Wraps a findings list in the standard card, with filters in the header. */
 export function FindingsCard({

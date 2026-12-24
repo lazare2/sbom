@@ -50,6 +50,7 @@ import { ReportService } from "./modules/reports/report.service.js";
 import { ScansService } from "./modules/scans/scans.service.js";
 import { SettingsService } from "./modules/settings/settings.service.js";
 import { SweepService } from "./modules/vulnerabilities/sweep.service.js";
+import type { PackageRowsService } from "./modules/vulnerabilities/package-rows.service.js";
 import { FixAdvisorService } from "./modules/vulnerabilities/fix-advisor.js";
 import { VulnDbService } from "./modules/vulnerabilities/vuln-db.service.js";
 import { VulnWorker } from "./modules/vulnerabilities/vuln-worker.js";
@@ -138,6 +139,7 @@ export interface AppContext {
   vulnDb: VulnDbService;
   sweep: SweepService;
   fixAdvisor: FixAdvisorService;
+  packageRows: PackageRowsService;
   vulnWorker: VulnWorker;
   xrayLane: XrayLane;
   /*
@@ -322,7 +324,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   const vulnHistory = new VulnHistoryService({ db, settings, logger });
 
   // Vulnerability scanning: built by its module (vulnerabilities/services.ts).
-  const { scanner, vulnerabilities, vulnDb, sweep, fixAdvisor, vulnWorker, xrayLane } = buildVulnerabilityServices({
+  const { scanner, vulnerabilities, packageRows, vulnDb, sweep, fixAdvisor, vulnWorker, xrayLane } = buildVulnerabilityServices({
     db,
     config,
     settings,
@@ -367,7 +369,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
 
   // Automatic emails: read what each recipient may see through the same services as the pages.
   const emailRecipients = new RecipientResolver({ db, projectAccess, environments });
-  const emailData = new EmailDataService({ db, settings, managementReport, reports, publicUrl: config.PUBLIC_URL });
+  const emailData = new EmailDataService({ db, settings, managementReport, reports, publicUrl: config.PUBLIC_URL, packageRows });
   const automaticEmailEngine = new AutomaticEmailEngine({
     db, settings, mailer, recipients: emailRecipients, environments, data: emailData, logger,
     checking: (type) => (type === "malicious_package" ? maliciousWorker.isChecking : sweep.isRunning),
@@ -416,6 +418,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     vulnDb,
     sweep,
     fixAdvisor,
+    packageRows,
     vulnWorker,
     xrayLane,
     maliciousFeed,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TARGET_DATES, findingUrgency, projectStatus, targetFor, type ProjectInstanceSummary, type ProjectUrgencyCounts } from "@sbom/shared";
+import { DEFAULT_TARGET_DATES, findingUrgency, PROJECT_STATUS_RANK, projectStatus, projectStatuses, targetFor, type ProjectInstanceSummary, type ProjectUrgencyCounts } from "@sbom/shared";
 import {
   buildActionPlan,
   changeSize,
@@ -92,7 +92,59 @@ describe("project status", () => {
   });
 });
 
+describe("project status without a fix", () => {
+  const counts = (over: Partial<ProjectUrgencyCounts>): ProjectUrgencyCounts => ({
+    total: 0, now: 0, nowUsedInAttacks: 0, soon: 0, later: 0, none: 0, noneSerious: 0, late: 0, newSinceVisit: 0, ...over,
+  });
+  const base = { hasBuild: true, stale: false, daysSinceBuild: 3, scanningOff: false };
+
+  it("a KEV without a known fix comes after Fix now and before Fix soon", () => {
+    const kev = { none: 1, noneSerious: 1, decision: 1, kevWithoutFix: 1 };
+    expect(projectStatus({ ...base, counts: counts({ total: 1, ...kev }) })).toEqual({
+      status: "kev-without-fix",
+      reason: "1 KEV vulnerability without a known fix: limit access, replace the package, or accept the risk.",
+    });
+    const both = projectStatus({ ...base, counts: counts({ total: 3, soon: 2, ...kev }) });
+    expect(both.status).toBe("kev-without-fix");
+    expect(both.reason).toContain("Also 2 critical or high with a fix available.");
+    expect(projectStatus({ ...base, counts: counts({ total: 2, now: 1, ...kev }) }).status).toBe("fix-now");
+    expect([...projectStatuses].sort((a, b) => PROJECT_STATUS_RANK[a] - PROJECT_STATUS_RANK[b])).toEqual([...projectStatuses]);
+  });
+
+  it("nothing to do says how many need a decision", () => {
+    expect(projectStatus({ ...base, counts: counts({ total: 5, none: 5, noneSerious: 3, decision: 4, waitingSerious: 1 }) })).toEqual({
+      status: "nothing-to-do",
+      reason: "No critical or high vulnerability with a fix (4 vulnerabilities need a decision; 1 critical or high without a fix yet).",
+    });
+  });
+});
+
 describe("the action plan", () => {
+  it("parts what has no fix: KEV, needs a decision, waiting", () => {
+    const rows = [
+      finding({ name: "gate", fixState: "not-fixed", fixVersions: [], knownExploited: true }),
+      finding({ name: "acl", ecosystem: "deb", origin: "os", fixState: "wont-fix", fixVersions: [] }),
+      finding({ name: "acl", ecosystem: "deb", origin: "os", fixState: "wont-fix", fixVersions: [], knownExploited: true }),
+      finding({ name: "slow", fixState: "not-fixed", fixVersions: [] }),
+      finding({ name: "quiet", fixState: "unknown", fixVersions: [] }),
+      finding({ name: "lodash", knownExploited: true }),
+      finding({ name: "other" }),
+    ];
+    const plan = buildActionPlan(rows, { osPretty: null, imageRef: null }).sort((a, b) => a.priority - b.priority);
+    expect(plan.map((i) => [i.kind, Object.values(i.counts).reduce((a, n) => a + n, 0)])).toEqual([
+      ["upgrade", 1], ["kev-no-fix", 2], ["upgrade", 1], ["decision", 1], ["no-fix", 2],
+    ]);
+    // No date is promised for what has no fix.
+    expect(plan.filter((i) => i.urgency === "none").every((i) => i.dueAt === undefined && i.clears === 0)).toBe(true);
+    expect(urgencyCounts(rows)).toMatchObject({ none: 5, decision: 3, kevWithoutFix: 2, waitingSerious: 2 });
+  });
+
+  it("keeps a package in the image's own npm apart from the application's", () => {
+    const plan = buildActionPlan([finding({ name: "tar", tool: "npm" }), finding({ name: "tar" })], { osPretty: null, imageRef: null });
+    expect(plan.map((i) => i.key).sort()).toEqual(["image-tool:npm", "upgrade:npm:tar"]);
+    expect(plan.find((i) => i.key === "image-tool:npm")!.title).toBe("Rebuild on the newest image, or remove npm from the final image");
+  });
+
   const findings: PlanFinding[] = [
     // lodash: three advisories, one upgrade.
     finding({ fixVersions: ["4.17.19"] }),

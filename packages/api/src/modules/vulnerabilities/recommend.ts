@@ -2,14 +2,15 @@ import { sql } from "drizzle-orm";
 import type { VulnSeverity } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
-import { planPackages, type FixAdvisorService } from "./fix-advisor.js";
+import { planPackages, type FixAdvisorService, type WalkStart } from "./fix-advisor.js";
+import type { PackageRowsService } from "./package-rows.service.js";
 import { isMalwareFinding, scopePredicate } from "./scope.js";
 
 /**
  * The one recommended version per package, in one environment.
  *
- * The package page and every project's action plan recommend the same version, so this is the
- * only place it is worked out: the lowest version that clears every advisory with a fix reported
+ * For the package page, which speaks about every project at once. A project's own table, action plan and
+ * recommendations name its nearest version instead (`fix-target.ts`), which can be lower: the lowest version that clears every advisory with a fix reported
  * against any version of the package in a current build anywhere in the environment, and never
  * below the newest version already shipped there (recommending it would be advising a
  * downgrade). Accepted risks do not lower it: a risk accepted in one project is not a reason to
@@ -113,7 +114,7 @@ export async function recommendedVersions(
  * plans and package pages find their answers stored. One batch per environment: a scanner run is
  * mostly loading its database, so the whole estate costs about what one project does.
  */
-export async function checkAllRecommendations(db: Database, walk: FixAdvisorService["walkMany"]): Promise<void> {
+export async function checkAllRecommendations(db: Database, walk: FixAdvisorService["walkMany"], packageRows: Pick<PackageRowsService, "startsOf">): Promise<void> {
   const rows = await db.execute<Row<{ environment_id: string; ecosystem: string; name: string }>>(sql`
     SELECT DISTINCT a.environment_id, c.ecosystem, c.name
       FROM project_instance a
@@ -130,4 +131,14 @@ export async function checkAllRecommendations(db: Database, walk: FixAdvisorServ
     else byEnvironment.set(r.environment_id, [r]);
   }
   for (const [environmentId, packages] of byEnvironment) await recommendedVersions(db, environmentId, packages, walk);
+
+  // Each project's own nearest versions, which its table and action plan name. Asked together, each once.
+  const builds = await db.execute<Row<{ id: string; scan_id: string }>>(sql`
+    SELECT id, latest_scan_id AS scan_id FROM project_instance WHERE status <> 'inactive' AND latest_scan_id IS NOT NULL
+  `);
+  const starts = new Map<string, WalkStart>();
+  for (const b of rowsOf(builds)) {
+    for (const s of await packageRows.startsOf(b.scan_id, b.id)) starts.set(`${s.purl} ${s.start}`, { ...s, key: `${s.purl} ${s.start}` });
+  }
+  await walk([...starts.values()]);
 }

@@ -58,6 +58,8 @@ export interface FixRecommendationAdvisory {
   fixedIn: string | null;
   /** `fixed`, `not-fixed`, `wont-fix` or `unknown`, as the scanner reports it. */
   fixState: string;
+  /** Without a fix: why, in the words of the vulnerability table ("Ubuntu will not fix"). */
+  noFix?: string;
 }
 
 /** An advisory found against a candidate version when it was checked. */
@@ -91,6 +93,16 @@ export type FixRecommendationStatus =
   /** Nothing to recommend: none of the advisories reported against it has a fix. */
   | "no_fix";
 
+/** The answer for one installed version: the nearest version of its own that clears what is reported against it. */
+export interface FixRecommendationTarget {
+  installedVersion: string | null;
+  minimumVersion: string | null;
+  recommendedVersion: string | null;
+  majorUpgrade: boolean;
+  status: FixRecommendationStatus;
+  checks: CandidateCheck[];
+}
+
 export interface FixRecommendation {
   /** `ecosystem:name`, stable across builds - the package, not one version of it. */
   key: string;
@@ -118,6 +130,15 @@ export interface FixRecommendation {
   status: FixRecommendationStatus;
   /** Each version checked, in order, starting from the minimum. Empty when unverified. */
   checks: CandidateCheck[];
+  /**
+   * One for each installed version. With several, the fields above are the newest version's: 5.7.1 may
+   * go to 5.7.2 while 7.5.1 goes to 7.5.2.
+   */
+  targets?: FixRecommendationTarget[];
+  /** The distribution's own fix: it comes with a rebuild, and is not put to the scanner. */
+  fromDistribution?: boolean;
+  /** The tool the image brings that contains it: "npm". */
+  tool?: string;
 }
 
 export interface FixRecommendationReport {

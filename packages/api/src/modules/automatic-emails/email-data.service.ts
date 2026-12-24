@@ -8,6 +8,7 @@ import { addDays } from "../reports/period.js";
 import type { ReportService } from "../reports/report.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { chooseFix } from "../vulnerabilities/fix-advisor.js";
+import { findingKey, type BuildSteps, type PackageRowsService } from "../vulnerabilities/package-rows.service.js";
 import { NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import { once, type EmailData, type EmailExploitedLine, type EmailMaliciousLine, type EmailPeriod } from "./email-data.js";
 import { sumShown, type TemplateTypeId } from "./registry.js";
@@ -40,6 +41,10 @@ interface ExploitedRow {
   severity: string;
   description: string | null;
   fixes: string[] | null;
+  instance_id: string;
+  scan_id: string;
+  vulnerability_id: string;
+  component_id: number | string;
 }
 
 const SUMMARY_LENGTH = 300;
@@ -65,6 +70,7 @@ export class EmailDataService {
       managementReport: ManagementReportService;
       reports: ReportService;
       publicUrl: string;
+      packageRows: Pick<PackageRowsService, "stepsOf">;
     },
   ) {}
 
@@ -140,7 +146,11 @@ export class EmailDataService {
         }));
       }),
       malicious,
-      exploited: once(async () => (type === "malicious_package" ? [] : groupExploited(wanted(await this.exploitedRows(scope))))),
+      exploited: once(async () => {
+        if (type === "malicious_package") return [];
+        const rows = wanted(await this.exploitedRows(scope));
+        return groupExploited(rows, await this.plansOf(rows));
+      }),
       reportPdf: once(async () => {
         const run = await monthly();
         if (!run) return null;
@@ -226,11 +236,21 @@ export class EmailDataService {
     return rowsOf(rows);
   }
 
+  /** What each project with a KEV can do, from what is already checked: an email does not start the scanner. */
+  private async plansOf(rows: readonly ExploitedRow[]): Promise<Map<string, BuildSteps>> {
+    const out = new Map<string, BuildSteps>();
+    for (const r of rows) {
+      if (!out.has(r.instance_id)) out.set(r.instance_id, await this.deps.packageRows.stepsOf(r.scan_id, r.instance_id, true));
+    }
+    return out;
+  }
+
   private async exploitedRows(scope: ReadScope): Promise<ExploitedRow[]> {
     if (!(await this.deps.settings.vulnScanningEnabled())) return [];
     const rows = await this.deps.db.execute<Row<ExploitedRow>>(sql`
       SELECT ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS finding, a.project_id, a.name AS project_name,
-             c.name, c.version, cv.severity, v.description, cv.fix_versions AS fixes
+             c.name, c.version, cv.severity, v.description, cv.fix_versions AS fixes,
+             a.id AS instance_id, a.latest_scan_id AS scan_id, v.id AS vulnerability_id, c.id AS component_id
       FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id
@@ -266,7 +286,7 @@ function groupMalicious(rows: MaliciousRow[]): EmailMaliciousLine[] {
 
 const RANK: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, negligible: 1 };
 
-function groupExploited(rows: ExploitedRow[]): EmailExploitedLine[] {
+function groupExploited(rows: ExploitedRow[], plans: ReadonlyMap<string, BuildSteps>): EmailExploitedLine[] {
   const found = new Map<string, EmailExploitedLine>();
   for (const r of rows) {
     const line = found.get(r.finding) ?? { id: r.finding, severity: r.severity, summary: null, projects: [] };
@@ -274,9 +294,20 @@ function groupExploited(rows: ExploitedRow[]): EmailExploitedLine[] {
     if ((RANK[r.severity] ?? 0) > (RANK[line.severity] ?? 0)) line.severity = r.severity;
     line.summary ??= shorten(r.description);
     const same = line.projects.find((p) => p.name === r.project_name && p.packageName === r.name && p.version === r.version);
-    const fix = chooseFix(r.fixes ?? [], r.version);
-    if (same) same.fix ??= fix;
-    else line.projects.push({ name: r.project_name, packageName: r.name, version: r.version, fix });
+    if (same) continue;
+    // The version and the words of the project's own table, so the email and the page agree.
+    const plan = plans.get(r.instance_id);
+    const step = plan?.steps.get(findingKey(Number(r.component_id), r.vulnerability_id));
+    const group = plan?.groups.find((g) => g.findings.some((f) => f.componentId === Number(r.component_id)));
+    const target = group ? plan!.targets.get(group.key) : undefined;
+    const own = step?.group === "fixable" ? target : undefined;
+    const fix = own?.version ?? chooseFix(r.fixes ?? [], r.version);
+    line.projects.push({
+      name: r.project_name, packageName: r.name, version: r.version,
+      fix,
+      ...(own?.major ? { majorUpgrade: true } : {}),
+      ...(fix === null && step?.fixedIn ? { noFix: step.fixedIn } : {}),
+    });
   }
   return [...found.values()].sort((a, b) => (RANK[b.severity] ?? 0) - (RANK[a.severity] ?? 0) || b.projects.length - a.projects.length || a.id.localeCompare(b.id));
 }

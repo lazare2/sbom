@@ -125,6 +125,8 @@ export interface Build {
 export class Lab {
   readonly gitlab = new FakeGitlab();
   known: Known = {};
+  /** Fixed answers of the scanners for a package, instead of `known`. */
+  answers: ((p: ScannablePackage) => Partial<ParsedFinding>[]) | null = null;
   app!: FastifyInstance;
   db!: Database;
   pool!: pg.Pool;
@@ -187,13 +189,14 @@ export class Lab {
 
   private findingsOf(p: ScannablePackage): ParsedFinding[] {
     const said = this.known[`${p.name}@${p.version}`] ?? this.known[p.name];
-    if (!said) return [];
-    return [{
-      componentId: p.componentId, vulnerabilityId: said.id, aliases: [], cvssBaseScore: null, cvssVector: null, epssScore: null,
-      epssPercentile: null, knownExploited: said.kev ?? false, description: null, summary: null, cwes: [], dataSource: null, namespace: null,
-      urls: [], fixState: said.fix ? "fixed" : "unknown", fixVersions: said.fix ? [said.fix] : [], matchType: null, source: "grype", affectedRange: null,
-      severity: said.severity,
-    }];
+    const answers: Partial<ParsedFinding>[] = this.answers?.(p) ?? (said
+      ? [{ vulnerabilityId: said.id, knownExploited: said.kev ?? false, fixState: said.fix ? "fixed" : "unknown", fixVersions: said.fix ? [said.fix] : [], severity: said.severity }]
+      : []);
+    return answers.map((answer) => ({
+      componentId: p.componentId, vulnerabilityId: "CVE-2099-1", aliases: [], cvssBaseScore: null, cvssVector: null, epssScore: null,
+      epssPercentile: null, knownExploited: false, description: null, summary: null, cwes: [], dataSource: null, namespace: null,
+      urls: [], fixState: "unknown", fixVersions: [], matchType: null, source: "grype", affectedRange: null, severity: "medium", ...answer,
+    }));
   }
 
   async close(): Promise<void> {
@@ -212,6 +215,7 @@ export class Lab {
     this.gitlab.repositories.clear();
     this.gitlab.requests = [];
     this.known = {};
+    this.answers = null;
     resetGitlabPoliteness();
     await this.db.execute(sql`TRUNCATE project, project_instance, scan, component, vulnerability, vuln_finding_span, vuln_snapshot_day,
       source_lock_file, source_project, source_choice, repository_link_suggestion CASCADE`);
@@ -249,13 +253,17 @@ export class Lab {
 
   /** Uploads as a pipeline does. `image`: the npm packages of the image. */
   async upload(app: string, image: Record<string, string>, fields: Record<string, string> = {}) {
+    return this.uploadPackages(app, [
+      { type: "library", name: "base-files", version: "12", purl: "pkg:deb/debian/base-files@12" },
+      ...Object.entries(image).map(([name, version]) => ({ type: "library", name, version, purl: `pkg:npm/${name.replace("@", "%40")}@${version}` })),
+    ], fields);
+  }
+
+  /** The same with the packages as an SBOM writes them. */
+  async uploadPackages(app: string, components: object[], fields: Record<string, string> = {}) {
     const boundary = "----test";
     const sbom = JSON.stringify({
-      bomFormat: "CycloneDX", specVersion: "1.6", version: 1, serialNumber: `urn:uuid:${randomBytes(8).toString("hex")}`,
-      components: [
-        { type: "library", name: "base-files", version: "12", purl: "pkg:deb/debian/base-files@12" },
-        ...Object.entries(image).map(([name, version]) => ({ type: "library", name, version, purl: `pkg:npm/${name.replace("@", "%40")}@${version}` })),
-      ],
+      bomFormat: "CycloneDX", specVersion: "1.6", version: 1, serialNumber: `urn:uuid:${randomBytes(8).toString("hex")}`, components,
     });
     const part = (name: string, value: string, file = "") => `--${boundary}\r\nContent-Disposition: form-data; name="${name}"${file}\r\n\r\n${value}\r\n`;
     const all: Record<string, string> = { app_name: app, environment: this.environmentId, ...fields };
@@ -268,7 +276,14 @@ export class Lab {
 
   /** Uploads and waits until everything that follows is done. */
   async build(app: string, image: Record<string, string>, fields: Record<string, string> = {}): Promise<Build> {
-    const res = await this.upload(app, image, fields);
+    return this.stored(await this.upload(app, image, fields));
+  }
+
+  async buildPackages(app: string, components: object[], fields: Record<string, string> = {}): Promise<Build> {
+    return this.stored(await this.uploadPackages(app, components, fields));
+  }
+
+  private async stored(res: Awaited<ReturnType<Lab["upload"]>>): Promise<Build> {
     expect(res.statusCode, res.body).toBe(201);
     await this.settled();
     const { scanId, projectId, environmentId } = res.json();

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   EMPTY_SEVERITY_COUNTS,
+  isMajorUpgrade,
   type CandidateAdvisory,
   type CandidateCheck,
   type FixRecommendation,
@@ -8,6 +9,7 @@ import {
   type FixRecommendationQuery,
   type FixRecommendationReport,
   type FixRecommendationStatus,
+  type FixRecommendationTarget,
   type FixState,
   type VulnSeverity,
 } from "@sbom/shared";
@@ -16,6 +18,8 @@ import { NotFoundError } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { instanceReadableBy, type ReadAccess } from "../environments/environment.service.js";
 import type { MatchResult, ParsedFinding, ScannablePackage, VulnerabilityScanner } from "../../services/scanner/index.js";
+import { findingKey, type PackageGroup } from "./package-rows.js";
+import { startsOf, type PackageRowsService } from "./package-rows.service.js";
 import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR, scopePredicate } from "./scope.js";
 
 /**
@@ -69,7 +73,25 @@ const PRE_RELEASE_RANK: Record<string, number> = {
 /** Words that mean "the release itself": `1.0.Final` is `1.0`. */
 const RELEASE_WORDS = new Set(["final", "ga", "release", "r"]);
 
-function tokenize(version: string): { epoch: number; tokens: Token[] } {
+interface Tokenized {
+  epoch: number;
+  tokens: readonly Token[];
+}
+
+/** One page compares the same few hundred versions thousands of times. Emptied when full. */
+const tokenized = new Map<string, Tokenized>();
+
+function tokenize(version: string): Tokenized {
+  let known = tokenized.get(version);
+  if (!known) {
+    if (tokenized.size >= 20_000) tokenized.clear();
+    known = readTokens(version);
+    tokenized.set(version, known);
+  }
+  return known;
+}
+
+function readTokens(version: string): Tokenized {
   let rest = version;
   let epoch = 0;
   // Debian and RPM epochs: `1:2.3-4` sorts after any `2.x` with no epoch.
@@ -392,6 +414,8 @@ export interface WalkStart {
   start: string;
 }
 
+const NOTHING: ReadonlySet<string> = new Set();
+
 /** How many versions one package is walked through before the answer is called unverified. */
 const MAX_ROUNDS = 5;
 
@@ -449,6 +473,8 @@ export class FixAdvisorService {
       /** True while databases are being downloaded; which one is current is then asked again. */
       dbUpdating: () => boolean;
       logger: { warn(obj: unknown, msg?: string): void };
+      /** The table's packages of a build, so the recommendations name the same versions. */
+      packageRows: () => PackageRowsService;
     },
   ) {}
 
@@ -507,6 +533,20 @@ export class FixAdvisorService {
       })),
     );
 
+    // Each installed version has its own nearest fix, worked out once for the table, the plan and here.
+    const { groups, steps, targets: known } = await this.deps.packageRows().stepsOf(app.latest_scan_id, instanceId, true);
+    const groupOf = new Map(groups.flatMap((g) => g.findings.map((f) => [f.componentId, g] as const)));
+    const groupsOf = new Map<string, PackageGroup[]>();
+    const componentOf = new Map<string, number>();
+    for (const r of rowsOf(rows)) {
+      const key = `${r.ecosystem.toLowerCase()}:${r.name.toLowerCase()}`;
+      componentOf.set(`${key}@${r.version ?? ""}`, Number(r.component_id));
+      const list = groupsOf.get(key) ?? [];
+      const group = groupOf.get(Number(r.component_id));
+      if (group && !list.includes(group)) list.push(group);
+      groupsOf.set(key, list);
+    }
+
     let verification: FixRecommendationReport["verification"] = {
       status: "skipped",
       message: null,
@@ -514,7 +554,7 @@ export class FixAdvisorService {
     };
     let walks = new Map<string, ReturnType<typeof walkCandidate>>();
     if (query.verify) {
-      const verified = await this.verify(instanceId, plans);
+      const verified = await this.verify(instanceId, startsOf([...new Set([...groupsOf.values()].flat())]));
       verification = verified.verification;
       walks = verified.walks;
     }
@@ -523,7 +563,22 @@ export class FixAdvisorService {
       const counts = { ...EMPTY_SEVERITY_COUNTS };
       for (const advisory of plan.advisories) counts[advisory.severity] += 1;
       const highestSeverity = plan.advisories[0]?.severity ?? "unknown";
-      const walk = walks.get(plan.key);
+      const targets = (groupsOf.get(plan.key) ?? [])
+        .map((g): FixRecommendationTarget => {
+          const walk = walks.get(g.key);
+          const recommendedVersion = walk?.recommendedVersion ?? known.get(g.key)?.version ?? g.nearest;
+          return {
+            installedVersion: g.version,
+            minimumVersion: g.nearest,
+            recommendedVersion,
+            majorUpgrade: (g.place === "app" || g.place === "program") && isMajorUpgrade(g.version, recommendedVersion),
+            status: g.nearest === null ? "no_fix" : (walk?.status ?? "unverified"),
+            checks: walk?.checks ?? [],
+          };
+        })
+        .sort((x, y) => compareVersions(x.installedVersion ?? "", y.installedVersion ?? ""));
+      const main = targets.filter((t) => t.minimumVersion !== null).pop();
+      const own = (groupsOf.get(plan.key) ?? [])[0];
 
       return {
         key: plan.key,
@@ -535,12 +590,19 @@ export class FixAdvisorService {
         counts,
         highestSeverity,
         knownExploited: plan.advisories.filter((a) => a.knownExploited).length,
-        advisories: plan.advisories,
-        minimumVersion: plan.minimumVersion,
-        resolvedByMinimum: plan.resolvedByMinimum,
-        recommendedVersion: walk?.recommendedVersion ?? plan.minimumVersion,
-        status: plan.minimumVersion === null ? "no_fix" : (walk?.status ?? "unverified"),
-        checks: walk?.checks ?? [],
+        advisories: plan.advisories.map((a) => {
+          const componentId = componentOf.get(`${plan.key}@${a.installedVersion ?? ""}`);
+          const step = componentId === undefined ? undefined : steps.get(findingKey(componentId, a.vulnerabilityId));
+          return step && step.group !== "fixable" && step.fixedIn ? { ...a, noFix: step.fixedIn } : a;
+        }),
+        minimumVersion: main?.minimumVersion ?? null,
+        resolvedByMinimum: main ? plan.resolvedByMinimum : 0,
+        recommendedVersion: main?.recommendedVersion ?? null,
+        status: main?.status ?? "no_fix",
+        checks: main?.checks ?? [],
+        targets,
+        ...(own?.place === "os" ? { fromDistribution: true } : {}),
+        ...(own?.tool ? { tool: own.tool } : {}),
       };
     });
 
@@ -579,7 +641,7 @@ export class FixAdvisorService {
    */
   private async verify(
     instanceId: string,
-    plans: readonly PackagePlan[],
+    candidates: readonly WalkStart[],
   ): Promise<{
     verification: FixRecommendationReport["verification"];
     walks: Map<string, ReturnType<typeof walkCandidate>>;
@@ -598,18 +660,18 @@ export class FixAdvisorService {
       };
     }
 
-    const candidates = plans.filter((p) => p.minimumVersion !== null && p.purl !== null);
     const checked = candidates.slice(0, MAX_VERIFIED_PACKAGES);
     const suppressed = await this.suppressedAdvisories(instanceId);
     const answers = new Map<string, CandidateFinding[]>();
     let failure: string | null = null;
 
+    const byKey = new Map(checked.map((p) => [p.key, p]));
     // Each round asks about every version the walks will need next.
-    const targets = new Map<string, string>(checked.map((p) => [p.key, p.minimumVersion!]));
+    const targets = new Map<string, string>(checked.map((p) => [p.key, p.start]));
     for (let round = 0; round < MAX_ROUNDS && targets.size > 0 && failure === null; round++) {
       const wanted = [...targets].map(([key, version]) => {
-        const plan = checked.find((p) => p.key === key)!;
-        return { plan, version, purl: withVersion(plan.purl!, version) };
+        const plan = byKey.get(key)!;
+        return { plan, version, purl: withVersion(plan.purl, version) };
       });
       const result = await this.lookup(
         wanted.filter((w) => w.purl !== null).map((w) => ({ ...w, purl: w.purl! })),
@@ -625,9 +687,9 @@ export class FixAdvisorService {
       targets.clear();
       for (const { plan } of wanted) {
         const walk = walkCandidate(
-          plan.minimumVersion!,
+          plan.start,
           (version) => {
-            const purl = withVersion(plan.purl!, version);
+            const purl = withVersion(plan.purl, version);
             const found = purl === null ? undefined : answers.get(purl);
             return found?.filter((f) => !suppressed.has(f.vulnerabilityId));
           },
@@ -666,7 +728,8 @@ export class FixAdvisorService {
    * come back `checked: false`.
    */
   async walkMany(
-    packages: ReadonlyArray<{ key: string; name: string; ecosystem: string; purl: string; start: string }>,
+    packages: readonly WalkStart[],
+    ignore: ReadonlySet<string> = NOTHING,
   ): Promise<Map<string, { version: string; checked: boolean }>> {
     const out = new Map<string, { version: string; checked: boolean }>();
     for (const p of packages) out.set(p.key, { version: p.start, checked: false });
@@ -674,12 +737,13 @@ export class FixAdvisorService {
     if (watermark === null || packages.length === 0) return out;
 
     const answers = new Map<string, CandidateFinding[]>();
+    const byKey = new Map(packages.map((p) => [p.key, p]));
     let targets = new Map(packages.map((p) => [p.key, p.start]));
     for (let round = 0; round < MAX_ROUNDS && targets.size > 0; round++) {
       const wanted = [...targets].flatMap(([key, version]) => {
-        const p = packages.find((x) => x.key === key)!;
+        const p = byKey.get(key)!;
         const purl = withVersion(p.purl, version);
-        return purl ? [{ plan: { key, name: p.name, ecosystem: p.ecosystem } as PackagePlan, version, purl }] : [];
+        return purl ? [{ plan: p, version, purl }] : [];
       });
       const result = await this.lookup(wanted, watermark);
       const known = answers.size;
@@ -691,7 +755,7 @@ export class FixAdvisorService {
           p.start,
           (version) => {
             const purl = withVersion(p.purl, version);
-            return purl === null ? undefined : answers.get(purl);
+            return purl === null ? undefined : answers.get(purl)?.filter((f) => !ignore.has(f.vulnerabilityId));
           },
           MAX_ROUNDS,
         );
@@ -714,11 +778,12 @@ export class FixAdvisorService {
    */
   async walkSoon(
     packages: readonly WalkStart[],
+    ignore: ReadonlySet<string> = NOTHING,
   ): Promise<{ versions: Map<string, { version: string; checked: boolean }>; checking: boolean }> {
     if (packages.length === 0) return { versions: new Map(), checking: false };
-    const key = packages.map((p) => `${p.purl} ${p.start}`).sort().join("\n");
+    const key = [...packages.map((p) => `${p.purl} ${p.start}`).sort(), ...[...ignore].sort()].join("\n");
     if (!this.running.has(key) && (this.finished.get(key) ?? 0) <= Date.now()) {
-      const check = this.walkMany(packages)
+      const check = this.walkMany(packages, ignore)
         .then(
           () => undefined,
           (err: unknown) => this.deps.logger.warn({ err, packages: packages.length }, "could not check recommended versions"),
@@ -735,8 +800,15 @@ export class FixAdvisorService {
       // When everything is stored the check is a few queries, and one complete answer beats two.
       await Promise.race([check, new Promise((resolve) => setTimeout(resolve, CHECK_GRACE_MS).unref())]);
     }
-    const { versions, current } = await this.walkStored(packages);
+    const { versions, current } = await this.walkStored(packages, ignore);
     return { versions, checking: this.running.has(key) && !current };
+  }
+
+  /** `walkSoon` for one project: a risk accepted for the whole project does not push a version further. */
+  async walkForProject(instanceId: string, packages: readonly WalkStart[], cachedOnly = false): Promise<{ versions: Map<string, { version: string; checked: boolean }>; checking: boolean }> {
+    if (packages.length === 0) return { versions: new Map(), checking: false };
+    const ignore = await this.suppressedAdvisories(instanceId);
+    return cachedOnly ? { versions: (await this.walkStored(packages, ignore)).versions, checking: false } : this.walkSoon(packages, ignore);
   }
 
   /**
@@ -752,6 +824,7 @@ export class FixAdvisorService {
   /** `current`: every package was checked, against the database last seen in use. */
   private async walkStored(
     packages: readonly WalkStart[],
+    ignore: ReadonlySet<string> = NOTHING,
   ): Promise<{ versions: Map<string, { version: string; checked: boolean }>; current: boolean }> {
     const out = new Map<string, { version: string; checked: boolean }>();
     for (const p of packages) out.set(p.key, { version: p.start, checked: false });
@@ -759,10 +832,11 @@ export class FixAdvisorService {
     let sameDatabase = this.lastWatermark !== null;
     const provider = await this.deps.provider();
     const answers = new Map<string, CandidateFinding[]>();
+    const byKey = new Map(packages.map((p) => [p.key, p]));
     let targets = new Map(packages.map((p) => [p.key, p.start]));
     for (let round = 0; round < MAX_ROUNDS && targets.size > 0; round++) {
       const purls = [...new Set([...targets].flatMap(([key, version]) => {
-        const p = packages.find((x) => x.key === key)!;
+        const p = byKey.get(key)!;
         const purl = withVersion(p.purl, version);
         return purl && !answers.has(purl) ? [purl] : [];
       }))];
@@ -783,7 +857,7 @@ export class FixAdvisorService {
           p.start,
           (version) => {
             const purl = withVersion(p.purl, version);
-            return purl === null ? undefined : answers.get(purl);
+            return purl === null ? undefined : answers.get(purl)?.filter((f) => !ignore.has(f.vulnerabilityId));
           },
           MAX_ROUNDS,
         );
@@ -860,7 +934,7 @@ export class FixAdvisorService {
    * could not check are reported as unverified.
    */
   private async lookup(
-    wanted: ReadonlyArray<{ plan: PackagePlan; version: string; purl: string }>,
+    wanted: ReadonlyArray<{ plan: Pick<PackagePlan, "key" | "name" | "ecosystem">; version: string; purl: string }>,
     watermark: Date,
   ): Promise<{ answers: Map<string, CandidateFinding[]>; failure: string | null }> {
     const answers = new Map<string, CandidateFinding[]>();
@@ -889,7 +963,7 @@ export class FixAdvisorService {
   }
 
   private async askScanner(
-    missing: ReadonlyArray<{ plan: PackagePlan; version: string; purl: string }>,
+    missing: ReadonlyArray<{ plan: Pick<PackagePlan, "key" | "name" | "ecosystem">; version: string; purl: string }>,
     answers: Map<string, CandidateFinding[]>,
     provider: string,
     watermark: Date,

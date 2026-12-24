@@ -43,6 +43,24 @@ them to the same build. Off after the upgrade; switch it on in Admin → Integra
   `git@` and `ssh://` repository addresses are understood.
 - Two uploads for the same project at the same moment no longer fail now and then with an error 500.
 
+**Vulnerabilities say what to do.** A project's vulnerabilities are now shown by package, with one row for each thing
+to decide. The list with every finding is one click away. No count or severity changes.
+
+- "Won't fix" now says who: "Ubuntu will not fix". It is the decision of the image's distribution, also when NVD names a fixed
+  version of the original project. Each row says what can be done instead.
+- A version in another major version has the badge **Major upgrade**, in the project's lists, Recommendations, the
+  management report and its PDF, and emails. It replaces "newer release line".
+- The table, the action plan and Recommendations name the same version: the nearest one for this project and each installed
+  version. Before, the action plan named one version for the whole environment, which could be higher. The package page still does, and says so.
+- The action plan parts "No fix yet" into KEVs without a fix, **Needs a decision** and waiting for a fix. Packages inside the image's
+  own npm are a step of their own.
+- **New project status "KEV without a fix"**, after "Fix now". Some projects move to it from "Fix soon", "No recent build" or "Nothing to do".
+- A risk can be accepted for a whole row at once, for that project and those versions only.
+- The Vulnerabilities page has a ready-made view **Needs a decision**. "No fix yet" shows only what can still get a fix by waiting.
+- Exports of findings have two new columns at the end, "Major upgrade" and "What to do".
+- API: only additions. New status value `kev-without-fix`, new action plan kinds `kev-no-fix` and `decision`, new filter `nextStep`
+  on `GET /vulnerabilities`, and new addresses for the table by package and for accepting several risks at once.
+
 ## 0.15.0 - 2026-12-23
 
 **Before upgrading.** The database moves from PostgreSQL 16 to 19. The upgrade scripts do it by themselves:

@@ -47,6 +47,15 @@ const UPGRADE_TO = new RegExp(
  * paid releases.
  */
 export function fixFromText(text: string | null, installed: string | null): string | null {
+  return namedInText(text, installed, (line, own) => line === own);
+}
+
+/** The same for another major version: worth a mention in the details, never offered as the fix. */
+export function otherLineFromText(text: string | null, installed: string | null): string | null {
+  return namedInText(text, installed, (line, own) => line !== own);
+}
+
+function namedInText(text: string | null, installed: string | null, wanted: (line: string | undefined, own: string) => boolean): string | null {
   if (!text || !installed) return null;
   const major = /^v?(\d+)\./.exec(installed.trim())?.[1];
   if (!major) return null;
@@ -55,7 +64,7 @@ export function fixFromText(text: string | null, installed: string | null): stri
     const around = text.slice(m.index, m.index + m[0].length + 80);
     if (/enterprise|commercial/i.test(around)) continue;
     for (const v of m[1]!.match(new RegExp(VERSION, "g")) ?? []) {
-      if (/^v?(\d+)\./.exec(v)?.[1] === major && compareVersions(v, installed) > 0) found.push(v.replace(/^v/, ""));
+      if (wanted(/^v?(\d+)\./.exec(v)?.[1], major) && compareVersions(v, installed) > 0) found.push(v.replace(/^v/, ""));
     }
   }
   return upgradeFixes(found, installed)[0] ?? null;

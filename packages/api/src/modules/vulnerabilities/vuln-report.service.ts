@@ -14,11 +14,14 @@ import {
   type VulnFilterState,
   type VulnScopeTotals,
   type VulnSeverity,
+  type FindingSourceDetail,
+  type FixState,
 } from "@sbom/shared";
 import type { ProjectRepositoryRef } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { sourceCoverage } from "../source/coverage.js";
 import { REPOSITORIES, rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { fixOf, looseFinding, looseSteps } from "./package-rows.js";
 import {
   instanceScopePredicate,
   NOT_SUPPRESSED,
@@ -677,10 +680,14 @@ export class VulnReportService {
         project_list: string[] | null;
         fix_available: boolean;
         fix_versions: string[] | null;
+        purl: string | null;
+        fixes: Array<{ id: string; state: FixState; versions: string[]; sources: FindingSourceDetail[] | null; kev: boolean }>;
       }>
     >(sql`
       SELECT
-        c.id AS component_id, c.name, c.version, c.ecosystem,
+        c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
+        jsonb_agg(DISTINCT jsonb_build_object('id', v.id, 'state', cv.fix_state, 'versions', coalesce(cv.fix_versions, '{}'), 'kev', v.known_exploited,
+          'sources', CASE WHEN cv.fix_state = 'wont-fix' THEN cv.source_details END)) AS fixes,
         ${SCOPE_GROUP_EXPR} = 'os' AS base_image,
         count(DISTINCT v.id)::int AS findings,
         count(DISTINCT v.id) FILTER (WHERE cv.severity = 'critical')::int AS critical,
@@ -703,7 +710,7 @@ export class VulnReportService {
         AND ${scopePredicate(rankedScope)}
         AND ${severityBucketPredicate(filter.severities)}
         AND ${NOT_SUPPRESSED}
-      GROUP BY c.id, c.name, c.version, c.ecosystem, c.kind
+      GROUP BY c.id, c.name, c.version, c.ecosystem, c.kind, c.purl
       ORDER BY findings DESC, critical DESC, projects DESC, lower(c.name) ASC
       LIMIT ${limit}
     `);
@@ -722,6 +729,7 @@ export class VulnReportService {
       projects: Number(row.projects),
       fixAvailable: row.fix_available === true,
       fixVersions: [...(row.fix_versions ?? [])].sort(compareVersions).slice(0, 5),
+      ...nearestOfPackage(row),
     }));
   }
 
@@ -780,6 +788,24 @@ export class VulnReportService {
       high: Number(row.high),
     }));
   }
+}
+
+/** The version that clears every advisory on one package version, as a project's own table works it out. */
+function nearestOfPackage(row: {
+  component_id: number | string; name: string; version: string | null; ecosystem: string; purl: string | null; base_image: boolean;
+  fixes: Array<{ id: string; state: FixState; versions: string[]; sources: FindingSourceDetail[] | null; kev: boolean }>;
+}): Pick<TopVulnerablePackage, "nearestFix" | "majorUpgrade" | "noFix"> {
+  const { groups, steps } = looseSteps(
+    row.fixes.map((f) =>
+      looseFinding({
+        componentId: Number(row.component_id), name: row.name, version: row.version, ecosystem: row.ecosystem, purl: row.purl,
+        side: row.base_image ? "os" : "app", vulnerabilityId: f.id, fixState: f.state, fixVersions: f.versions, sources: f.sources ?? [], knownExploited: f.kev,
+      }),
+    ),
+    null,
+  );
+  const { versions, majorUpgrade, noFix } = fixOf(groups, steps);
+  return { nearestFix: versions[versions.length - 1] ?? null, majorUpgrade, noFix };
 }
 
 interface TeamsAndRepositories {

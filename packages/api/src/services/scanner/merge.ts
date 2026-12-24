@@ -162,6 +162,7 @@ function mergeGroup(group: ParsedFinding[], id: string): ParsedFinding {
         advisoryId: f.vulnerabilityId,
         severity: f.severity,
         fixState: f.fixState,
+        ...(f.fixReason ? { fixReason: f.fixReason } : {}),
         fixVersions: f.fixVersions,
         affectedRange: f.affectedRange,
       }),

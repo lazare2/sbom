@@ -301,7 +301,7 @@ Access is given by project and covers every environment it runs in: see [access]
 | `GET /analytics/report` | The team detail report as JSON (`?periodDays=7\|30\|90\|365`, plus the vulnerability filter) |
 | `GET /analytics/report.pdf` | The same report as a PDF, curl-able and date-stamped. Accepts the same filter, and prints it |
 | `GET /vuln-status` | Whether scanning is enabled, database age, sweep coverage. Readable when disabled |
-| `GET /vulnerabilities` | Estate-wide advisory search - "who is affected by CVE-X". 409 when disabled |
+| `GET /vulnerabilities` | Estate-wide advisory search - "who is affected by CVE-X". `nextStep=fixable\|decision\|waiting` filters by what can be done. 409 when disabled |
 | `GET /vulnerabilities/:id` | One advisory's blast radius: projects and the packages carrying it |
 | `GET /projects/:id/environments/:environment/vulnerabilities` | Findings for a project's current build, with the app/runtime-image split |
 | `GET /projects/:id/environments/:environment/vulnerabilities/recommendations` | One upgrade target per vulnerable package (`scope=all\|app\|os`, `verify=true\|false`) |
@@ -821,11 +821,14 @@ Do not edit this part by hand.
 | `GET /packages/check` | Is this version safe to add? Puts one package version to the scanner. | signed in |
 | `GET /packages/recommendation` | The recommended version of a package in the selected environment - the same one every action plan names. | signed in |
 | `GET /projects/:id/environments/:environment/vulnerabilities` | Findings for one project in one environment, split into its own dependencies and the runtime image. | signed in |
+| `GET /projects/:id/environments/:environment/vulnerabilities/by-package` | The current build's findings by package, with the version that clears them and what to do. | signed in |
 | `GET /projects/:id/environments/:environment/vulnerabilities/recommendations` | Which version to upgrade each vulnerable package to, for the current build. | signed in |
 | `GET /scans/:id/vulnerabilities` | Findings for one build. | signed in |
+| `GET /scans/:id/vulnerabilities/by-package` | One build's findings by package, with the version that clears them and what to do. | signed in |
 | `GET /vuln-status` | Whether scanning is on, which provider is active, how fresh its data is, and which severities tables show. | signed in |
 | `GET /vulnerabilities` | Advisories affecting the estate, filterable by severity and scope. | signed in |
 | `GET /vulnerabilities/:vulnerabilityId` | One advisory, and everywhere it lands. | signed in |
 | `GET /vulnerabilities/affected-projects` | The advisory search as one row per advisory and project - every project that has a given CVE. | signed in |
 | `POST /projects/:id/accepted-risks` | Accept a risk on one project, in every environment: for its squad leads, its tribe managers and administrators. | signed in |
+| `POST /projects/:id/accepted-risks/batch` | Accept several findings of one project at once: all of them, or none. | signed in |
 <!-- routes:end -->

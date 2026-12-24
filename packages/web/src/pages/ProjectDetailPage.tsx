@@ -31,6 +31,7 @@ import { DiffView, PackageLink } from "../components/DiffView.tsx";
 import { LastSeen } from "../components/LastSeen.tsx";
 import { ComponentLocationCell } from "../components/ComponentLocationCell.tsx";
 import { buildDetails, ProjectSourceField, SourceNotes, SourceText, SourceTextField } from "../components/SourcePackages.tsx";
+import { useProjectSource } from "../lib/source.ts";
 import { ExportMenu } from "../components/ExportMenu.tsx";
 import { PlatformChips } from "../components/Platform.tsx";
 import { ProjectFormModal } from "./admin/ProjectFormModal.tsx";
@@ -39,19 +40,11 @@ import { RepositoryStateBadge } from "../components/RepositoryFinder.tsx";
 import { UploadSbomModal } from "./UploadSbomModal.tsx";
 import { useDeleteScan } from "../lib/mutations.ts";
 import { DeleteScanModal } from "../components/DeleteScanModal.tsx";
-import {
-  BreakdownTiles,
-  DEFAULT_FINDINGS_FILTERS,
-  FindingsCard,
-  FindingsTable,
-  findingsParams,
-  useFindingsSort,
-  type FindingsFilters,
-} from "../components/Findings.tsx";
+import { BuildFindings, useFindingsFilters } from "../components/Findings.tsx";
 import { ScanningDisabledNotice, useShownSeverities } from "../components/Severity.tsx";
 import { EXPORT_SIDE, SideCells, SideGroups, SideHeads, VulnerabilitiesPart, type SideFigures } from "../components/VulnerabilitySides.tsx";
 import { FixRecommendationsCard } from "../components/FixRecommendations.tsx";
-import { useActionPlan, useProjectVulnerabilities, useModules, useVulnStatus } from "../lib/queries.ts";
+import { useActionPlan, useModules, useVulnStatus } from "../lib/queries.ts";
 import {
   Badge,
   Button,
@@ -838,14 +831,8 @@ function VulnerabilitiesTab({
   view: (typeof VULN_VIEWS)[number];
   onViewChange: (view: (typeof VULN_VIEWS)[number]) => void;
 }) {
-  const [filters, setFilters] = useState<FindingsFilters>(DEFAULT_FINDINGS_FILTERS);
-  const params = useMemo(() => findingsParams(filters), [filters]);
-  const findingsSort = useFindingsSort(filters, (patch) => setFilters((f) => ({ ...f, ...patch })));
-  const { data, isLoading, isFetching, error, refetch } = useProjectVulnerabilities(
-    projectId,
-    params,
-    enabled,
-  );
+  const { filters, onChange } = useFindingsFilters();
+  const source = useProjectSource(projectId);
 
   // Before the early return: every hook runs on every render, or React stops with error 310 when
   // the scanning switch turns on after the first render (opening this tab from a link).
@@ -890,7 +877,7 @@ function VulnerabilitiesTab({
         <FixRecommendationsCard
           projectId={projectId}
           scope={filters.scope}
-          onScopeChange={(scope) => setFilters((prev) => ({ ...prev, scope, page: 1 }))}
+          onScopeChange={(scope) => onChange({ scope })}
         />
       </>
     );
@@ -899,25 +886,15 @@ function VulnerabilitiesTab({
   return (
     <>
       {viewSwitch}
-      {error ? <ErrorBanner error={error} onRetry={() => void refetch()} /> : null}
-      <FindingsCard
+      <BuildFindings
         title="Vulnerabilities in the current build"
         hint="Matched against the installed vulnerability database. Application dependencies and runtime-image packages are counted separately - the runtime image usually contributes far more findings, and it is fixed by a rebuild rather than a dependency change."
-        filters={filters}
-        onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
-        exportFrom={{ path: projectApi(projectId, "/vulnerabilities"), filename: "findings" }}
-      >
-        {data ? <BreakdownTiles breakdown={data.breakdown} /> : null}
-        <FindingsTable
-          sort={findingsSort}
-          data={data}
-          isLoading={isLoading}
-          isFetching={isFetching}
-          projectId={projectId}
-          canAcceptRisk={plan.data?.canAcceptRisk === true}
-          onPageChange={(page) => setFilters((prev) => ({ ...prev, page }))}
-        />
-      </FindingsCard>
+        path={projectApi(projectId, "/vulnerabilities")}
+        filename="findings"
+        projectId={projectId}
+        canAcceptRisk={plan.data?.canAcceptRisk === true}
+        source={source.data?.scanId ? source.data.status : null}
+      />
     </>
   );
 }

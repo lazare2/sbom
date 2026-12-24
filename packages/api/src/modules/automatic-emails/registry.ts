@@ -130,7 +130,7 @@ function rows(columns: string[], lines: string[][]): string {
 
 function exploitedProjects(line: EmailExploitedLine): Rendered {
   const shown = line.projects.slice(0, MAX_PROJECTS);
-  const cells = shown.map((p) => [p.name, packageLabel({ name: p.packageName, version: p.version }), p.fix ?? "No fix yet"]);
+  const cells = shown.map((p) => [p.name, packageLabel({ name: p.packageName, version: p.version }), p.fix ? `${p.fix}${p.majorUpgrade ? " (Major upgrade)" : ""}` : (p.noFix ?? "No fix yet")]);
   const more = andMore(line.projects.length, shown.length);
   const columns = ["Project", "Package", "Upgrade to"];
   return {
@@ -380,7 +380,7 @@ export const BLOCKS: readonly BlockDefinition[] = [
             ]
           : [
               "Upgrade to the version shown and build again.",
-              "No fix yet: limit access to the service, or remove the package.",
+              "No version shown: limit access, replace the package, or accept the risk.",
               "Check the logs for signs of an attack.",
             ];
       const lines = steps.map((s, i) => `${i + 1}. ${s}`);

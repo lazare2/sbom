@@ -41,5 +41,6 @@ export * from "./schemas/module.js";
 export * from "./cvss.js";
 export * from "./schemas/developer.js";
 export * from "./support.js";
+export * from "./next-step.js";
 export * from "./advisory-id.js";
 export * from "./schemas/sign-in.js";

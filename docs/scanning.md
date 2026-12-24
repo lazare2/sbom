@@ -33,7 +33,7 @@ No single database is complete. CVE-2026-47892 against spring-webflux 6.2.0 show
   the 6.2 line as "last affected 6.2.19" because the 6.2.20 fix is an *Enterprise
   support only* Spring release that never reached Maven Central.
 - **Trivy and OSV** both report the open-source fix on the next release line, **7.0.9**.
-- The merged finding says "fixed in 7.0.9 · newer release line", and its hover text shows
+- The merged finding says "fixed in 7.0.9" with a **Major upgrade** badge, and its hover text shows
   what each scanner said.
 
 How it works:
@@ -61,7 +61,7 @@ How it works:
   sentences about paid releases. Operating system packages are left out of both: the distribution
   states the one fix for its release.
 - **"No fix yet", "fix unknown" and "won't fix" are three different answers** and are shown
-  as such. They used to render identically.
+  as such. They used to render identically. See [What to do about a finding](#what-to-do-about-a-finding).
 - **Run the ones that work.** A scanner that is switched on but cannot run (binary missing,
   database not downloaded, address not yet allowed through the firewall) is left out of
   the sweep, and the admin screen says why. The sweep's watermark is the moment the set of
@@ -696,16 +696,43 @@ count and ranking but never deleted** - a dashboard that only grows is one peopl
 reading, and a silently dropped finding is one nobody can audit later. They stay listed
 under Accepted risks with who accepted them and why.
 
+### What to do about a finding
+
+`packages/shared/src/next-step.ts` decides it once. The table by package, the flat list, the action plan,
+exports and emails all use it. Every finding is in exactly one of three groups:
+
+| Group | When |
+|---|---|
+| Can be fixed now | A fixed version exists. Major upgrades are included |
+| Needs a decision | It will not be fixed here, the distribution's support has ended, or it is a KEV without a known fix |
+| Waiting | No fix yet, or the scanners do not say |
+
+- **"Won't fix" is the distribution's answer, not the original project's.** NVD can name a fixed version that
+  the distribution never ships. How sure the words are depends on who said it: for Ubuntu, Grype is enough
+  ("Ubuntu will not fix"). For Debian only Trivy's `will_not_fix` is a refusal; otherwise the page says "Debian
+  plans no separate security update", because a fix may still come with a regular update.
+- The scanner's reason (`will_not_fix`, `end_of_life`, `fix_deferred`, `under_investigation`) is kept in
+  `source_details` as `fixReason`. Answers stored before 0.16.0 have none and get the softer words until the next check.
+- **End of support** comes from the list in `shared/support.ts`. A release that is not listed is never called ended.
+- **The version** is the nearest one that clears everything on that installed version, checked by the scanner
+  (`fix-target.ts`). It is worked out for each installed version: with 5.7.1 and 7.3.7 in one build, one goes to
+  5.7.3 and the other to 7.8.6. The table, the action plan and Recommendations always name the same one. The
+  package page speaks about the whole environment, so its version can be higher.
+- **Major upgrade** means the first number changes. It is not said below 1.0, where any update can break things.
+- Packages inside a tool the image brings (npm's own `tar`) are told by their folder, only when every place
+  they were found is in it. They are fixed by a newer image, or by removing the tool.
+- `needsDecision` in `scope.ts` is the same rule in SQL, for counts and searches over many projects. A test
+  compares the two.
+
 ### Fix recommendations
 
 Each finding carries its own *fixed in*, so a package with five advisories offers five
 versions. The **Recommendations** view on a project's Vulnerabilities tab turns
-those into one target per package (grouped by ecosystem and name, across every version
-the build ships):
+those into one row per package (grouped by ecosystem and name), with a target for each
+installed version:
 
-1. **Minimum** - for each advisory, the lowest fix above the installed version; the
-   target is the highest of those, and never below a version already shipped. Three
-   advisories fixed in 1.2, 2.3 and 1.8 give *at least 2.3*.
+1. **Minimum** - the lowest version that clears every advisory with a fix against that
+   installed version. Three advisories fixed in 1.2, 2.3 and 1.8 give *at least 2.3*.
 2. **Checked** - that version is put to the scanner as if it were a package (its purl
    with the version substituted, qualifiers such as `distro=` kept). If it is itself
    affected and a later fix exists, the next version is checked, up to five rounds. The

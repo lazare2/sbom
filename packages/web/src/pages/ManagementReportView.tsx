@@ -1,3 +1,4 @@
+import { MajorUpgradeBadge } from "../components/ScannerSources.tsx";
 import { projectHref, type ProjectRow } from "../lib/projectPaths.ts";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -450,6 +451,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                     </>
                   ) : null}
                   <Th align="right">Projects</Th>
+                  <Th>Fixed In</Th>
                 </tr>
               </thead>
               <tbody>
@@ -470,6 +472,16 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                       </>
                     ) : null}
                     <Td align="right" className="nums font-semibold">{formatNumber(r.projects)}</Td>
+                    <Td>
+                      {r.fixVersions.length > 0 ? (
+                        <span className="flex flex-col items-start gap-0.5">
+                          <Mono>{r.fixVersions.join(", ")}</Mono>
+                          {r.majorUpgrade ? <MajorUpgradeBadge /> : null}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-text-muted">{r.noFix ?? "No fix yet"}</span>
+                      )}
+                    </Td>
                   </Tr>
                 ))}
               </tbody>
@@ -513,7 +525,7 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                       <Mono>{r.packages.join(", ")}</Mono>
                     </Td>
                     <Td align="right" className="nums font-semibold">{formatNumber(r.projects)}</Td>
-                    <Td className="whitespace-nowrap">{r.fixAvailable ? "Yes" : <span className="text-text-faint">No</span>}</Td>
+                    <Td className="whitespace-nowrap">{r.fixAvailable ? "Yes" : r.needsDecision ? "Needs a decision" : <span className="text-text-faint">Not yet</span>}</Td>
                   </Tr>
                 ))}
               </tbody>

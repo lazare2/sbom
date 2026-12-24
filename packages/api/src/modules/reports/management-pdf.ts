@@ -388,7 +388,7 @@ function packages(ctx: Layout, report: ManagementReport): void {
         { header: "#", width: 0.05, value: (_r, i) => String(i + 1) },
         {
           header: "Package",
-          width: 0.30,
+          width: 0.24,
           value: (r) =>
             r.packages.length > 1 || r.packages[0] !== r.name ? `${r.name} (${r.packages.join(", ")})` : r.name,
         },
@@ -397,7 +397,7 @@ function packages(ctx: Layout, report: ManagementReport): void {
         { header: "Critical", width: 0.09, align: "right", value: (r) => fmt(r.critical) },
         { header: "High", width: 0.07, align: "right", value: (r) => fmt(r.high) },
         { header: "Projects", width: 0.1, align: "right", value: (r) => fmt(r.projects) },
-        { header: "Fixed in", width: 0.22, mono: true, value: (r) => r.fixVersions[0] ?? "no fix yet" },
+        { header: "Fixed in", width: 0.28, mono: true, value: (r) => (r.fixVersions.length === 0 ? (r.noFix ?? "No fix yet") : r.majorUpgrade ? `${r.fixVersions[r.fixVersions.length - 1]} (Major upgrade)` : r.fixVersions.join(", ")) },
       ],
       report.topPackages,
     );
@@ -414,7 +414,7 @@ function packages(ctx: Layout, report: ManagementReport): void {
         { header: "KEV", width: 0.12, value: (r) => (r.exploited ? "KEV" : "-") },
         { header: "Package", width: 0.29, mono: true, value: (r) => r.packages.join(", ") },
         { header: "Projects", width: 0.1, align: "right", value: (r) => fmt(r.projects) },
-        { header: "Fix", width: 0.14, value: (r) => (r.fixAvailable ? "Available" : "Not yet") },
+        { header: "Fix", width: 0.14, value: (r) => (r.fixAvailable ? "Available" : r.needsDecision ? "Needs a decision" : "Not yet") },
       ],
       report.topVulnerabilities,
     );

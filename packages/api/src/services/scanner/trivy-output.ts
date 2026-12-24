@@ -1,4 +1,4 @@
-import type { FixState, VulnSeverity } from "@sbom/shared";
+import { fixReasons, type FixReason, type FixState, type VulnSeverity } from "@sbom/shared";
 import { toSeverity, type ParsedFinding, type ScannablePackage } from "./grype-output.js";
 import { upgradeFixes } from "./versions.js";
 
@@ -60,7 +60,7 @@ interface ParsedPurl {
   qualifiers: Record<string, string>;
 }
 
-function parsePurl(purl: string | null): ParsedPurl | null {
+export function parsePurl(purl: string | null): ParsedPurl | null {
   if (!purl || !purl.startsWith("pkg:")) return null;
   const withoutScheme = purl.slice(4);
   const type = withoutScheme.split("/")[0]?.toLowerCase() ?? "";
@@ -189,6 +189,12 @@ export function buildTrivyDocuments(packages: readonly ScannablePackage[]): Triv
   if (language.length > 0) doc("language", language, null);
   for (const group of byDistro.values()) doc(`${group.family} ${group.version}`, group.packages, group);
   return documents;
+}
+
+/** Trivy's `Status` where it says why there is no fix. */
+function reasonOf(status: unknown): { fixReason?: FixReason } {
+  const reason = fixReasons.find((r) => typeof status === "string" && status.toLowerCase() === r);
+  return reason ? { fixReason: reason } : {};
 }
 
 /** Trivy's `Status`, onto the fix states the platform uses. */
@@ -321,6 +327,7 @@ export function parseTrivyReport(
         namespace: str(v.DataSource?.ID, 128),
         urls: strings(v.References, 24),
         fixState: trivyFixState(v.Status, fixVersions),
+        ...reasonOf(v.Status),
         fixVersions,
         matchType: null,
         source: "trivy",

@@ -1,6 +1,6 @@
-import type { FindingSourceDetail, FixState, VulnScanner } from "@sbom/shared";
-import { VULN_SCANNER_LABELS } from "@sbom/shared";
-import { Mono } from "./ui.tsx";
+import type { FindingSourceDetail, FindingStep, FixState, VulnScanner } from "@sbom/shared";
+import { isMajorUpgrade, osPackageEcosystems, VULN_SCANNER_LABELS } from "@sbom/shared";
+import { Badge, Mono } from "./ui.tsx";
 
 /**
  * Which scanners reported a finding, and what each said about fixing it.
@@ -20,21 +20,35 @@ export function FoundBy({ scanners }: { scanners: readonly VulnScanner[] }) {
   );
 }
 
-/** The leading number of a version, for telling a patch from a move to another release line. */
-function major(version: string): string | null {
-  return /^\D*?(\d+)/.exec(version)?.[1] ?? null;
+/** The fix is in another major version: a real answer, and a migration rather than a patch. */
+export function MajorUpgradeBadge() {
+  return (
+    <Badge tone="warn" title="The nearest fix is in another major version. Check for breaking changes and test.">
+      Major upgrade
+    </Badge>
+  );
 }
 
-function describeSource(s: FindingSourceDetail): string {
+const REASONS: Record<NonNullable<FindingSourceDetail["fixReason"]>, string> = {
+  will_not_fix: "won't be fixed",
+  end_of_life: "no longer maintained",
+  fix_deferred: "fix postponed",
+  under_investigation: "still being looked into",
+};
+
+/** What one scanner said, in one line. */
+export function describeSource(s: FindingSourceDetail): string {
   const fix =
     s.fixVersions.length > 0
       ? `fixed in ${s.fixVersions.join(", ")}`
+      : s.fixReason
+        ? REASONS[s.fixReason]
       : s.fixState === "wont-fix"
         ? "won't be fixed"
         : s.fixState === "not-fixed"
           ? "no fix"
           : "fix unknown";
-  const range = s.affectedRange ? ` (affects ${s.affectedRange})` : "";
+  const range = s.affectedRange && s.affectedRange !== "none" ? ` (affects ${s.affectedRange})` : "";
   const id = ` as ${s.advisoryId}`;
   return `${VULN_SCANNER_LABELS[s.scanner]}: ${fix}${range}${id}`;
 }
@@ -47,7 +61,8 @@ function describeSource(s: FindingSourceDetail): string {
  * information at all (*unknown*) has not said either way - worth a look elsewhere; and *won't
  * fix* is a vendor decision. They used to render identically as "no fix yet".
  *
- * A fix on a different major version is labelled as such: for spring-webflux 6.2.0 the only
+ * With `step` (a finding of one build) the words are the ones of the table by package: "Ubuntu will
+ * not fix". A fix on a different major version is labelled as such: for spring-webflux 6.2.0 the only
  * open-source fix is 7.0.9, which is a real answer and also a migration, not a patch.
  */
 export function FixCell({
@@ -55,7 +70,12 @@ export function FixCell({
   fixVersions,
   installed,
   sources,
+  step,
+  ecosystem,
 }: {
+  step?: FindingStep;
+  /** Where there is no `step`: a distribution's versions are never "major". */
+  ecosystem?: string;
   fixState: FixState;
   fixVersions: readonly string[];
   installed: string | null;
@@ -67,19 +87,27 @@ export function FixCell({
 
   if (fixVersions.length > 0) {
     const first = fixVersions[0]!;
-    const laterLine = installed !== null && major(first) !== null && major(installed) !== null && major(first) !== major(installed);
+    const major = step ? step.majorUpgrade : !(osPackageEcosystems as readonly string[]).includes(ecosystem ?? "") && isMajorUpgrade(installed, first);
     return (
       <span className="flex flex-col gap-0.5" title={detail ?? fixVersions.join(", ")}>
+        {step?.fixedIn ? <span className="text-[11px] text-text-muted">{step.fixedIn}</span> : null}
         <Mono>{first}</Mono>
+        {major ? <MajorUpgradeBadge /> : null}
         {fromText ? (
           <span className="text-[10px] text-text-faint" title="No scanner states a fix. The advisory's description says to upgrade to this version.">
             from the description
           </span>
         ) : null}
-        {laterLine ? <span className="text-[10px] text-warn">newer release line</span> : null}
         {fixVersions.length > 1 ? (
           <span className="text-[10px] text-text-faint">or {fixVersions.slice(1, 3).join(", ")}</span>
         ) : null}
+      </span>
+    );
+  }
+  if (step?.fixedIn) {
+    return (
+      <span className={`text-xs ${step.group === "decision" ? "text-warn" : "text-text-faint"}`} title={detail ?? step.text}>
+        {step.fixedIn}
       </span>
     );
   }

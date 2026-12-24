@@ -1620,6 +1620,7 @@ export function Button({
   size = "md",
   form,
   title,
+  expanded,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -1634,6 +1635,8 @@ export function Button({
    */
   form?: string;
   title?: string;
+  /** For a button that opens something under itself. */
+  expanded?: boolean;
 }) {
   const base =
     "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50";
@@ -1651,6 +1654,7 @@ export function Button({
       type={type}
       form={form}
       title={title}
+      aria-expanded={expanded}
       onClick={onClick}
       disabled={disabled}
       className={`${base} ${sizes} ${variants}`}

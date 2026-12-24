@@ -48,7 +48,7 @@ export interface EmailExploitedLine {
   id: string;
   severity: string;
   summary: string | null;
-  projects: Array<{ name: string; packageName: string; version: string | null; fix: string | null }>;
+  projects: Array<{ name: string; packageName: string; version: string | null; fix: string | null; majorUpgrade?: boolean; noFix?: string }>;
 }
 
 export interface EmailPeriod {

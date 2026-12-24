@@ -1,4 +1,4 @@
-import { otherIds, shownId } from "@sbom/shared";
+import { FINDING_SHOW_LABELS, otherIds, shownId, stepInWords, type FindingShow } from "@sbom/shared";
 import { projectHref } from "../lib/projectPaths.ts";
 import { api } from "../lib/api.ts";
 import { AdvisoryId } from "../components/AdvisoryId.tsx";
@@ -62,12 +62,15 @@ import { LastSeen } from "../components/LastSeen.tsx";
 const SCOPES = ["all", "app", "os"] as const;
 
 
+const NEXT_STEPS = ["fixable", "decision", "waiting"] as const;
+
 const DEFAULTS = {
   q: "",
   // Every advisory by default: application libraries and the runtime image alike.
   scope: "all" as (typeof SCOPES)[number],
   severity: [] as VulnSeverity[],
   fixState: [] as Array<"fixed" | "not-fixed" | "unknown" | "wont-fix">,
+  nextStep: [] as Array<(typeof NEXT_STEPS)[number]>,
   knownExploited: false,
   currentOnly: true,
   project: [] as string[],
@@ -103,6 +106,7 @@ const urlSpec = {
     fixState: readBool(params, "fixable")
       ? (["fixed"] as Array<"fixed" | "not-fixed" | "unknown" | "wont-fix">)
       : readEnumList(params, "fixState", ["fixed", "not-fixed", "unknown", "wont-fix"] as const, []),
+    nextStep: readEnumList(params, "nextStep", NEXT_STEPS, []),
     knownExploited: readBool(params, "knownExploited"),
     // Defaults true, so the URL carries `currentOnly=false` when it is turned off.
     currentOnly: params.get("currentOnly") !== "false",
@@ -528,6 +532,8 @@ function ImpactTable({
                   width: 50,
                 },
                 { header: "Last Seen", value: (r) => exportDate(r.lastSeenAt), width: 18 },
+                { header: "Major upgrade", value: (r) => (r.packages.some((p) => p.step?.majorUpgrade) ? "yes" : "no"), width: 14 },
+                { header: "What to do", value: (r) => exportList([...new Set(r.packages.flatMap((p) => (p.step ? [stepInWords(p.step)] : [])))]), width: 60 },
               ]}
             />
           ) : undefined
@@ -598,6 +604,8 @@ function ImpactTable({
                           fixVersions={pkg.fixVersions}
                           installed={pkg.version}
                           sources={pkg.sources}
+                          {...(pkg.step ? { step: pkg.step } : {})}
+                          ecosystem={pkg.ecosystem}
                         />
                       ))}
                     </span>
@@ -635,6 +643,8 @@ const AFFECTED_PROJECT_COLUMNS: ExportColumn<AdvisoryProjectRow>[] = [
   { header: "Fix Available", value: (r) => (r.fixAvailable ? "yes" : "no"), width: 10 },
   { header: "Fixed In", value: (r) => exportList(r.fixVersions), width: 24 },
   { header: "Last Seen", value: (r) => exportDate(r.lastSeenAt), width: 18 },
+  { header: "Major upgrade", value: (r) => (r.majorUpgrade ? "yes" : "no"), width: 14 },
+  { header: "What to do", value: (r) => exportList(r.whatToDo), width: 60 },
 ];
 
 const ADVISORY_EXPORT_COLUMNS: ExportColumn<AdvisorySummary>[] = [
@@ -672,7 +682,7 @@ const URGENCY_WORDS: Record<Urgency, string> = {
   now: "Fix now",
   soon: "Fix soon",
   later: "When convenient",
-  none: "No fix yet: nothing to do but watch it",
+  none: "No fix yet",
 };
 
 /**
@@ -718,6 +728,8 @@ function InPlainWords({
     );
   }
   const remote = advisory.exploitability.attackVector === "network";
+  const open = current.flatMap((a) => a.packages).filter((p) => p.fixState !== "fixed");
+  const needsDecision = open.some((p) => p.step?.group === "decision");
   const urgency = findingUrgency({
     fixable: advisory.fixAvailable,
     usedInAttacks: advisory.knownExploited,
@@ -733,16 +745,25 @@ function InPlainWords({
         ? `it is ${advisory.severity} and a fix is available.`
         : urgency === "later"
           ? `it is ${advisory.severity} severity; plan the upgrade with your next change.`
-          : "no fix has been published. It moves to the action plan as soon as one is.";
+          : advisory.knownExploited
+            ? "it is on the KEV list (used in real attacks), and no fix is known. Decide now."
+            : needsDecision
+              ? "waiting will not bring a fix for at least one of your packages."
+              : "no fix has been published. It moves up in the action plan as soon as one is.";
 
   const isOs = (p: { kind: string; ecosystem: string }) =>
     p.kind === "os" || p.kind === "runtime" || (osPackageEcosystems as readonly string[]).includes(p.ecosystem.toLowerCase());
   const packages = current.flatMap((a) => a.packages);
   const steps = new Set<string>();
+  const without = new Set<string>();
   for (const p of packages) {
-    if (p.fixState !== "fixed") continue;
+    if (p.fixState !== "fixed") {
+      // The same words as in the project's own table.
+      if (p.step) without.add(stepInWords(p.step));
+      continue;
+    }
     if (isOs(p)) steps.add("Move to a newer release of the runtime image and rebuild the application on it (docker build --pull). Do not upgrade its packages one by one.");
-    else steps.add(`Require ${p.name} ${p.fixVersions[0] ?? "(a fixed version)"} in the application${p.version ? ` (now ${p.version})` : ""}, then rebuild.`);
+    else steps.add(`Require ${p.name} ${p.fixVersions[0] ?? "(a fixed version)"} in the application${p.version ? ` (now ${p.version})` : ""}, then rebuild.${p.step?.majorUpgrade ? " Major upgrade: check for breaking changes and test." : ""}`);
   }
   const names = current.map((a) => a.projectName);
 
@@ -771,9 +792,9 @@ function InPlainWords({
           <dd className="mt-1 text-sm text-text-base">
             {current.length === 0 ? (
               "Nothing."
-            ) : steps.size > 0 ? (
+            ) : steps.size + without.size > 0 ? (
               <ul className="list-disc space-y-0.5 pl-4">
-                {[...steps].slice(0, 4).map((step) => (
+                {[...steps, ...without].slice(0, 4).map((step) => (
                   <li key={step}>{step}</li>
                 ))}
               </ul>
@@ -789,7 +810,9 @@ function InPlainWords({
               "Not urgent for us now."
             ) : (
               <>
-                <strong className={urgency === "now" ? "text-danger" : undefined}>{URGENCY_WORDS[urgency]}</strong>
+                <strong className={urgency === "now" || (urgency === "none" && advisory.knownExploited) ? "text-danger" : undefined}>
+                  {urgency !== "none" ? URGENCY_WORDS[urgency] : advisory.knownExploited ? "KEV without a fix" : needsDecision ? "Needs a decision" : URGENCY_WORDS.none}
+                </strong>
                 : {why}
               </>
             )}
@@ -970,6 +993,7 @@ function activeFilterCount(s: FilterState): number {
     s.scope !== "all",
     s.severity.length > 0,
     s.fixState.length > 0,
+    s.nextStep.length > 0,
     s.knownExploited,
     !s.currentOnly,
     s.project.length > 0,
@@ -1000,6 +1024,7 @@ function advisoryParams(s: FilterState): Record<string, unknown> {
     scope: s.scope,
     severity: s.severity,
     fixState: s.fixState,
+    nextStep: s.nextStep,
     knownExploited: s.knownExploited ? "true" : undefined,
     currentOnly: s.currentOnly ? undefined : "false",
     project: s.project,
@@ -1085,8 +1110,13 @@ const PRESET_VIEWS: FilterView[] = [
   },
   {
     name: "No fix yet",
-    title: "Critical and high with no fixed version anywhere yet: watch, or work around",
-    query: viewQuery({ ...DEFAULTS, severity: ["critical", "high"], fixState: ["not-fixed"] }),
+    title: "Critical and high that can only wait for a fix. What will not be fixed is under Needs a decision",
+    query: viewQuery({ ...DEFAULTS, severity: ["critical", "high"], nextStep: ["waiting"] }),
+  },
+  {
+    name: "Needs a decision",
+    title: "Will not be fixed here, support has ended, or a KEV without a known fix",
+    query: viewQuery({ ...DEFAULTS, nextStep: ["decision"] }),
   },
 ];
 
@@ -1143,6 +1173,7 @@ function AdvisoryFilters({
     ...one(!state.currentOnly, "currentOnly", "Builds", "Also older builds", { currentOnly: true }),
     ...list("Severity", "severity", state.severity, SEVERITY_LABEL),
     ...list("Fix", "fixState", state.fixState, (v) => FIX_STATE_LABELS[v as (typeof FIX_STATES)[number]] ?? v),
+    ...list("What to do", "nextStep", state.nextStep, (v) => FINDING_SHOW_LABELS[v as FindingShow]),
     ...list("Attack from", "attackVector", state.attackVector, attackVectorOptionLabel),
     ...one(state.noPrerequisites, "noPrerequisites", "Needs", "No sign-in or user action", { noPrerequisites: false }),
     ...cvssChips(state, set),

@@ -82,7 +82,7 @@ const plans = {
 };
 const LINKS = { "web-shop": "storefront/web-shop", "partner-site": "storefront/partner-site", "field-app": "mobile/field-app", "members-portal": "identity/members-portal", "mail-worker": "data/mail-worker", "news-feed": "data/news-feed", "stock-count": "platform/stock-count" };
 for (const [app, builds] of Object.entries(plans)) {
-  const known = (await call("GET", `/projects?environment=${environment.id}&search=${app}`)).items?.some((p) => p.name === app);
+  const known = (await call("GET", `/environments/${environment.id}/projects?pageSize=100&search=${app}`)).items?.some((p) => p.name === app);
   if (known) { console.log(`${app}: exists, left alone`); continue; }
   let first = true;
   for (const [n, options] of builds) {

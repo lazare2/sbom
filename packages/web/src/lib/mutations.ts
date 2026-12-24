@@ -1148,6 +1148,19 @@ export function useAcceptRisk(projectId: string) {
   });
 }
 
+/** Accepting everything a row of the table by package covers: all of it, or none. */
+export function useAcceptRisks(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: import("@sbom/shared").AcceptRisks) =>
+      api.post<{ accepted: number }>(`/projects/${encodeURIComponent(projectId)}/accepted-risks/batch`, body),
+    onSuccess: () => {
+      invalidateVulnerabilities(qc);
+      void qc.invalidateQueries({ queryKey: ["developer"] });
+    },
+  });
+}
+
 /** Changes the target dates. Every action plan and status follows at once. */
 export function useUpdateTargetDates() {
   const qc = useQueryClient();

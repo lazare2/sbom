@@ -200,10 +200,6 @@ export const queryKeys = {
     ["dashboard", "vulnerabilities", vulnFilter] as const,
   advisorySearch: (params: Record<string, unknown>) => ["vuln", "advisories", params] as const,
   advisoryImpact: (id: string) => ["vuln", "advisory", id] as const,
-  projectVulnerabilities: (id: string, params: Record<string, unknown>) =>
-    ["projects", id, "vulnerabilities", params] as const,
-  scanVulnerabilities: (id: string, params: Record<string, unknown>) =>
-    ["scans", id, "vulnerabilities", params] as const,
   fixRecommendations: (id: string, params: Record<string, unknown>) =>
     ["projects", id, "vulnerabilities", "recommendations", params] as const,
   squads: ["admin", "squads"] as const,
@@ -1374,30 +1370,42 @@ export function useAdvisoryImpact(vulnerabilityId: string | undefined) {
 
 export interface FindingsResponse extends Paginated<VulnerabilityFinding> {
   breakdown: VulnBreakdown;
+  /** Findings per filter above the table, for each side. Absent from an older server. */
+  shows?: import("@sbom/shared").PackageRowsReport["shows"];
 }
 
-export function useProjectVulnerabilities(
-  id: string | undefined,
-  params: Record<string, unknown>,
-  enabled = true,
-) {
+export interface PackageRowsResponse {
+  /** Null while the project has no build. */
+  report: import("@sbom/shared").PackageRowsReport | null;
+  breakdown: VulnBreakdown;
+}
+
+/** A build's findings by package. `path` is the findings address of a project or of one build. */
+export function usePackageRows(path: string, params: Record<string, unknown>, enabled = true) {
   return useQuery({
-    queryKey: queryKeys.projectVulnerabilities(id ?? "", params),
-    queryFn: () => api.get<FindingsResponse>(`${projectApi(id!, "/vulnerabilities")}${toQueryString(params)}`),
-    enabled: Boolean(id) && enabled,
+    queryKey: ["projects", "vulnerabilities", "by-package", path, params],
+    queryFn: () => api.get<PackageRowsResponse>(`${path}/by-package${toQueryString(params)}`),
+    enabled,
+    placeholderData: (previous) => previous,
+    refetchInterval: (query) => (query.state.data?.report?.checking ? CHECKING_REFRESH_MS : false),
+  });
+}
+
+/** The findings of one of its rows. */
+export function useRowFindings(path: string, params: Record<string, unknown>) {
+  return useQuery({
+    queryKey: ["projects", "vulnerabilities", "row", path, params],
+    queryFn: () => api.get<Paginated<VulnerabilityFinding>>(`${path}${toQueryString(params)}`),
     placeholderData: (previous) => previous,
   });
 }
 
-export function useScanVulnerabilities(
-  id: string | undefined,
-  params: Record<string, unknown>,
-  enabled = true,
-) {
+/** A build's findings one by one, from the same address. */
+export function useFindingsList(path: string, params: Record<string, unknown>, enabled = true) {
   return useQuery({
-    queryKey: queryKeys.scanVulnerabilities(id ?? "", params),
-    queryFn: () => api.get<FindingsResponse>(`/scans/${id}/vulnerabilities${toQueryString(params)}`),
-    enabled: Boolean(id) && enabled,
+    queryKey: ["projects", "vulnerabilities", "list", path, params],
+    queryFn: () => api.get<FindingsResponse>(`${path}${toQueryString(params)}`),
+    enabled,
     placeholderData: (previous) => previous,
   });
 }

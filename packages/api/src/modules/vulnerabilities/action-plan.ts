@@ -1,9 +1,13 @@
 import {
   EMPTY_SEVERITY_COUNTS,
   findingUrgency,
+  isMajorUpgrade,
   programFileEcosystems,
   targetFor,
   type ActionPlanItem,
+  type FindingStep,
+  type FixTarget,
+  type StepGroup,
   type TargetDates,
   type ProjectUrgencyCounts,
   type SeverityCounts,
@@ -19,9 +23,13 @@ import { compareVersions, normalizeVersion, planPackages, type FindingInput } fr
  * One line per thing to do, not per vulnerability:
  *
  *   - each application package with a fix: "upgrade lodash from 4.17.15 to 4.17.21", clearing
- *     every advisory against it at once (the version is the fix advisor's minimum);
+ *     every advisory against it at once (the version the vulnerability table names); a package
+ *     installed in two versions is one line with a version for each;
+ *   - packages inside a tool the image brings, such as npm's own tar: rebuild, or remove the tool;
  *   - the whole base image: one "rebuild on an up-to-date base image", because a base image is
  *     fixed by rebuilding, not by upgrading its packages one by one;
+ *   - KEVs without a known fix: one line, near the top;
+ *   - what will not be fixed here, or has no support any more: one line, "needs a decision";
  *   - what has no fix yet: one closing line, since there is nothing to do but wait.
  *
  * Every vulnerability lands in exactly one line, so the lines add up to the project's
@@ -48,6 +56,21 @@ export interface PlanFinding {
   pulledInBy: string[];
   /** When it was first seen in this project: the target-date clock starts here. */
   startedAt: string;
+  /** What the vulnerability table says about it. Absent only where a test leaves it out. */
+  step?: FindingStep;
+  /** The version its package goes to, as the table names it. */
+  target?: FixTarget;
+  /** The tool the image brings that contains it: "npm". */
+  tool?: string | null;
+  /** Only the project's lock file lists the package. */
+  lockFileOnly?: boolean;
+}
+
+/** `stepGroup` of the finding's step. */
+export function groupOf(f: PlanFinding): StepGroup {
+  if (f.step) return f.step.group;
+  if (f.fixState === "fixed") return "fixable";
+  return f.knownExploited || f.fixState === "wont-fix" ? "decision" : "waiting";
 }
 
 /** What the dates on the plan are measured against. */
@@ -88,11 +111,6 @@ export interface PlanContext {
   /** The base image's distribution, e.g. "Debian GNU/Linux 12 (bookworm)". */
   osPretty: string | null;
   imageRef: string | null;
-  /**
-   * The environment-wide recommended version per package (recommend.ts), so the action plan and
-   * the package page name the same version. Keyed `ecosystem:name`, lower case.
-   */
-  recommended?: ReadonlyMap<string, { version: string | null }>;
 }
 
 const URGENCY_RANK: Record<Urgency, number> = { now: 0, soon: 1, later: 2, none: 3 };
@@ -115,7 +133,7 @@ export function urgencyOf(f: PlanFinding): Urgency {
 export function urgencyCounts(findings: readonly PlanFinding[], timing?: PlanTiming): ProjectUrgencyCounts {
   const c: ProjectUrgencyCounts = {
     total: 0, now: 0, nowUsedInAttacks: 0, soon: 0, later: 0, none: 0, noneSerious: 0, late: 0, newSinceVisit: 0,
-    malicious: 0,
+    decision: 0, kevWithoutFix: 0, waitingSerious: 0, malicious: 0,
   };
   for (const f of findings) {
     if (timing) {
@@ -127,7 +145,12 @@ export function urgencyCounts(findings: readonly PlanFinding[], timing?: PlanTim
     const u = urgencyOf(f);
     c[u] += 1;
     if (u === "now" && f.knownExploited) c.nowUsedInAttacks += 1;
-    if (u === "none" && (f.severity === "critical" || f.severity === "high")) c.noneSerious += 1;
+    if (u !== "none") continue;
+    const serious = f.severity === "critical" || f.severity === "high";
+    if (serious) c.noneSerious += 1;
+    if (f.knownExploited) c.kevWithoutFix! += 1;
+    if (groupOf(f) === "decision") c.decision! += 1;
+    else if (serious) c.waitingSerious! += 1;
   }
   return c;
 }
@@ -220,7 +243,7 @@ export function buildActionPlan(
   const noFix: PlanFinding[] = findings.filter((f) => !fixable(f));
 
   // --- application packages: one upgrade each ---------------------------------------
-  const appFixable = findings.filter((f) => f.origin === "app" && fixable(f));
+  const appFixable = findings.filter((f) => f.origin === "app" && fixable(f) && !f.tool);
   const byPackage = new Map<string, PlanFinding[]>();
   for (const f of appFixable) {
     const key = `${f.ecosystem.toLowerCase()}:${f.name.toLowerCase()}`;
@@ -229,17 +252,22 @@ export function buildActionPlan(
     else byPackage.set(key, [f]);
   }
   for (const [key, rows] of byPackage) {
-    const plan = planPackages(rows.map(toFindingInput))[0];
     const first = rows[0]!;
-    const from = plan?.installedVersions[plan.installedVersions.length - 1] ?? first.version;
-    // The package page's version where there is one; this project's own minimum otherwise.
-    const to = context.recommended?.get(key)?.version ?? plan?.minimumVersion ?? null;
+    const versions = versionsOf(rows);
+    const { from, to } = versions[versions.length - 1]!;
     const urgency = mostUrgent(rows);
-    const size = changeSize(from, to);
+    const notes = versionNotes(versions);
+    const belowOne = versions.some((v) => v.target?.belowOne);
+    const major = versions.some((v) => isMajorUpgrade(v.from, v.to));
+    // Below 1.0 the numbers do not say how big a step is.
+    const size = major ? "major" : belowOne ? "unknown" : changeSize(from, to);
+    const several = versions.length > 1 && versions.every((v) => v.from && v.to);
     const pulledInBy = [...new Set(rows.flatMap((r) => r.pulledInBy))];
     const paths = [...new Set(rows.flatMap((r) => r.paths))];
     const where =
-      pulledInBy.length > 0
+      rows.every((r) => r.lockFileOnly)
+        ? "Listed in the project's lock file. Upgrade it, or the package that brings it in, and commit the new lock file."
+        : pulledInBy.length > 0
         ? `Brought in by ${pulledInBy.slice(0, 3).join(", ")}: upgrade that, or pin ${first.name} to ${to ?? "a fixed version"} in the application's dependency file.`
         : paths.length > 0
           ? `Found at ${paths.slice(0, 2).join(", ")}${paths.length > 2 ? ` and ${paths.length - 2} more` : ""}. Change the version in the application's dependency file, not in the running container.`
@@ -249,12 +277,12 @@ export function buildActionPlan(
     items.push({
       key: `upgrade:${key}`,
       kind: "upgrade",
-      title: to
+      title: several
+        ? `Require ${first.name} ${versions.map((v) => `${v.to} (now ${v.from})`).join(" and ")} in the application`
+        : to
         ? `Require ${first.name} ${to} in the application (now ${from ?? "?"})`
         : `Require a fixed version of ${first.name} in the application`,
-      reason: `Clears ${plural(rows.length, "vulnerability", "vulnerabilities")}: ${describeFindings(rows)}. The next build of the application picks up the new version; the running container is replaced, not patched.${
-        size === "major" ? " A major version: check the release notes for breaking changes." : ""
-      }`,
+      reason: `Clears ${plural(rows.length, "vulnerability", "vulnerabilities")}: ${describeFindings(rows)}. The next build of the application picks up the new version; the running container is replaced, not patched.${notes}`,
       urgency,
       priority: URGENCY_RANK[urgency] * 100_000 - rows.length,
       clears: rows.length,
@@ -268,6 +296,31 @@ export function buildActionPlan(
       packageEcosystem: first.ecosystem,
       ...(from ? { fromVersion: from } : {}),
       ...(to ? { toVersion: to } : {}),
+      ...(major ? { majorUpgrade: true } : {}),
+      ...(several ? { versions: versions.map((v) => ({ from: v.from!, to: v.to! })) } : {}),
+      vulnerabilityIds: [...new Set(rows.map((r) => r.vulnerabilityId))],
+      ...timingOf(rows, timing),
+    });
+  }
+
+  // --- inside a tool the image brings: rebuild, or remove the tool -----------------------
+  for (const tool of [...new Set(findings.filter(fixable).flatMap((f) => (f.tool ? [f.tool] : [])))].sort()) {
+    const rows = findings.filter((f) => f.tool === tool && fixable(f));
+    const urgency = mostUrgent(rows);
+    const names = [...new Set(rows.map((r) => r.name))];
+    items.push({
+      key: `image-tool:${tool}`,
+      kind: "base-image",
+      title: `Rebuild on the newest image, or remove ${tool} from the final image`,
+      reason: `Clears ${plural(rows.length, "vulnerability", "vulnerabilities")} in ${listed(names)}: ${describeFindings(rows)}. The image brings its own ${tool}, which contains ${names.length === 1 ? "it" : "them"}; the application's own dependencies are not affected. The newest image may still contain the old version.`,
+      urgency,
+      priority: URGENCY_RANK[urgency] * 100_000 - rows.length,
+      clears: rows.length,
+      counts: countsOf(rows),
+      usedInAttacks: rows.filter((r) => r.knownExploited).length,
+      remote: rows.filter(isRemote).length,
+      size: "rebuild",
+      where: `The Dockerfile of the application${context.imageRef ? ` (built as ${context.imageRef})` : ""}.`,
       vulnerabilityIds: [...new Set(rows.map((r) => r.vulnerabilityId))],
       ...timingOf(rows, timing),
     });
@@ -301,26 +354,86 @@ export function buildActionPlan(
     });
   }
 
-  // --- no fix yet: one closing line ---------------------------------------------------
-  if (noFix.length > 0) {
-    const packages = [...new Set(noFix.map((f) => f.name))];
+  // --- no fix: a KEV first, then what needs a decision, then what can only be waited for ---
+  const without = (key: "kev-no-fix" | "decision" | "no-fix", rows: PlanFinding[], priority: number, title: string, reason: string) => {
+    if (rows.length === 0) return;
     items.push({
-      key: "no-fix",
-      kind: "no-fix",
-      title: `No fix yet for ${plural(noFix.length, "vulnerability", "vulnerabilities")}`,
-      reason: `In ${packages.slice(0, 4).join(", ")}${packages.length > 4 ? ` and ${packages.length - 4} more` : ""}: ${describeFindings(noFix)}. Nothing to do until a fix is published; they will move up here when one is.`,
+      key,
+      kind: key,
+      title,
+      reason,
       urgency: "none",
-      priority: 1_000_000,
+      priority,
       clears: 0,
-      counts: countsOf(noFix),
-      usedInAttacks: noFix.filter((r) => r.knownExploited).length,
-      remote: noFix.filter(isRemote).length,
-      vulnerabilityIds: [...new Set(noFix.map((r) => r.vulnerabilityId))],
-      ...(timing?.since && noFix.some((r) => new Date(r.startedAt) > timing.since!) ? { isNew: true } : {}),
+      counts: countsOf(rows),
+      usedInAttacks: rows.filter((r) => r.knownExploited).length,
+      remote: rows.filter(isRemote).length,
+      vulnerabilityIds: [...new Set(rows.map((r) => r.vulnerabilityId))],
+      ...(timing?.since && rows.some((r) => new Date(r.startedAt) > timing.since!) ? { isNew: true } : {}),
     });
-  }
+  };
+  const kev = noFix.filter((f) => f.knownExploited);
+  const decision = noFix.filter((f) => !f.knownExploited && groupOf(f) === "decision");
+  const waiting = noFix.filter((f) => !f.knownExploited && groupOf(f) === "waiting");
+  const names = (rows: readonly PlanFinding[]) => listed([...new Set(rows.map((f) => f.name))]);
+  // After what can be fixed now, before what can be fixed soon: the place of the status.
+  without("kev-no-fix", kev, 50_000,
+    `No fix is known for ${plural(kev.length, "KEV vulnerability", "KEV vulnerabilities")} in ${names(kev)}`,
+    "Attackers already use this. Limit access, replace it, or accept the risk.");
+  without("decision", decision, 900_000,
+    `Decide about ${plural(decision.length, "vulnerability", "vulnerabilities")} that will not be fixed here`,
+    `${describeFindings(decision)}. ${reasonsOf(decision)} Use another image or package, remove it, or accept the risk.`);
+  without("no-fix", waiting, 1_000_000,
+    `No fix yet for ${plural(waiting.length, "vulnerability", "vulnerabilities")}`,
+    `In ${names(waiting)}: ${describeFindings(waiting)}. Nothing to do until a fix is published; they will move up here when one is.`);
 
   return items;
+}
+
+/** "a, b, c, d and 3 more". */
+function listed(names: readonly string[]): string {
+  return `${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
+}
+
+/** "Ubuntu will not fix: acl, util-linux. No more updates for ...". */
+function reasonsOf(rows: readonly PlanFinding[]): string {
+  const by = new Map<string, Set<string>>();
+  for (const f of rows) {
+    const why = f.step?.fixedIn ?? "Will not be fixed";
+    by.set(why, (by.get(why) ?? new Set()).add(f.name));
+  }
+  return [...by].map(([why, packages]) => `${why}: ${listed([...packages])}.`).join(" ");
+}
+
+interface VersionStep {
+  from: string | null;
+  to: string | null;
+  target: FixTarget | undefined;
+}
+
+/** One entry per installed version, oldest first: each goes to its own nearest fix. */
+function versionsOf(rows: readonly PlanFinding[]): VersionStep[] {
+  const byVersion = new Map<string, PlanFinding[]>();
+  for (const r of rows) byVersion.set(r.version ?? "", [...(byVersion.get(r.version ?? "") ?? []), r]);
+  return [...byVersion.values()]
+    .sort((a, b) => compareVersions(a[0]!.version ?? "", b[0]!.version ?? ""))
+    .map((list) => ({
+      from: list[0]!.version,
+      to: list[0]!.target ? list[0]!.target.version : (planPackages(list.map(toFindingInput))[0]?.minimumVersion ?? null),
+      target: list[0]!.target,
+    }));
+}
+
+/** What the table says beside the version: a smaller upgrade that helps, and what to look out for. */
+function versionNotes(versions: readonly VersionStep[]): string {
+  const several = versions.length > 1;
+  const notes = versions.flatMap((v) => {
+    const p = v.target?.partial;
+    return p ? [`${several ? `From ${v.from}, ` : ""}${p.version} already clears ${p.clears} of ${p.of}.`] : [];
+  });
+  if (versions.some((v) => isMajorUpgrade(v.from, v.to))) notes.push("Major upgrade: check for breaking changes and test.");
+  if (versions.some((v) => v.target?.belowOne)) notes.push("Versions below 1.0 can break things in any update. Test it.");
+  return notes.length > 0 ? ` ${notes.join(" ")}` : "";
 }
 
 /**
@@ -339,10 +452,15 @@ function programUpgrades(rows: readonly PlanFinding[]): string[] {
   }
   const out: string[] = [];
   for (const [label, list] of byProgram) {
-    const plan = planPackages(list.map(toFindingInput))[0];
-    const to = plan?.minimumVersion;
+    // Files of one program (php-cli, libphp) come together: the highest version any of them needs.
+    const steps = versionsOf(list).filter((v) => v.to !== null);
+    const highest = list
+      .map((f) => f.target?.version ?? null)
+      .filter((v): v is string => v !== null)
+      .reduce<string | null>((a, b) => (a === null || compareVersions(b, a) > 0 ? b : a), steps[steps.length - 1]?.to ?? null);
+    const to = highest;
     if (!to) continue;
-    const from = plan.installedVersions[plan.installedVersions.length - 1] ?? list[0]!.version;
+    const from = steps[steps.length - 1]?.from ?? list[0]!.version;
     out.push(`${label} ${to}${from ? ` (now ${from})` : ""}`);
   }
   return out.sort();

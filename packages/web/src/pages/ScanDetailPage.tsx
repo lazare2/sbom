@@ -3,7 +3,7 @@ import { ExportTableButton, fetchAllPages, locationColumns } from "../components
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ExportMenu } from "../components/ExportMenu.tsx";
-import { componentListSort, type ScanComponentEntry } from "@sbom/shared";
+import { componentListSort, type ScanComponentEntry, type SourceStatus } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
 import { useScan, useScanComponents } from "../lib/queries.ts";
 import { formatBytes, formatDateTime, formatNumber, formatDayMonthYearTime } from "../lib/format.ts";
@@ -14,16 +14,8 @@ import { buildDetails, SourceNotes, SourceTextField } from "../components/Source
 import { PlatformChips } from "../components/Platform.tsx";
 import { DeleteScanModal } from "../components/DeleteScanModal.tsx";
 import { useDeleteScan } from "../lib/mutations.ts";
-import {
-  BreakdownTiles,
-  DEFAULT_FINDINGS_FILTERS,
-  FindingsCard,
-  FindingsTable,
-  findingsParams,
-  useFindingsSort,
-  type FindingsFilters,
-} from "../components/Findings.tsx";
-import { useScanVulnerabilities, useVulnStatus } from "../lib/queries.ts";
+import { BuildFindings } from "../components/Findings.tsx";
+import { useVulnStatus } from "../lib/queries.ts";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import {
   Badge,
@@ -308,7 +300,7 @@ export function ScanDetailPage() {
       */}
       {vulnEnabled ? (
         <div className="mb-4">
-          <ScanFindings scanId={scan.id} />
+          <ScanFindings scanId={scan.id} projectId={scan.projectId} source={scan.sourceCheck} />
         </div>
       ) : null}
 
@@ -432,29 +424,16 @@ export function ScanDetailPage() {
  * scanned - so opening a release from six months ago answers "was this affected by the CVE
  * announced last week", which is the question people actually bring to an old build.
  */
-function ScanFindings({ scanId }: { scanId: string }) {
-  const { isAdmin } = useAuth();
-  const [filters, setFilters] = useState<FindingsFilters>(DEFAULT_FINDINGS_FILTERS);
-  const paramsForFindings = useMemo(() => findingsParams(filters, 25), [filters]);
-  const findingsSort = useFindingsSort(filters, (patch) => setFilters((f) => ({ ...f, ...patch })));
-  const { data, isLoading, isFetching } = useScanVulnerabilities(scanId, paramsForFindings);
+function ScanFindings({ scanId, projectId, source }: { scanId: string; projectId: string | undefined; source: SourceStatus }) {
 
   return (
-    <FindingsCard
+    <BuildFindings
       title="Vulnerabilities in this build"
       subtitle="Evaluated against the vulnerability database installed now, not the one current when this build was scanned."
-      filters={filters}
-      onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
-      exportFrom={{ path: `/scans/${scanId}/vulnerabilities`, filename: "build-findings" }}
-    >
-      {data ? <BreakdownTiles breakdown={data.breakdown} /> : null}
-      <FindingsTable
-        sort={findingsSort}
-        data={data}
-        isLoading={isLoading}
-        isFetching={isFetching}
-        onPageChange={(page) => setFilters((prev) => ({ ...prev, page }))}
-      />
-    </FindingsCard>
+      path={`/scans/${scanId}/vulnerabilities`}
+      filename="build-findings"
+      projectId={projectId}
+      source={source}
+    />
   );
 }
