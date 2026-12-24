@@ -1088,6 +1088,12 @@ function HistoryTab({
                         >
                           <ScanDate iso={scan.createdAt} />
                         </Link>
+                        {/* Which moment the row's counts are from; in full on hover, and under the popup's box. */}
+                        {scan.vulnerabilities ? (
+                          <span className="block !whitespace-normal text-xs text-text-faint" title={buildFiguresNote(scan)} data-detail-hide>
+                            {scan.isLatest ? "Today" : "When replaced"}
+                          </span>
+                        ) : null}
                         {/* The row popup: the image, the vulnerabilities of both sides, the SBOM. */}
                         <span data-detail-part="left" data-detail-label="Image" hidden>
                           <Mono>{scan.imageRef ?? "-"}</Mono>

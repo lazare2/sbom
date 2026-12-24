@@ -253,6 +253,7 @@ export function pipelineAnswer(result: StoredScanResult): IngestScanResponse {
     redirectedFrom: result.redirectedFrom,
     componentCount: result.componentCount,
     skippedComponents: result.skippedComponents,
+    skippedByReason: result.skippedByReason,
     ...(result.projectId === undefined ? {} : { projectId: result.projectId }),
     ...(result.environmentId === undefined ? {} : { environmentId: result.environmentId }),
   };

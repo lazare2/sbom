@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   CYCLONEDX_SPEC_VERSION,
   COMPONENT_LOCATION_PATH_CAP,
+  SEVERITY_ORDER,
   type VulnSeverity,
 } from "@sbom/shared";
-import type { ExportComponent, ExportDocument } from "./export.types.js";
+import type { ExportComponent, ExportDocument, ExportVulnerability } from "./export.types.js";
 
 /**
  * Renders the export document as CycloneDX 1.6 JSON.
@@ -180,8 +181,24 @@ function vulnerabilityEntries(doc: ExportDocument): Array<Record<string, unknown
   */
   const byId = new Map<string, { entry: Record<string, unknown>; affects: Set<string> }>();
 
+  // Packages can differ in severity for one advisory; its one entry carries the highest.
+  const worst = new Map<string, ExportVulnerability>();
+  for (const { vulnerabilities } of doc.components) {
+    for (const v of vulnerabilities) {
+      const known = worst.get(v.id);
+      if (
+        !known ||
+        SEVERITY_ORDER[v.severity] > SEVERITY_ORDER[known.severity] ||
+        (v.severity === known.severity && (v.cvssBaseScore ?? -1) > (known.cvssBaseScore ?? -1))
+      ) {
+        worst.set(v.id, v);
+      }
+    }
+  }
+
   for (const c of doc.components) {
-    for (const v of c.vulnerabilities) {
+    for (const { id } of c.vulnerabilities) {
+      const v = worst.get(id)!;
       const existing = byId.get(v.id);
       if (existing) {
         existing.affects.add(c.identityHash);

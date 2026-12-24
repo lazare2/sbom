@@ -23,7 +23,7 @@ import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import { REPOSITORIES, rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, SCOPE_GROUP_EXPR, shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { highestCvss, highestSeverity, BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, SCOPE_GROUP_EXPR, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import { projectEnvironmentNames, toProjectRef, type ProjectRefRow } from "../projects/project-sql.js";
 
 /**
@@ -201,13 +201,13 @@ export class GroupsService {
     if (groupIds.length === 0) return new Map();
 
     const severityColumns = vulnSeverities.map(
-      (s) => sql`count(DISTINCT v.id) FILTER (WHERE v.severity = ${s}) AS ${sql.raw(`sev_${s}`)}`,
+      (s) => sql`count(DISTINCT v.id) FILTER (WHERE f.severity = ${s}) AS ${sql.raw(`sev_${s}`)}`,
     );
     // The same per severity, once per side, plus the exploited advisories on each side.
     const sideColumns = (["app", "os"] as const).flatMap((side) => [
       ...vulnSeverities.map(
         (s) =>
-          sql`count(DISTINCT v.id) FILTER (WHERE f.scope_group = ${side} AND v.severity = ${s}) AS ${sql.raw(`${side}_sev_${s}`)}`,
+          sql`count(DISTINCT v.id) FILTER (WHERE f.scope_group = ${side} AND f.side_severity = ${s}) AS ${sql.raw(`${side}_sev_${s}`)}`,
       ),
       sql`count(DISTINCT v.id) FILTER (WHERE f.scope_group = ${side} AND v.known_exploited) AS ${sql.raw(`${side}_exploited`)}`,
     ]);
@@ -244,7 +244,10 @@ export class GroupsService {
         GROUP BY mem.group_id
       ),
       finding AS (
-        SELECT mem.group_id, mem.instance_id, v.id AS vuln_id, v.severity, ${SCOPE_GROUP_EXPR} AS scope_group
+        SELECT mem.group_id, mem.instance_id, v.id AS vuln_id, ${SCOPE_GROUP_EXPR} AS scope_group,
+               -- Counted once per advisory, at its highest: in the whole group, and on each side.
+               ${highestSeverity(sql`cv.severity`, sql`OVER (PARTITION BY mem.group_id, v.id)`)} AS severity,
+               ${highestSeverity(sql`cv.severity`, sql`OVER (PARTITION BY mem.group_id, v.id, ${SCOPE_GROUP_EXPR})`)} AS side_severity
         FROM member mem
         JOIN scan_component sc ON sc.scan_id = mem.latest_scan_id
         JOIN component c ON c.id = sc.component_id
@@ -439,9 +442,8 @@ export class GroupsService {
       const like = "%" + escapeLike(query.search) + "%";
       conditions.push(sql`(v.id ILIKE ${like} OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS al WHERE al ILIKE ${like}))`);
     }
-    if (query.severity) {
-      conditions.push(sql`v.severity = ${query.severity}`);
-    }
+    // On the advisory's highest, as the group's counts are, so a filtered list has as many rows.
+    const having = query.severity ? sql`HAVING ${highestSeverity(sql`cv.severity`)} = ${query.severity}` : sql``;
     const extra = conditions.length > 0 ? sql`AND ${sql.join(conditions, sql` AND `)}` : sql``;
 
     const rows = await this.deps.db.execute<Row<AdvisoryRow>>(sql`
@@ -449,8 +451,8 @@ export class GroupsService {
       SELECT
         v.id AS vulnerability_id,
         v.aliases,
-        v.severity,
-        v.cvss_base_score,
+        ${highestSeverity(sql`cv.severity`)} AS severity,
+        ${highestCvss("cvss_base_score")} AS cvss_base_score,
         count(DISTINCT mem.id) AS affected_members,
         count(DISTINCT c.id) AS affected_packages,
         bool_or(cv.fix_state = 'fixed') AS fixable,
@@ -462,7 +464,8 @@ export class GroupsService {
       JOIN component_vulnerability cv ON cv.component_id = c.id
       JOIN vulnerability v ON v.id = cv.vulnerability_id
       WHERE ${NOT_SUPPRESSED} ${extra}
-      GROUP BY v.id, v.aliases, v.severity, v.cvss_base_score
+      GROUP BY v.id
+      ${having}
       ${this.advisoryOrderBy(query)}
       LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}
     `);
@@ -488,7 +491,7 @@ export class GroupsService {
     const dir = direction(query.sortDir);
     // Severity rank, not alphabetical: "critical" before "high" before "low" is the only
     // ordering a reader expects, and text order gives critical, high, low, medium, negligible.
-    const bySeverityRank = sql`array_position(${sql.param([...vulnSeverities])}::text[], v.severity)`;
+    const bySeverityRank = sql`array_position(${sql.param([...vulnSeverities])}::text[], ${highestSeverity(sql`cv.severity`)})`;
 
     switch (query.sortBy) {
       case "severity":

@@ -16,7 +16,7 @@ import type { Database } from "../../db/client.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { ReadScope } from "../environments/environment.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE, NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
+import { highestSeverity, APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE, NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
 import { toScanPlatform, type PlatformRow } from "../ingestion/platform-row.js";
 import { filteredProjectsAcross } from "./team-filter.js";
 
@@ -153,7 +153,8 @@ export class InventoryService {
     const findings = vulnEnabled
       ? sql`findings AS (
           SELECT cur.name_key, cur.ecosystem, cur.project_id, cur.project_name, v.id AS vulnerability_id,
-                 v.severity, v.known_exploited, cv.fix_state
+                 ${highestSeverity(sql`cv.severity`, sql`OVER (PARTITION BY cur.name_key, cur.ecosystem, v.id)`)} AS severity,
+                 v.known_exploited, cv.fix_state
           FROM cur
           JOIN component c   ON c.id = cur.component_id
           JOIN project_instance a ON a.id = cur.instance_id
@@ -271,10 +272,10 @@ export class InventoryService {
       ? rowsOf(
           await this.deps.db.execute<Row<{ name: string; version: string | null; c: number; h: number; m: number; l: number }>>(sql`
             SELECT s.os_name AS name, s.os_version AS version,
-                   count(*) FILTER (WHERE v.severity = 'critical')::int AS c,
-                   count(*) FILTER (WHERE v.severity = 'high')::int AS h,
-                   count(*) FILTER (WHERE v.severity = 'medium')::int AS m,
-                   count(*) FILTER (WHERE v.severity = 'low')::int AS l
+                   count(*) FILTER (WHERE cv.severity = 'critical')::int AS c,
+                   count(*) FILTER (WHERE cv.severity = 'high')::int AS h,
+                   count(*) FILTER (WHERE cv.severity = 'medium')::int AS m,
+                   count(*) FILTER (WHERE cv.severity = 'low')::int AS l
             FROM project_instance a
             JOIN scan s ON s.id = a.latest_scan_id
             JOIN scan_vuln_summary vs ON vs.scan_id = s.id

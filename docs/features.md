@@ -162,13 +162,14 @@ opens a diff of any two builds, with the pair in the URL.
 
 **Vulnerabilities per build.** Each row of the Scan history tab shows the build's own
 dependencies (**Application**) and its runtime image (**Runtime image**) separately, each as
-Critical / High / Medium / Low. A replaced build shows two lines: **Today**, counted
-against the current vulnerability database and moving with every update, and
-**Replaced**, the count saved at the moment a newer build became current and never
-changed afterwards. Together they separate "this build got worse because new CVEs were
-published" from "it was already this bad when it shipped". Builds replaced before
-this was recorded show `Replaced: -`; deleting the current build makes the one before it
-current again and clears its replaced figure.
+Critical / High, with Medium / Low when the administrator shows them. A small label under the
+date says which moment the counts are from. **Today** is on the current build: counted against
+the current vulnerability database and moving with every update. **When replaced** is on every
+older build: the count saved when a newer build became current, never changed afterwards.
+Hovering a count of an older build shows today's figure too, so "this build got worse because new
+CVEs were published" can be told from "it was already this bad when it shipped". Builds replaced
+before this was recorded show "-"; deleting the current build makes the one before it current
+again and clears its saved figure.
 
 **Upload SBOM** on the Scan history tab takes a CycloneDX file and processes it
 exactly as a pipeline's - it becomes the project's current build. The dialog

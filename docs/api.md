@@ -249,7 +249,9 @@ environment is its id or its name. Rows about one project in one environment als
 Up to 0.7.6 this was called an *application*, at `/applications/:id`, with `applicationId` and
 `applicationName` in the answers. **Those addresses and fields are gone.** The one exception is the CI
 upload, `POST /scans`: it takes `app_name` and answers with `applicationId`, `applicationName`,
-`applicationStatus` and `applicationCreated` as before, so no pipeline has to change. In the web
+`applicationStatus` and `applicationCreated` as before, so no pipeline has to change. `skippedComponents`
+counts the entries that were not stored, and `skippedByReason` says why: `files` (type `file`, not packages:
+normal), `missingName` and `invalid` (faults in the SBOM). In the web
 app, bookmarks to the old pages still lead to the project.
 
 Access is given by project and covers every environment it runs in: see [access](access.md).

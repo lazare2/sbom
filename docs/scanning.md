@@ -48,7 +48,8 @@ How it works:
 - **Stable ids.** The merged finding keeps an id whose risk was accepted, else the id the
   platform already stores for it, so accepted risks, history and links carry over. Otherwise it takes Grype's id, then a GHSA,
   then a CVE.
-- **What it says.** Severity is the highest any scanner gave. Fix versions are every fix any
+- **What it says.** Severity is the highest any scanner gave for that package, with the CVSS that goes
+  with it (see [One vulnerability in several packages](#one-vulnerability-in-several-packages)). Fix versions are every fix any
   of them named that is newer than the installed version, lowest first. Descriptions,
   aliases, CWEs and references are combined. `component_vulnerability.found_by` records
   which scanners reported it, and `source_details` records what each one said: its own
@@ -326,6 +327,25 @@ builds first, the longest unchecked first, and reads which databases are install
 batch: one that arrives half-way is used from there on and does not start the re-check again. Until
 its turn a package keeps its previous result, and a new build's figures appear as soon as all its
 packages have been checked, against whichever database.
+
+### One vulnerability in several packages
+
+Scanners can rate the same CVE differently for two packages, so **severity and CVSS belong to the
+finding**: `component_vulnerability` holds them for each package. A scan of one project therefore changes no
+figure of another.
+
+- Anything about a package or a project shows that package's own severity.
+- One row for a vulnerability over several packages (the Vulnerabilities page, Package Search, groups) shows
+  the highest of those it covers and counts once. The vulnerability's page shows each package's own.
+- What is true of the vulnerability itself is worked out from all its current findings by fixed rules, so
+  the order in which packages are checked never matters: **KEV** while any scanner's current answer says so,
+  the highest **EPSS**, the longest description. A scanner that does not report something (only Grype gives
+  KEV and EPSS) never clears it.
+- When KEV starts or stops applying, every build holding the vulnerability is recounted.
+- An accepted risk for one package shows that package's severity; one for all packages shows the highest.
+
+Migration 0060 filled this from the scanners' stored answers. It leaves the setting row
+`vulnerabilities.recount`, and the API recounts every build until that is done.
 
 ### Application dependencies vs runtime image
 

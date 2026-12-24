@@ -45,7 +45,7 @@ project ──< project_instance >── environment
 | `scan` | One build: commit, branch, image, who uploaded it. |
 | `component` | One exact package version, identified by its purl. |
 | `scan_component` | Which packages a build has, and where in the image each one was found. |
-| `vulnerability`, `component_vulnerability` | Advisories, and which packages have them. |
+| `vulnerability`, `component_vulnerability` | Advisories, and which packages have them. Severity and CVSS belong to the pair: read `cv.severity`, never `v.severity`, wherever a package or a project is involved, and `highestSeverity` (`vulnerabilities/scope.ts`) for one row over several packages. The columns on `vulnerability` are worked out from all current findings after every store (`refreshAdvisories`); KEV, EPSS and the text are read from there. |
 | `scan_vuln_summary` | Ready-made severity counts per build, for lists and rankings. |
 | `vulnerability_suppression` | Accepted risks. |
 | `vuln_snapshot_day`, `vuln_finding_span` | Nightly history behind the Analytics report. |

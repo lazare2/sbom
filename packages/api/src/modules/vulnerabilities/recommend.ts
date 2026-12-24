@@ -61,7 +61,7 @@ export async function recommendedVersions(
     }>
   >(sql`
     SELECT DISTINCT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
-           v.id AS vulnerability_id, v.severity, v.known_exploited, cv.fix_state, cv.fix_versions
+           v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.fix_state, cv.fix_versions
       FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id

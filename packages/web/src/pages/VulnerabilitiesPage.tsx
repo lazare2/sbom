@@ -513,6 +513,8 @@ function ImpactTable({
                   value: (r) => exportList(r.packages.map((p) => `${p.name} ${p.version ?? "unknown"}`)),
                   width: 40,
                 },
+                // One per package, in the same order.
+                { header: "Severity", value: (r) => exportList(r.packages.map((p) => p.severity)), width: 14 },
                 { header: "Ecosystems", value: (r) => exportList([...new Set(r.packages.map((p) => p.ecosystem))]), width: 14 },
                 {
                   header: "Fixed In",
@@ -540,6 +542,7 @@ function ImpactTable({
                 <Th>Project</Th>
                 <Th width="110px">Status</Th>
                 <Th>Affected Packages</Th>
+                <Th width="90px">Severity</Th>
                 <Th width="160px">Fixed In</Th>
                 <Th width="170px">Last Seen</Th>
               </tr>
@@ -572,6 +575,14 @@ function ImpactTable({
                               path: side by side, two long paths become unreadable. */}
                           <ComponentLocationCell location={pkg.location} compact />
                         </span>
+                      ))}
+                    </span>
+                  </Td>
+                  <Td>
+                    {/* Each package's own; the page header shows the highest of them. Said once when all agree. */}
+                    <span className="flex flex-col items-start gap-1">
+                      {(new Set(row.packages.map((p) => p.severity)).size === 1 ? row.packages.slice(0, 1) : row.packages).map((pkg) => (
+                        <SeverityBadge key={pkg.componentId} severity={pkg.severity} />
                       ))}
                     </span>
                   </Td>

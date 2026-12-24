@@ -352,6 +352,28 @@ def upload(app_name: str, image: str, sbom: bytes, extra: Dict[str, str]) -> dic
     raise StepError("upload failed after %d attempts" % attempts)
 
 
+def stored_text(result: dict) -> str:
+    """'23 packages stored, 703 files ignored (not packages)'. Ignored files are normal."""
+    count = result.get("componentCount") or 0
+    text = "%d package%s stored" % (count, "" if count == 1 else "s")
+    reasons = result.get("skippedByReason")
+    if reasons is None:  # a server older than 0.15.1 gives only the total
+        skipped = result.get("skippedComponents") or 0
+        return text + (", %d entries skipped" % skipped if skipped else "")
+    files = reasons.get("files") or 0
+    if files:
+        text += ", %d file%s ignored (not packages)" % (files, "" if files == 1 else "s")
+    return text
+
+
+def problem_text(result: dict) -> str:
+    """Entries lost because the SBOM itself is faulty; empty when there are none."""
+    reasons = result.get("skippedByReason") or {}
+    parts = ["%d %s" % (reasons[key], words) for key, words in (
+        ("missingName", "without a name"), ("invalid", "not in the right format")) if reasons.get(key)]
+    return "entries that could not be stored: %s" % ", ".join(parts) if parts else ""
+
+
 def describe_transport_error(err: Exception) -> str:
     """
     Explain a connection that died mid-request.
@@ -530,12 +552,10 @@ def main() -> int:
                 # leave the key in this file looking like it worked as written.
                 note = "  [alias redirected from %s]" % result["redirectedFrom"]
 
-            skipped = result.get("skippedComponents") or 0
-            print("      uploaded: %d components%s%s" % (
-                result.get("componentCount", 0),
-                ", %d skipped" % skipped if skipped else "",
-                note,
-            ))
+            print("      uploaded: %s%s" % (stored_text(result), note))
+            problem = problem_text(result)
+            if problem:
+                print("      WARNING: %s" % problem)
             succeeded.append(app_name)
 
         except StepError as err:

@@ -48,7 +48,7 @@ const MISSING_RETRY_MS = [5, 15, 60].map((minutes) => minutes * 60_000);
 export class VulnWorker {
   private timer: NodeJS.Timeout | null = null;
   /** One guard each, so a download, a re-check and Xray never wait for one another. */
-  private readonly busy = new Set<"update" | "sweep" | "xray">();
+  private readonly busy = new Set<"update" | "sweep" | "xray" | "recount">();
   private missing = { attempts: 0, nextAt: 0 };
   private recommendationsChecked = false;
   private checkingRecommendations = false;
@@ -77,6 +77,7 @@ export class VulnWorker {
 
     const initial = setTimeout(() => void this.tick("startup"), STARTUP_DELAY_MS);
     initial.unref();
+    void this.recount("startup");
     // So the first administrator to open the scanning page does not wait for the programs to start.
     void this.deps.settings
       .vulnScanningEnabled()
@@ -103,6 +104,7 @@ export class VulnWorker {
    */
   private async tick(reason: "scheduled" | "startup"): Promise<void> {
     if (!(await this.deps.settings.vulnScanningEnabled().catch(() => false))) return;
+    void this.recount(reason);
     void this.once("update", reason, async () => {
       if (await this.maybeUpdateDatabase(reason)) this.requestSweepAfterDbChange();
     });
@@ -110,7 +112,15 @@ export class VulnWorker {
     void this.once("xray", reason, () => this.deps.xrayLane.beat());
   }
 
-  private async once(job: "update" | "sweep" | "xray", reason: string, work: () => Promise<void>): Promise<void> {
+  /** After an upgrade that corrected stored findings; does nothing at any other time. */
+  private async recount(reason: string): Promise<void> {
+    if (!(await this.deps.settings.vulnScanningEnabled().catch(() => false))) return;
+    await this.once("recount", reason, async () => {
+      await this.deps.sweep.recountAfterUpgrade();
+    });
+  }
+
+  private async once(job: "update" | "sweep" | "xray" | "recount", reason: string, work: () => Promise<void>): Promise<void> {
     if (this.busy.has(job)) return;
     this.busy.add(job);
     try {

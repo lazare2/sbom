@@ -16,9 +16,9 @@ import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR } from "./scope.js";
  */
 
 const FIXABLE = sql`cv.fix_state = 'fixed'`;
-const REMOTE = sql`substring(upper(v.cvss_vector) from ${sql.raw(`'${AV_PATTERN}'`)}) = 'N'`;
-const NOW = sql`(${FIXABLE} AND (v.known_exploited OR (v.severity = 'critical' AND ${REMOTE})))`;
-const SOON = sql`(${FIXABLE} AND NOT ${NOW} AND v.severity IN ('critical', 'high'))`;
+const REMOTE = sql`substring(upper(cv.cvss_vector) from ${sql.raw(`'${AV_PATTERN}'`)}) = 'N'`;
+const NOW = sql`(${FIXABLE} AND (v.known_exploited OR (cv.severity = 'critical' AND ${REMOTE})))`;
+const SOON = sql`(${FIXABLE} AND NOT ${NOW} AND cv.severity IN ('critical', 'high'))`;
 
 /**
  * When the vulnerability was first seen in this project: the later of when it was first found in
@@ -35,8 +35,8 @@ function targetDaysSql(t: TargetDates) {
   // LEAST ignores NULLs, and is NULL only when no rule applies.
   return sql`CASE WHEN NOT ${FIXABLE} THEN NULL ELSE LEAST(
     CASE WHEN v.known_exploited THEN ${t.usedInAttacksDays}::int END,
-    CASE WHEN v.severity = 'critical' THEN ${t.criticalDays}::int END,
-    CASE WHEN v.severity = 'high' THEN ${t.highDays}::int END
+    CASE WHEN cv.severity = 'critical' THEN ${t.criticalDays}::int END,
+    CASE WHEN cv.severity = 'high' THEN ${t.highDays}::int END
   ) END`;
 }
 
@@ -74,7 +74,7 @@ export async function urgencyCountsFor(
            count(*) FILTER (WHERE ${SOON})::int AS soon,
            count(*) FILTER (WHERE ${FIXABLE} AND NOT ${NOW} AND NOT ${SOON})::int AS later,
            count(*) FILTER (WHERE NOT ${FIXABLE})::int AS none,
-           count(*) FILTER (WHERE NOT ${FIXABLE} AND v.severity IN ('critical', 'high'))::int AS none_serious,
+           count(*) FILTER (WHERE NOT ${FIXABLE} AND cv.severity IN ('critical', 'high'))::int AS none_serious,
            count(*) FILTER (WHERE ${STARTED_AT} + make_interval(days => ${days}) < now())::int AS late,
            count(*) FILTER (WHERE vis.since IS NOT NULL AND ${STARTED_AT} > vis.since)::int AS new_since
       FROM project_instance a
@@ -139,7 +139,7 @@ export async function planInputFor(
   >(sql`
     SELECT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
            ${SCOPE_GROUP_EXPR} AS origin,
-           v.id AS vulnerability_id, v.severity, v.known_exploited, v.cvss_vector,
+           v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.cvss_vector,
            cv.fix_state, cv.fix_versions, sc.paths, sc.pulled_in_by,
            ${STARTED_AT} AS started_at
       FROM project_instance a

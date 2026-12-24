@@ -14,7 +14,7 @@ import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, orderBy } from "../../lib/sorting.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { instanceInAnyScope, type ReadScope } from "../environments/environment.service.js";
-import { NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { highestSeverity, NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import type { PackageAdvisoryRef } from "@sbom/shared";
 
 /**
@@ -149,7 +149,7 @@ export class PackageSearchService {
       ? rowsOf(
           await this.deps.db.execute<Row<DetailFindingRow>>(sql`
             WITH ${base}
-            SELECT p.instance_id, p.version, v.id AS vulnerability_id, v.severity,
+            SELECT p.instance_id, p.version, v.id AS vulnerability_id, cv.severity,
                    v.known_exploited, ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS display_id
             FROM pairs p
             JOIN component c ON c.id = p.component_id
@@ -316,7 +316,8 @@ function vulnCte(enabled: boolean): SQL {
   */
   return sql`findings AS (
       SELECT p.grp, p.environment_id, p.name_key, p.ecosystem, p.instance_id, a.name AS project_name,
-             v.id AS vulnerability_id, v.severity, v.known_exploited,
+             v.id AS vulnerability_id, v.known_exploited,
+             ${highestSeverity(sql`cv.severity`, sql`OVER (PARTITION BY p.grp, p.environment_id, p.name_key, p.ecosystem, v.id)`)} AS severity,
              ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS display_id
       FROM pairs p
       JOIN component c   ON c.id = p.component_id
@@ -448,26 +449,21 @@ export interface DetailFinding {
 const versionKey = (v: string | null) => v ?? "\u0000";
 
 function countAdvisories(findings: DetailFinding[]): PackageAdvisoryCounts {
-  const all = new Set<string>();
-  const critical = new Set<string>();
-  const high = new Set<string>();
-  const medium = new Set<string>();
-  const low = new Set<string>();
+  // Versions of a package can differ in severity for one advisory: it counts once, at the highest.
+  const severity = new Map<string, string>();
   const kev = new Set<string>();
   for (const f of findings) {
-    all.add(f.vulnerabilityId);
-    if (f.severity === "critical") critical.add(f.vulnerabilityId);
-    if (f.severity === "high") high.add(f.vulnerabilityId);
-    if (f.severity === "medium") medium.add(f.vulnerabilityId);
-    if (f.severity === "low") low.add(f.vulnerabilityId);
+    const known = severity.get(f.vulnerabilityId);
+    if (known === undefined || (SEVERITY_RANK[f.severity] ?? 9) < (SEVERITY_RANK[known] ?? 9)) severity.set(f.vulnerabilityId, f.severity);
     if (f.knownExploited) kev.add(f.vulnerabilityId);
   }
+  const count = (wanted: string) => [...severity.values()].filter((s) => s === wanted).length;
   return {
-    advisories: all.size,
-    critical: critical.size,
-    high: high.size,
-    medium: medium.size,
-    low: low.size,
+    advisories: severity.size,
+    critical: count("critical"),
+    high: count("high"),
+    medium: count("medium"),
+    low: count("low"),
     knownExploited: kev.size,
   };
 }

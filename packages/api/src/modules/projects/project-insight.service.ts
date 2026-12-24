@@ -148,7 +148,7 @@ export class ProjectInsightService {
     const only = instanceIds ? sql`AND a.id = ANY(${sql.param(instanceIds)}::uuid[])` : sql``;
     return rowsOf(
       await this.deps.db.execute<Row<FindingRow>>(sql`
-        SELECT DISTINCT a.id AS instance_id, a.environment_id, v.id AS vulnerability_id, v.aliases, v.severity, v.summary,
+        SELECT DISTINCT a.id AS instance_id, a.environment_id, v.id AS vulnerability_id, v.aliases, cv.severity, v.summary,
                v.known_exploited,
                CASE WHEN ${BASE_IMAGE_PREDICATE} THEN 'os' ELSE 'app' END AS side,
                c.name AS package_name, c.version AS package_version
@@ -189,6 +189,8 @@ export class ProjectInsightService {
         };
         byVuln.set(r.vulnerability_id, f);
       }
+      // One row per vulnerability over all its packages: the highest of them.
+      if (SEVERITY_ORDER[r.severity] > SEVERITY_ORDER[f.severity]) f.severity = r.severity;
       if (!f.presentIn.includes(r.environment_id)) f.presentIn.push(r.environment_id);
       f.packages.push({ environmentId: r.environment_id, name: r.package_name, version: r.package_version });
     }
@@ -223,7 +225,8 @@ export function stateOf(presentIn: string[], deployed: string[], downstream: str
 function refsOf(rows: FindingRow[]): Map<string, PromotionFindingRef> {
   const out = new Map<string, PromotionFindingRef>();
   for (const r of rows) {
-    if (out.has(r.vulnerability_id)) continue;
+    const known = out.get(r.vulnerability_id);
+    if (known && SEVERITY_ORDER[known.severity] >= SEVERITY_ORDER[r.severity]) continue;
     out.set(r.vulnerability_id, {
       vulnerabilityId: r.vulnerability_id,
       aliases: r.aliases ?? [],

@@ -91,7 +91,19 @@ export interface IngestScanResponse {
   applicationCreated: boolean;
   redirectedFrom: string | null;
   componentCount: number;
+  /** Every entry that was not stored. `skippedByReason` adds up to it. */
   skippedComponents: number;
+  skippedByReason: SkippedByReason;
+}
+
+/** Why entries of an SBOM were not stored. Only the first is normal; the others are faults in the file. */
+export interface SkippedByReason {
+  /** Entries of type "file": the files a scanner looked at, which are not packages. */
+  files: number;
+  /** Packages without a name. */
+  missingName: number;
+  /** Entries that are not a package description at all. */
+  invalid: number;
 }
 
 /** What storing a scan produced. */
@@ -110,6 +122,7 @@ export interface StoredScanResult {
   componentCount: number;
   /** Components in the SBOM that were skipped, with a reason, so CI logs are actionable. */
   skippedComponents: number;
+  skippedByReason: SkippedByReason;
 }
 
 export interface ManualUploadResponse extends StoredScanResult {

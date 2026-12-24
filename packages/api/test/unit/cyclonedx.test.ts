@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeIdentityHash, parseCycloneDx } from "../../src/modules/ingestion/cyclonedx.js";
+import { computeIdentityHash, countSkipped, parseCycloneDx } from "../../src/modules/ingestion/cyclonedx.js";
 import { AppError } from "../../src/lib/errors.js";
 import { syftCycloneDx14Sbom, syftCycloneDxSbom } from "../fixtures/syft-cyclonedx.js";
 
@@ -117,6 +117,17 @@ describe("parseCycloneDx - component extraction", () => {
     });
     expect(result.components).toHaveLength(1);
     expect(result.skipped.filter((s) => s.reason === "not_an_object")).toHaveLength(3);
+  });
+
+  it("counts ignored files apart from entries with a problem", () => {
+    const file = { type: "file", name: "/usr/lib/example" };
+    const result = parse({
+      bomFormat: "CycloneDX",
+      specVersion: "1.5",
+      components: [file, file, { type: "library", version: "1" }, "oops", { type: "library", name: "real", version: "1" }],
+    });
+    expect(countSkipped(result.skipped)).toEqual({ files: 2, missingName: 1, invalid: 1 });
+    expect(result.skipped).toHaveLength(4);
   });
 });
 

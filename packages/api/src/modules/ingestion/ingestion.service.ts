@@ -21,7 +21,7 @@ import { sha256Hex } from "../../lib/crypto.js";
 import { ConflictError, NotFoundError } from "../../lib/errors.js";
 import { sbomBlobKey, type BlobStore } from "../../services/blob-store/index.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
-import { parseCycloneDx, type ParsedComponent } from "./cyclonedx.js";
+import { countSkipped, parseCycloneDx, type ParsedComponent } from "./cyclonedx.js";
 import { platformSummary } from "./platform.js";
 import { ensureEverywhere, ensureProject } from "../projects/project-sql.js";
 
@@ -413,6 +413,7 @@ export class IngestionService {
         redirectedFrom: result.resolved.redirectedFrom,
         componentCount: parsed.components.length,
         skippedComponents: parsed.skipped.length,
+        skippedByReason: countSkipped(parsed.skipped),
       },
     };
   }

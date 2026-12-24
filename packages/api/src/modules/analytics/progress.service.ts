@@ -14,7 +14,7 @@ import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { ReadScope } from "../environments/environment.service.js";
 import { filteredProjects } from "../inventory/team-filter.js";
-import { APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { highestSeverity, APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import {
   attentionProjects,
   baselineBuild,
@@ -345,7 +345,7 @@ export class ProgressService {
           JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
           JOIN component c ON c.id = sc.component_id
           JOIN component_vulnerability cv ON cv.component_id = c.id AND cv.fix_state = 'fixed'
-          JOIN vulnerability v ON v.id = cv.vulnerability_id AND v.severity = 'critical'
+          JOIN vulnerability v ON v.id = cv.vulnerability_id AND cv.severity = 'critical'
           WHERE a.status <> 'inactive' AND ${apps} AND ${NOT_SUPPRESSED}
           GROUP BY a.id, lower(c.name), c.ecosystem, v.id, v.aliases
         )
@@ -393,7 +393,7 @@ export class ProgressService {
       SELECT lower(c.name) AS n, c.ecosystem, min(c.name) AS name,
              count(DISTINCT a.id)::int AS projects,
              (array_agg(DISTINCT a.name ORDER BY a.name))[1:${CAP()}] AS project_list,
-             count(DISTINCT v.id) FILTER (WHERE v.severity = 'critical')::int AS critical,
+             count(DISTINCT v.id) FILTER (WHERE cv.severity = 'critical')::int AS critical,
              count(DISTINCT v.id) FILTER (WHERE v.known_exploited)::int AS kev,
              count(DISTINCT coalesce(c.version, ''))::int AS versions,
              (array_agg(DISTINCT fv ORDER BY fv) FILTER (WHERE fv IS NOT NULL))[1:5] AS fix_versions
@@ -404,7 +404,7 @@ export class ProgressService {
       JOIN vulnerability v ON v.id = cv.vulnerability_id
       LEFT JOIN LATERAL unnest(cv.fix_versions) AS fv ON TRUE
       WHERE a.status <> 'inactive' AND ${apps} AND ${APP_DEPENDENCY_PREDICATE} AND ${NOT_SUPPRESSED}
-        AND (v.severity = 'critical' OR v.known_exploited)
+        AND (cv.severity = 'critical' OR v.known_exploited)
       GROUP BY lower(c.name), c.ecosystem
       ORDER BY projects DESC, kev DESC, critical DESC, lower(min(c.name)) ASC
       LIMIT ${PACKAGE_LIMIT}
@@ -492,7 +492,7 @@ function keyedFindings(pairs: readonly BuildPair[]): SQL {
       SELECT from_scan AS scan_id FROM pairs UNION SELECT to_scan FROM pairs
     ),
     f AS (
-      SELECT DISTINCT sc.scan_id, lower(c.name) AS n, c.ecosystem AS e, v.id AS vid, v.severity,
+      SELECT DISTINCT sc.scan_id, lower(c.name) AS n, c.ecosystem AS e, v.id AS vid, cv.severity,
              ${BASE_IMAGE_PREDICATE} AS is_os
       FROM involved i
       JOIN scan_component sc ON sc.scan_id = i.scan_id
@@ -510,7 +510,7 @@ function keyedFindings(pairs: readonly BuildPair[]): SQL {
       FROM pairs p JOIN f ON f.scan_id = p.to_scan
     ),
     keyed AS (
-      SELECT to_scan, n, e, vid, min(severity) AS severity, bool_or(is_os) AS is_os,
+      SELECT to_scan, n, e, vid, ${highestSeverity(sql`severity`)} AS severity, bool_or(is_os) AS is_os,
              bool_or(in_from) AS in_from, bool_or(in_to) AS in_to
       FROM sides
       GROUP BY to_scan, n, e, vid

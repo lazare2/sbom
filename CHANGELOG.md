@@ -2,6 +2,32 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Not released yet
+
+**After upgrading, the number of Critical vulnerabilities may rise.** Nothing new was found: some findings
+were shown lower than their scanners rated them, and now show their real severity. In other projects it may
+fall, where findings were shown higher than rated. See the first point.
+
+- **A scan of one project no longer changes the severities of another.** Severity was kept once per
+  vulnerability, so when two packages had the same one at different severities, the package checked last
+  decided for both. Each package now keeps its own severity and CVSS, everywhere: lists, filters, counts,
+  dashboards, reports, PDFs, exports and emails. Where one vulnerability is shown once for several
+  packages, it has the highest of them, and its page shows each package's own.
+- **KEV marks no longer disappear.** An answer from a scanner that does not report KEV (Trivy, OSV, Xray)
+  could remove the mark, and with it the KEV Alert email. The mark now goes only when no scanner's current
+  answer has it. A missing EPSS, CVSS or text no longer replaces a known one.
+- The upgrade corrects what is stored from the scanners' saved answers; nothing is scanned again. The
+  platform is off while it does (about a minute and a half for 200,000 findings on a PC). Every build's figures are then
+  recounted in the background, and the platform can be used meanwhile.
+- What to expect after it: Trends show a step on the day of the upgrade; the action plan may show corrected
+  findings as overdue at once; a KEV Alert may arrive for marks that were missing, one email per person for
+  all of them, not repeated. A corrected severity does not count as a new vulnerability. Figures already
+  saved stay as they were: counts saved when a build was replaced, past days in Trends, sent reports.
+- After an upload, the platform says "23 packages stored, 703 files ignored (not packages)" instead of
+  "Entries skipped: 703". Entries with a real problem are shown apart, as a warning. The answer to a pipeline
+  has a new field, `skippedByReason`; `skippedComponents` stays.
+- Scan History says under each date which moment its counts are from: **Today** or **When replaced**.
+
 ## 0.15.0 - 2026-12-23
 
 **Before upgrading.** The database moves from PostgreSQL 16 to 19. The upgrade scripts do it by themselves:

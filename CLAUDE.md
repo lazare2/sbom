@@ -94,6 +94,8 @@ removals, deactivations and address changes for approval past the safety limits.
 - Application dependencies and runtime image are counted apart; rankings never use the sum.
 - Show the CVE first (`preferCve`, `<AdvisoryId>`); links and exports use the stored id.
 - Never merge findings that may be different flaws.
+- Severity and CVSS are the finding's (`cv.severity`), not the advisory's. One advisory over several packages
+  shows and counts the highest once (`highestSeverity` in `vulnerabilities/scope.ts`).
 - No invented risk score.
 - Every query over project data takes a `ReadScope` and uses `instanceInScope`.
 - The screen, PDF and export of one thing come from one service call.
@@ -120,7 +122,7 @@ removals, deactivations and address changes for approval past the safety limits.
 npm run build --workspace=@sbom/shared   # after changing packages/shared
 npm run typecheck
 npm test
-TEST_DATABASE_URL=postgres://sbom:sbom@127.0.0.1:5434/postgres npm run test:integration --workspace=@sbom/api   # automatic emails, own databases
+TEST_DATABASE_URL=postgres://sbom:sbom@127.0.0.1:5434/postgres npm run test:integration --workspace=@sbom/api   # automatic emails, finding severity; own databases
 docker start sbom-envdev-db              # demo database
 bash scripts/demo-api.sh --build         # demo API from this checkout, http://127.0.0.1:3310
 cd packages/web && npx vite --config vite.envdemo.config.ts   # demo web, http://localhost:5190

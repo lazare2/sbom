@@ -102,11 +102,11 @@ describe("what an upload answers a pipeline", () => {
   it("keeps the field names of 0.7.6, so no pipeline has to change", () => {
     const answer = pipelineAnswer({
       scanId: "s", instanceId: APP, projectId: PROJECT, environmentId: ENV, projectName: "shop", projectStatus: "active",
-      projectCreated: false, redirectedFrom: null, componentCount: 3, skippedComponents: 0,
+      projectCreated: false, redirectedFrom: null, componentCount: 3, skippedComponents: 2, skippedByReason: { files: 1, missingName: 1, invalid: 0 },
     });
     expect(answer).toEqual({
       scanId: "s", applicationId: APP, projectId: PROJECT, environmentId: ENV, applicationName: "shop", applicationStatus: "active",
-      applicationCreated: false, redirectedFrom: null, componentCount: 3, skippedComponents: 0,
+      applicationCreated: false, redirectedFrom: null, componentCount: 3, skippedComponents: 2, skippedByReason: { files: 1, missingName: 1, invalid: 0 },
     });
   });
 });

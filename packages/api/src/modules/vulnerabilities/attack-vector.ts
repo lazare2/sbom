@@ -2,9 +2,9 @@ import { sql, type SQL } from "drizzle-orm";
 import { cvssMetricPattern, groupCvssFilter, type AttackVectorFilter, type CvssVersionFilter } from "@sbom/shared";
 
 /**
- * The attack-vector filters, in SQL over `v.cvss_vector`.
+ * The attack-vector filters, in SQL over `cv.cvss_vector`, the finding's own.
  *
- * Read from the vector already stored on every advisory, so no column and no migration: the
+ * Read from the vector already stored on every finding, so no column and no migration: the
  * same rules as `readCvssVector` in @sbom/shared (see there for the CVSS background), written
  * as Postgres regular expressions over the upper-cased vector. The patterns are exported so
  * attack-vector.test.ts can hold them to `readCvssVector` on the same vectors.
@@ -20,7 +20,7 @@ export const AU_NONE_PATTERN = "(?:^|[/(])AU:N";
 export const UI_NONE_PATTERN = "(?:^|[/(])UI:N";
 
 /** The vector's AV letter (N, A, L, P), or NULL when there is no vector or no AV part. */
-const AV_LETTER = sql`substring(upper(v.cvss_vector) from ${sql.raw(`'${AV_PATTERN}'`)})`;
+const AV_LETTER = sql`substring(upper(cv.cvss_vector) from ${sql.raw(`'${AV_PATTERN}'`)})`;
 
 const LETTER: Record<Exclude<AttackVectorFilter, "unknown">, string> = {
   network: "N",
@@ -48,10 +48,10 @@ export function attackVectorCondition(wanted: readonly AttackVectorFilter[]): SQ
  */
 export const NO_PREREQUISITES_CONDITION = sql.raw(`(
   (
-    upper(v.cvss_vector) ~ '${PR_NONE_PATTERN}'
-    OR (upper(v.cvss_vector) !~ '${PR_ANY_PATTERN}' AND upper(v.cvss_vector) ~ '${AU_NONE_PATTERN}')
+    upper(cv.cvss_vector) ~ '${PR_NONE_PATTERN}'
+    OR (upper(cv.cvss_vector) !~ '${PR_ANY_PATTERN}' AND upper(cv.cvss_vector) ~ '${AU_NONE_PATTERN}')
   )
-  AND upper(v.cvss_vector) ~ '${UI_NONE_PATTERN}'
+  AND upper(cv.cvss_vector) ~ '${UI_NONE_PATTERN}'
 )`);
 
 /** The same test in JavaScript, for the tests that hold the SQL to `readCvssVector`. */
@@ -75,15 +75,15 @@ export function attackVectorLetter(vector: string | null): string | null {
  */
 export function cvssMetricConditions(parts: readonly string[]): SQL[] {
   return [...groupCvssFilter(parts)].map(
-    ([metric, letters]) => sql`upper(coalesce(v.cvss_vector, '')) ~ ${cvssMetricPattern(metric, letters)}`,
+    ([metric, letters]) => sql`upper(coalesce(cv.cvss_vector, '')) ~ ${cvssMetricPattern(metric, letters)}`,
   );
 }
 
 /** The vector's CVSS version as `cvssVersionOf` counts it: 4, 3, 2, or none. */
 const CVSS_VERSION = sql.raw(`(CASE
-  WHEN upper(coalesce(v.cvss_vector, '')) !~ '(?:^|[/(])AV:' THEN 'none'
-  WHEN upper(v.cvss_vector) LIKE 'CVSS:4%' THEN '4'
-  WHEN upper(v.cvss_vector) LIKE 'CVSS:3%' THEN '3'
+  WHEN upper(coalesce(cv.cvss_vector, '')) !~ '(?:^|[/(])AV:' THEN 'none'
+  WHEN upper(cv.cvss_vector) LIKE 'CVSS:4%' THEN '4'
+  WHEN upper(cv.cvss_vector) LIKE 'CVSS:3%' THEN '3'
   ELSE '2' END)`);
 
 export function cvssVersionCondition(wanted: readonly CvssVersionFilter[]): SQL | null {

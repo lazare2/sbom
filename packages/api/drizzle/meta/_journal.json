@@ -421,6 +421,13 @@
       "when": 1797957348701,
       "tag": "0059_kev_alert_template",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798096282375,
+      "tag": "0060_finding_severity",
+      "breakpoints": true
     }
   ]
 }

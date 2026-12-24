@@ -478,7 +478,7 @@ export class FixAdvisorService {
     const rows = await this.deps.db.execute<Row<ReportFindingRow>>(sql`
       SELECT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
              ${SCOPE_GROUP_EXPR} AS origin,
-             v.id AS vulnerability_id, v.aliases, v.severity, v.known_exploited,
+             v.id AS vulnerability_id, v.aliases, cv.severity, v.known_exploited,
              cv.fix_state, cv.fix_versions
         FROM scan_component sc
         JOIN component c ON c.id = sc.component_id

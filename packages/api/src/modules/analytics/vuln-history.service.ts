@@ -4,7 +4,7 @@ import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import { addDays, localDate } from "../reports/period.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
+import { highestSeverity, NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
 
 /**
  * The vulnerability history behind the management report: one row per project per day in
@@ -146,7 +146,7 @@ export class VulnHistoryService {
                c.ecosystem AS package_ecosystem, lower(c.name) AS package_name,
                (array_agg(c.id ORDER BY c.id DESC))[1] AS component_id,
                (array_agg(c.version ORDER BY c.id DESC))[1] AS package_version,
-               v.severity, v.known_exploited
+               ${highestSeverity(sql`cv.severity`)} AS severity, v.known_exploited
         FROM project_instance a
         JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
         JOIN component c ON c.id = sc.component_id
@@ -277,7 +277,7 @@ export class VulnHistoryService {
                c.ecosystem AS package_ecosystem, lower(c.name) AS package_name,
                (array_agg(c.id ORDER BY c.id DESC))[1] AS component_id,
                (array_agg(c.version ORDER BY c.id DESC))[1] AS package_version,
-               v.severity, v.known_exploited
+               ${highestSeverity(sql`cv.severity`)} AS severity, v.known_exploited
         FROM vh_builds b
         JOIN project_instance a ON a.id = b.instance_id
         JOIN scan_component sc ON sc.scan_id = b.scan_id

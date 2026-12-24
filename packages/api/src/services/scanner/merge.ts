@@ -37,7 +37,7 @@ import { compareVersions } from "./versions.js";
  * reference. Per-scanner detail is kept in `sources`, so a disagreement stays visible.
  */
 
-const SEVERITY_RANK: Record<VulnSeverity, number> = {
+export const SEVERITY_RANK: Record<VulnSeverity, number> = {
   critical: 5,
   high: 4,
   medium: 3,
@@ -123,7 +123,9 @@ function mergeGroup(group: ParsedFinding[], id: string): ParsedFinding {
   const top = Math.max(...group.map((f) => SEVERITY_RANK[f.severity]));
   const severest = bySource.filter((f) => SEVERITY_RANK[f.severity] === top);
   // The score shown beside a severity should be one that produced it.
-  const scored = severest.find((f) => f.cvssBaseScore !== null) ?? bySource.find((f) => f.cvssBaseScore !== null);
+  const scored = [...bySource]
+    .sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity])
+    .find((f) => f.cvssBaseScore !== null);
   const epss = bySource.filter((f) => f.epssScore !== null).sort((a, b) => b.epssScore! - a.epssScore!)[0];
   const describedBest = [...bySource].sort((a, b) => (b.description?.length ?? 0) - (a.description?.length ?? 0))[0]!;
   const titled = bySource.find((f) => f.summary !== null);
@@ -144,7 +146,7 @@ function mergeGroup(group: ParsedFinding[], id: string): ParsedFinding {
     knownExploited: group.some((f) => f.knownExploited),
     description,
     summary: summaryCandidate && summaryCandidate !== description ? summaryCandidate : null,
-    cwes: [...new Set(group.flatMap((f) => f.cwes))],
+    cwes: [...new Set(group.flatMap((f) => f.cwes))].sort(),
     dataSource: bySource.find((f) => f.dataSource !== null)?.dataSource ?? null,
     namespace: bySource.find((f) => f.namespace !== null)?.namespace ?? null,
     urls: [...new Set(bySource.flatMap((f) => f.urls))].slice(0, 32),

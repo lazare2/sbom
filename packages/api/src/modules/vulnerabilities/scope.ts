@@ -54,7 +54,34 @@ export function scopePredicate(scope: VulnScope): SQL {
 }
 
 /**
- * Filter for the dashboard's severity buckets, over `v` (the vulnerability alias).
+ * Severity as a number, 1 (unknown) to 6 (critical). The column is text, so ordering it directly
+ * would put critical below low.
+ */
+export function severityRank(severity: SQL): SQL {
+  return sql`array_position(${SEVERITIES_LOWEST_FIRST}, ${severity})`;
+}
+
+/**
+ * The highest severity in a group of findings.
+ *
+ * Severity belongs to the finding (`cv.severity`), so packages can differ for one advisory. A place
+ * that shows or counts an advisory once takes the highest; counting it per severity without this
+ * would count it once as critical and again as high. `over` makes it a window: `OVER (PARTITION BY ...)`.
+ */
+export function highestSeverity(severity: SQL, over: SQL = sql``): SQL {
+  return sql`(${SEVERITIES_LOWEST_FIRST})[max(${severityRank(severity)}) ${over}]`;
+}
+
+const SEVERITIES_LOWEST_FIRST = sql.raw(`ARRAY['unknown','negligible','low','medium','high','critical']::text[]`);
+
+/** The CVSS score or vector that goes with `highestSeverity`, in a query grouped by advisory, over `cv`. */
+export function highestCvss(column: "cvss_base_score" | "cvss_vector"): SQL {
+  return sql`(array_agg(cv.${sql.raw(column)} ORDER BY ${severityRank(sql`cv.severity`)} DESC, cv.cvss_base_score DESC NULLS LAST, cv.cvss_vector)
+    FILTER (WHERE cv.cvss_base_score IS NOT NULL OR cv.cvss_vector IS NOT NULL))[1]`;
+}
+
+/**
+ * Filter for the dashboard's severity buckets, over `cv` (the finding).
  *
  * An empty selection means every severity, and returns `TRUE` rather than a six-way `IN`
  * list. That is not only tidier: `TRUE` is what lets the caller recognise an inert filter
@@ -62,7 +89,7 @@ export function scopePredicate(scope: VulnScope): SQL {
  */
 export function severityBucketPredicate(buckets: readonly DashboardSeverityBucket[]): SQL {
   if (buckets.length === 0) return sql`TRUE`;
-  return sql`v.severity = ANY(${sql.param(severitiesForBuckets(buckets))}::text[])`;
+  return sql`cv.severity = ANY(${sql.param(severitiesForBuckets(buckets))}::text[])`;
 }
 
 /**

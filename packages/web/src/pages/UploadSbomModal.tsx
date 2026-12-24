@@ -3,7 +3,8 @@ import { Link } from "react-router";
 import type { DuplicateSbomDetails, InProjectTerms, ManualUploadResponse } from "@sbom/shared";
 import { ApiError } from "../lib/api.ts";
 import { useUploadSbom } from "../lib/mutations.ts";
-import { formatBytes, formatDateTime, formatNumber } from "../lib/format.ts";
+import { formatBytes, formatDateTime } from "../lib/format.ts";
+import { problemText, storedText } from "../lib/uploadResult.ts";
 import { Button, FormError, FormRow, Modal, Mono, TextInput, Textarea } from "../components/ui.tsx";
 
 /**
@@ -219,28 +220,18 @@ function DuplicateWarning({ duplicate }: { duplicate: DuplicateSbomDetails }) {
 
 /** What was actually stored. The scan link is the part that matters. */
 function UploadReceipt({ result, onClose }: { result: InProjectTerms<ManualUploadResponse>; onClose: () => void }) {
+  const problem = problemText(result);
   return (
     <div className="space-y-3 text-sm">
       <p className="text-text-muted">
-        Stored as a scan of{" "}
-        <span className="font-medium text-text-base">{result.projectName}</span> with{" "}
-        <span className="font-medium text-text-base">{formatNumber(result.componentCount)}</span>{" "}
-        component{result.componentCount === 1 ? "" : "s"}.
+        <span className="font-medium text-text-base">{result.projectName}</span>: {storedText(result)}.
       </p>
+
+      {problem ? <p className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-warn">{problem}</p> : null}
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-md border border-border-base bg-bg-subtle px-3 py-2.5 text-xs">
         <dt className="text-text-muted">Current build</dt>
         <dd className="text-text-base">{result.becameLatest ? "Yes - this scan" : "No"}</dd>
-        {result.skippedComponents > 0 ? (
-          <>
-            <dt className="text-text-muted">Entries skipped</dt>
-            {/* Surfaced, not buried: a nameless or file-type component is normal,
-                but a large count means the SBOM is not what the uploader thinks. */}
-            <dd className="text-text-base" title="Components with no name, or of an excluded type such as `file`.">
-              {formatNumber(result.skippedComponents)}
-            </dd>
-          </>
-        ) : null}
         {result.duplicateOfScanId ? (
           <>
             <dt className="text-text-muted">Duplicate of</dt>

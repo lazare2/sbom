@@ -395,7 +395,7 @@ try {
     Assert-That "answers a pipeline in the same fields as always" {
         $fields = @($script:ingest.PSObject.Properties.Name)
         foreach ($f in @("scanId", "applicationId", "applicationName", "applicationStatus", "applicationCreated",
-                         "redirectedFrom", "componentCount", "skippedComponents", "projectId", "environmentId")) {
+                         "redirectedFrom", "componentCount", "skippedComponents", "skippedByReason", "projectId", "environmentId")) {
             if ($fields -notcontains $f) { Write-Host "        $f is missing" -ForegroundColor DarkYellow; return $false }
         }
         return $true
@@ -412,7 +412,9 @@ try {
     }
 
     Assert-That "reported the excluded file entry as skipped" {
-        $script:ingest.skippedComponents -ge 1
+        $by = $script:ingest.skippedByReason
+        $script:ingest.skippedComponents -ge 1 -and $by.files -ge 1 -and
+        ($by.files + $by.missingName + $by.invalid) -eq $script:ingest.skippedComponents
     }
 
     # ======================================================================

@@ -198,7 +198,7 @@ export class EmailDataService {
     if (!(await this.deps.settings.vulnScanningEnabled())) return [];
     const rows = await this.deps.db.execute<Row<ExploitedRow>>(sql`
       SELECT ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS finding, a.project_id, a.name AS project_name,
-             c.name, c.version, v.severity, v.description, cv.fix_versions AS fixes
+             c.name, c.version, cv.severity, v.description, cv.fix_versions AS fixes
       FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id

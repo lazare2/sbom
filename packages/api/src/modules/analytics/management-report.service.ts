@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { highestSeverity, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import {
   EMPTY_TEAM_FILTER,
   reportPeriods,
@@ -345,13 +345,18 @@ export class ManagementReportService {
             libssl3, libcrypto3 and more, all patched by the same update. The source comes from
             the package URL's "upstream" qualifier, without any version it carries.
           */
+          SELECT one.*, one.severity IN ('critical','high') AS ch FROM (
+          -- Two projects can hold versions that differ in severity: counted once, at the highest.
+          SELECT x.instance_id, x.vulnerability_id, x.component_id, x.package_version, x.known_exploited, x.member, x.source, x.ecosystem,
+                 ${highestSeverity(sql`x.severity`, sql`OVER (PARTITION BY x.ecosystem, x.source, x.vulnerability_id)`)} AS severity
+          FROM (
           SELECT fe.*, coalesce(comp.name, fe.package_name) AS member,
-                 fe.severity IN ('critical','high') AS ch,
                  coalesce(nullif(lower(split_part(replace(substring(comp.purl from 'upstream=([^&]+)'), '%40', '@'), '@', 1)), ''),
                           lower(coalesce(comp.name, fe.package_name))) AS source,
                  fe.package_ecosystem AS ecosystem
           FROM fe
           LEFT JOIN component comp ON comp.id = fe.component_id
+          ) x ) one
         ) g
         LEFT JOIN component_vulnerability cv
                ON cv.component_id = g.component_id AND cv.vulnerability_id = g.vulnerability_id

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { FindingSourceDetail } from "@sbom/shared";
+import { vulnScanners, type FindingSourceDetail } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import type {
@@ -11,7 +11,8 @@ import type {
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
-import { isMalwareFinding, SCOPE_GROUP_EXPR } from "./scope.js";
+import { SEVERITY_RANK } from "../../services/scanner/merge.js";
+import { highestCvss, highestSeverity, isMalwareFinding, SCOPE_GROUP_EXPR } from "./scope.js";
 
 /**
  * The match sweep: brings every package up to date against the installed database.
@@ -36,6 +37,29 @@ import { isMalwareFinding, SCOPE_GROUP_EXPR } from "./scope.js";
 /** Bind-parameter ceiling is 65535; these keep the widest insert comfortably under it. */
 const VULN_UPSERT_CHUNK = 500;
 const FINDING_UPSERT_CHUNK = 1000;
+const ADVISORY_REFRESH_CHUNK = 5000;
+
+/** Set by migration 0060; see `recountAfterUpgrade`. */
+const RECOUNT_MARK = "vulnerabilities.recount";
+
+/** What two packages' findings of one advisory together say about it, in either order. */
+function sharedFacts(a: ParsedFinding, b: ParsedFinding): ParsedFinding {
+  const least = (x: string | null, y: string | null) => (x === null ? y : y === null ? x : x < y ? x : y);
+  const longer = (x: string | null, y: string | null) => {
+    if (x === null || y === null) return x ?? y;
+    const [n, m] = [[...x].length, [...y].length];
+    return n > m || (n === m && x > y) ? x : y;
+  };
+  return {
+    ...a,
+    aliases: [...new Set([...a.aliases, ...b.aliases])],
+    urls: [...new Set([...a.urls, ...b.urls])],
+    description: longer(a.description, b.description),
+    summary: least(a.summary, b.summary),
+    dataSource: least(a.dataSource, b.dataSource),
+    namespace: least(a.namespace, b.namespace),
+  };
+}
 
 /**
  * Collapses findings onto the pairing upsert's conflict target.
@@ -85,7 +109,18 @@ export function collapsePairings(findings: readonly ParsedFinding[]): ParsedFind
     // the joined key -- which a plain separator like ":" would allow.
     const key = `${finding.componentId}\u0000${finding.vulnerabilityId}`;
     const existing = byPair.get(key);
-    if (!existing || namesABetterFix(finding, existing)) byPair.set(key, finding);
+    if (!existing) byPair.set(key, finding);
+    else {
+      const kept = namesABetterFix(finding, existing) ? finding : existing;
+      const severest = SEVERITY_RANK[finding.severity] > SEVERITY_RANK[existing.severity] ? finding : existing;
+      byPair.set(key, {
+        ...kept,
+        severity: severest.severity,
+        cvssBaseScore: severest.cvssBaseScore ?? kept.cvssBaseScore,
+        cvssVector: severest.cvssBaseScore === null ? kept.cvssVector : severest.cvssVector,
+        knownExploited: finding.knownExploited || existing.knownExploited,
+      });
+    }
   }
   return [...byPair.values()];
 }
@@ -177,6 +212,8 @@ export class SweepService {
   private lastFinishedAt: Date | null = null;
   /** Merging and storing, one at a time: the Xray lane stores answers for the same packages. */
   private storing: Promise<unknown> = Promise.resolve();
+  /** Advisories that joined or left the KEV list and whose other builds were not recounted yet. */
+  private readonly kevChanged = new Set<string>();
 
   constructor(
     private readonly deps: {
@@ -341,8 +378,10 @@ export class SweepService {
         Figures are recomputed once at the end rather than per batch, which is one pass over the
         estate instead of dozens. After new packages, only for builds that have none yet.
       */
-      if (kind === "new") await this.refreshScanSummaries(last.version, { waiting: true });
-      else if (progress.batches > 0) await this.refreshScanSummaries(last.version);
+      if (kind === "new") {
+        await this.refreshScanSummaries(last.version, { waiting: true });
+        await this.recountKevChanges(last.version);
+      } else if (progress.batches > 0) await this.refreshScanSummaries(last.version);
 
       const remaining = await this.pendingCount(last.watermark, last.provider);
       if (kind === "recheck") this.lastFinishedAt = new Date();
@@ -431,7 +470,20 @@ export class SweepService {
       if (ids.length === 0) return;
       if (this.afterBatch) await this.afterBatch();
     }
-    await this.refreshScanSummaries((await scanner.availability()).version, { holding: componentIds });
+    const { version } = await scanner.availability();
+    await this.refreshScanSummaries(version, { holding: componentIds });
+    await this.recountKevChanges(version);
+  }
+
+  /**
+   * KEV is a fact about the vulnerability, so one package's answer can change it for every build
+   * holding the vulnerability. Those are recounted; nothing else crosses from one project to another.
+   */
+  private async recountKevChanges(version: string | null): Promise<void> {
+    if (this.kevChanged.size === 0) return;
+    const advisories = [...this.kevChanged];
+    await this.refreshScanSummaries(version, { advisories });
+    for (const id of advisories) this.kevChanged.delete(id);
   }
 
   private async exclusively<T>(work: () => Promise<T>): Promise<T> {
@@ -584,11 +636,7 @@ export class SweepService {
     const advisories = new Map<string, ParsedFinding>();
     for (const finding of findings) {
       const existing = advisories.get(finding.vulnerabilityId);
-      // Keep whichever copy knows the most: alias and score coverage can differ
-      // between two matches of the same advisory.
-      if (!existing || finding.aliases.length > existing.aliases.length) {
-        advisories.set(finding.vulnerabilityId, finding);
-      }
+      advisories.set(finding.vulnerabilityId, existing ? sharedFacts(existing, finding) : finding);
     }
 
     for (const batch of chunk([...advisories.values()], VULN_UPSERT_CHUNK)) {
@@ -617,18 +665,19 @@ export class SweepService {
           known_exploited, description, summary, cwes, data_source, namespace, aliases, urls
         )
         VALUES ${sql.join(values, sql`, `)}
+        /*
+          Nothing here may depend on who is stored last: this row is shared by every package. What
+          can go down again (severity, KEV, scores, CWEs) is left to refreshAdvisories below. LEAST
+          ignores a missing value, so a known one is never lost.
+        */
         ON CONFLICT (id) DO UPDATE SET
-          severity = EXCLUDED.severity,
-          cvss_base_score = EXCLUDED.cvss_base_score,
-          cvss_vector = EXCLUDED.cvss_vector,
-          epss_score = EXCLUDED.epss_score,
-          epss_percentile = EXCLUDED.epss_percentile,
-          known_exploited = EXCLUDED.known_exploited,
-          description = EXCLUDED.description,
-          summary = EXCLUDED.summary,
-          cwes = EXCLUDED.cwes,
-          data_source = EXCLUDED.data_source,
-          namespace = EXCLUDED.namespace,
+          description = CASE
+            WHEN vulnerability.description IS NULL
+              OR (length(EXCLUDED.description), EXCLUDED.description COLLATE "C") > (length(vulnerability.description), vulnerability.description COLLATE "C")
+            THEN EXCLUDED.description ELSE vulnerability.description END,
+          summary = LEAST(vulnerability.summary, EXCLUDED.summary),
+          data_source = LEAST(vulnerability.data_source, EXCLUDED.data_source),
+          namespace = LEAST(vulnerability.namespace, EXCLUDED.namespace),
           /*
            * Union rather than replace: different matches of the same advisory can each
            * know a different subset of its CVE ids, and dropping the ones this match did
@@ -661,13 +710,21 @@ export class SweepService {
           ${sql.param(f.fixVersions)}::text[],
           ${f.matchType},
           ${sql.param(f.foundBy ?? [f.source])}::text[],
-          ${JSON.stringify(f.sources ?? [sourceOf(f)])}::jsonb
+          ${JSON.stringify(f.sources ?? [sourceOf(f)])}::jsonb,
+          ${f.severity},
+          ${f.cvssBaseScore}::double precision,
+          ${f.cvssVector},
+          ${f.knownExploited}::boolean,
+          ${f.epssScore}::double precision,
+          ${f.epssPercentile}::double precision,
+          ${sql.param(f.cwes)}::text[]
         )`,
       );
 
       await this.deps.db.execute(sql`
         INSERT INTO component_vulnerability (
-          component_id, vulnerability_id, fix_state, fix_versions, match_type, found_by, source_details
+          component_id, vulnerability_id, fix_state, fix_versions, match_type, found_by, source_details,
+          severity, cvss_base_score, cvss_vector, known_exploited, epss_score, epss_percentile, cwes
         )
         VALUES ${sql.join(values, sql`, `)}
         ON CONFLICT (component_id, vulnerability_id) DO UPDATE SET
@@ -676,6 +733,13 @@ export class SweepService {
           match_type = EXCLUDED.match_type,
           found_by = EXCLUDED.found_by,
           source_details = EXCLUDED.source_details,
+          severity = EXCLUDED.severity,
+          cvss_base_score = EXCLUDED.cvss_base_score,
+          cvss_vector = EXCLUDED.cvss_vector,
+          known_exploited = EXCLUDED.known_exploited,
+          epss_score = EXCLUDED.epss_score,
+          epss_percentile = EXCLUDED.epss_percentile,
+          cwes = EXCLUDED.cwes,
           last_confirmed_at = now()
       `);
     }
@@ -685,11 +749,92 @@ export class SweepService {
       corrected; without this a retracted finding would stay for ever. Everything still reported
       was confirmed just now, so what is older than the start of this store is gone.
     */
-    await this.deps.db.execute(sql`
+    const gone = await this.deps.db.execute<Row<{ id: string }>>(sql`
       DELETE FROM component_vulnerability cv
       WHERE cv.component_id = ANY(${sql.param([...componentIds])}::bigint[])
         AND cv.last_confirmed_at < ${startedAt}::timestamptz
+      RETURNING cv.vulnerability_id AS id
     `);
+    await this.refreshAdvisories([...new Set([...advisories.keys(), ...rowsOf(gone).map((r) => r.id)])]);
+  }
+
+  /**
+   * Works out what is shared about an advisory from all its current findings, by fixed rules, so
+   * the same answers give the same row whatever order they were stored in.
+   *
+   * Severity, CVSS and EPSS are the highest. KEV holds while any finding says so: only Grype
+   * reports it, and an answer from another scanner says nothing about it. The description is the
+   * longest any scanner has, the title the first in scanner order. An advisory nobody reports any
+   * more keeps what was known, except KEV.
+   */
+  private async refreshAdvisories(ids: readonly string[]): Promise<void> {
+    for (const batch of chunk(ids, ADVISORY_REFRESH_CHUNK)) {
+      const wanted = sql`${sql.param([...batch])}::text[]`;
+      const rows = await this.deps.db.execute<Row<{ id: string; kev_changed: boolean }>>(sql`
+        WITH before AS (
+          SELECT id, known_exploited FROM vulnerability WHERE id = ANY(${wanted})
+        ),
+        facts AS (
+          SELECT cv.vulnerability_id AS id,
+                 ${highestSeverity(sql`cv.severity`)} AS severity,
+                 ${highestCvss("cvss_base_score")} AS cvss_base_score,
+                 ${highestCvss("cvss_vector")} AS cvss_vector,
+                 max(cv.epss_score) AS epss_score,
+                 (array_agg(cv.epss_percentile ORDER BY cv.epss_score DESC NULLS LAST, cv.epss_percentile DESC NULLS LAST))[1] AS epss_percentile,
+                 bool_or(cv.known_exploited) AS known_exploited
+          FROM component_vulnerability cv WHERE cv.vulnerability_id = ANY(${wanted})
+          GROUP BY cv.vulnerability_id
+        ),
+        weaknesses AS (
+          SELECT cv.vulnerability_id AS id, array_agg(DISTINCT w ORDER BY w) AS cwes
+          FROM component_vulnerability cv CROSS JOIN LATERAL unnest(cv.cwes) AS w
+          WHERE cv.vulnerability_id = ANY(${wanted})
+          GROUP BY cv.vulnerability_id
+        ),
+        said AS (
+          SELECT DISTINCT cv.vulnerability_id AS id, s->>'scanner' AS scanner, s->>'advisoryId' AS advisory_id
+          FROM component_vulnerability cv CROSS JOIN LATERAL jsonb_array_elements(cv.source_details) AS s
+          WHERE cv.vulnerability_id = ANY(${wanted})
+        ),
+        texts AS (
+          SELECT said.id,
+                 (array_agg(t.description ORDER BY length(t.description) DESC, t.description COLLATE "C" DESC)
+                    FILTER (WHERE t.description IS NOT NULL))[1] AS description,
+                 (array_agg(t.summary ORDER BY array_position(${sql.param([...vulnScanners])}::text[], t.scanner), t.vulnerability_id, t.summary)
+                    FILTER (WHERE t.summary IS NOT NULL))[1] AS summary
+          FROM said JOIN scanner_advisory_text t ON t.scanner = said.scanner AND t.vulnerability_id = said.advisory_id
+          GROUP BY said.id
+        ),
+        next AS (
+          SELECT v.id, b.known_exploited AS was_exploited,
+                 coalesce(f.severity, v.severity) AS severity,
+                 CASE WHEN f.id IS NULL THEN v.cvss_base_score ELSE f.cvss_base_score END AS cvss_base_score,
+                 CASE WHEN f.id IS NULL THEN v.cvss_vector ELSE f.cvss_vector END AS cvss_vector,
+                 CASE WHEN f.epss_score IS NULL THEN v.epss_score ELSE f.epss_score END AS epss_score,
+                 CASE WHEN f.epss_score IS NULL THEN v.epss_percentile ELSE f.epss_percentile END AS epss_percentile,
+                 coalesce(f.known_exploited, false) AS known_exploited,
+                 CASE WHEN f.id IS NULL THEN v.cwes ELSE coalesce(w.cwes, '{}'::text[]) END AS cwes,
+                 coalesce(t.description, v.description) AS description,
+                 nullif(coalesce(t.summary, v.summary), coalesce(t.description, v.description)) AS summary
+          FROM vulnerability v
+          JOIN before b ON b.id = v.id
+          LEFT JOIN facts f ON f.id = v.id
+          LEFT JOIN weaknesses w ON w.id = v.id
+          LEFT JOIN texts t ON t.id = v.id
+        )
+        UPDATE vulnerability v SET
+          severity = n.severity, cvss_base_score = n.cvss_base_score, cvss_vector = n.cvss_vector,
+          epss_score = n.epss_score, epss_percentile = n.epss_percentile, known_exploited = n.known_exploited,
+          cwes = n.cwes, description = n.description, summary = n.summary, updated_at = now()
+        FROM next n
+        WHERE n.id = v.id
+          AND (v.severity, v.cvss_base_score, v.cvss_vector, v.epss_score, v.epss_percentile, v.known_exploited, v.cwes, v.description, v.summary)
+            IS DISTINCT FROM
+              (n.severity, n.cvss_base_score, n.cvss_vector, n.epss_score, n.epss_percentile, n.known_exploited, n.cwes, n.description, n.summary)
+        RETURNING v.id, (n.was_exploited <> v.known_exploited) AS kev_changed
+      `);
+      for (const r of rowsOf(rows)) if (r.kev_changed) this.kevChanged.add(r.id);
+    }
   }
 
   /** Marks a batch matched. */
@@ -734,7 +879,7 @@ export class SweepService {
    */
   private async refreshScanSummaries(
     grypeVersion: string | null,
-    only: { waiting?: true; holding?: readonly number[] } = {},
+    only: { waiting?: true; holding?: readonly number[]; advisories?: readonly string[] } = {},
   ): Promise<void> {
     const which = only.waiting
       ? sql`WHERE s.vuln_status <> 'scanned'`
@@ -742,7 +887,12 @@ export class SweepService {
         ? sql`WHERE EXISTS (
             SELECT 1 FROM scan_component x WHERE x.scan_id = s.id AND x.component_id = ANY(${sql.param([...only.holding])}::bigint[])
           )`
-        : sql``;
+        : only.advisories
+          ? sql`WHERE s.id IN (
+              SELECT x.scan_id FROM component_vulnerability y JOIN scan_component x ON x.component_id = y.component_id
+              WHERE y.vulnerability_id = ANY(${sql.param([...only.advisories])}::text[])
+            )`
+          : sql``;
 
     await this.deps.db.execute(sql`
       WITH
@@ -770,7 +920,7 @@ export class SweepService {
           ${SCOPE_GROUP_EXPR} AS scope_group,
           c.id AS component_id,
           v.id AS vulnerability_id,
-          v.severity,
+          cv.severity,
           v.known_exploited,
           cv.fix_state
         FROM ready r
@@ -840,7 +990,7 @@ export class SweepService {
       ON CONFLICT (scan_id) DO UPDATE SET
         computed_at = EXCLUDED.computed_at,
         db_built_at = EXCLUDED.db_built_at,
-        grype_version = EXCLUDED.grype_version,
+        grype_version = coalesce(EXCLUDED.grype_version, scan_vuln_summary.grype_version),
         app_findings = EXCLUDED.app_findings,
         app_critical = EXCLUDED.app_critical,
         app_high = EXCLUDED.app_high,
@@ -876,6 +1026,21 @@ export class SweepService {
    */
   async refreshAfterSuppressionChange(): Promise<void> {
     await this.refreshFigures();
+  }
+
+  /**
+   * Recounts every build once after an upgrade that corrected stored findings. The migration leaves
+   * a mark, removed only when the count is done, so one cut short starts again. Builds' frozen
+   * figures (`superseded_counts`) are not touched.
+   */
+  async recountAfterUpgrade(): Promise<boolean> {
+    const asked = await this.deps.db.execute<Row<{ key: string }>>(sql`SELECT key FROM setting WHERE key = ${RECOUNT_MARK}`);
+    if (rowsOf(asked).length === 0) return false;
+    const availability = await this.deps.scanner.availability().catch(() => null);
+    await this.refreshScanSummaries(availability?.version ?? null);
+    await this.deps.db.execute(sql`DELETE FROM setting WHERE key = ${RECOUNT_MARK}`);
+    this.deps.logger.info({}, "every build recounted after the upgrade");
+    return true;
   }
 
   /** Recounts every build's figures: after a suppression changes, or malware moved in or out. */

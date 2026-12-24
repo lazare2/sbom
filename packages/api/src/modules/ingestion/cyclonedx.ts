@@ -4,6 +4,7 @@ import {
   ecosystemHasMeaningfulPaths,
   formatDependant,
   normalizeLocationPath,
+  type SkippedByReason,
 } from "@sbom/shared";
 import { sha256Hex } from "../../lib/crypto.js";
 import { UnprocessableError } from "../../lib/errors.js";
@@ -78,6 +79,12 @@ export interface ParsedComponent {
 }
 
 export type SkipReason = "missing_name" | "not_an_object" | "excluded_type";
+
+/** The skipped entries counted per reason, for the answer to an upload. */
+export function countSkipped(skipped: readonly SkippedComponent[]): SkippedByReason {
+  const count = (reason: SkipReason) => skipped.filter((s) => s.reason === reason).length;
+  return { files: count("excluded_type"), missingName: count("missing_name"), invalid: count("not_an_object") };
+}
 
 export interface SkippedComponent {
   index: number;

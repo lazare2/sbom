@@ -595,7 +595,7 @@ export class VulnReportService {
         SELECT
           a.id AS instance_id, a.name, a.status, vs.db_built_at,
           ${SCOPE_GROUP_EXPR} AS scope_group,
-          c.id AS component_id, v.known_exploited, v.severity, cv.fix_state,
+          c.id AS component_id, v.known_exploited, cv.severity, cv.fix_state,
           coalesce(pk.app_packages, 0) AS app_packages, coalesce(pk.os_packages, 0) AS os_packages
         FROM project_instance a
         JOIN scan_vuln_summary vs ON vs.scan_id = a.latest_scan_id
@@ -680,8 +680,8 @@ export class VulnReportService {
         c.id AS component_id, c.name, c.version, c.ecosystem,
         ${SCOPE_GROUP_EXPR} = 'os' AS base_image,
         count(DISTINCT v.id)::int AS findings,
-        count(DISTINCT v.id) FILTER (WHERE v.severity = 'critical')::int AS critical,
-        count(DISTINCT v.id) FILTER (WHERE v.severity = 'high')::int AS high,
+        count(DISTINCT v.id) FILTER (WHERE cv.severity = 'critical')::int AS critical,
+        count(DISTINCT v.id) FILTER (WHERE cv.severity = 'high')::int AS high,
         count(DISTINCT v.id) FILTER (WHERE v.known_exploited)::int AS kev,
         count(DISTINCT a.id)::int AS projects,
         -- Same joins, same WHERE, same grouping as the count directly above, so the

@@ -470,7 +470,7 @@ export class ExportService {
         }>
       >(sql`
         SELECT DISTINCT ON (c.identity_hash, v.id)
-               c.identity_hash, v.id, v.severity, v.cvss_base_score, v.cvss_vector,
+               c.identity_hash, v.id, cv.severity, cv.cvss_base_score, cv.cvss_vector,
                v.epss_score, v.known_exploited, v.description, v.summary, v.cwes, v.data_source,
                cv.fix_state, cv.fix_versions, v.urls
         FROM scan_component sc

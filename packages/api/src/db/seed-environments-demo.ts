@@ -323,8 +323,8 @@ async function main(): Promise<void> {
               ON CONFLICT (id) DO NOTHING
             `);
             await db.execute(sql`
-              INSERT INTO component_vulnerability (component_id, vulnerability_id, fix_state, found_by)
-              SELECT sc.component_id, ${id}, 'unknown', ARRAY['demo']
+              INSERT INTO component_vulnerability (component_id, vulnerability_id, severity, fix_state, found_by)
+              SELECT sc.component_id, ${id}, ${severity}, 'unknown', ARRAY['demo']
                 FROM scan_component sc JOIN component c ON c.id = sc.component_id
                WHERE sc.scan_id = ${scanId}::uuid AND c.name = ${pkg}
               ON CONFLICT DO NOTHING

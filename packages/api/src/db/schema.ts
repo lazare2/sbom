@@ -1817,6 +1817,13 @@ export const vulnerability = pgTable(
   {
     /** Grype's primary advisory id: GHSA-…, CVE-…, ALAS-…, RHSA-…. */
     id: text("id").primaryKey(),
+    /**
+     * The highest among its current findings, with the CVSS that goes with it. Only for places that
+     * show an advisory without a package: a package's own severity is on `component_vulnerability`.
+     *
+     * This, CVSS, EPSS, KEV, the CWEs and the text are worked out from the current findings after
+     * every store (`refreshAdvisories` in sweep.service.ts), so the order of storing never matters.
+     */
     severity: text("severity").$type<VulnSeverity>().notNull().default("unknown"),
     /** CVSS base score, when the advisory carries one. Null is common and meaningful. */
     cvssBaseScore: doublePrecision("cvss_base_score"),
@@ -1905,6 +1912,18 @@ export const componentVulnerability = pgTable(
      * "no fix" from one and "fixed in 7.0.9" from another says the fix is on a later line.
      */
     sourceDetails: jsonb("source_details").$type<FindingSourceDetail[]>().notNull().default([]),
+    /** The highest severity any scanner gave for this package, and the CVSS that goes with it. */
+    severity: text("severity").$type<VulnSeverity>().notNull().default("unknown"),
+    cvssBaseScore: doublePrecision("cvss_base_score"),
+    cvssVector: text("cvss_vector"),
+    /**
+     * What this package's answers say about the advisory itself. Read them from `vulnerability`,
+     * which puts the answers of all packages together; these are what it is worked out from.
+     */
+    knownExploited: boolean("known_exploited").notNull().default(false),
+    epssScore: doublePrecision("epss_score"),
+    epssPercentile: doublePrecision("epss_percentile"),
+    cwes: text("cwes").array().notNull().default([]),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
     /** Last sweep that still reported this pairing; lets a withdrawn advisory be pruned. */
     lastConfirmedAt: timestamp("last_confirmed_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1967,6 +1986,9 @@ export const scannerAdvisoryText = pgTable(
     vulnerabilityId: text("vulnerability_id").notNull(),
     description: text("description"),
     summary: text("summary"),
+    /** The database build each text came from: a newer one replaces it, an older one never does. */
+    descriptionBuiltAt: timestamp("description_built_at", { withTimezone: true }),
+    summaryBuiltAt: timestamp("summary_built_at", { withTimezone: true }),
     urls: text("urls").array().notNull().default([]),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
