@@ -1,3 +1,5 @@
+import { seenInLabel } from "@sbom/shared";
+import { FromSourceBadge, SourceSinceNote } from "./SourcePackages.tsx";
 import { projectHref } from "../lib/projectPaths.ts";
 import { Link } from "react-router";
 import type { ComponentSearchHit, componentSearchSort } from "@sbom/shared";
@@ -21,7 +23,8 @@ export const COMPONENT_HIT_EXPORT_COLUMNS: ExportColumn<ComponentSearchHit>[] = 
   { header: "Package", value: (h) => h.componentName, width: 32 },
   { header: "Version", value: (h) => h.componentVersion, width: 16 },
   { header: "Ecosystem", value: (h) => h.ecosystem, width: 12 },
-  { header: "Usage", value: (h) => (h.usage === "current" ? "Current build" : "Earlier build only"), width: 16 },
+  { header: "Usage", value: (h) => (h.usage === "current" ? "Current build" : h.sourceNotChecked ? "Source not checked" : "Earlier build only"), width: 18 },
+  { header: "Seen In", value: (h) => seenInLabel[h.seenIn], width: 16 },
   { header: "Last Seen", value: (h) => exportDate(h.lastSeenAt), width: 18 },
   { header: "Last Seen In Build", value: (h) => h.lastSeenBuildNumber, width: 16 },
   { header: "Package URL", value: (h) => h.purl, width: 50 },
@@ -94,7 +97,9 @@ export function ComponentHitsTable({
               <Td>
                 <StatusBadge status={hit.projectStatus} />
               </Td>
-              <Td className="font-medium">{hit.componentName}</Td>
+              <Td className="font-medium">
+                {hit.componentName} {hit.seenIn === "source" ? <FromSourceBadge /> : null}
+              </Td>
               <Td className="nums font-mono text-xs text-text-muted">
                 {hit.componentVersion ?? <span className="text-text-faint">unknown</span>}
               </Td>
@@ -106,6 +111,8 @@ export function ComponentHitsTable({
                   <Badge tone="ok" title="Present in this project's latest scan.">
                     current
                   </Badge>
+                ) : hit.sourceNotChecked ? (
+                  <SourceSinceNote />
                 ) : (
                   <Badge
                     tone="warn"

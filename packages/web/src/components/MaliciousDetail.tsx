@@ -16,6 +16,7 @@ import {
 } from "../lib/mutations.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
 import { ComponentLocationCell } from "./ComponentLocationCell.tsx";
+import { SourceSinceNote } from "./SourcePackages.tsx";
 import { CorroborationBadge } from "./CorroborationBadge.tsx";
 import {
   Badge,
@@ -306,6 +307,7 @@ function ImpactTable({
                 </Td>
                 <Td>
                   <LastSeen scanId={impact.lastScanId} at={impact.lastSeenAt} />
+                  {impact.sourceNotChecked ? <SourceSinceNote /> : null}
                 </Td>
               </Tr>
             ))}

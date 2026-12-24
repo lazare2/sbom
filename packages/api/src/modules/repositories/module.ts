@@ -5,6 +5,8 @@ import { repositoryAdminRoutes } from "./repositories.routes.js";
 import { RepositoryCheckService } from "./check.service.js";
 import { RepositoryLinksService } from "./links.service.js";
 import { RepositoryServersService } from "./repositories.service.js";
+import { buildSource, source } from "../source/index.js";
+import { sourceAdminRoutes, sourceProjectRoutes, sourceRouteDocs } from "../source/source.routes.js";
 
 let built: RepositoryServersService | null = null;
 let linksBuilt: RepositoryLinksService | null = null;
@@ -17,12 +19,13 @@ let checkBuilt: RepositoryCheckService | null = null;
 export const repositoriesModule: PlatformModule = {
   id: "repositories",
   name: "Repositories",
-  description: "Connects GitLab servers with a read-only token, to find repositories by name.",
+  description: "Connects GitLab servers with a read-only token, to find repositories by name and read the packages in their lock files.",
 
   services: (ctx: AppContext) => {
     built = new RepositoryServersService({ db: ctx.db, config: ctx.config, audit: ctx.audit });
     linksBuilt = new RepositoryLinksService({ db: ctx.db, audit: ctx.audit, servers: built });
     checkBuilt = new RepositoryCheckService({ db: ctx.db, audit: ctx.audit, servers: built, links: linksBuilt, logger: ctx.logger });
+    buildSource(ctx, built, linksBuilt);
     return built;
   },
 
@@ -45,9 +48,17 @@ export const repositoriesModule: PlatformModule = {
         },
       ),
     },
+    { prefix: "/admin/repositories/source", access: "admin", plugin: sourceAdminRoutes },
+    { prefix: "", access: "user", plugin: sourceProjectRoutes },
   ],
 
   jobs: [
+    {
+      name: "source packages",
+      // Reads what is waiting, also what a restart interrupted; idle while switched off.
+      start: () => source().service.start(),
+      stop: () => source().service.stop(),
+    },
     {
       name: "repository check",
       // Checks once a minute whether the scheduled check is due; idle until a server is added.
@@ -57,6 +68,7 @@ export const repositoriesModule: PlatformModule = {
   ],
 
   routeDocs: {
+    ...sourceRouteDocs,
     "GET /api/v1/admin/repositories/servers": {
       summary: "The connected repository servers (GitLab). Never a token, only whether one is stored.",
       tag: "Repositories",

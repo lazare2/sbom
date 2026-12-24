@@ -351,6 +351,8 @@ export interface MaliciousProjectImpact {
   projectName: string;
   projectStatus: string;
   inCurrentBuild: boolean;
+  /** Not in the current build, whose source was not checked: the lock file may still list it. */
+  sourceNotChecked: boolean;
   versions: string[];
   builds: number;
   firstSeenAt: string;

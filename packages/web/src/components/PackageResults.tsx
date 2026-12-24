@@ -1,3 +1,5 @@
+import { seenInLabel } from "@sbom/shared";
+import { FromSourceBadge, SourceSinceNote } from "./SourcePackages.tsx";
 import { projectHref } from "../lib/projectPaths.ts";
 import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -345,7 +347,8 @@ const APP_EXPORT_COLUMNS: ExportColumn<PackageProjectEntry>[] = [
   },
   { header: "Squad", value: (a) => a.squads.join(", "), width: 24 },
   { header: "Tribe", value: (a) => a.tribes.join(", "), width: 24 },
-  { header: "Dropped It", value: (a) => (a.usage === "historical" ? "Yes" : ""), width: 10 },
+  { header: "Dropped It", value: (a) => (a.usage !== "historical" ? "" : a.sourceNotChecked ? "Source not checked" : "Yes"), width: 18 },
+  { header: "Seen In", value: (a) => seenInLabel[a.seenIn], width: 16 },
   { header: "Versions", value: (a) => versionsText(a.versions), width: 30 },
   { header: "Critical", value: (a) => a.vulnerabilities?.critical ?? null, width: 10 },
   { header: "High", value: (a) => a.vulnerabilities?.high ?? null, width: 10 },
@@ -566,7 +569,16 @@ export function PackageDetailPanel({
                         <StatusBadge status={a.projectStatus} />
                       </span>
                     ) : null}
-                    {a.usage === "historical" ? (
+                    {a.seenIn === "source" ? (
+                      <span className="ml-1.5">
+                        <FromSourceBadge />
+                      </span>
+                    ) : null}
+                    {a.usage === "historical" && a.sourceNotChecked ? (
+                      <span className="ml-1.5">
+                        <SourceSinceNote />
+                      </span>
+                    ) : a.usage === "historical" ? (
                       <span className="ml-1.5">
                         <Badge tone="neutral" title="An earlier build shipped it; the latest ships no version of it.">
                           dropped

@@ -20,14 +20,23 @@ is generated from the same source; the tables before it explain the most used on
 |---|---|---|
 | `sbom` | yes | CycloneDX JSON file from `syft -o cyclonedx-json` |
 | `app_name` | yes | Matched case-insensitively against project names, then aliases |
-| `commit_sha` | no | |
+| `commit_sha` | no | The full commit id. Needed to read source packages |
 | `build_number` | no | |
 | `pipeline_id` | no | |
 | `image_ref` | no | Falls back to the SBOM's `metadata.component` name |
 | `branch` | no | |
-| `repository_id` | no | GitLab's `CI_PROJECT_ID`. Only used to suggest a repository link |
-| `repository_url` | no | GitLab's `CI_PROJECT_URL` or Jenkins' `GIT_URL`. A user name or token in it is dropped before storing |
+| `repository_id` | no | GitLab's `CI_PROJECT_ID`. Used to suggest a repository link and to find the lock file |
+| `repository_url` | no | GitLab's `CI_PROJECT_URL` or Jenkins' `GIT_URL`; `git@host:group/name.git` and `ssh://` work too. A user name, token, query or fragment in it is dropped before storing |
+| `image_digest` | no | `sha256:` and 64 hex characters |
+| `version_tag` | no | The version, for example `v1.4.0` |
+| `build_url` | no | Link to the CI job, `http` or `https`. A user name, password, query and fragment are dropped |
 | `environment` | depends | Name of the environment; see below |
+
+A build detail that cannot be used is ignored and written to the server's log. It never fails the upload.
+
+**Source packages.** When this is switched on (Administration, GitLab, Source Packages), the platform
+reads the project's lock file from GitLab at `commit_sha`, after the upload has been answered. GitLab
+can be slow or down without any effect on the upload. See [scanning.md](scanning.md#source-packages).
 
 **Which environment a build goes to.** A token made for one environment always uploads there, and
 naming a different one is refused (403). A token made for any environment must be sent with
@@ -722,6 +731,9 @@ Do not edit this part by hand.
 | `GET /projects/:id/environments/:environment/ecosystems` | Package counts per ecosystem for the current build. | signed in |
 | `GET /projects/:id/environments/:environment/removed-components` | Packages the current build dropped relative to the previous one. | signed in |
 | `GET /projects/:id/environments/:environment/scans` | Build history, newest first, badged by source. | signed in |
+| `GET /projects/:id/environments/:environment/source` | What is known about the current build's source: its state, the lock files, and what an unchecked build leaves out. | signed in |
+| `POST /projects/:id/environments/:environment/source/check` | Reads the current build's source now, or tries again. 202 with the state. | signed in |
+| `PUT /projects/:id/environments/:environment/source/choice` | Chooses the project's lock files (paths), or none of them (imageOnly). | signed in |
 
 ### Reference
 
@@ -741,6 +753,9 @@ Do not edit this part by hand.
 | `GET /admin/repositories/projects` | Projects whose names contain q, platform-wide, to choose one to link (20 at most). | administrators |
 | `GET /admin/repositories/search` | One page (20) of a server's repositories whose names contain q, as GitLab ranks them. | administrators |
 | `GET /admin/repositories/servers` | The connected repository servers (GitLab). Never a token, only whether one is stored. | administrators |
+| `GET /admin/repositories/source` | The source packages setting (off, chosen, all), the chosen projects, and current builds per state and environment. | administrators |
+| `GET /admin/repositories/source/attention` | Current builds that need somebody: choose a lock file, different repository, could not be read. | administrators |
+| `GET /admin/repositories/source/not-linked` | Projects not checked because no repository is linked, each with its best proposed link. | administrators |
 | `GET /admin/repositories/suggestions` | Links the platform proposes, strongest first, and the state of the look for them. ?project= for one project. | administrators |
 | `GET /admin/repositories/two-repositories` | Projects whose builds named more than one repository (repository_id or repository_url) in the last 90 days. | administrators |
 | `PATCH /admin/repositories/servers/:id` | Changes a server's name, address, token or CA certificate. An omitted token keeps the stored one. | administrators |
@@ -748,10 +763,14 @@ Do not edit this part by hand.
 | `POST /admin/repositories/links` | Links a project to a repository: { projectId, serverId, repoId }. Platform-wide, not per environment. | administrators |
 | `POST /admin/repositories/servers` | Adds a GitLab server: a name, its address and a token (read_api is enough). | administrators |
 | `POST /admin/repositories/servers/test` | Tests a server: reaches it, checks the token and reads one repository. | administrators |
+| `POST /admin/repositories/source/accept-links` | Accepts up to 200 proposed links at once (ids of suggestions). | administrators |
+| `POST /admin/repositories/source/retry` | Tries every current build again that could not be read. 202 with how many. | administrators |
+| `POST /admin/repositories/source/test` | Tries, per server, whether the token may list and download files of a linked repository. | administrators |
 | `POST /admin/repositories/suggestions/:id/accept` | Accepts a suggestion: the link is made as with POST /links. | administrators |
 | `POST /admin/repositories/suggestions/:id/dismiss` | Dismisses a suggestion. It is kept, so the same repository is not proposed for the project again. | administrators |
 | `POST /admin/repositories/suggestions/scan` | Starts looking for suggestions in the background, one GitLab request at a time. | administrators |
 | `PUT /admin/repositories/check/settings` | Switches the scheduled check, sets how often (6, 12, 24, 48 or 168 hours) and whether it also looks for suggestions. | administrators |
+| `PUT /admin/repositories/source/settings` | Switches reading source packages: off, for chosen projects (projectIds) or for all. | administrators |
 
 ### Scans
 

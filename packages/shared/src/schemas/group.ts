@@ -4,6 +4,7 @@ import { z } from "zod";
 import { paginationQuerySchema, uuidSchema } from "./common.js";
 import { defineSortTable } from "./sort.js";
 import type { SeverityCounts } from "./vulnerability.js";
+import type { SourceCoverage } from "./source.js";
 
 /**
  * Named sets of projects: a product assembled from several images, or a trait like
@@ -161,6 +162,8 @@ export interface ProjectGroupDetail extends ProjectGroupSummary {
    * what the member editor starts from and saves back.
    */
   projects: ProjectRef[];
+  /** For how many of these projects source packages are counted too; null while that is so for none. */
+  sourceCoverage?: SourceCoverage | null;
 }
 
 export interface GroupMember {

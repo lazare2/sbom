@@ -3,6 +3,7 @@ import type { ScanSource } from "../enums.js";
 import { paginationQuerySchema, uuidSchema } from "./common.js";
 import { defineSortTable } from "./sort.js";
 import type { ComponentLocation } from "./location.js";
+import type { SourceStatus } from "./source.js";
 import type { SeverityCounts } from "./vulnerability.js";
 
 /**
@@ -77,6 +78,12 @@ export interface ScanSummary {
   /** True when this scan is its project's current state. */
   isLatest: boolean;
   platform: ScanPlatform;
+  /** What the pipeline said about the image and the job; null where it said nothing. */
+  imageDigest: string | null;
+  versionTag: string | null;
+  buildUrl: string | null;
+  /** What is known about the packages in the project's lock file at this build's commit. */
+  sourceCheck: SourceStatus;
   /**
    * How the SBOM arrived: a CI pipeline, or a person uploading it by hand.
    *
@@ -214,6 +221,10 @@ export interface ScanDiff {
   unchangedCount: number;
   /** True when either side was capped; the counts are then lower bounds. */
   truncated: boolean;
+  /** Only in the later build's source, which the earlier build did not check: seen for the first time, not added. */
+  newlyVisible: ComponentRef[];
+  /** In the earlier build's source, which the later build did not check: nothing says they are gone. */
+  notChecked: number;
 }
 
 /**

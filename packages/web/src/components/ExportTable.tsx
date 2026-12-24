@@ -3,6 +3,7 @@ import { EXPANDABLE_LIST_CAP } from "@sbom/shared";
 import {
   writeXlsx,
   XLSX_MIME,
+  seenInLabel,
   type ComponentLocation,
   type DeflateRaw,
   type Paginated,
@@ -64,6 +65,8 @@ export function attributeText(value: unknown): string | null {
 export function locationColumns<T>(locationOf: (row: T) => ComponentLocation): ExportColumn<T>[] {
   return [
     { header: "Origin", value: (r) => locationOf(r).origin, width: 12 },
+    { header: "Seen In", value: (r) => seenInLabel[locationOf(r).seenIn], width: 16 },
+    { header: "Lock Files", value: (r) => exportList(locationOf(r).lockFiles), width: 30 },
     { header: "Paths", value: (r) => exportList(locationOf(r).paths), width: 50 },
     { header: "Pulled In By", value: (r) => exportList(locationOf(r).pulledInBy), width: 32 },
   ];

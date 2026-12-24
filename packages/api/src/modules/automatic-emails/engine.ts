@@ -246,12 +246,15 @@ export class AutomaticEmailEngine {
     // Asked once for the environment, then narrowed to the projects each recipient can see.
     const scope = await this.deps.environments.resolve(email.environmentId, UNRESTRICTED_READ);
     const problems = await data.problems(email.type, scope);
+    const held = email.type === "exploited_vulnerability" ? await data.heldAlerts(scope, now) : new Set<string>();
 
     for (const r of await this.resolve(email)) {
       // Not claimed: once the address is filled in or the projects are visible, the alert still goes out.
       if (r.skip) continue;
       const silent = !email.includeExisting && !baselined.has(r.key);
-      const fresh = problems.filter((p) => r.projectIds.has(p.projectId) && !told.has(`${r.key}|${pairKey(p)}`));
+      const fresh = problems.filter((p) => r.projectIds.has(p.projectId) && !told.has(`${r.key}|${pairKey(p)}`)
+        // What was there before the first alert counts as known, held or not.
+        && (silent || !held.has(pairKey(p))));
       if (fresh.length === 0 && !silent) continue;
       await this.claimAlert(email, r, fresh, silent, now);
     }

@@ -1,4 +1,4 @@
-import { classifyComponentOrigin, type ComponentLocation } from "@sbom/shared";
+import { classifyComponentOrigin, type ComponentLocation, type PackageSeenIn } from "@sbom/shared";
 
 /**
  * Turning `scan_component`'s location columns into the client contract.
@@ -26,6 +26,14 @@ export interface LocationRow {
   layer_id: string | null;
   pulled_in_by: string[] | null;
   pulled_in_by_count: number | string | null;
+  in_image: boolean;
+  source_paths: string[] | null;
+}
+
+/** Where a package of a build was seen, from the two columns of `scan_component`. */
+export function seenIn(row: Pick<LocationRow, "in_image" | "source_paths">): PackageSeenIn {
+  if (row.in_image === false) return "source";
+  return row.source_paths ? "both" : "image";
 }
 
 export function toComponentLocation(row: LocationRow): ComponentLocation {
@@ -38,7 +46,8 @@ export function toComponentLocation(row: LocationRow): ComponentLocation {
     paths,
     pathCount: paths ? Number(row.path_count ?? paths.length) : null,
     layerId: row.layer_id,
-    origin: classifyComponentOrigin({
+    // What only the project's own lock file lists is the application's, wherever it ends up.
+    origin: row.in_image === false ? "application" : classifyComponentOrigin({
       ecosystem: row.ecosystem,
       paths,
       kind: row.kind ?? null,
@@ -51,5 +60,7 @@ export function toComponentLocation(row: LocationRow): ComponentLocation {
     */
     pulledInBy,
     pulledInByCount: pulledInBy ? Number(row.pulled_in_by_count ?? pulledInBy.length) : null,
+    seenIn: seenIn(row),
+    lockFiles: row.source_paths,
   };
 }

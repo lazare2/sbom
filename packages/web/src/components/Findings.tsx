@@ -22,6 +22,7 @@ import { useAcceptRisk, useCreateSuppression } from "../lib/mutations.ts";
 import { useRoleName } from "../lib/queries.ts";
 import { formatNumber } from "../lib/format.ts";
 import { ComponentLocationCell } from "./ComponentLocationCell.tsx";
+import { FromSourceBadge } from "./SourcePackages.tsx";
 import { advisoryHeadline } from "../lib/advisory.ts";
 import { FixCell, FoundBy } from "./ScannerSources.tsx";
 import { ExportTableButton, exportList, fetchAllPages, locationColumns, type ExportColumn } from "./ExportTable.tsx";
@@ -409,6 +410,7 @@ export function FindingsTable({
                     <span className="font-medium text-text-base">{finding.componentName}</span>
                     <Mono>{finding.componentVersion ?? "unknown"}</Mono>
                     <span className="text-[11px] text-text-faint">{sideOf(finding)}</span>
+                    {finding.location.seenIn === "source" ? <FromSourceBadge /> : null}
                   </span>
                 </Td>
                 <Td>

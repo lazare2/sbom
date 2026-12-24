@@ -13,6 +13,7 @@ import type { Database } from "../../db/client.js";
 import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
+import { checkedUpTo, comparableMethodsSql, methodOf, movementSql, notCheckedSince } from "../source/compare.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 
 /**
@@ -95,7 +96,7 @@ export class DiffService {
       throw new BadRequestError("A scan cannot be compared with itself.");
     }
 
-    const { added, removed, changed, unchangedCount, truncated } = await this.componentDelta(fromScan.id, toScan.id);
+    const { added, removed, changed, unchangedCount, truncated, newlyVisible, notChecked } = await this.componentDelta(fromScan.id, toScan.id);
 
     const removedWithProvenance = await this.attachLastSeen(instanceId, removed, toScan.createdAt);
 
@@ -108,6 +109,8 @@ export class DiffService {
       changed,
       unchangedCount,
       truncated,
+      newlyVisible,
+      notChecked,
     };
   }
 
@@ -115,8 +118,14 @@ export class DiffService {
    * The package-level difference between any two scans: added, removed, version changes and
    * the unchanged count. No access check: callers establish that both scans are readable.
    * Shared by the build-to-build diff and the promotion diff between environments.
+   *
+   * When only one of the two had its source checked, what its lock file alone says is neither added
+   * nor removed: see `source/compare.ts`. `lookBack` also holds the later build against the last
+   * checked one before the earlier; between environments there is nothing to look back at.
    */
-  async componentDelta(fromScanId: string, toScanId: string): Promise<{
+  async componentDelta(fromScanId: string, toScanId: string, lookBack = true): Promise<{
+    newlyVisible: ComponentRef[];
+    notChecked: number;
     added: ComponentRef[];
     removed: ComponentRef[];
     changed: ScanDiff["changed"];
@@ -151,36 +160,47 @@ export class DiffService {
     // a single pass, rather than two anti-join queries that could disagree if a
     // scan were ingested between them.
     const rows = await db.execute<Row<DiffRow>>(sql`
-      WITH f AS (SELECT component_id FROM scan_component WHERE scan_id = ${fromScanId}::uuid),
-           t AS (SELECT component_id FROM scan_component WHERE scan_id = ${toScanId}::uuid),
+      WITH at AS MATERIALIZED (
+             SELECT ${lookBack ? checkedUpTo(sql`${fromScanId}::uuid`) : sql`(SELECT scan_id FROM scan_source WHERE scan_id = ${fromScanId}::uuid AND method IS NOT NULL)`} AS checked
+           ),
+           alike AS MATERIALIZED (
+             SELECT ${comparableMethodsSql(methodOf(sql`(SELECT checked FROM at)`), methodOf(sql`${toScanId}::uuid`))} AS yes
+           ),
+           f AS (SELECT component_id FROM scan_component WHERE scan_id = ${fromScanId}::uuid),
+           t AS (SELECT component_id, in_image FROM scan_component WHERE scan_id = ${toScanId}::uuid),
+           s AS (SELECT component_id FROM scan_component WHERE scan_id = (SELECT checked FROM at) AND source_paths IS NOT NULL),
            paired AS (
-             SELECT f.component_id AS from_id, t.component_id AS to_id
-             FROM f FULL OUTER JOIN t ON f.component_id = t.component_id
+             SELECT component_id, bool_or(side = 'f') AS before, bool_or(side = 't') AS now, bool_or(side = 's') AS source_before, bool_or(in_image) AS in_image
+             FROM (SELECT component_id, 'f' AS side, false AS in_image FROM f UNION ALL SELECT component_id, 't', in_image FROM t
+                   UNION ALL SELECT component_id, 's', false FROM s) x
+             GROUP BY component_id HAVING NOT (bool_or(side = 'f') AND bool_or(side = 't'))
+           ),
+           moved AS (
+             SELECT component_id, ${movementSql({ now: sql`now`, nowImage: sql`in_image`, before: sql`before`, checkedSource: sql`source_before`, alike: sql`(SELECT yes FROM alike)` })} AS movement
+             FROM paired
            )
-      SELECT
-        p.from_id,
-        p.to_id,
-        c.id, c.name, c.version, c.ecosystem, c.purl
-      FROM paired p
-      JOIN component c ON c.id = COALESCE(p.from_id, p.to_id)
-      WHERE p.from_id IS NULL OR p.to_id IS NULL
+      SELECT m.movement, c.id, c.name, c.version, c.ecosystem, c.purl
+      FROM moved m
+      JOIN component c ON c.id = m.component_id
+      WHERE m.movement IN ('added', 'gone', 'newly_visible', 'not_checked')
       ORDER BY lower(c.name) ASC, c.version ASC NULLS LAST
-      LIMIT ${DIFF_CAP * 2 + 1}
+      LIMIT ${DIFF_CAP * 4 + 1}
     `);
 
     const all = rowsOf(rows);
-    const truncated = all.length > DIFF_CAP * 2;
-    const considered = truncated ? all.slice(0, DIFF_CAP * 2) : all;
+    const truncated = all.length > DIFF_CAP * 4;
+    const considered = truncated ? all.slice(0, DIFF_CAP * 4) : all;
 
-    const addedRaw = considered.filter((r) => r.from_id === null).map(toComponentRef);
-    const removedRaw = considered.filter((r) => r.to_id === null).map(toComponentRef);
+    const of = (movement: string) => considered.filter((r) => r.movement === movement).map(toComponentRef);
+    const addedRaw = of("added");
+    const removedRaw = of("gone");
 
     // A version bump shows up as one removal plus one addition of the same
     // package. Pairing them into `changed` is the difference between a readable
     // diff and a wall of noise: on a typical build almost every row is an
     // upgrade, and the handful of genuine adds and drops are what matter.
     const { added, removed, changed } = pairVersionChanges(addedRaw, removedRaw);
-    return { added, removed, changed, unchangedCount, truncated };
+    return { added, removed, changed, unchangedCount, truncated, newlyVisible: of("newly_visible"), notChecked: of("not_checked").length };
   }
 
   /**
@@ -256,6 +276,13 @@ export class DiffService {
       JOIN scan s ON s.id = e.last_seen_scan_id
       WHERE ${sql.join(conditions, sql` AND `)}
         AND NOT ${stillPresent}
+        -- Seen in a lock file that no later build was checked against: not known to be gone.
+        AND NOT EXISTS (
+          SELECT 1 FROM (
+            SELECT l.scan_id, l.created_at, l.source_paths FROM scan_component l
+             WHERE l.instance_id = ${instanceId}::uuid AND l.component_id = c.id AND l.source_paths IS NOT NULL
+             ORDER BY l.created_at DESC, l.scan_id DESC LIMIT 1) last
+           WHERE ${notCheckedSince({ paths: sql`last.source_paths`, instanceId: sql`${instanceId}::uuid`, scanId: sql`last.scan_id`, createdAt: sql`last.created_at` })})
       ${removedOrderBy(query.sortBy, query.sortDir)}
       LIMIT ${query.pageSize} OFFSET ${offsetOf(query)}
     `);
@@ -439,8 +466,7 @@ export function pairVersionChanges(
 }
 
 interface DiffRow {
-  from_id: number | string | null;
-  to_id: number | string | null;
+  movement: string;
   id: number | string;
   name: string;
   version: string | null;

@@ -24,6 +24,7 @@ import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { countSkipped, parseCycloneDx, type ParsedComponent } from "./cyclonedx.js";
 import { platformSummary } from "./platform.js";
 import { ensureEverywhere, ensureProject } from "../projects/project-sql.js";
+import { imageDigest, plainRepositoryAddress, plainWebAddress } from "../source/address.js";
 
 /**
  * Postgres allows at most 65535 bind parameters per statement. `component` has 6
@@ -123,6 +124,9 @@ interface ScanMetadata {
   /** Only pipelines send these; a manual upload leaves them out. */
   repositoryId?: string | null;
   repositoryUrl?: string | null;
+  imageDigest?: string | null;
+  versionTag?: string | null;
+  buildUrl?: string | null;
 }
 
 interface Provenance {
@@ -169,6 +173,10 @@ export class IngestionService {
    */
   async ingest(input: IngestInput): Promise<StoredScanResult> {
     const { fields, rawSbom, tokenName, scope } = input;
+    const details = buildDetails(fields);
+    if (details.ignored.length > 0) {
+      this.deps.logger.warn({ appName: fields.app_name, tokenName, fields: details.ignored }, "ignored upload fields that are not what they should be");
+    }
 
     const stored = await this.store({
       rawSbom,
@@ -180,7 +188,10 @@ export class IngestionService {
         imageRef: fields.image_ref ?? null,
         branch: fields.branch ?? null,
         repositoryId: fields.repository_id ?? null,
-        repositoryUrl: withoutCredentials(fields.repository_url),
+        repositoryUrl: plainRepositoryAddress(fields.repository_url),
+        imageDigest: details.imageDigest,
+        versionTag: details.versionTag,
+        buildUrl: details.buildUrl,
       },
       provenance: {
         source: "ci",
@@ -324,6 +335,9 @@ export class IngestionService {
           branch: metadata.branch,
           repositoryId: metadata.repositoryId ?? null,
           repositoryUrl: metadata.repositoryUrl ?? null,
+          imageDigest: metadata.imageDigest ?? null,
+          versionTag: metadata.versionTag ?? null,
+          buildUrl: metadata.buildUrl ?? null,
           ingestTokenName: provenance.ingestTokenName,
           source: provenance.source,
           uploadedByUserId: provenance.uploadedBy?.id ?? null,
@@ -666,7 +680,7 @@ export class IngestionService {
   ): Promise<boolean> {
     // Locked, so two builds ingesting at once agree on which one they replaced.
     const previous = await tx.execute<Row<{ latest_scan_id: string | null }>>(sql`
-      SELECT latest_scan_id FROM project_instance WHERE id = ${args.instanceId}::uuid FOR UPDATE
+      SELECT latest_scan_id FROM project_instance WHERE id = ${args.instanceId}::uuid FOR NO KEY UPDATE
     `);
     const replaced = rowsOf(previous)[0]?.latest_scan_id ?? null;
 
@@ -713,11 +727,25 @@ export class IngestionService {
   }
 }
 
-/**
- * A repository address without a user name or password (https://user:token@host/... from a
- * Jenkins clone address). A secret in it would otherwise be stored and shown.
- */
-export function withoutCredentials(url: string | undefined | null): string | null {
-  if (!url) return null;
-  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]+@/i, "$1");
+/** The optional build details as they are stored, and the names of those that were sent but cannot be used. */
+export function buildDetails(fields: Pick<IngestScanFields, "image_digest" | "version_tag" | "build_url">): {
+  imageDigest: string | null;
+  versionTag: string | null;
+  buildUrl: string | null;
+  ignored: string[];
+} {
+  const sent = (v: string | undefined) => v?.trim() || null;
+  const tag = sent(fields.version_tag);
+  const address = sent(fields.build_url);
+  const found = {
+    image_digest: imageDigest(fields.image_digest),
+    version_tag: tag && tag.length <= 255 && !/[\u0000-\u001f]/.test(tag) ? tag : null,
+    build_url: address && address.length <= 2048 ? plainWebAddress(address) : null,
+  };
+  return {
+    imageDigest: found.image_digest,
+    versionTag: found.version_tag,
+    buildUrl: found.build_url,
+    ignored: (["image_digest", "version_tag", "build_url"] as const).filter((k) => sent(fields[k]) !== null && found[k] === null),
+  };
 }

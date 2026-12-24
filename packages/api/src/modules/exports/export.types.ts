@@ -1,6 +1,7 @@
 import type {
   ComponentOrigin,
   ExportFlavour,
+  PackageSeenIn,
   VexJustification,
   VexReadiness,
   VexStatus,
@@ -28,6 +29,8 @@ export interface ExportSource {
   branch: string | null;
   toolName: string | null;
   toolVersion: string | null;
+  /** What is known about the build's source, in one line; null when nothing in this document has any. */
+  sourceLine: string | null;
 }
 
 export interface ExportSubject {
@@ -81,6 +84,8 @@ export interface ExportComponent {
   origin: ComponentOrigin;
   paths: string[] | null;
   pathCount: number | null;
+  seenIn: PackageSeenIn;
+  lockFiles: string[];
   /** Empty on an inventory export, and empty is correct there -- nothing was asked for. */
   vulnerabilities: ExportVulnerability[];
   malicious: ExportMalicious[];

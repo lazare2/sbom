@@ -13,9 +13,11 @@ import type { Database } from "../../db/client.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, orderBy } from "../../lib/sorting.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { notCheckedSince } from "../source/compare.js";
+import { seenIn } from "../ingestion/location-row.js";
 import { instanceInAnyScope, type ReadScope } from "../environments/environment.service.js";
 import { highestSeverity, NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
-import type { PackageAdvisoryRef } from "@sbom/shared";
+import type { PackageAdvisoryRef, PackageSeenIn } from "@sbom/shared";
 
 /**
  * Upper bound on distinct package versions one search considers.
@@ -119,7 +121,7 @@ export class PackageSearchService {
       usage AS (
         SELECT DISTINCT ON (sc.component_id, sc.instance_id)
                sc.component_id, sc.instance_id,
-               sc.scan_id AS last_seen_scan_id, sc.created_at AS last_seen_at
+               sc.scan_id AS last_seen_scan_id, sc.created_at AS last_seen_at, sc.in_image, sc.source_paths
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT id FROM matched)
         ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
@@ -128,7 +130,9 @@ export class PackageSearchService {
         SELECT m.id AS component_id, m.name, m.version, (m.vuln_scanned_at IS NOT NULL) AS assessed,
                a.id AS instance_id, a.name AS project_name, a.status AS project_status,
                (u.last_seen_scan_id = a.latest_scan_id) AS in_latest,
-               u.last_seen_scan_id, u.last_seen_at, s.build_number,
+               u.last_seen_scan_id, u.last_seen_at, s.build_number, u.in_image, u.source_paths,
+               (NOT coalesce(u.last_seen_scan_id = a.latest_scan_id, false)
+          AND ${notCheckedSince({ paths: sql`u.source_paths`, instanceId: sql`a.id`, scanId: sql`u.last_seen_scan_id`, createdAt: sql`u.last_seen_at` })}) AS source_not_checked,
                -- The project's squads and tribes, the same rule as the Projects list.
                COALESCE((SELECT array_agg(ts.name ORDER BY lower(ts.name)) FROM squad_project tsp JOIN squad ts ON ts.id = tsp.squad_id
                           WHERE tsp.project_id = a.project_id), ARRAY[]::text[]) AS squads,
@@ -180,6 +184,8 @@ export class PackageSearchService {
           lastSeenScanId: p.last_seen_scan_id,
           lastSeenAt: toIso(p.last_seen_at) ?? "",
           lastSeenBuildNumber: p.build_number,
+          seenIn: seenIn(p),
+          sourceNotChecked: p.source_not_checked === true,
           squads: p.squads ?? [],
           tribes: p.tribes ?? [],
         })),
@@ -431,6 +437,9 @@ export interface DetailPair {
   lastSeenScanId: string;
   lastSeenAt: string;
   lastSeenBuildNumber: string | null;
+  /** Absent in older callers: the image, checked. */
+  seenIn?: PackageSeenIn;
+  sourceNotChecked?: boolean;
   /** The project's squads and tribes. Absent in older callers: none. */
   squads?: string[];
   tribes?: string[];
@@ -531,6 +540,8 @@ export function assemblePackageDetail(
       squads: first.squads ?? [],
       tribes: first.tribes ?? [],
       usage: current.length > 0 ? "current" : "historical",
+      seenIn: shown.every((p) => p.seenIn === "source") ? "source" : shown.every((p) => (p.seenIn ?? "image") === "image") ? "image" : "both",
+      sourceNotChecked: current.length === 0 && shown.some((p) => p.sourceNotChecked === true),
       versions: [...new Set(shown.map((p) => p.version))].sort(compareVersionsDesc),
       lastSeenScanId: lead.lastSeenScanId,
       lastSeenAt: lead.lastSeenAt,
@@ -623,6 +634,9 @@ interface DetailPairRow {
   last_seen_scan_id: string;
   last_seen_at: Date | string;
   build_number: string | null;
+  in_image: boolean;
+  source_paths: string[] | null;
+  source_not_checked: boolean;
   squads: string[] | null;
   tribes: string[] | null;
 }

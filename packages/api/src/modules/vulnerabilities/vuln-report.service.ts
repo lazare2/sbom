@@ -17,6 +17,7 @@ import {
 } from "@sbom/shared";
 import type { ProjectRepositoryRef } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
+import { sourceCoverage } from "../source/coverage.js";
 import { REPOSITORIES, rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import {
   instanceScopePredicate,
@@ -182,7 +183,7 @@ export class VulnReportService {
      */
     const rankedScope: "app" | "os" = filter.scope === "os" ? "os" : "app";
 
-    const [meta, counts, findingSide, topVulnerableProjects, topVulnerablePackages, exposure] =
+    const [meta, counts, findingSide, topVulnerableProjects, topVulnerablePackages, exposure, coverage] =
       await Promise.all([
         this.snapshotMeta(filter, scope),
         this.severityCounts(filter, scope),
@@ -192,6 +193,7 @@ export class VulnReportService {
         scopeIncludes(filter.scope, "os")
           ? this.baseImageExposure(filter, scope)
           : Promise.resolve(null),
+        sourceCoverage(this.deps.db, instanceScopePredicate(filter.group, scope)),
       ]);
 
     /*
@@ -252,6 +254,7 @@ export class VulnReportService {
       unfiltered: filter.active
         ? { app: counts.unfiltered.app, baseImage: counts.unfiltered.os }
         : null,
+      sourceCoverage: coverage,
     };
   }
 

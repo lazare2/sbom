@@ -18,6 +18,7 @@ import type {
 } from "@sbom/shared";
 import { EMPTY_SEVERITY_COUNTS, EXPANDABLE_LIST_CAP, vulnSeverities } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
+import { sourceCoverage } from "../source/coverage.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
@@ -348,6 +349,8 @@ export class GroupsService {
       createdAt: toIso(row.created_at)!,
       updatedAt: toIso(row.updated_at)!,
       members: await this.listMembers(id, vulnEnabled, estateId),
+      sourceCoverage: estateId === null ? null : await sourceCoverage(db, sql`a.environment_id = ${estateId}::uuid
+        AND a.project_id IN (SELECT project_id FROM project_group_member WHERE group_id = ${id}::uuid)`),
       projects: rowsOf(
         await db.execute<Row<ProjectRefRow>>(sql`
           SELECT p.id, p.name, ${projectEnvironmentNames("p")} AS environment_names

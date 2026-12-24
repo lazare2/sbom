@@ -44,7 +44,9 @@ project ──< project_instance >── environment
 | `environment` | Name, order on the way to production, which one is production. |
 | `scan` | One build: commit, branch, image, who uploaded it. |
 | `component` | One exact package version, identified by its purl. |
-| `scan_component` | Which packages a build has, and where in the image each one was found. |
+| `scan_component` | Which packages a build has, and where each one was found: in the image (`in_image`, paths), in a lock file (`source_paths`), or both. |
+| `scan_source` | The state of a build's source packages. `method` says what was read, and so which builds can be compared; null means not checked. |
+| `source_lock_file`, `source_choice`, `source_project` | Lock files already read, the lock files chosen per project and repository, and the projects chosen in the setting. |
 | `vulnerability`, `component_vulnerability` | Advisories, and which packages have them. Severity and CVSS belong to the pair: read `cv.severity`, never `v.severity`, wherever a package or a project is involved, and `highestSeverity` (`vulnerabilities/scope.ts`) for one row over several packages. The columns on `vulnerability` are worked out from all current findings after every store (`refreshAdvisories`); KEV, EPSS and the text are read from there. |
 | `scan_vuln_summary` | Ready-made severity counts per build, for lists and rankings. |
 | `vulnerability_suppression` | Accepted risks. |
@@ -189,6 +191,12 @@ finds projects whose builds named more than one repository. Project answers carr
 the scheduled check (the module's job, a timer that looks once a minute whether it is due; settings and
 last run in the `setting` row `repositories.check`).
 The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `components/PartsLayout.tsx`.
+
+**Source packages**: `modules/source`. `source.service.ts` is the queue and everything that changes a build;
+`reader.service.ts` asks GitLab (through `gitlab-client.ts`); `find.ts` picks the lock file; `lockfiles.ts` reads one, in a
+thread of its own; `compare.ts` is the one place that decides whether a package was removed, added, newly
+visible or not checked, once in TypeScript and once as SQL. Anything that compares two builds must use it.
+`coverage.ts` counts for how many projects the source was checked. Web: `components/SourcePackages.tsx`, `pages/admin/SourcePackagesPart.tsx`.
 
 **Automatic emails**: `modules/automatic-emails`.
 - `registry.ts`: every template type, block and placeholder. A new one is added here.

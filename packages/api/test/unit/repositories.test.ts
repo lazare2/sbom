@@ -212,11 +212,11 @@ describe("linking projects to repositories", () => {
 
 describe("repository address from an upload", () => {
   it("drops a user name and token from the address", async () => {
-    const { withoutCredentials } = await import("../../src/modules/ingestion/ingestion.service.js");
-    expect(withoutCredentials("https://jenkins:glpat-secret@gitlab.example.com/pay/api.git")).toBe("https://gitlab.example.com/pay/api.git");
-    expect(withoutCredentials("https://gitlab.example.com/pay/api")).toBe("https://gitlab.example.com/pay/api");
-    expect(withoutCredentials("git@gitlab.example.com:pay/api.git")).toBe("git@gitlab.example.com:pay/api.git");
-    expect(withoutCredentials(undefined)).toBeNull();
+    const { plainRepositoryAddress } = await import("../../src/modules/source/address.js");
+    expect(plainRepositoryAddress("https://jenkins:glpat-secret@gitlab.example.com/pay/api.git")).toBe("https://gitlab.example.com/pay/api.git");
+    expect(plainRepositoryAddress("https://gitlab.example.com/pay/api")).toBe("https://gitlab.example.com/pay/api");
+    expect(plainRepositoryAddress("git@gitlab.example.com:pay/api.git")).toBe("git@gitlab.example.com:pay/api.git");
+    expect(plainRepositoryAddress(undefined)).toBeNull();
   });
 });
 

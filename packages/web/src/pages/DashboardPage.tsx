@@ -43,6 +43,7 @@ import {
   Tr,
 } from "../components/ui.tsx";
 import { StatTile } from "../components/StatTile.tsx";
+import { CoverageNote } from "../components/SourcePackages.tsx";
 
 /*
  * The overview had no URL state before the vulnerability filter existed. It has some now
@@ -184,6 +185,7 @@ export function DashboardPage() {
             groupScoped={vulns.data.filter.group !== null}
           />
           <VulnBreakdownBlock report={vulns.data} />
+          <CoverageNote coverage={vulns.data.sourceCoverage} className="mt-2" />
           {/*
             Projects only. The package and advisory rankings answer "what should we fix
             centrally", which is an analysis question and lives on the analytics page; this

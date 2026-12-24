@@ -16,6 +16,7 @@ import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import type { BlobStore } from "../../services/blob-store/index.js";
 import { toScanPlatform, type PlatformRow } from "../ingestion/platform-row.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { SOURCE_COLUMNS, sourceStatusOf, type SourceRow } from "../source/status.js";
 import { APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE } from "../vulnerabilities/scope.js";
 
 /**
@@ -52,7 +53,7 @@ function scanHistoryOrderBy(sortBy: ListScansQuery["sortBy"], dir: SortDirection
   }
 }
 
-interface ScanQueryRow extends PlatformRow {
+interface ScanQueryRow extends PlatformRow, SourceRow {
   id: string;
   instance_id: string;
   project_name?: string;
@@ -72,6 +73,9 @@ interface ScanQueryRow extends PlatformRow {
   uploaded_by_email: string | null;
   locations_extracted_at: Date | string | null;
   dependencies_extracted_at: Date | string | null;
+  image_digest: string | null;
+  version_tag: string | null;
+  build_url: string | null;
   /** Only selected by the history list; absent elsewhere. */
   vuln_counts?: ScanSeverityCounts | null;
   app_known_exploited?: number | string | null;
@@ -128,12 +132,13 @@ export class ScansService {
         s.pipeline_id, s.image_ref, s.branch, s.component_count,
         s.tool_name, s.tool_version, s.sbom_size_bytes,
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
-        s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at,
+        s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at, s.image_digest, s.version_tag, s.build_url, ${SOURCE_COLUMNS},
         (s.id = a.latest_scan_id) AS is_latest,
         vs.counts AS vuln_counts, vs.app_known_exploited, vs.os_known_exploited, vs.superseded_counts, vs.superseded_at,
         count(*) OVER () AS total
       FROM scan s
       JOIN project_instance a ON a.id = s.instance_id
+      LEFT JOIN scan_source src ON src.scan_id = s.id
       LEFT JOIN scan_vuln_summary vs ON vs.scan_id = s.id
       ${where}
       ${scanHistoryOrderBy(query.sortBy, query.sortDir)}
@@ -192,7 +197,7 @@ export class ScansService {
         s.tool_name, s.tool_version, s.sbom_size_bytes,
         s.os_name, s.os_version, s.os_pretty, s.runtimes, s.sbom_sha256,
         s.spec_version, s.serial_number, s.ingest_token_name,
-        s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at, s.upload_note,
+        s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at, s.image_digest, s.version_tag, s.build_url, ${SOURCE_COLUMNS}, s.upload_note,
         a.name AS project_name,
         a.status AS project_status,
         (s.id = a.latest_scan_id) AS is_latest,
@@ -206,6 +211,7 @@ export class ScansService {
           ORDER BY n.created_at ASC, n.id ASC LIMIT 1) AS next_scan_id
       FROM scan s
       JOIN project_instance a ON a.id = s.instance_id
+      LEFT JOIN scan_source src ON src.scan_id = s.id
       WHERE s.id = ${scanId}::uuid AND ${instanceReadableBy("a", access)}
     `);
 
@@ -272,11 +278,12 @@ export class ScansService {
         s.pipeline_id, s.image_ref, s.branch, s.component_count,
         s.tool_name, s.tool_version, s.sbom_size_bytes,
         s.os_name, s.os_version, s.os_pretty, s.runtimes,
-        s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at,
+        s.source, s.uploaded_by_email, s.locations_extracted_at, s.dependencies_extracted_at, s.image_digest, s.version_tag, s.build_url, ${SOURCE_COLUMNS},
         a.name AS project_name,
         (s.id = a.latest_scan_id) AS is_latest
       FROM scan s
       JOIN project_instance a ON a.id = s.instance_id
+      LEFT JOIN scan_source src ON src.scan_id = s.id
       WHERE ${instanceInScope("a", scope)}
       ORDER BY s.created_at DESC
       LIMIT ${limit}
@@ -306,6 +313,10 @@ function toScanSummary(row: ScanQueryRow): ScanSummary {
     sbomSizeBytes: Number(row.sbom_size_bytes),
     isLatest: row.is_latest === true,
     platform: toScanPlatform(row),
+    imageDigest: row.image_digest ?? null,
+    versionTag: row.version_tag ?? null,
+    buildUrl: row.build_url ?? null,
+    sourceCheck: sourceStatusOf(row),
     // Defaulted rather than asserted: `listRecent` and the per-project list
     // both select these, but a future query that forgets to should degrade to
     // "looks like CI" instead of rendering `undefined` as a badge.

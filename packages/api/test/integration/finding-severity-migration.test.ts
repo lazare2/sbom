@@ -47,7 +47,7 @@ describe.skipIf(!SERVER)("the upgrade that gives each finding its own severity",
   let frozen: unknown;
   const readFrozen = async () => ({
     summary: await rows("SELECT scan_id, superseded_counts, superseded_at FROM scan_vuln_summary ORDER BY scan_id"),
-    days: await rows("SELECT * FROM vuln_snapshot_day ORDER BY snapshot_on, instance_id"),
+    days: await rows("SELECT to_jsonb(d) - 'source_method' AS day FROM vuln_snapshot_day d ORDER BY snapshot_on, instance_id"),
   });
 
   beforeAll(async () => {

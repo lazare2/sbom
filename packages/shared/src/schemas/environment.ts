@@ -367,6 +367,9 @@ export interface PromotionDiff {
     changed: ScanDiff["changed"];
     unchangedCount: number;
     truncated: boolean;
+    /** As in a build-to-build comparison: only one of the two builds had its source checked. */
+    newlyVisible: ComponentRef[];
+    notChecked: number;
   };
   /** Null when vulnerability scanning is off. */
   findings: {
@@ -376,5 +379,9 @@ export interface PromotionDiff {
     introduced: PromotionFindingRef[];
     /** In both builds. */
     unchanged: number;
+    /** From source packages only the incoming build was checked for: not introduced by it. */
+    newlyVisible: PromotionFindingRef[];
+    /** From source packages the incoming build was not checked for: not fixed by it. */
+    notChecked: number;
   } | null;
 }

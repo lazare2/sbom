@@ -115,6 +115,7 @@ export class EmailDataService {
           const p = report.period;
           return {
             projects: p.projectsAtEnd, open: p.end, introduced: p.added, fixed: p.fixed,
+            newlyVisible: p.newlyVisible, sourceNotChecked: p.sourceNotChecked,
             exploited: report.exploited.findings, newProjects: report.newProjects.length,
           };
         }
@@ -122,6 +123,7 @@ export class EmailDataService {
         const { flow, exploited } = await this.deps.managementReport.summary({ scope, from: period.from, to: period.to });
         return {
           projects: flow.projectsAtEnd, open: flow.end, introduced: flow.added, fixed: flow.fixed, exploited,
+          newlyVisible: flow.newlyVisible, sourceNotChecked: flow.sourceNotChecked,
           newProjects: flow.newProjectCount,
         };
       }),
@@ -171,6 +173,36 @@ export class EmailDataService {
       pairs.set(pairKey(pair), pair);
     }
     return [...pairs.values()];
+  }
+
+  /**
+   * KEV alerts that wait: found only in a project's source, which was read for the first time less
+   * than a day ago, while more projects are still being read for the first time. What the first
+   * round finds is then one email per person. An alert about the image never waits.
+   */
+  async heldAlerts(scope: ReadScope, now: Date): Promise<Set<string>> {
+    const rows = await this.deps.db.execute<Row<{ finding: string; project_id: string }>>(sql`
+      WITH first_read AS MATERIALIZED (
+        SELECT a.project_id, min(src.finished_at) AS at
+          FROM scan_source src JOIN scan s ON s.id = src.scan_id JOIN project_instance a ON a.id = s.instance_id
+         WHERE src.method IS NOT NULL GROUP BY a.project_id
+      ),
+      going_on AS MATERIALIZED (
+        SELECT EXISTS (
+          SELECT 1 FROM scan_source src JOIN scan s ON s.id = src.scan_id JOIN project_instance a ON a.id = s.instance_id
+            LEFT JOIN first_read f ON f.project_id = a.project_id
+           WHERE (src.state = 'checking' AND f.at IS NULL)
+              OR (src.method IS NOT NULL AND s.vuln_status <> 'scanned' AND f.at > ${now.toISOString()}::timestamptz - interval '1 day')) AS yes
+      )
+      SELECT ${shownAdvisoryId(sql`v.id`, sql`v.aliases`)} AS finding, a.project_id
+        FROM project_instance a
+        JOIN first_read f ON f.project_id = a.project_id AND f.at > ${now.toISOString()}::timestamptz - interval '1 day'
+        JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
+        JOIN component_vulnerability cv ON cv.component_id = sc.component_id
+        JOIN vulnerability v ON v.id = cv.vulnerability_id AND v.known_exploited
+       WHERE (SELECT yes FROM going_on) AND ${instanceInScope("a", scope)}
+       GROUP BY 1, a.project_id HAVING bool_and(NOT sc.in_image)`);
+    return new Set(rowsOf(rows).map((r) => pairKey({ finding: r.finding, projectId: r.project_id })));
   }
 
   private async maliciousRows(scope: ReadScope): Promise<MaliciousRow[]> {

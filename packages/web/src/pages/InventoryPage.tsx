@@ -46,6 +46,7 @@ import {
   Tr,
 } from "../components/ui.tsx";
 import { PackageVulnerabilities } from "../components/VulnerabilitySides.tsx";
+import { CoverageNote } from "../components/SourcePackages.tsx";
 
 /**
  * What the estate is made of.
@@ -133,6 +134,7 @@ function InventoryBody({ report, isAdmin }: { report: InventoryReport; isAdmin: 
   return (
     <>
       <TeamFilterBanner label={report.filterLabel} />
+      <CoverageNote coverage={report.sourceCoverage} className="mb-3" />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label="Projects" value={totals.projects} hint="With a current build" to="/projects" />

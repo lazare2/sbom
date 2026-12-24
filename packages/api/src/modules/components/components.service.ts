@@ -12,6 +12,8 @@ import type { Database } from "../../db/client.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { notCheckedSince } from "../source/compare.js";
+import { seenIn } from "../ingestion/location-row.js";
 
 /**
  * Upper bound on how many distinct `component` rows a single search will consider.
@@ -111,7 +113,8 @@ export class ComponentsService {
                sc.component_id,
                sc.instance_id,
                sc.scan_id   AS last_seen_scan_id,
-               sc.created_at AS last_seen_at
+               sc.created_at AS last_seen_at,
+               sc.in_image, sc.source_paths
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT id FROM matched)
         -- Must mirror the DISTINCT ON key, then pick the newest occurrence.
@@ -132,6 +135,9 @@ export class ComponentsService {
         (u.last_seen_scan_id = a.latest_scan_id) AS in_latest,
         u.last_seen_scan_id,
         u.last_seen_at,
+        u.in_image, u.source_paths,
+        (NOT coalesce(u.last_seen_scan_id = a.latest_scan_id, false)
+          AND ${notCheckedSince({ paths: sql`u.source_paths`, instanceId: sql`a.id`, scanId: sql`u.last_seen_scan_id`, createdAt: sql`u.last_seen_at` })}) AS source_not_checked,
         s.build_number AS last_seen_build_number,
         count(*) OVER () AS total,
         (SELECT count(*) FROM matched) AS matched_components
@@ -304,6 +310,9 @@ interface SearchRow {
   last_seen_scan_id: string;
   last_seen_at: Date | string;
   last_seen_build_number: string | null;
+  in_image: boolean;
+  source_paths: string[] | null;
+  source_not_checked: boolean;
   total?: number | string;
   matched_components: number | string;
 }
@@ -361,6 +370,8 @@ function toSearchHit(row: SearchRow): ComponentSearchHit {
     ecosystem: row.ecosystem,
     purl: row.purl,
     usage: row.in_latest === true ? "current" : "historical",
+    seenIn: seenIn(row),
+    sourceNotChecked: row.source_not_checked === true,
     lastSeenScanId: row.last_seen_scan_id,
     lastSeenAt: toIso(row.last_seen_at)!,
     lastSeenBuildNumber: row.last_seen_build_number,

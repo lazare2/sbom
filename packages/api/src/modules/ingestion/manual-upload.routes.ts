@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { idParamSchema, manualUploadFieldsSchema, type ManualUploadResponse } from "@sbom/shared";
 import { BadRequestError, ValidationError } from "../../lib/errors.js";
 import { parseOrThrow } from "../../lib/validate.js";
+import { readSourceOf } from "../source/index.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import { readAccess } from "../environments/scope.js";
 import { projectRoute } from "../projects/project-address.js";
@@ -190,7 +191,9 @@ export async function manualUploadRoutes(fastify: FastifyInstance): Promise<void
       vulnWorker.requestSweepAfterIngest();
       maliciousWorker.requestSweepAfterIngest();
 
-      return reply.status(201).send(result);
+      reply.status(201).send(result);
+      readSourceOf(result.scanId);
+      return reply;
     },
   );
 }

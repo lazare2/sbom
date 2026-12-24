@@ -38,10 +38,18 @@ export const ingestScanFieldsSchema = z.object({
   branch: optionalFormString(255),
   /**
    * The repository the build came from. Optional, added in 0.10: GitLab's CI_PROJECT_ID and
-   * CI_PROJECT_URL, or Jenkins' GIT_URL. Used only to suggest linking the project to it.
+   * CI_PROJECT_URL, or Jenkins' GIT_URL. Used to suggest linking the project to it, and to read the
+   * packages of its lock file.
    */
   repository_id: optionalFormString(64),
   repository_url: optionalFormString(1024),
+  /**
+   * About the image and the pipeline. A value that is not what it should be is left out and logged,
+   * never a reason to refuse the upload: see `buildDetails` in ingestion.service.ts.
+   */
+  image_digest: z.string().optional(),
+  version_tag: z.string().optional(),
+  build_url: z.string().optional(),
 });
 export type IngestScanFields = z.infer<typeof ingestScanFieldsSchema>;
 

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
   MAX_REPORT_PERIODS,
+  sourceNotCheckedText,
   type ManagementReport,
   type ReportPeriodFlow,
   type ReportPeriodPreset,
@@ -233,6 +234,7 @@ const total = (s: SeverityFour) => s.critical + s.high + s.medium + s.low;
 function ReportBody({ report, updating }: { report: ManagementReport; updating: boolean }) {
   const p = report.period;
   const label = periodLabel(p.period);
+  const sourceNote = sourceNotCheckedText(report.periods, axisLabel);
   const [projectList, setProjectList] = useState<"new" | "removed" | null>(null);
   // Medium and low columns follow the admin's severity display setting, as every other table does.
   const showMediumLow = useShownSeverities().includes("medium");
@@ -324,13 +326,14 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
         <CardHeader
           title={`Last ${report.periods.length} periods`}
           subtitle="Open at the end of each period, and what was added and fixed during it in projects that existed for the whole period."
-          actions={<Legend />}
+          actions={<Legend marked={sourceNote !== null} />}
         />
         <div className="grid gap-4 p-4 md:grid-cols-3">
-          <SeverityBars title="Open" caption="At the end of each period" periods={report.periods} pick={(f) => f.end} />
+          <SeverityBars title="Open" caption="At the end of each period" periods={report.periods} pick={(f) => f.end} marked />
           <SeverityBars title="Added" caption="In existing projects" periods={report.periods} pick={(f) => f.added} shared="flow" />
           <SeverityBars title="Fixed" caption="In existing projects" periods={report.periods} pick={(f) => f.fixed} shared="flow" />
         </div>
+        {sourceNote ? <p className="px-4 pb-4 text-xs text-text-muted">{sourceNote}</p> : null}
       </Card>
 
       {/* ---------------- projects ---------------- */}
@@ -681,6 +684,12 @@ function BridgeTable({ flow, newCount, removedCount }: { flow: ReportPeriodFlow;
     { label: `Open at the end of ${dayLabel(dayBefore(flow.period.from))}`, counts: flow.start, sign: "", strong: true },
     { label: "+ Added in existing projects", counts: flow.added, sign: "+" },
     { label: "− Fixed in existing projects", counts: flow.fixed, sign: "−" },
+    ...(flow.newlyVisible && total(flow.newlyVisible) > 0
+      ? [{ label: "+ Newly visible: source packages checked", counts: flow.newlyVisible, sign: "+" as const }]
+      : []),
+    ...(flow.notChecked && total(flow.notChecked) > 0
+      ? [{ label: "− Out of sight: source not checked", counts: flow.notChecked, sign: "−" as const }]
+      : []),
     { label: `+ Came with ${plural(newCount, "new project")}`, counts: flow.newProjects, sign: "+" },
     { label: `− Left with ${plural(removedCount, "removed project")}`, counts: flow.removedProjects, sign: "−" },
     { label: `Open at the end of ${dayLabel(flow.period.to)}`, counts: flow.end, sign: "", strong: true },
@@ -716,7 +725,12 @@ function BridgeTable({ flow, newCount, removedCount }: { flow: ReportPeriodFlow;
   );
 }
 
-function Legend() {
+const sourceOff = (f: ReportPeriodFlow) => f.hasData && (f.sourceNotChecked ?? 0) > 0;
+
+/** The "source not checked" mark: hollow, so it never reads as a fifth severity. */
+const diamond = (cx: number, cy: number, r = 3.5) => `M${cx} ${cy - r}L${cx + r} ${cy}L${cx} ${cy + r}L${cx - r} ${cy}Z`;
+
+function Legend({ marked }: { marked: boolean }) {
   return (
     <div className="flex flex-wrap gap-3 text-xs text-text-muted">
       {SEV.map((s) => (
@@ -725,6 +739,14 @@ function Legend() {
           {s.label}
         </span>
       ))}
+      {marked ? (
+        <span className="inline-flex items-center gap-1.5">
+          <svg aria-hidden="true" width={10} height={10}>
+            <path d={diamond(5, 5)} fill="none" stroke="var(--text-muted)" strokeWidth={1.2} />
+          </svg>
+          Source not checked in some projects
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -747,12 +769,15 @@ function SeverityBars({
   periods,
   pick,
   shared,
+  marked = false,
 }: {
   title: string;
   caption: string;
   periods: ReportPeriodFlow[];
   pick: (f: ReportPeriodFlow) => SeverityFour;
   shared?: "flow";
+  /** Marks the periods in which some projects' source was not checked. */
+  marked?: boolean;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const peak = (sel: (f: ReportPeriodFlow) => SeverityFour) =>
@@ -824,6 +849,9 @@ function SeverityBars({
               <text x={cx} y={H - 6} textAnchor="middle" fontSize={10} fill="var(--text-faint)">
                 {axisLabel(f.period)}
               </text>
+              {marked && sourceOff(f) ? (
+                <path d={diamond(cx, H + 1)} fill="none" stroke="var(--text-muted)" strokeWidth={1.2} />
+              ) : null}
             </g>
           );
         })}
@@ -839,6 +867,7 @@ function SeverityBars({
                 </p>
               ))}
               <p className="nums">Total: {formatNumber(total(pick(hovered)))}</p>
+              {marked && sourceOff(hovered) ? <p>Source not checked: {plural(hovered.sourceNotChecked, "project")}</p> : null}
             </>
           ) : (
             <p>No data</p>

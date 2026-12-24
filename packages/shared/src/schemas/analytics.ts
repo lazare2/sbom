@@ -1,3 +1,4 @@
+import type { SourceCoverage } from "./source.js";
 import { z } from "zod";
 import { teamFilterSchema, type TeamFilter } from "./inventory.js";
 import type { SeverityCounts, VulnFilterState } from "./vulnerability.js";
@@ -354,6 +355,8 @@ export interface VulnerabilityReport {
   projectsScanned: number;
   /** Projects with a current build that has not been matched yet. */
   projectsPending: number;
+  /** For how many of these projects source packages are counted too; null while that is so for none. */
+  sourceCoverage?: SourceCoverage | null;
 
   /**
    * What every figure below was narrowed by.
@@ -487,6 +490,8 @@ export interface ProjectVulnProgress {
   criticalHighAtStart: number | null;
   /** Open critical + high now minus at the start; negative is improvement. */
   criticalHighChange: number | null;
+  /** The change is of the image alone: only one of the two builds had its source checked. */
+  criticalHighImageOnly?: boolean;
   /**
    * Mean days from a critical or high finding first appearing in this project to the build that
    * removed it, over the ones removed inside the window. Null when none was removed.
@@ -602,6 +607,10 @@ export interface BuildDeltaSide {
   fixed: BuildDeltaCounts;
   introduced: BuildDeltaCounts;
   unchanged: BuildDeltaCounts;
+  /** In source packages checked for the first time (or in another way than before): not introduced. */
+  newlyVisible: BuildDeltaCounts;
+  /** In source packages the later build was not checked for: not fixed. */
+  notChecked: BuildDeltaCounts;
 }
 
 /** Both halves of the app/base-image split, kept apart as everywhere else. */
@@ -663,4 +672,6 @@ export interface AnalyticsReport {
   newPackages: NewPackageEntry[];
   velocity: VelocitySummary;
   activity: ActivityBucket[];
+  /** For how many of these projects the source was checked too; null while for none (`coverageText`). */
+  sourceCoverage?: SourceCoverage | null;
 }

@@ -13,6 +13,7 @@ import {
   type TeamFilter,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
+import { sourceCoverage } from "../source/coverage.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { ReadScope } from "../environments/environment.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
@@ -65,7 +66,7 @@ export class InventoryService {
     const uncovered = new Set(vulnEnabled ? await this.deps.uncoveredEcosystems() : []);
     const osAssessable = vulnEnabled && OS_ECOSYSTEMS.some((eco) => !uncovered.has(eco));
 
-    const [totals, mostUsed, mostVulnerable, operatingSystems, runtimes, ecosystems, fragmentation, largestProjects] =
+    const [totals, mostUsed, mostVulnerable, operatingSystems, runtimes, ecosystems, fragmentation, largestProjects, coverage] =
       await Promise.all([
         this.totals(apps),
         this.packages(apps, limit, "usage", vulnEnabled),
@@ -75,6 +76,7 @@ export class InventoryService {
         this.ecosystems(apps),
         this.fragmentation(apps, limit),
         this.largestProjects(apps, limit),
+        sourceCoverage(this.deps.db, apps),
       ]);
 
     return {
@@ -95,6 +97,7 @@ export class InventoryService {
       ecosystems,
       fragmentation,
       largestProjects,
+      sourceCoverage: coverage,
     };
   }
 

@@ -5,6 +5,7 @@ import {
   type ComponentOrigin,
 } from "@sbom/shared";
 import { Badge } from "./ui.tsx";
+import { FromSourceBadge } from "./SourcePackages.tsx";
 import type { BadgeTone } from "./ui.tsx";
 
 /**
@@ -90,11 +91,16 @@ export function ComponentLocationCell({
   dependantsExtracted?: boolean;
   compact?: boolean;
 }) {
-  const { paths, pathCount, origin, pulledInBy, pulledInByCount } = location;
+  const { paths, pathCount, origin, pulledInBy, pulledInByCount, seenIn, lockFiles } = location;
 
   return (
     <div className="space-y-1">
-      {compact ? null : <OriginBadge origin={origin} />}
+      {compact ? null : (
+        <span className="mr-1 flex flex-wrap gap-1">
+          <OriginBadge origin={origin} />
+          {seenIn === "source" ? <FromSourceBadge /> : null}
+        </span>
+      )}
 
       {paths && paths.length > 0 ? (
         <>
@@ -113,14 +119,21 @@ export function ComponentLocationCell({
             </p>
           ) : null}
         </>
-      ) : absentReason(origin, extracted) ? (
+      ) : seenIn !== "source" && absentReason(origin, extracted) ? (
         <p className="text-[11px] text-text-faint">{absentReason(origin, extracted)}</p>
+      ) : null}
+
+      {lockFiles && lockFiles.length > 0 ? (
+        <p className="text-[11px] leading-snug break-all text-text-muted">
+          <span className="text-text-faint">Listed in </span>
+          <span className="font-mono">{lockFiles.join(", ")}</span>
+        </p>
       ) : null}
 
       <DependantsLine
         pulledInBy={pulledInBy}
         pulledInByCount={pulledInByCount}
-        extracted={dependantsExtracted}
+        extracted={dependantsExtracted || seenIn === "source"}
       />
     </div>
   );

@@ -220,7 +220,15 @@ export const BLOCKS: readonly BlockDefinition[] = [
         { label: "Fixed", value: signed(-fixed) },
         { label: "Net", value: signed(introduced - fixed) },
       ];
-      const note = `${severityWords(data.severities)} findings, in the ${num(t.projects)} project${t.projects === 1 ? "" : "s"} you can see.`;
+      const visible = sumShown(t.newlyVisible ?? { critical: 0, high: 0, medium: 0, low: 0 }, data.severities);
+      const paused = t.sourceNotChecked ?? 0;
+      const note = [
+        `${severityWords(data.severities)} findings, in the ${num(t.projects)} project${t.projects === 1 ? "" : "s"} you can see.`,
+        ...(visible > 0 ? [`${num(visible)} more became visible because source packages were checked; they are not counted as introduced.`] : []),
+        ...(paused > 0
+          ? [`Source not checked for ${num(paused)} project${paused === 1 ? "" : "s"} that had it checked before: their source findings are missing from "Open now" and are not counted as fixed.`]
+          : []),
+      ].join(" ");
       return {
         html: figures(items) + paragraph(esc(note), "font-size:13px;color:#6b7280;"),
         text: `${items.map((i) => `  ${i.label}: ${i.value}`).join("\n")}\n  ${note}`,

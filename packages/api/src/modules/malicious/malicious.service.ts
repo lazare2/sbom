@@ -23,6 +23,7 @@ import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, orderBy } from "../../lib/sorting.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { toComponentLocation } from "../ingestion/location-row.js";
+import { notCheckedSince } from "../source/compare.js";
 import { instanceScopePredicate } from "../vulnerabilities/scope.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import type { MaliciousFeedService } from "./malicious-feed.service.js";
@@ -520,7 +521,7 @@ export class MaliciousService {
      */
     const rows = await this.deps.db.execute<Row<ImpactRow>>(sql`
       WITH hit AS (
-        SELECT sc.scan_id, sc.instance_id, sc.paths, sc.layer_id, sc.pulled_in_by,
+        SELECT sc.scan_id, sc.instance_id, sc.paths, sc.layer_id, sc.pulled_in_by, sc.in_image, sc.source_paths,
                c.version, c.ecosystem, c.kind, s.created_at, a.latest_scan_id
         FROM component_malicious cm
         JOIN component c ON c.id = cm.component_id
@@ -568,7 +569,12 @@ export class MaliciousService {
         max(l.paths) AS paths,
         max(l.path_count)::int AS path_count,
         max(d.pulled_in_by) AS pulled_in_by,
-        max(d.pulled_in_by_count)::int AS pulled_in_by_count
+        max(d.pulled_in_by_count)::int AS pulled_in_by_count,
+        bool_or(h.in_image) AS in_image,
+        (SELECT array_agg(DISTINCT p ORDER BY p) FROM hit x, unnest(x.source_paths) AS p WHERE x.instance_id = a.id) AS source_paths,
+        (NOT bool_or(h.scan_id = a.latest_scan_id) AND EXISTS (
+          SELECT 1 FROM hit x WHERE x.instance_id = a.id
+             AND ${notCheckedSince({ paths: sql`x.source_paths`, instanceId: sql`a.id`, scanId: sql`x.scan_id`, createdAt: sql`x.created_at` })})) AS source_not_checked
       FROM hit h
       JOIN project_instance a ON a.id = h.instance_id
       LEFT JOIN located l ON l.instance_id = h.instance_id
@@ -585,6 +591,7 @@ export class MaliciousService {
       projectName: row.project_name,
       projectStatus: row.project_status,
       inCurrentBuild: row.in_current_build === true,
+      sourceNotChecked: row.source_not_checked === true,
       versions: row.versions ?? [],
       builds: Number(row.builds),
       firstSeenAt: toIso(row.first_seen_at)!,
@@ -682,6 +689,9 @@ interface ImpactRow {
   layer_id: string | null;
   pulled_in_by: string[] | null;
   pulled_in_by_count: number | null;
+  in_image: boolean;
+  source_paths: string[] | null;
+  source_not_checked: boolean;
 }
 
 interface AckRow {

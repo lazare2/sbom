@@ -137,12 +137,28 @@ export interface ReportPeriodFlow {
     /** The advisory stopped matching an unchanged package. */
     withdrawn: number;
   };
+  /**
+   * In projects present at both ends: findings seen for the first time because the project's source
+   * was read (again), and findings out of sight at the end because it was not. Neither is anybody's doing.
+   */
+  newlyVisible: SeverityFour;
+  notChecked: SeverityFour;
+  /** Projects at the end whose source was checked before but not for their current build. */
+  sourceNotChecked: number;
   /** Findings of projects that first appeared during the period, at its end. */
   newProjects: SeverityFour;
   /** Findings of projects gone by the end (deleted or deactivated), as at the start. */
   removedProjects: SeverityFour;
-  /** Open at the end of the period's last day. Always start + added - fixed + new - removed. */
+  /** Open at the end of the period's last day. Always start + added + newly visible - fixed - not checked + new - removed. */
   end: SeverityFour;
+}
+
+/** What the "source not checked" mark on a chart means, with the periods it stands on; null without one. */
+export function sourceNotCheckedText(flows: readonly ReportPeriodFlow[], label: (p: ReportPeriodRange) => string): string | null {
+  const marked = flows.filter((f) => f.hasData && (f.sourceNotChecked ?? 0) > 0);
+  if (marked.length === 0) return null;
+  const list = marked.map((f) => `${label(f.period)}: ${f.sourceNotChecked} project${f.sourceNotChecked === 1 ? "" : "s"}`).join(", ");
+  return `Source not checked at the end of ${list}. The findings of their source packages are out of sight, not fixed.`;
 }
 
 export interface ReportProjectRef {

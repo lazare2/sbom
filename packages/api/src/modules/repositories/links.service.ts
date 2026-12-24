@@ -132,6 +132,13 @@ export class RepositoryLinksService {
     },
   ) {}
 
+  private afterChange: ((projectId: string) => void) | null = null;
+
+  /** Called after a link was made or removed. */
+  setAfterChange(hook: (projectId: string) => void): void {
+    this.afterChange = hook;
+  }
+
   // ---- links -----------------------------------------------------------------------------------
 
   async forProject(projectId: string): Promise<ProjectRepositoryLink[]> {
@@ -191,6 +198,7 @@ export class RepositoryLinksService {
       targetId: target.id,
       metadata: { project: target.name, server: server.name, repository: detail.path, repositoryId: detail.id, origin },
     });
+    this.afterChange?.(target.id);
     return (await this.links(sql`pr.id = ${inserted!.id}::uuid`))[0]!;
   }
 
@@ -205,6 +213,7 @@ export class RepositoryLinksService {
       targetId: current.projectId,
       metadata: { project: current.projectName, server: current.serverName, repository: current.path, repositoryId: current.repoId },
     });
+    this.afterChange?.(current.projectId);
   }
 
   /** Search hits with the projects each is already linked to, so a pasted address answers "is it linked?". */
@@ -572,7 +581,11 @@ export class RepositoryLinksService {
       await this.deps.db.execute<Row<{ id: string; name: string; repositories: ProjectWithTwoRepositories["repositories"] }>>(sql`
         WITH src AS (
           SELECT pi.project_id,
-                 COALESCE(regexp_replace(regexp_replace(lower(s.repository_url), '[.]git/?$', ''), '/+$', ''), 'id:' || s.repository_id) AS k,
+                 -- https://host/x, ssh://git@host:22/x and git@host:x are one repository.
+                 COALESCE(
+                   regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(lower(s.repository_url),
+                     '^[a-z][a-z0-9+.-]*://', ''), '^[^@/]*@', ''), '^([^/:]+):([0-9]+/)?', '\\1/'), '[.]git/?$', ''), '/+$', ''),
+                   'id:' || s.repository_id) AS k,
                  (array_agg(COALESCE(s.repository_url, s.repository_id) ORDER BY s.created_at DESC))[1] AS repository,
                  array_agg(DISTINCT e.name ORDER BY e.name) AS environments,
                  max(s.created_at) AS last_at
@@ -615,6 +628,11 @@ export class RepositoryLinksService {
       if (detail) return this.propose(c.id, server.id, detail, "ci", c.commit_sha);
     }
     return false;
+  }
+
+  /** Proposes the repository a build was made from, unless that was dismissed before. */
+  async proposeNamed(projectId: string, serverId: string, repository: RepositoryHit, commitSha: string | null): Promise<void> {
+    await this.propose(projectId, serverId, repository, "ci", commitSha);
   }
 
   /** One request to GitLab, then the pause. */

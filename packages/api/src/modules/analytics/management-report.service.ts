@@ -34,7 +34,9 @@ import type { SettingsService } from "../settings/settings.service.js";
  * each end, the projects present are those with a daily record on the latest recorded day on or
  * before it, and the open findings are the spans open at the end of that day. Projects present
  * at both ends make up added and fixed; the others are new or removed projects. That split is
- * what keeps start + added - fixed + new - removed equal to end for every severity.
+ * what keeps start + added - fixed + new - removed equal to end for every severity, together with
+ * the findings that came into view or went out of it only because a build's source was or was not
+ * checked (`source/compare.ts`): those are neither added nor fixed.
  *
  * Visibility follows the rest of the platform: projects the caller can see, narrowed by the
  * squad / tribe / group filter. A deleted project has no row to check either against, so its
@@ -46,7 +48,7 @@ const SEVERITY_LIST = sql.raw(`('critical','high','medium','low')`);
 const TOP = 10;
 const FIX_ROWS = 5;
 
-type Kind = "start" | "end" | "added" | "fixed" | "new" | "removed";
+type Kind = "start" | "end" | "added" | "newly_visible" | "fixed" | "not_checked" | "new" | "removed";
 
 export class ManagementReportService {
   constructor(private readonly deps: { db: Database; settings: SettingsService }) {}
@@ -135,9 +137,11 @@ export class ManagementReportService {
         SELECT 'introduced', e.instance_id, e.severity FROM fe e
         WHERE e.instance_id IN (SELECT instance_id FROM aps)
           AND NOT EXISTS (SELECT 1 FROM fs x WHERE ${sameFinding("e", "x")})
+          AND NOT ${cameIntoView(startDay)}
         UNION ALL
         SELECT 'fixed', x.instance_id, x.severity FROM fs x
         WHERE NOT EXISTS (SELECT 1 FROM fe e WHERE ${sameFinding("e", "x")})
+          AND ${goneReason(args.to)} <> 'not_checked'
       )
       SELECT p.instance_id, p.project_name AS name, m.kind, m.severity, count(m.kind)::int AS n
       FROM ape p LEFT JOIN moves m ON m.instance_id = p.instance_id
@@ -165,13 +169,12 @@ export class ManagementReportService {
         UNION ALL
         SELECT 'end', severity, NULL FROM fe
         UNION ALL
-        SELECT 'added', e.severity, NULL FROM fe e
+        SELECT CASE WHEN ${cameIntoView(startDay)} THEN 'newly_visible' ELSE 'added' END, e.severity, NULL FROM fe e
         WHERE e.instance_id IN (SELECT instance_id FROM aps)
           AND NOT EXISTS (SELECT 1 FROM fs x WHERE ${sameFinding("e", "x")})
         UNION ALL
-        SELECT 'fixed', x.severity,
-               coalesce(CASE WHEN x.closed_on <= ${period.to}::date THEN x.closed_reason END, 'fixed')
-        FROM fs x
+        SELECT CASE WHEN x.reason = 'not_checked' THEN 'not_checked' ELSE 'fixed' END, x.severity, x.reason
+        FROM (SELECT x.*, ${goneReason(period.to)} AS reason FROM fs x) x
         WHERE x.instance_id IN (SELECT instance_id FROM ape)
           AND NOT EXISTS (SELECT 1 FROM fe e WHERE ${sameFinding("e", "x")})
         UNION ALL
@@ -184,6 +187,8 @@ export class ManagementReportService {
       SELECT 'projects_start', '', NULL, count(*)::int FROM aps
       UNION ALL
       SELECT 'projects_end', '', NULL, count(*)::int FROM ape
+      UNION ALL
+      SELECT 'source_not_checked', '', NULL, count(*)::int FROM ape WHERE source_paused
       UNION ALL
       SELECT 'recorded', '', NULL, count(*)::int FROM vuln_snapshot_day
       WHERE environment_id = ${ctx.env}::uuid AND snapshot_on <= ${period.to}::date
@@ -198,6 +203,9 @@ export class ManagementReportService {
       added: zero(),
       fixed: zero(),
       fixedBreakdown: { fixed: 0, accepted: 0, withdrawn: 0 },
+      newlyVisible: zero(),
+      notChecked: zero(),
+      sourceNotChecked: 0,
       newProjects: zero(),
       removedProjects: zero(),
       end: zero(),
@@ -207,6 +215,8 @@ export class ManagementReportService {
       end: out.end,
       added: out.added,
       fixed: out.fixed,
+      newly_visible: out.newlyVisible,
+      not_checked: out.notChecked,
       new: out.newProjects,
       removed: out.removedProjects,
     };
@@ -214,6 +224,7 @@ export class ManagementReportService {
       const n = Number(r.n);
       if ((r.kind as string) === "projects_start") out.projectsAtStart = n;
       else if ((r.kind as string) === "projects_end") out.projectsAtEnd = n;
+      else if ((r.kind as string) === "source_not_checked") out.sourceNotChecked = n;
       else if ((r.kind as string) === "recorded") out.hasData = n > 0;
       else {
         const sev = r.severity as keyof SeverityFour;
@@ -528,7 +539,7 @@ export class ManagementReportService {
       gone AS (
         SELECT x.* FROM fs x
         WHERE NOT EXISTS (SELECT 1 FROM fe e WHERE ${sameFinding("e", "x")})
-          AND coalesce(CASE WHEN x.closed_on <= ${period.to}::date THEN x.closed_reason END, 'fixed') = 'fixed'
+          AND ${goneReason(period.to)} = 'fixed'
       )
       SELECT sq.name,
              (SELECT count(*) FROM gone g JOIN project_instance ga ON ga.id = g.instance_id JOIN squad_project sa2 ON sa2.project_id = ga.project_id
@@ -608,7 +619,10 @@ export function historyVisible(scope: ReadScope, filter: TeamFilter): (alias: st
 /** CTE `name`: the visible projects present at the end of `day`, with their recorded name. */
 function presentAt(ctx: Ctx, name: string, day: string): SQL {
   return sql`${sql.raw(name)} AS (
-    SELECT d.instance_id, d.project_name
+    SELECT d.instance_id, d.project_name,
+           (d.source_method IS NULL AND EXISTS (
+             SELECT 1 FROM vuln_snapshot_day was
+              WHERE was.instance_id = d.instance_id AND was.snapshot_on < d.snapshot_on AND was.source_method IS NOT NULL)) AS source_paused
     FROM vuln_snapshot_day d
     WHERE d.environment_id = ${ctx.env}::uuid
       AND d.snapshot_on = (SELECT max(snapshot_on) FROM vuln_snapshot_day
@@ -621,13 +635,40 @@ function presentAt(ctx: Ctx, name: string, day: string): SQL {
 function openAt(ctx: Ctx, name: string, day: string, projects: string): SQL {
   return sql`${sql.raw(name)} AS (
     SELECT s.instance_id, s.vulnerability_id, s.package_ecosystem, s.package_name, s.package_version,
-           s.component_id, s.severity, s.known_exploited, s.closed_on, s.closed_reason
+           s.component_id, s.severity, s.known_exploited, s.closed_on, s.closed_reason, s.came_into_view
     FROM vuln_finding_span s
     WHERE s.environment_id = ${ctx.env}::uuid
       AND s.opened_on <= ${day}::date AND (s.closed_on IS NULL OR s.closed_on > ${day}::date)
       AND s.severity IN ${SEVERITY_LIST}
       AND s.instance_id IN (SELECT instance_id FROM ${sql.raw(projects)})
   )`;
+}
+
+/** `e`, open at the end, was not there at the start only because nobody could see it then. */
+function cameIntoView(startDay: string): SQL {
+  return sql`(e.came_into_view AND NOT EXISTS (
+    SELECT 1 FROM vuln_finding_span first
+     WHERE first.instance_id = e.instance_id AND first.vulnerability_id = e.vulnerability_id
+       AND first.package_ecosystem = e.package_ecosystem AND first.package_name = e.package_name
+       AND first.opened_on > ${startDay}::date AND NOT first.came_into_view))`;
+}
+
+/** Why `x`, open at the start, is not at the end. A paused one: what was last known of it by then. */
+function goneReason(to: string): SQL {
+  return sql`(CASE
+    WHEN x.closed_on IS NULL OR x.closed_on > ${to}::date THEN 'fixed'
+    WHEN x.closed_reason <> 'not_checked' THEN coalesce(x.closed_reason, 'fixed')
+    ELSE (
+      SELECT CASE
+               WHEN l.closed_on IS NULL OR l.closed_on > ${to}::date THEN 'not_checked'
+               WHEN l.closed_reason = 'not_checked' AND l.fixed_unseen_on <= ${to}::date THEN 'fixed'
+               ELSE l.closed_reason END
+        FROM vuln_finding_span l
+       WHERE l.instance_id = x.instance_id AND l.vulnerability_id = x.vulnerability_id
+         AND l.package_ecosystem = x.package_ecosystem AND l.package_name = x.package_name
+         AND l.opened_on <= ${to}::date
+       ORDER BY l.opened_on DESC, l.id DESC LIMIT 1)
+  END)`;
 }
 
 /** The same finding at the same severity; a severity change counts as one gone and one added. */

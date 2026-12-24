@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { MaliciousTabLabel, ProjectMaliciousTab } from "../components/ProjectMaliciousTab.tsx";
 import { Link, useParams } from "react-router";
 import type { RemovedComponent, ScanComponentEntry, ScanSummary, SeverityCounts, SortDirection } from "@sbom/shared";
-import { componentListSort, removedComponentSort, scanHistorySort } from "@sbom/shared";
+import { componentListSort, removedComponentSort, scanHistorySort, sourceLine } from "@sbom/shared";
 import { useServerSort } from "../lib/useSort.ts";
 import { useAuth } from "../auth/AuthProvider.tsx";
 import {
@@ -30,6 +30,7 @@ import { useDebounced } from "../lib/useDebounced.ts";
 import { DiffView, PackageLink } from "../components/DiffView.tsx";
 import { LastSeen } from "../components/LastSeen.tsx";
 import { ComponentLocationCell } from "../components/ComponentLocationCell.tsx";
+import { buildDetails, ProjectSourceField, SourceNotes, SourceText, SourceTextField } from "../components/SourcePackages.tsx";
 import { ExportMenu } from "../components/ExportMenu.tsx";
 import { PlatformChips } from "../components/Platform.tsx";
 import { ProjectFormModal } from "./admin/ProjectFormModal.tsx";
@@ -315,6 +316,7 @@ export function ProjectDetailPage() {
                 </span>
               </Field>
             </div>
+            <ProjectSourceField projectId={app.id} isAdmin={isAdmin} onLink={() => setRepositoriesOpen(true)} />
           </dl>
         </Card>
       </div>
@@ -981,6 +983,7 @@ function HistoryTab({
   const params = useMemo(() => ({ page, pageSize: 50, sortBy, sortDir }), [page, sortBy, sortDir]);
   const { data, isLoading, isFetching, error, refetch } = useProjectScans(projectId, params);
   const severities = useShownSeverities();
+  const sourceShown = data?.items.some((s) => s.sourceCheck.state !== "not_checked") === true;
   const [uploading, setUploading] = useState(false);
   /*
     The build queued for deletion, held as the whole row rather than its id.
@@ -1029,6 +1032,10 @@ function HistoryTab({
                   ...severityColumns<ScanSummary>(EXPORT_SIDE.os, (s) => s.vulnerabilities?.whenReplaced?.os, { suffix: "When Replaced" }),
                   { header: "Runs On", value: (s) => s.platform.summary, width: 32 },
                   { header: "Image", value: (s) => s.imageRef, width: 50 },
+                  { header: "Version", value: (s) => s.versionTag, width: 14 },
+                  { header: "Image Digest", value: (s) => s.imageDigest, width: 40 },
+                  { header: "Build Job", value: (s) => s.buildUrl, width: 40 },
+                  { header: "Source Packages", value: (s) => sourceLine(s.sourceCheck).replace(/^Source: /, ""), width: 34 },
                   { header: "Source", value: (s) => s.source, width: 10 },
                   { header: "Uploaded By", value: (s) => s.uploadedByEmail, width: 24 },
                   { header: "SBOM Bytes", value: (s) => s.sbomSizeBytes, width: 12 },
@@ -1094,9 +1101,24 @@ function HistoryTab({
                             {scan.isLatest ? "Today" : "When replaced"}
                           </span>
                         ) : null}
+                        {/* Only once some build's source was looked at: until then it would repeat "not checked" on every row. */}
+                        {sourceShown ? (
+                          <span className="block !whitespace-normal text-xs text-text-faint" data-detail-hide>
+                            <SourceText status={scan.sourceCheck} short />
+                          </span>
+                        ) : null}
                         {/* The row popup: the image, the vulnerabilities of both sides, the SBOM. */}
                         <span data-detail-part="left" data-detail-label="Image" hidden>
                           <Mono>{scan.imageRef ?? "-"}</Mono>
+                        </span>
+                        {buildDetails(scan).map((d) => (
+                          <span key={d.label} data-detail-part="left" data-detail-label={d.label} hidden>
+                            {d.value}
+                          </span>
+                        ))}
+                        <span data-detail-part="left" data-detail-label="Source" hidden>
+                          <SourceTextField status={scan.sourceCheck} />
+                          <SourceNotes status={scan.sourceCheck} />
                         </span>
                         <VulnerabilitiesPart side="left" app={buildSide(scan, "app")} os={buildSide(scan, "os")} note={buildFiguresNote(scan)} />
                         <span data-detail-part="left" data-detail-label="SBOM" hidden>

@@ -88,6 +88,9 @@ def call(Map config = [:]) {
                       -F "image_ref=${image}" \
                       -F "branch=${env.BRANCH_NAME ?: env.GIT_BRANCH ?: ''}" \
                       -F "repository_url=${repositoryUrl}" \
+                      -F "version_tag=${env.TAG_NAME ?: ''}" \
+                      -F "build_url=${env.BUILD_URL ?: ''}" \
+                      -F "image_digest=${env.SBOM_IMAGE_DIGEST ?: ''}" \
                       ${environmentField} \
                       "${endpoint}/api/v1/scans"
                 """

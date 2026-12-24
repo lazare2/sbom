@@ -46,6 +46,7 @@ import { Part, PartsLayout } from "../../components/PartsLayout.tsx";
 import { RepositoryFinder, RepositoryStateBadge } from "../../components/RepositoryFinder.tsx";
 import { SuggestionReasonBadge } from "../../components/ProjectRepositoriesModal.tsx";
 import { ScanDate } from "../../components/ScanDate.tsx";
+import { SourcePackagesPart } from "./SourcePackagesPart.tsx";
 
 /**
  * Administration > Integrations > Repositories: GitLab servers the platform reads repositories
@@ -58,7 +59,7 @@ export function AdminRepositoriesPage() {
   const [params, setParams] = useSearchParams();
   const list = servers.data ?? [];
   const asked = params.get("part");
-  const known = asked === "search" || asked === "suggestions" || asked === "two-repositories" || asked === "check" || asked === "add" || list.some((s) => `server:${s.id}` === asked);
+  const known = asked === "search" || asked === "suggestions" || asked === "two-repositories" || asked === "check" || asked === "source" || asked === "add" || list.some((s) => `server:${s.id}` === asked);
   const selected = known ? asked! : list.length > 0 ? "search" : "add";
   const select = (id: string) =>
     setParams(
@@ -87,6 +88,11 @@ export function AdminRepositoriesPage() {
             <CheckPart />
           ) : (
             <Part id="check" order={2} title="Scheduled Check" subtitle="Checks linked repositories in GitLab." unavailable="Add a GitLab server first" />
+          )}
+          {list.length > 0 ? (
+            <SourcePackagesPart />
+          ) : (
+            <Part id="source" order={3} title="Source Packages" subtitle="Reads projects' lock files from GitLab." unavailable="Add a GitLab server first" />
           )}
           {list.length > 0 ? <TwoRepositoriesPart /> : null}
           {list.length > 0 ? (

@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import type { ManagementReport, ReportPeriodFlow, ReportPeriodRange, SeverityFour } from "@sbom/shared";
+import { sourceNotCheckedText, type ManagementReport, type ReportPeriodFlow, type ReportPeriodRange, type SeverityFour } from "@sbom/shared";
 import {
   COLOR,
   CONTENT_WIDTH,
@@ -140,17 +140,18 @@ function overview(ctx: Layout, report: ManagementReport, label: string): void {
     `Last ${report.periods.length} periods`,
     "Open at the end of each period; added and fixed during it, in projects that existed for the whole period.",
   );
-  legend(ctx);
+  const sourceNote = sourceNotCheckedText(report.periods, axisLabel);
+  legend(ctx, sourceNote !== null);
   const chartTop = doc.y + 4;
   const gutter = 14;
   const w = (CONTENT_WIDTH - gutter * 2) / 3;
   const flowMax = niceMax(Math.max(peak(report.periods, (f) => f.added), peak(report.periods, (f) => f.fixed)));
-  bars(doc, MARGIN, chartTop, w, "Open", "At the end of each period", report.periods, (f) => f.end, niceMax(peak(report.periods, (f) => f.end)));
+  bars(doc, MARGIN, chartTop, w, "Open", "At the end of each period", report.periods, (f) => f.end, niceMax(peak(report.periods, (f) => f.end)), true);
   bars(doc, MARGIN + w + gutter, chartTop, w, "Added", "In existing projects", report.periods, (f) => f.added, flowMax);
   bars(doc, MARGIN + 2 * (w + gutter), chartTop, w, "Fixed", "In existing projects", report.periods, (f) => f.fixed, flowMax);
   doc.y = chartTop + CHART_H + 10;
 
-  const history = historyNote(report);
+  const history = [sourceNote, historyNote(report)].filter(Boolean).join(" ");
   if (history) {
     doc.font("Helvetica-Oblique").fontSize(7.5).fillColor(COLOR.muted).text(history, MARGIN, doc.y, { width: CONTENT_WIDTH });
   }
@@ -229,6 +230,8 @@ function bridge(ctx: Layout, flow: ReportPeriodFlow, newCount: number, removedCo
     { label: `Open at the end of ${dayLabel(dayBefore(flow.period.from))}`, counts: flow.start, sign: "" },
     { label: "+ Added in existing projects", counts: flow.added, sign: "+" },
     { label: "- Fixed in existing projects", counts: flow.fixed, sign: "-" },
+    ...(total(flow.newlyVisible ?? NONE) > 0 ? [{ label: "+ Newly visible: source packages checked", counts: flow.newlyVisible, sign: "+" as const }] : []),
+    ...(total(flow.notChecked ?? NONE) > 0 ? [{ label: "- Out of sight: source not checked", counts: flow.notChecked, sign: "-" as const }] : []),
     { label: `+ Came with ${plural(newCount, "new project")}`, counts: flow.newProjects, sign: "+" },
     { label: `- Left with ${plural(removedCount, "removed project")}`, counts: flow.removedProjects, sign: "-" },
     { label: `Open at the end of ${dayLabel(flow.period.to)}`, counts: flow.end, sign: "" },
@@ -247,6 +250,8 @@ function bridge(ctx: Layout, flow: ReportPeriodFlow, newCount: number, removedCo
 }
 
 const CHART_H = 132;
+/** Reports stored before source packages were read have no such figures. */
+const NONE: SeverityFour = { critical: 0, high: 0, medium: 0, low: 0 };
 
 function bars(
   doc: Doc,
@@ -258,6 +263,8 @@ function bars(
   periods: ReportPeriodFlow[],
   pick: (f: ReportPeriodFlow) => SeverityFour,
   max: number,
+  /** Marks the periods in which some projects' source was not checked. */
+  marked = false,
 ): void {
   doc.font("Helvetica-Bold").fontSize(8.5).fillColor(COLOR.text).text(title, x0, y0, { width: w, lineBreak: false });
   doc.font("Helvetica").fontSize(6.5).fillColor(COLOR.faint).text(caption, x0, y0 + 11, { width: w, lineBreak: false });
@@ -288,15 +295,23 @@ function bars(
         lineBreak: false,
       });
     }
-    doc.font("Helvetica").fontSize(6).fillColor(COLOR.faint).text(axisLabel(f.period), cx - slot / 2, bottom + 3, {
+    const axis = axisLabel(f.period);
+    doc.font("Helvetica").fontSize(6).fillColor(COLOR.faint).text(axis, cx - slot / 2, bottom + 3, {
       width: slot,
       align: "center",
       lineBreak: false,
     });
+    if (marked && f.hasData && (f.sourceNotChecked ?? 0) > 0) diamond(doc, cx + doc.widthOfString(axis) / 2 + 5, bottom + 5.5);
   });
 }
 
-function legend(ctx: Layout): void {
+/** The "source not checked" mark: hollow, so it never reads as a fifth severity. */
+function diamond(doc: Doc, cx: number, cy: number): void {
+  const r = 2.6;
+  doc.moveTo(cx, cy - r).lineTo(cx + r, cy).lineTo(cx, cy + r).lineTo(cx - r, cy).closePath().lineWidth(0.8).strokeColor(COLOR.muted).stroke();
+}
+
+function legend(ctx: Layout, marked: boolean): void {
   const { doc } = ctx;
   let x = MARGIN;
   const y = doc.y;
@@ -304,6 +319,10 @@ function legend(ctx: Layout): void {
     doc.rect(x, y + 1, 6, 6).fillColor(s.color).fill();
     doc.font("Helvetica").fontSize(7.5).fillColor(COLOR.muted).text(s.label, x + 9, y, { lineBreak: false });
     x += 9 + doc.widthOfString(s.label) + 14;
+  }
+  if (marked) {
+    diamond(doc, x + 3, y + 4);
+    doc.font("Helvetica").fontSize(7.5).fillColor(COLOR.muted).text("Source not checked in some projects", x + 9, y, { lineBreak: false });
   }
   doc.y = y + 12;
 }

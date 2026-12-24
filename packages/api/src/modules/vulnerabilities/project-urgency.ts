@@ -4,6 +4,7 @@ import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { PlanContext, PlanFinding } from "./action-plan.js";
 import { AV_PATTERN } from "./attack-vector.js";
+import { cameIntoViewSql } from "../source/compare.js";
 import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR } from "./scope.js";
 
 /**
@@ -29,6 +30,16 @@ export const STARTED_AT = sql`greatest(cv.first_seen_at, (
   SELECT min(s2.created_at) FROM scan_component sc2 JOIN scan s2 ON s2.id = sc2.scan_id
    WHERE sc2.component_id = c.id AND sc2.instance_id = a.id
 ))`;
+
+/**
+ * A finding that came into view because the project's source was read for the first time is not new to
+ * the project; an advisory published later about such a package is. Over `cv`, `c`, `sc`, `a`.
+ */
+const CAME_INTO_VIEW = sql`(NOT sc.in_image AND EXISTS (
+  SELECT 1 FROM (
+    SELECT * FROM scan_component f WHERE f.component_id = c.id AND f.instance_id = a.id ORDER BY f.created_at, f.scan_id LIMIT 1) first
+   WHERE ${cameIntoViewSql(sql`first`)}
+     AND cv.first_seen_at < coalesce((SELECT src.finished_at FROM scan_source src WHERE src.scan_id = first.scan_id), first.created_at) + interval '1 day'))`;
 
 /** Days allowed by the target-date rules (`targetFor` in @sbom/shared), or NULL for none. */
 function targetDaysSql(t: TargetDates) {
@@ -76,7 +87,7 @@ export async function urgencyCountsFor(
            count(*) FILTER (WHERE NOT ${FIXABLE})::int AS none,
            count(*) FILTER (WHERE NOT ${FIXABLE} AND cv.severity IN ('critical', 'high'))::int AS none_serious,
            count(*) FILTER (WHERE ${STARTED_AT} + make_interval(days => ${days}) < now())::int AS late,
-           count(*) FILTER (WHERE vis.since IS NOT NULL AND ${STARTED_AT} > vis.since)::int AS new_since
+           count(*) FILTER (WHERE vis.since IS NOT NULL AND ${STARTED_AT} > vis.since AND NOT ${CAME_INTO_VIEW})::int AS new_since
       FROM project_instance a
       JOIN unnest(${sql.param(ids)}::uuid[], ${sql.param(since)}::timestamptz[]) AS vis(id, since) ON vis.id = a.id
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id

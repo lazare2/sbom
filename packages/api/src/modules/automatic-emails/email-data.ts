@@ -15,6 +15,10 @@ export interface EmailTotals {
   open: SeverityFour;
   introduced: SeverityFour;
   fixed: SeverityFour;
+  /** Seen for the first time because a project's source was read: not introduced by anybody. */
+  newlyVisible?: SeverityFour;
+  /** Projects whose source was checked before but not for their current build: the open count is without it. */
+  sourceNotChecked?: number;
   exploited: number;
   newProjects: number;
 }

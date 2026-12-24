@@ -104,6 +104,12 @@ export function PromotionPage() {
               />
               <div className="text-xs text-text-muted lg:col-span-2">
                 {formatNumber(d.findings.unchanged)} findings are in both builds and stay as they are. Accepted risks are left out.
+                {d.findings.newlyVisible.length > 0
+                  ? ` ${formatNumber(d.findings.newlyVisible.length)} more ${d.findings.newlyVisible.length === 1 ? "is" : "are"} newly visible: only the arriving build had its source checked, so they may already run in ${d.current.environmentName}.`
+                  : ""}
+                {d.findings.notChecked > 0
+                  ? ` ${formatNumber(d.findings.notChecked)} in source packages cannot be compared: the arriving build's source was not checked.`
+                  : ""}
               </div>
             </div>
           ) : null}
@@ -128,6 +134,8 @@ function asScanDiff(d: PromotionDiff): ScanDiff {
     removed: d.packages.removed.map((c) => ({ ...c, lastSeenScanId: d.current.scan.id, lastSeenAt: d.current.scan.createdAt, lastSeenBuildNumber: null })),
     changed: d.packages.changed,
     unchangedCount: d.packages.unchangedCount,
+    newlyVisible: d.packages.newlyVisible,
+    notChecked: d.packages.notChecked,
     truncated: d.packages.truncated,
   };
 }

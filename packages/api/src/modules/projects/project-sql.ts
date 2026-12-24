@@ -150,6 +150,11 @@ export async function dropProjectIfEmpty(
     await db.execute(sql`INSERT INTO project_group_member (group_id, project_id)
       SELECT group_id, ${to} FROM project_group_member WHERE project_id = ${from} ON CONFLICT DO NOTHING`);
     await db.execute(sql`UPDATE vulnerability_suppression SET project_id = ${to} WHERE project_id = ${from}`);
+    await db.execute(sql`INSERT INTO source_choice (project_id, server_id, repo_id, paths, image_only, chosen_by_user_id, chosen_by_email, chosen_at)
+      SELECT ${to}, server_id, repo_id, paths, image_only, chosen_by_user_id, chosen_by_email, chosen_at
+        FROM source_choice WHERE project_id = ${from} ON CONFLICT DO NOTHING`);
+    await db.execute(sql`INSERT INTO source_project (project_id, added_at)
+      SELECT ${to}, added_at FROM source_project WHERE project_id = ${from} ON CONFLICT DO NOTHING`);
     // The target's own acknowledgement of a report wins over the one being folded in.
     await db.execute(sql`UPDATE malicious_acknowledgement ack SET project_id = ${to}
       WHERE ack.project_id = ${from} AND NOT EXISTS (

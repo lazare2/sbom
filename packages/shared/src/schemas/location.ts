@@ -1,3 +1,4 @@
+import type { PackageSeenIn } from "./source.js";
 import { osPackageEcosystems } from "./vulnerability.js";
 
 /**
@@ -232,6 +233,11 @@ export interface ComponentLocation {
   pulledInBy: string[] | null;
   /** Total dependants before capping. Null whenever `pulledInBy` is null. */
   pulledInByCount: number | null;
+
+  /** In the image, only in the project's lock file (`FROM_SOURCE_HELP`), or in both. */
+  seenIn: PackageSeenIn;
+  /** The lock files listing it, by their path in the repository. Null when none was read or none lists it. */
+  lockFiles: string[] | null;
 }
 
 /**

@@ -15,14 +15,17 @@ import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { ReadScope } from "../environments/environment.service.js";
 import { filteredProjects } from "../inventory/team-filter.js";
 import { highestSeverity, APP_DEPENDENCY_PREDICATE, BASE_IMAGE_PREDICATE, NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
+import { checkedUpTo, comparableMethodsSql, methodOf, movementSql } from "../source/compare.js";
 import {
   attentionProjects,
   baselineBuild,
   buildCadence,
   buildDeltaSection,
   buildPairs,
+  MOVEMENTS,
   projectBuildDeltas,
   rollup,
+  sameBasis,
   windowMovement,
   zeroPair,
   type BuildFact,
@@ -97,13 +100,24 @@ export class ProgressService {
         ])
       : [new Map<string, BuildDeltaPair>(), new Map<string, { mean: number; count: number }>(), new Map<string, CurrentRiskFacts>()];
 
+    // Where the first and the last figure were measured in different ways, only their image parts are compared.
+    const mixed = projects.flatMap((p) => {
+      const appBuilds = byApp.get(p.id) ?? [];
+      const baseline = baselineBuild(appBuilds, periodStart);
+      const latest = appBuilds.find((b) => b.scanId === p.latestScanId);
+      return baseline && latest && !sameBasis(baseline, latest) ? [{ id: p.id, before: baseline.scanId, now: latest.scanId }] : [];
+    });
+    const imageOnly = vulnEnabled ? await this.criticalHighInImage(mixed.flatMap((m) => [m.before, m.now])) : new Map<string, number>();
+    const mixedOf = new Map(mixed.map((m) => [m.id, m]));
+
     const progress: ProjectProgress[] = projects.map((p) => {
       const appBuilds = byApp.get(p.id) ?? [];
       const pairs = pairsByApp.get(p.id) ?? [];
       const movement = windowMovement(pairs, deltas);
       const baseline = baselineBuild(appBuilds, periodStart);
-      const openCH = p.openCritical === null || p.openHigh === null ? null : p.openCritical + p.openHigh;
-      const startCH = baseline?.criticalHigh ?? null;
+      const m = mixedOf.get(p.id);
+      const openCH = p.openCritical === null || p.openHigh === null ? null : m ? (imageOnly.get(m.now) ?? 0) : p.openCritical + p.openHigh;
+      const startCH = baseline?.criticalHigh == null ? null : m ? (imageOnly.get(m.before) ?? 0) : baseline.criticalHigh;
       const timing = fixTimes.get(p.id);
       return {
         instanceId: p.id,
@@ -124,6 +138,7 @@ export class ProgressService {
               openHigh: p.openHigh,
               criticalHighAtStart: startCH,
               criticalHighChange: openCH !== null && startCH !== null ? openCH - startCH : null,
+              criticalHighImageOnly: m !== undefined,
               meanDaysToFix: timing ? timing.mean : null,
               fixesTimed: timing?.count ?? 0,
             }
@@ -141,7 +156,7 @@ export class ProgressService {
         projects.flatMap((p) => {
           const baseline = baselineBuild(byApp.get(p.id) ?? [], periodStart);
           return baseline && p.latestScanId && baseline.scanId !== p.latestScanId
-            ? [{ before: baseline.scanId, now: p.latestScanId }]
+            ? [{ before: baseline.scanId, now: p.latestScanId, imageOnly: mixedOf.has(p.id) }]
             : [];
         }),
       ),
@@ -210,10 +225,15 @@ export class ProgressService {
         WHERE a.status <> 'inactive' AND ${apps}
       )
       SELECT r.id, r.instance_id, r.created_at, r.sbom_sha256, r.build_number,
-             (vs.scan_id IS NOT NULL) AS assessed,
+             (vs.scan_id IS NOT NULL) AS assessed, src.method AS source_method,
+             CASE WHEN src.method IS NOT NULL THEN (
+               SELECT string_agg(l.path || '=' || l.blob_key, ' ' ORDER BY l.path) FROM source_lock_file l JOIN scan ls ON ls.id = r.id
+                WHERE l.server_id = src.server_id AND l.repo_id = src.repo_id AND l.commit_sha = lower(ls.commit_sha) AND l.path = ANY(src.lock_files)
+             ) END AS source_list,
              vs.app_critical + vs.app_high + vs.os_critical + vs.os_high AS critical_high
       FROM ranked r
       LEFT JOIN scan_vuln_summary vs ON vs.scan_id = r.id
+      LEFT JOIN scan_source src ON src.scan_id = r.id
       WHERE r.created_at >= ${cutoff} OR r.rn <= ${BUILDS_BEFORE_WINDOW}
     `);
     return rowsOf(rows).map((r) => ({
@@ -224,7 +244,24 @@ export class ProgressService {
       buildNumber: r.build_number,
       assessed: r.assessed === true,
       criticalHigh: r.critical_high === null ? null : Number(r.critical_high),
+      sourceMethod: r.source_method,
+      sourceList: r.source_list,
     }));
+  }
+
+  /** Critical and high findings in the image part of these builds, counted as the build figures are. */
+  private async criticalHighInImage(scanIds: string[]): Promise<Map<string, number>> {
+    if (scanIds.length === 0) return new Map();
+    const rows = await this.deps.db.execute<Row<{ scan_id: string; n: number | string }>>(sql`
+      SELECT sc.scan_id, count(*) AS n
+      FROM scan_component sc
+      JOIN component c ON c.id = sc.component_id
+      JOIN component_vulnerability cv ON cv.component_id = c.id AND cv.severity IN ('critical', 'high')
+      JOIN vulnerability v ON v.id = cv.vulnerability_id
+      JOIN project_instance a ON a.id = sc.instance_id
+      WHERE sc.scan_id = ANY(${sql.param([...new Set(scanIds)])}::uuid[]) AND sc.in_image AND ${NOT_SUPPRESSED}
+      GROUP BY sc.scan_id`);
+    return new Map(rowsOf(rows).map((r) => [r.scan_id, Number(r.n)]));
   }
 
   /**
@@ -243,16 +280,18 @@ export class ProgressService {
     for (const half of ["app", "os"] as const) {
       const isOs = half === "os" ? sql`is_os` : sql`NOT is_os`;
       for (const [movement, cond] of [
-        ["fixed", sql`in_from AND NOT in_to`],
-        ["introduced", sql`in_to AND NOT in_from`],
-        ["unchanged", sql`in_from AND in_to`],
+        ["fixed", sql`movement = 'gone'`],
+        ["introduced", sql`movement = 'added'`],
+        ["unchanged", sql`movement = 'unchanged'`],
+        ["newlyVisible", sql`movement = 'newly_visible'`],
+        ["notChecked", sql`movement = 'not_checked'`],
       ] as const) {
-        counts.push(sql`count(*) FILTER (WHERE ${isOs} AND ${cond})::int AS ${sql.raw(`${half}_${movement}_total`)}`);
+        counts.push(sql`count(*) FILTER (WHERE ${isOs} AND ${cond})::int AS ${sql.raw(`"${half}_${movement}_total"`)}`);
         counts.push(
-          sql`count(*) FILTER (WHERE ${isOs} AND ${cond} AND severity = 'critical')::int AS ${sql.raw(`${half}_${movement}_critical`)}`,
+          sql`count(*) FILTER (WHERE ${isOs} AND ${cond} AND severity = 'critical')::int AS ${sql.raw(`"${half}_${movement}_critical"`)}`,
         );
         counts.push(
-          sql`count(*) FILTER (WHERE ${isOs} AND ${cond} AND severity = 'high')::int AS ${sql.raw(`${half}_${movement}_high`)}`,
+          sql`count(*) FILTER (WHERE ${isOs} AND ${cond} AND severity = 'high')::int AS ${sql.raw(`"${half}_${movement}_high"`)}`,
         );
       }
     }
@@ -267,7 +306,7 @@ export class ProgressService {
     for (const row of rowsOf(rows)) {
       const pair = zeroPair();
       for (const half of ["app", "os"] as const) {
-        for (const movement of ["fixed", "introduced", "unchanged"] as const) {
+        for (const movement of MOVEMENTS) {
           for (const level of ["total", "critical", "high"] as const) {
             pair[half][movement][level] = Number(row[`${half}_${movement}_${level}`] ?? 0);
           }
@@ -289,7 +328,7 @@ export class ProgressService {
       WITH ${keyedFindings(pairs)},
       fixed AS (
         SELECT k.to_scan, k.n, k.e, k.vid FROM keyed k
-        WHERE k.in_from AND NOT k.in_to AND k.severity IN ('critical', 'high')
+        WHERE k.movement = 'gone' AND k.severity IN ('critical', 'high')
       ),
       timed AS (
         SELECT s.instance_id,
@@ -440,7 +479,7 @@ export class ProgressService {
    */
   private async fragmentationRising(
     apps: SQL,
-    pairs: Array<{ before: string; now: string }>,
+    pairs: Array<{ before: string; now: string; imageOnly: boolean }>,
   ): Promise<FragmentationTrend[]> {
     if (pairs.length === 0) return [];
     const rows = await this.deps.db.execute<Row<FragmentationRow>>(sql`
@@ -452,6 +491,8 @@ export class ProgressService {
         JOIN project_instance a ON a.id = sc.instance_id
         WHERE sc.scan_id = ANY(${sql.param([...pairs.map((p) => p.now), ...pairs.map((p) => p.before)])}::uuid[])
           AND ${apps} AND ${APP_DEPENDENCY_PREDICATE}
+          -- Compared by the image alone where only one side had its source checked.
+          AND (sc.in_image OR NOT sc.scan_id = ANY(${sql.param(pairs.filter((p) => p.imageOnly).flatMap((p) => [p.now, p.before]))}::uuid[]))
       )
       SELECT min(name) AS name, e AS ecosystem,
              count(DISTINCT coalesce(version, '')) FILTER (WHERE NOT is_now)::int AS v_before,
@@ -479,21 +520,24 @@ export class ProgressService {
 
 /**
  * The CTEs both finding queries share: every (package name, advisory) in each build of each
- * pair, tagged with the side it was on. `keyed` has one row per pair and identity.
+ * pair, and what happened to it (`movementSql`). `keyed` has one row per pair and identity.
  */
 function keyedFindings(pairs: readonly BuildPair[]): SQL {
   const from = sql.param(pairs.map((p) => p.from.scanId));
   const to = sql.param(pairs.map((p) => p.to.scanId));
   return sql`
     pairs AS (
-      SELECT * FROM unnest(${from}::uuid[], ${to}::uuid[]) AS p(from_scan, to_scan)
+      SELECT p.from_scan, p.to_scan, was.checked,
+             ${comparableMethodsSql(methodOf(sql`was.checked`), methodOf(sql`p.to_scan`))} AS alike
+        FROM unnest(${from}::uuid[], ${to}::uuid[]) AS p(from_scan, to_scan)
+        CROSS JOIN LATERAL (SELECT ${checkedUpTo(sql`p.from_scan`)} AS checked) was
     ),
     involved AS (
-      SELECT from_scan AS scan_id FROM pairs UNION SELECT to_scan FROM pairs
+      SELECT from_scan AS scan_id FROM pairs UNION SELECT to_scan FROM pairs UNION SELECT checked FROM pairs WHERE checked IS NOT NULL
     ),
     f AS (
       SELECT DISTINCT sc.scan_id, lower(c.name) AS n, c.ecosystem AS e, v.id AS vid, cv.severity,
-             ${BASE_IMAGE_PREDICATE} AS is_os
+             ${BASE_IMAGE_PREDICATE} AS is_os, sc.in_image, sc.source_paths IS NOT NULL AS in_source
       FROM involved i
       JOIN scan_component sc ON sc.scan_id = i.scan_id
       JOIN component c ON c.id = sc.component_id
@@ -503,15 +547,18 @@ function keyedFindings(pairs: readonly BuildPair[]): SQL {
       WHERE ${NOT_SUPPRESSED}
     ),
     sides AS (
-      SELECT p.to_scan, f.n, f.e, f.vid, f.severity, f.is_os, true AS in_from, false AS in_to
+      SELECT p.to_scan, p.alike, f.n, f.e, f.vid, f.severity, f.is_os, true AS before, false AS now, false AS now_image, false AS checked_source
       FROM pairs p JOIN f ON f.scan_id = p.from_scan
       UNION ALL
-      SELECT p.to_scan, f.n, f.e, f.vid, f.severity, f.is_os, false, true
+      SELECT p.to_scan, p.alike, f.n, f.e, f.vid, f.severity, f.is_os, false, true, f.in_image, false
       FROM pairs p JOIN f ON f.scan_id = p.to_scan
+      UNION ALL
+      SELECT p.to_scan, p.alike, f.n, f.e, f.vid, f.severity, f.is_os, false, false, false, true
+      FROM pairs p JOIN f ON f.scan_id = p.checked AND f.in_source
     ),
     keyed AS (
       SELECT to_scan, n, e, vid, ${highestSeverity(sql`severity`)} AS severity, bool_or(is_os) AS is_os,
-             bool_or(in_from) AS in_from, bool_or(in_to) AS in_to
+             ${movementSql({ now: sql`bool_or(now)`, nowImage: sql`bool_or(now_image)`, before: sql`bool_or(before)`, checkedSource: sql`bool_or(checked_source)`, alike: sql`bool_or(alike)` })} AS movement
       FROM sides
       GROUP BY to_scan, n, e, vid
     )`;
@@ -536,6 +583,8 @@ interface BuildRow {
   build_number: string | null;
   assessed: boolean;
   critical_high: number | string | null;
+  source_method: string | null;
+  source_list: string | null;
 }
 
 interface AttentionPackageRow {

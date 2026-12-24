@@ -29,6 +29,10 @@ import type {
   MaliciousFeedTrigger,
   MaliciousMatchMode,
   ScanSource,
+  SourceLeftOut,
+  SourceLockFile,
+  SourceReason,
+  SourceState,
   ScanVulnStatus,
   SeverityCounts,
   UserRole,
@@ -884,6 +888,10 @@ export const scan = pgTable(
      */
     repositoryId: text("repository_id"),
     repositoryUrl: text("repository_url"),
+    /** What the pipeline says about the image and itself (all optional): sha256:..., v1.4.0, the pipeline's page. */
+    imageDigest: text("image_digest"),
+    versionTag: text("version_tag"),
+    buildUrl: text("build_url"),
     /** Which named ingest token submitted this, for traceability. Null for manual uploads. */
     ingestTokenName: text("ingest_token_name"),
 
@@ -1247,6 +1255,11 @@ export const scanComponent = pgTable(
      */
     pulledInBy: text("pulled_in_by").array(),
     pulledInByCount: integer("pulled_in_by_count"),
+
+    /** The uploaded SBOM lists it. False only for a package that is in the project's lock file alone. */
+    inImage: boolean("in_image").notNull().default(true),
+    /** The lock files that list it, when the project's source was read. Null: in none, or not read. */
+    sourcePaths: text("source_paths").array(),
   },
   (t) => [
     // Per-scan component listing and the diff queries read by scan_id prefix.
@@ -1488,6 +1501,104 @@ export const repositoryLinkSuggestion = pgTable(
   },
   (t) => [uniqueIndex("repository_link_suggestion_uniq").on(t.projectId, t.serverId, t.repoId)],
 );
+
+/**
+ * What reading a build's source gave (modules/source): one row per build the platform looked at.
+ * A build without a row was never looked at, which every screen shows as "not checked".
+ */
+export const scanSource = pgTable(
+  "scan_source",
+  {
+    scanId: uuid("scan_id")
+      .primaryKey()
+      .references(() => scan.id, { onDelete: "cascade" }),
+    state: text("state").$type<SourceState>().notNull(),
+    /** Why, as a code the screens put in words (`sourceReasons` in @sbom/shared). */
+    reason: text("reason").$type<SourceReason>(),
+    /** What the reason is about: the other repository's name, the missing file, GitLab's own words. */
+    detail: text("detail"),
+    serverId: uuid("server_id").references(() => repositoryServer.id, { onDelete: "set null" }),
+    repoId: bigint("repo_id", { mode: "number" }),
+    repoPath: text("repo_path"),
+    /** Every lock file found at the commit. */
+    candidates: jsonb("candidates").$type<SourceLockFile[]>().notNull().default([]),
+    /** The ones whose packages were added to the build. */
+    lockFiles: text("lock_files").array().notNull().default([]),
+    /**
+     * Set only once the source was checked (read, or no front end): how, for comparing two builds.
+     * a: picked by the platform, c: chosen by a person, then the lock files. See compare.ts.
+     */
+    method: text("method"),
+    packageCount: integer("package_count"),
+    sourceOnlyCount: integer("source_only_count"),
+    mayIncludeDev: boolean("may_include_dev").notNull().default(false),
+    /** Entries of the lock files that are not packages from a registry, counted by reason. */
+    leftOut: jsonb("left_out").$type<SourceLeftOut>(),
+    /** The search stopped at a limit, so lock files further down may exist. */
+    incomplete: boolean("incomplete").notNull().default(false),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("scan_source_due_idx").on(t.nextAttemptAt).where(sql`${t.state} = 'checking'`),
+  ],
+);
+
+/**
+ * Lock files already read. A file at a commit never changes, so it is read once and used for every
+ * build and environment. The lock file itself is not kept: `blobKey` is the list made from it.
+ */
+export const sourceLockFile = pgTable(
+  "source_lock_file",
+  {
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    commitSha: text("commit_sha").notNull(),
+    path: text("path").notNull(),
+    /** The reader that made the list; a corrected reader reads the file again. */
+    reader: integer("reader").notNull(),
+    kind: text("kind").notNull(),
+    blobKey: text("blob_key").notNull(),
+    packageCount: integer("package_count").notNull(),
+    mayIncludeDev: boolean("may_include_dev").notNull(),
+    leftOut: jsonb("left_out").$type<SourceLeftOut>().notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "source_lock_file_pkey", columns: [t.serverId, t.repoId, t.commitSha, t.path] })],
+);
+
+/** Which lock files a project uses, chosen by a person: once per project and repository, for every environment. */
+export const sourceChoice = pgTable(
+  "source_choice",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    /** Empty with `imageOnly`: none of them, the image alone is checked. */
+    paths: text("paths").array().notNull(),
+    imageOnly: boolean("image_only").notNull().default(false),
+    chosenByUserId: uuid("chosen_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    chosenByEmail: text("chosen_by_email"),
+    chosenAt: timestamp("chosen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "source_choice_pkey", columns: [t.projectId, t.serverId, t.repoId] })],
+);
+
+/** The projects whose source is read while the setting says "chosen projects". */
+export const sourceProject = pgTable("source_project", {
+  projectId: uuid("project_id")
+    .primaryKey()
+    .references(() => project.id, { onDelete: "cascade" }),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * A repository secret scanning knows: one row per GitLab repository in scope (linked to a project,
@@ -2114,11 +2225,15 @@ export const vulnSnapshotDay = pgTable(
      * that was current on the day. Shown as such, never mixed up with a nightly record.
      */
     backfilled: boolean("backfilled").notNull().default(false),
+    /** How the build's source was checked (`scan_source.method`). Null: it was not. */
+    sourceMethod: text("source_method"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ name: "vuln_snapshot_day_pkey", columns: [t.snapshotOn, t.instanceId] }),
     index("vuln_snapshot_day_env_idx").on(t.environmentId, t.snapshotOn),
+    // Only days whose source was checked: "when was this project last checked".
+    index("vuln_snapshot_day_source_idx").on(t.instanceId, t.snapshotOn).where(sql`${t.sourceMethod} IS NOT NULL`),
   ],
 );
 
@@ -2138,7 +2253,9 @@ export const vulnSnapshotDay = pgTable(
  *   - `fixed`: the package left the build or moved to an unaffected version;
  *   - `accepted`: someone accepted the risk;
  *   - `withdrawn`: the package is still there but the advisory no longer matches it;
- *   - `project_removed`: the project was deleted or deactivated.
+ *   - `project_removed`: the project was deleted or deactivated;
+ *   - `not_checked`: it was in the project's lock file, and the build now current did not have its
+ *     source checked (or another lock file was read), so nothing says whether it is still there.
  */
 export const vulnFindingSpan = pgTable(
   "vuln_finding_span",
@@ -2161,8 +2278,14 @@ export const vulnFindingSpan = pgTable(
     openedOn: date("opened_on", { mode: "string" }).notNull(),
     /** The day it was first missing. Null while open. */
     closedOn: date("closed_on", { mode: "string" }),
-    closedReason: text("closed_reason").$type<"fixed" | "accepted" | "withdrawn" | "project_removed">(),
+    closedReason: text("closed_reason").$type<"fixed" | "accepted" | "withdrawn" | "project_removed" | "not_checked">(),
     backfilled: boolean("backfilled").notNull().default(false),
+    /** The package was in the project's lock file when its source was last read. */
+    inSource: boolean("in_source").notNull().default(false),
+    /** The stretch starts because the source was read (for the first time, again, or another file), not because it was added. */
+    cameIntoView: boolean("came_into_view").notNull().default(false),
+    /** For a stretch closed as `not_checked`: the day a build whose source was read no longer had it. */
+    fixedUnseenOn: date("fixed_unseen_on", { mode: "string" }),
   },
   (t) => [
     /** One open span per finding: the nightly job's merge key. */

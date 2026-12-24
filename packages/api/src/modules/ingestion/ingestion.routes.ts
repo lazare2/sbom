@@ -6,6 +6,7 @@ import { BadRequestError, ForbiddenError, NotFoundError, UnauthorizedError, Vali
 import type { ReadScope, EnvironmentService } from "../environments/environment.service.js";
 import type { VerifiedIngestToken } from "./ingest-token.service.js";
 import { IngestTokenService } from "./ingest-token.service.js";
+import { readSourceOf } from "../source/index.js";
 
 /**
  * `POST /api/v1/scans` - the CI/CD ingestion endpoint.
@@ -164,7 +165,10 @@ export async function ingestionRoutes(fastify: FastifyInstance): Promise<void> {
         // The scan is stored; the two ids are an extra.
         request.log.warn({ err }, "could not add project ids to an upload's answer");
       });
-      return reply.status(201).send(pipelineAnswer(result));
+      reply.status(201).send(pipelineAnswer(result));
+      // Only now: the pipeline has its answer, whatever GitLab does.
+      readSourceOf(result.scanId);
+      return reply;
     },
   );
 }

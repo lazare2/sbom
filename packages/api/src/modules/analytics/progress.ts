@@ -1,3 +1,4 @@
+import { comparableMethods } from "../source/compare.js";
 import type {
   AttentionFlag,
   AttentionProject,
@@ -34,6 +35,15 @@ export interface BuildFact {
   assessed: boolean;
   /** Critical + high findings in this build by today's database (both halves); null if unassessed. */
   criticalHigh: number | null;
+  /** How its source was checked (`source/compare.ts`), and what was in it; null when it was not. */
+  sourceMethod?: string | null;
+  sourceList?: string | null;
+}
+
+/** Two builds' whole figures may be held against each other: neither had its source checked, or both the same way. */
+export function sameBasis(a: BuildFact, b: BuildFact): boolean {
+  const [x, y] = [a.sourceMethod ?? null, b.sourceMethod ?? null];
+  return (x === null && y === null) || comparableMethods(x, y);
 }
 
 export interface BuildPair {
@@ -57,6 +67,7 @@ const byTime = (a: BuildFact, b: BuildFact) =>
  * A build whose SBOM is byte-identical to the build before it changed nothing - comparing it
  * would only add a zero row and pull every average towards zero - so it is dropped, and the next
  * build is compared with the last one that differed. Counted, so the page can say how many.
+ * A rebuild of the same image from another lock file did change something.
  */
 export function buildPairs(builds: readonly BuildFact[], periodStart: Date): {
   pairs: BuildPair[];
@@ -65,10 +76,13 @@ export function buildPairs(builds: readonly BuildFact[], periodStart: Date): {
   const sorted = [...builds].sort(byTime);
   const distinct: BuildFact[] = [];
   let identicalSkippedInWindow = 0;
+  let list: string | null = null;
   for (let i = 0; i < sorted.length; i++) {
     const build = sorted[i]!;
     const previous = sorted[i - 1];
-    if (previous && previous.sha === build.sha) {
+    const sameSource = !build.sourceMethod || (build.sourceList ?? null) === list;
+    if (build.sourceMethod) list = build.sourceList ?? null;
+    if (previous && previous.sha === build.sha && sameSource) {
       if (build.createdAt >= periodStart) identicalSkippedInWindow += 1;
       continue;
     }
@@ -265,13 +279,20 @@ export function attentionProjects(
 // ---------------------------------------------------------------------------
 
 const zeroCounts = (): BuildDeltaCounts => ({ total: 0, critical: 0, high: 0 });
-const zeroSide = (): BuildDeltaSide => ({ fixed: zeroCounts(), introduced: zeroCounts(), unchanged: zeroCounts() });
+const zeroSide = (): BuildDeltaSide => ({
+  fixed: zeroCounts(),
+  introduced: zeroCounts(),
+  unchanged: zeroCounts(),
+  newlyVisible: zeroCounts(),
+  notChecked: zeroCounts(),
+});
+export const MOVEMENTS = ["fixed", "introduced", "unchanged", "newlyVisible", "notChecked"] as const;
 export const zeroPair = (): BuildDeltaPair => ({ app: zeroSide(), os: zeroSide() });
 
 function mapPair(pairs: readonly BuildDeltaPair[], fn: (values: number[]) => number): BuildDeltaPair {
   const out = zeroPair();
   for (const half of ["app", "os"] as const) {
-    for (const movement of ["fixed", "introduced", "unchanged"] as const) {
+    for (const movement of MOVEMENTS) {
       for (const level of ["total", "critical", "high"] as const) {
         out[half][movement][level] = fn(pairs.map((p) => p[half][movement][level]));
       }

@@ -64,7 +64,7 @@ docker compose --profile move-database run --rm --no-deps db-move finish
 |---|---|---|
 | `npm run typecheck` | nothing | Types in all three packages |
 | `npm test` | nothing | Over 1,300 unit tests, no database |
-| `npm run test:integration --workspace=@sbom/api` | `TEST_DATABASE_URL`, a PostgreSQL server | Against a real database: automatic emails (access, no duplicates, retries, moving old settings), and each package's own severity on every page, export and email, with the migration that corrected them. Makes and drops its own databases |
+| `npm run test:integration --workspace=@sbom/api` | `TEST_DATABASE_URL`, a PostgreSQL server | Against a real database: automatic emails (access, no duplicates, retries, moving old settings), and each package's own severity on every page, export and email, with the migration that corrected them; and source packages (`source-*.test.ts`) against a made-up GitLab: reading, comparing builds, figures, emails and exports. Makes and drops its own databases |
 | `npm run smoke` | a running API | About 300 checks of the whole API; cleans up after itself |
 | `npm run ui:drive` | API and web running | Opens every page in a real browser and fails on any error; pictures go to `var/ui-shots` |
 | `scripts/upgrade-rehearsal.ps1` | Docker, an earlier bundle | Upgrades a throwaway installation and proves no data is lost |
@@ -269,6 +269,12 @@ In the demo, Admin → Integrations → GitLab needs a server at `http://host.do
 with the token `glpat-demo-readonly` (the demo database already has it, named "GitLab", and seven
 projects linked to the test repositories). Then Admin → Security → Secret Scanning → Switch on, and
 Scan all now: the seven repositories scan in under half a minute.
+
+**Source packages** need no `make-repos.sh`: the fake GitLab also serves the lock files in
+`source-repos.mjs`. With it and the demo API running, `node scripts/fake-gitlab/source-demo.mjs` switches the feature on in the
+demo and uploads one project per state: `web-shop` (read), `partner-site` (needs a choice), `field-app`
+(could not be read), `members-portal` (old, new, old), `news-feed` (different repository), `price-list` (not
+linked), `mail-worker` (nothing to read), `stock-count` (no lock file), `admin-console` (old builds only).
 
 What the repositories hold, all made up: an AWS key only in history, a key silenced with
 `gitleaks:allow` by a later commit, the same GitLab token in two repositories, a private key, a test

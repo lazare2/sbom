@@ -61,8 +61,9 @@ export function DiffView({ diff, promotion }: { diff: ScanDiff; promotion?: { fr
     (c) => `${c.name}:${c.version ?? ""}`,
   );
 
+  const visible = diff.newlyVisible;
   const nothingChanged =
-    diff.added.length === 0 && diff.removed.length === 0 && diff.changed.length === 0;
+    visible.length === 0 && diff.notChecked === 0 && diff.added.length === 0 && diff.removed.length === 0 && diff.changed.length === 0;
 
   return (
     <>
@@ -85,6 +86,8 @@ export function DiffView({ diff, promotion }: { diff: ScanDiff; promotion?: { fr
               <Badge tone="danger">{formatNumber(diff.removed.length)} removed</Badge>
               <Badge tone="warn">{formatNumber(diff.changed.length)} changed</Badge>
               <Badge tone="ok">{formatNumber(diff.added.length)} added</Badge>
+              {visible.length > 0 ? <Badge tone="info">{formatNumber(visible.length)} newly visible</Badge> : null}
+              {diff.notChecked > 0 ? <Badge tone="neutral">{formatNumber(diff.notChecked)} not checked</Badge> : null}
               <Badge tone="neutral">{formatNumber(diff.unchangedCount)} unchanged</Badge>
             </span>
           }
@@ -94,6 +97,14 @@ export function DiffView({ diff, promotion }: { diff: ScanDiff; promotion?: { fr
           <div className="border-t border-border-base px-4 py-2.5 text-xs text-warn">
             This comparison hit its size limit, so the lists below are partial. That normally means the
             runtime image changed and swapped out most of the OS packages at once.
+          </div>
+        ) : null}
+
+        {diff.notChecked > 0 ? (
+          <div className="border-t border-border-base px-4 py-2.5 text-xs text-text-muted">
+            Source packages were not checked for {promotion ? `the build arriving from ${promotion.from}` : "the later build"}.{" "}
+            {formatNumber(diff.notChecked)} {diff.notChecked === 1 ? "package" : "packages"} seen in the lock file before{" "}
+            {diff.notChecked === 1 ? "is" : "are"} therefore not known to be removed.
           </div>
         ) : null}
 
@@ -289,6 +300,38 @@ export function DiffView({ diff, promotion }: { diff: ScanDiff; promotion?: { fr
                     </Td>
                     <Td className="" title={c.purl ?? undefined}>
                       {c.purl ? <Mono>{c.purl}</Mono> : <span className="text-text-faint">-</span>}
+                    </Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </Table>
+          </TableWrap>
+        </Card>
+      ) : null}
+      {visible.length > 0 ? (
+        <Card className="mt-4">
+          <CardHeader
+            title={`Newly visible (${formatNumber(visible.length)})`}
+            subtitle="In the project's lock file, which was not checked for the earlier build. They may well have been there before, so they are not counted as added."
+          />
+          <TableWrap>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Package</Th>
+                  <Th width="180px">Version</Th>
+                  <Th width="120px">Ecosystem</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((c) => (
+                  <Tr key={c.id}>
+                    <Td>
+                      <PackageLink name={c.name} />
+                    </Td>
+                    <Td className="nums font-mono text-xs text-text-muted">{c.version ?? "unknown"}</Td>
+                    <Td>
+                      <EcosystemBadge ecosystem={c.ecosystem} />
                     </Td>
                   </Tr>
                 ))}

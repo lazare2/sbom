@@ -587,7 +587,7 @@ export class ProjectInstancesService {
 
     const rows = await db.execute<Row<ScanComponentQueryRow>>(sql`
       SELECT c.id, c.name, c.version, c.ecosystem, c.purl, c.kind,
-             sc.paths, sc.path_count, sc.layer_id, sc.pulled_in_by, sc.pulled_in_by_count,
+             sc.paths, sc.path_count, sc.layer_id, sc.pulled_in_by, sc.pulled_in_by_count, sc.in_image, sc.source_paths,
              count(*) OVER () AS total
       FROM scan_component sc
       JOIN component c ON c.id = sc.component_id
@@ -777,6 +777,8 @@ interface ScanComponentQueryRow extends ComponentQueryRow {
   layer_id: string | null;
   pulled_in_by: string[] | null;
   pulled_in_by_count: number | null;
+  in_image: boolean;
+  source_paths: string[] | null;
 }
 
 function toIso(value: Date | string | null): string | null {

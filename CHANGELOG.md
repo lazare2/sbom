@@ -28,6 +28,20 @@ fall, where findings were shown higher than rated. See the first point.
   has a new field, `skippedByReason`; `skippedComponents` stays.
 - Scan History says under each date which moment its counts are from: **Today** or **When replaced**.
 
+**Source packages.** Packages that are bundled into an application's code cannot be seen in its image. The
+platform can now read them from the project's lock file in GitLab (npm, Yarn, pnpm), at the build's exact commit, and add
+them to the same build. Off after the upgrade; switch it on in Admin → Integrations → GitLab → Source Packages.
+
+- Old pipelines keep working, with the same answer. Reading happens after the upload, so a slow GitLab never holds it up.
+- Only repositories linked to a project are read. Proposed links can be approved together, and projects without a link are listed.
+- Packages found only in the lock file have the label **From source** and count under Application.
+- Vulnerabilities will go up for projects whose source is read for the first time. They are shown as **newly visible**, not as
+  introduced. A later build without source is marked **not checked**; nothing is called fixed or removed.
+- When a repository has several lock files, a lead or an administrator chooses once.
+- Uploads accept three new optional fields: `image_digest`, `version_tag` and `build_url`. The CI templates send them.
+  `git@` and `ssh://` repository addresses are understood.
+- Two uploads for the same project at the same moment no longer fail now and then with an error 500.
+
 ## 0.15.0 - 2026-12-23
 
 **Before upgrading.** The database moves from PostgreSQL 16 to 19. The upgrade scripts do it by themselves:

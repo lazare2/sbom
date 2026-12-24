@@ -83,6 +83,20 @@ function report(over: Partial<ManagementReport> = {}): ManagementReport {
   };
 }
 
+describe("source packages", () => {
+  it("have rows of their own, a mark and a note, only when there is something to say", async () => {
+    const plain = (await pagesOf(await renderManagementPdf(report()))).join(" ");
+    expect(plain).not.toMatch(/source packages|source not checked/i);
+    const r = report();
+    Object.assign(r.periods.at(-1)!, { newlyVisible: s4(1, 2), notChecked: s4(3, 4), sourceNotChecked: 2 });
+    if (r.period !== r.periods.at(-1)) Object.assign(r.period, { newlyVisible: s4(1, 2), notChecked: s4(3, 4), sourceNotChecked: 2 });
+    const marked = (await pagesOf(await renderManagementPdf(r))).join(" ");
+    expect(marked).toContain("Newly visible: source packages checked");
+    expect(marked).toContain("Out of sight: source not checked");
+    expect(marked).toMatch(/2 projects/);
+  });
+});
+
 describe("management report PDF", () => {
   it("is four pages: overview, projects, packages and CVEs, teams", async () => {
     const pages = await pagesOf(await renderManagementPdf(report()));

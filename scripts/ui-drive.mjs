@@ -414,16 +414,16 @@ await page.waitForTimeout(400);
 await expectText("Upload SBOM", "the manual upload affordance");
 await shot("scan-history");
 
-// A row's popup: the image first, one Vulnerabilities tile with both sides, the SBOM size last.
+// A row's popup: the image first, its source, one Vulnerabilities tile with both sides, the SBOM size last.
 log("11a. a build's popup");
 {
   await page.locator("tbody tr").first().locator("td").nth(-3).click();
   const dialog = page.getByRole("dialog");
   await dialog.waitFor({ timeout: 5000 });
   const labels = (await dialog.locator("dt").allInnerTexts()).map((t) => t.trim().toUpperCase());
-  const want = ["IMAGE", "VULNERABILITIES", "SBOM"];
+  const want = ["IMAGE", "SOURCE", "VULNERABILITIES", "SBOM"];
   if (JSON.stringify(labels) !== JSON.stringify(want)) problems.push(`the build popup shows ${labels.join(", ")}, not ${want.join(", ")}`);
-  else log("  OK   the popup shows Image, Vulnerabilities and SBOM, in that order");
+  else log("  OK   the popup shows Image, Source, Vulnerabilities and SBOM, in that order");
   await shot("scan-history-popup");
   await dialog.getByRole("button", { name: "Close" }).last().click();
   await page.waitForTimeout(300);

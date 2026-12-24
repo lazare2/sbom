@@ -115,8 +115,8 @@ describe("read-scope leaks", () => {
     });
 
     // totals, two package rankings, distributions and their fixable counts, runtimes, ecosystems,
-    // fragmentation, largest apps.
-    expect(queries).toHaveLength(9);
+    // fragmentation, largest apps, how many had their source checked.
+    expect(queries).toHaveLength(10);
     for (const query of queries) {
       expect(query.params).toContainEqual([ENV_ID]);
       expect(query.params).toContainEqual([APP_ID]);

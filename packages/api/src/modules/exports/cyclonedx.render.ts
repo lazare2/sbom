@@ -134,6 +134,7 @@ function metadataProperties(doc: ExportDocument): Array<{ name: string; value: s
     if (source.imageRef) props.push({ name: `sbom:build:${index}:image`, value: source.imageRef });
     if (source.commitSha) props.push({ name: `sbom:build:${index}:commit`, value: source.commitSha });
     if (source.buildNumber) props.push({ name: `sbom:build:${index}:build`, value: source.buildNumber });
+    if (source.sourceLine) props.push({ name: `sbom:build:${index}:source`, value: source.sourceLine });
   }
 
   return props;
@@ -155,6 +156,10 @@ function component(c: ExportComponent): Record<string, unknown> {
     { name: "sbom:ecosystem", value: c.ecosystem },
     { name: "sbom:origin", value: c.origin },
   ];
+
+  // Only where a lock file was read: every other package was seen in the image, as ever.
+  if (c.seenIn !== "image") props.push({ name: "sbom:seen-in", value: c.seenIn === "both" ? "image, source" : "source" });
+  for (const path of c.lockFiles) props.push({ name: "sbom:lock-file", value: path });
 
   for (const [index, path] of (c.paths ?? []).entries()) {
     props.push({ name: `syft:location:${index}:path`, value: path });

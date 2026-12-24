@@ -18,6 +18,8 @@ import { sha256Hex } from "../../lib/crypto.js";
 import { offsetOf, paginate, totalFromRows } from "../../lib/pagination.js";
 import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
+import { notCheckedSince } from "../source/compare.js";
+import { seenIn } from "../ingestion/location-row.js";
 import { matchKeyOf, parseBulkInput } from "./bulk-parse.js";
 import { NotFoundError } from "../../lib/errors.js";
 
@@ -706,7 +708,7 @@ export class BulkSearchService {
       usage AS (
         SELECT DISTINCT ON (sc.component_id, sc.instance_id)
                sc.component_id, sc.instance_id,
-               sc.scan_id AS last_seen_scan_id, sc.created_at AS last_seen_at
+               sc.scan_id AS last_seen_scan_id, sc.created_at AS last_seen_at, sc.in_image, sc.source_paths
         FROM scan_component sc
         WHERE sc.component_id IN (SELECT id FROM matched)
         ORDER BY sc.component_id, sc.instance_id, sc.created_at DESC, sc.scan_id DESC
@@ -717,7 +719,9 @@ export class BulkSearchService {
         m.id AS component_id, m.name AS component_name, m.version AS component_version,
         m.ecosystem, m.purl,
         (u.last_seen_scan_id = a.latest_scan_id) AS in_latest,
-        u.last_seen_scan_id, u.last_seen_at,
+        u.last_seen_scan_id, u.last_seen_at, u.in_image, u.source_paths,
+        (NOT coalesce(u.last_seen_scan_id = a.latest_scan_id, false)
+          AND ${notCheckedSince({ paths: sql`u.source_paths`, instanceId: sql`a.id`, scanId: sql`u.last_seen_scan_id`, createdAt: sql`u.last_seen_at` })}) AS source_not_checked,
         s.build_number AS last_seen_build_number,
         count(*) OVER () AS total
       FROM usage u
@@ -820,6 +824,9 @@ interface MatchRow {
   last_seen_scan_id: string;
   last_seen_at: Date | string;
   last_seen_build_number: string | null;
+  in_image: boolean;
+  source_paths: string[] | null;
+  source_not_checked: boolean;
   total?: number | string;
 }
 
@@ -841,6 +848,8 @@ function toSearchHit(row: MatchRow): ComponentSearchHit {
     ecosystem: row.ecosystem,
     purl: row.purl,
     usage: row.in_latest === true ? "current" : "historical",
+    seenIn: seenIn(row),
+    sourceNotChecked: row.source_not_checked === true,
     lastSeenScanId: row.last_seen_scan_id,
     lastSeenAt: toIso(row.last_seen_at)!,
     lastSeenBuildNumber: row.last_seen_build_number,

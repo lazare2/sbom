@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { EcosystemBreakdownEntry } from "./admin.js";
 import type { FragmentationEntry, TopProjectEntry } from "./analytics.js";
+import type { SourceCoverage } from "./source.js";
 
 // ---------------------------------------------------------------------------
 // Team filter - shared by Inventory and Analytics
@@ -181,4 +182,6 @@ export interface InventoryReport {
   fragmentation: FragmentationEntry[];
   /** Projects with the most packages in their current build. A size ranking, not a risk one. */
   largestProjects: TopProjectEntry[];
+  /** For how many of these projects source packages are counted too; null while that is so for none. */
+  sourceCoverage?: SourceCoverage | null;
 }

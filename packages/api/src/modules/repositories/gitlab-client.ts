@@ -10,6 +10,7 @@ import type { RepositoryDiagnosisCode, RepositoryHit } from "@sbom/shared";
  * - Each request gives up after `TIMEOUT_MS`, and an answer larger than `MAX_BODY_BYTES` is cut off.
  * - Searches ask for one page (20 rows) in GitLab's light "simple" form, never everything.
  * - A server that answers 429 (too many requests) is left alone until its Retry-After has passed.
+ * - `gitlabFile` alone may download more, up to the limit its caller gives, and has longer for it.
  *
  * It goes through the proxy set with HTTPS_PROXY like every other outbound call, unless the
  * server's host is in NO_PROXY.
@@ -109,7 +110,33 @@ function explainNetwork(error: NodeJS.ErrnoException, target: GitlabTarget): Git
   return new GitlabError("unreachable", `${host} could not be reached.`, `${code || "error"}: ${error.message}`);
 }
 
+/** What one request allows: how many bytes, how long, and whether the answer is a file rather than JSON. */
+interface Allowed {
+  bytes: number;
+  ms: number;
+  file: boolean;
+}
+
 export async function gitlabGet(target: GitlabTarget, path: string, query: Record<string, string | number | boolean> = {}): Promise<Answer> {
+  return get(target, path, query, { bytes: MAX_BODY_BYTES, ms: TIMEOUT_MS, file: false });
+}
+
+/** The answer was larger than its limit. */
+export class TooLargeError extends GitlabError {}
+
+/** One file at one commit, as text. Null when the commit does not have it. */
+export async function gitlabFile(target: GitlabTarget, repoId: number, commit: string, path: string, maxBytes: number): Promise<string | null> {
+  const answer = await get(target, `/projects/${repoId}/repository/files/${encodeURIComponent(path)}/raw`, { ref: commit }, {
+    bytes: maxBytes, ms: 60_000, file: true,
+  });
+  if (answer.status === 404) return null;
+  const refused = refusal(answer);
+  if (refused) throw refused;
+  if (answer.status !== 200) throw new GitlabError("server_error", `GitLab answered with HTTP ${answer.status}.`, null, answer.status);
+  return answer.body as string;
+}
+
+async function get(target: GitlabTarget, path: string, query: Record<string, string | number | boolean>, allowed: Allowed): Promise<Answer> {
   const server = target.url.toLowerCase();
   const paused = pausedUntil.get(server);
   if (paused && paused > Date.now()) {
@@ -122,7 +149,7 @@ export async function gitlabGet(target: GitlabTarget, path: string, query: Recor
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, String(v));
   const done = await turn(server);
   try {
-    const answer = await send(url, target);
+    const answer = await send(url, target, allowed);
     if (answer.status === 429) {
       const after = Number(answer.headers["retry-after"]);
       pausedUntil.set(server, Date.now() + (Number.isFinite(after) && after > 0 ? after * 1000 : DEFAULT_BACKOFF_MS));
@@ -134,12 +161,11 @@ export async function gitlabGet(target: GitlabTarget, path: string, query: Recor
   }
 }
 
-function send(url: URL, target: GitlabTarget): Promise<Answer> {
+function send(url: URL, target: GitlabTarget, allowed: Allowed): Promise<Answer> {
   const secure = url.protocol === "https:";
   const options: https.RequestOptions = {
     method: "GET",
     headers: { "PRIVATE-TOKEN": target.token, Accept: "application/json", "User-Agent": "sbom-platform" },
-    timeout: TIMEOUT_MS,
     // HTTP_PROXY, HTTPS_PROXY and NO_PROXY are handed over explicitly: Node's agents ignore them
     // otherwise. A GitLab inside the network belongs in NO_PROXY.
     agent: secure
@@ -147,19 +173,28 @@ function send(url: URL, target: GitlabTarget): Promise<Answer> {
       : new http.Agent({ proxyEnv: process.env }),
   };
   return new Promise((resolve, reject) => {
+    // For the whole answer, not for each silence: a server that sends a byte now and then ends too.
+    const timer = setTimeout(
+      () => req.destroy(new GitlabError("timeout", `${url.host} did not answer within ${allowed.ms / 1000} seconds.`)),
+      allowed.ms,
+    );
     const req = (secure ? https : http).request(url, options, (res) => {
       const chunks: Buffer[] = [];
       let size = 0;
       res.on("data", (chunk: Buffer) => {
         size += chunk.length;
-        if (size > MAX_BODY_BYTES) {
-          req.destroy(new GitlabError("server_error", "GitLab sent a far larger answer than expected.", `more than ${MAX_BODY_BYTES} bytes`));
+        if (size > allowed.bytes) {
+          req.destroy(new TooLargeError("server_error", "GitLab sent a far larger answer than expected.", `more than ${allowed.bytes} bytes`));
           return;
         }
         chunks.push(chunk);
       });
       res.on("end", () => {
         const text = Buffer.concat(chunks).toString("utf8");
+        if (allowed.file && res.statusCode === 200) {
+          resolve({ status: 200, headers: res.headers, body: text, notJson: false });
+          return;
+        }
         let body: unknown = null;
         let notJson = false;
         try {
@@ -172,7 +207,7 @@ function send(url: URL, target: GitlabTarget): Promise<Answer> {
       });
       res.on("error", reject);
     });
-    req.on("timeout", () => req.destroy(new GitlabError("timeout", `${url.host} did not answer within ${TIMEOUT_MS / 1000} seconds.`)));
+    req.on("close", () => clearTimeout(timer));
     req.on("error", (error) => reject(error instanceof GitlabError ? error : explainNetwork(error, target)));
     req.end();
   });

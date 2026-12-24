@@ -184,6 +184,83 @@ it is an edit of the `gitleaks` stage in `packages/api/Dockerfile` and of
 `GITLEAKS_PINNED_VERSION` in `packages/shared/src/schemas/secrets.ts` (a test checks that they
 agree).
 
+## Source packages
+
+A JavaScript project is often bundled: its packages end up inside one file, and a scan of the image does
+not see them. The project's lock file does list them. The platform can read that file from GitLab, at the
+build's exact commit, and add its packages to the same build. **Off by default**: Admin → Integrations →
+GitLab → **Source Packages** (Off, chosen projects, all projects).
+
+**What a pipeline has to send:** `commit_sha`, and best also `repository_url` or `repository_id`
+([api.md](api.md)). The current CI templates do. Older pipelines keep working and their builds say "Source: not checked".
+
+**How it works**
+
+1. The upload is stored and answered first. Reading happens afterwards, two builds at a time. A slow or
+   missing GitLab never slows or fails an upload. Temporary errors are tried again after 1, 5, 15, 60, 180, 360 and
+   540 minutes, then the build says "could not be read". "Not found" and "no permission" are not tried again.
+2. Only a repository **linked to the project** is read, and only on a connected GitLab server. When a build
+   names a repository that is not linked, nothing is read; the link is proposed and an administrator approves it.
+3. Only the exact commit is read, never a branch instead. The answer's commit id is compared with the one asked for.
+4. The files of that commit are listed (up to 10,000 files and six folders deep; past that the build says so).
+   Downloaded and built folders (`node_modules`, `vendor`, `dist` and others), folders starting with a dot and links are skipped.
+5. Only the lock file (up to 30 MB) and the `package.json` beside it are downloaded. Nothing is cloned, no
+   package manager runs, and no code of the project runs. The files are read in a thread with limits on time
+   (60 seconds), memory (1 GB) and packages (50,000).
+6. The lock file is not kept, only the list of names and versions, without download addresses. The same
+   file at the same commit is read once, for every build and environment.
+
+| Found | Result |
+|---|---|
+| One lock file (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`) | Read |
+| Several, in different folders | "Choose a lock file": an administrator, the squad's lead or the tribe's manager chooses once, for every environment and later build. One, several, or none (image only) |
+| Two kinds in one folder | `packageManager` in `package.json` decides; otherwise somebody chooses |
+| `package.json` without a lock file | "No lock file": the exact versions cannot be known |
+| Neither | "Nothing to read". A good answer, not a warning |
+| Damaged, empty, or a format the platform does not know | "Could not be read", with the reason. Never a partial list, never "0 packages" |
+
+**What is left out, and counted:** packages only for development, the project's own packages, links and
+local folders, and entries without an exact version. Where the lock file cannot tell development packages
+apart (Yarn workspaces, Yarn format 4), they stay in and the build says "may include development packages".
+
+**In the build.** A package in both the image and the lock file is stored and counted once. One only in
+the lock file has the label **From source** and counts under Application. It may be bundled into the code, or not shipped at all.
+Everything else treats it like any package: vulnerabilities, malicious packages, search, exports, recommendations.
+
+**Comparing builds.** A build whose source was not checked can follow one whose source was. Then
+nothing is called removed, fixed or new because of that:
+
+| Before | Now | A package only in the lock file is |
+|---|---|---|
+| Not checked | Checked | **Newly visible**, not introduced |
+| Checked | Not checked | **Not checked**, neither removed nor fixed |
+| Checked | Checked, same lock files | Compared as always |
+| Checked | Checked, other lock files | Newly visible, or not checked |
+
+A package that moved from the image to the lock file, or back, stays the same package. Findings that pause
+keep their first-seen and target dates, and are not announced again when they come back. In Trends and the monthly
+report the open count drops while a source is not checked; a hollow mark and a note say for how many projects.
+Totals over several projects say for how many the source was checked.
+
+**KEV Alerts.** What the first round of reading finds is sent as one email per person: alerts for findings
+only in a lock file wait while other projects are still being read for the first time, for 24 hours at most. Alerts about the image never wait.
+
+**Checked against the package managers.** The reader was compared on public projects with each package
+manager's own listing, and with Syft:
+
+| Lock file | Package manager's own list | Syft |
+|---|---|---|
+| npm 1 | Same 834 in total. 397 kept against npm's 391: npm calls six packages unneeded that the file does not mark | Reads nothing |
+| npm 2 and 3 | Same, apart from the repository's own packages (left out here) | Same, apart from the own packages |
+| pnpm 5, 6, 9 | Same, with and without development packages | Same for 5 and 6; for 9 it keeps development packages |
+| Yarn classic, one package | Same 76 as a real production install | 127: 52 too many, 1 missing |
+| Yarn classic, workspaces | Same 2,285 apart from one link; development packages included | 944 |
+| Yarn 4, one package | Same 190 as Yarn's own pruning | 254: 67 too many, 3 missing |
+| Yarn 4, workspaces | 1,504, plus 178 own and 3 local left out | 432 |
+
+Yarn formats 4, 6, 8, 9 and 10 were tried; 5 and 7 were not, and format 10 was not compared for its newest Yarn (4.19).
+Adding a type of file: one entry in `LOCK_FILES` (`modules/source/lockfiles.ts`) and a test.
+
 ## Secret scanning
 
 Code: `packages/api/src/modules/secrets` (`git-scan.ts` one scan, `secrets.service.ts` settings,

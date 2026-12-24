@@ -12,6 +12,9 @@ import type { Database } from "../../db/client.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { NotFoundError } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
+import { seenIn } from "../ingestion/location-row.js";
+import { SOURCE_COLUMNS, sourceStatusOf, type SourceRow } from "../source/status.js";
+import { sourceKnown, sourceLine } from "@sbom/shared";
 import { NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
 import type {
   ExportComponent,
@@ -218,18 +221,22 @@ export class ExportService {
           branch: string | null;
           tool_name: string | null;
           tool_version: string | null;
-        }>
+        } & SourceRow>
       >(sql`
         SELECT s.id AS scan_id, s.instance_id, a.name AS project_name, s.created_at,
-               s.image_ref, s.commit_sha, s.build_number, s.branch, s.tool_name, s.tool_version
+               s.image_ref, s.commit_sha, s.build_number, s.branch, s.tool_name, s.tool_version,
+               ${SOURCE_COLUMNS}
         FROM scan s
         JOIN project_instance a ON a.id = s.instance_id
+        LEFT JOIN scan_source src ON src.scan_id = s.id
         WHERE s.id = ANY(${sql.param(scanIds)}::uuid[])
           AND ${instanceReadableBy("a", access)}
         ORDER BY a.name ASC
       `),
     );
+    const anyKnown = rows.some((r) => sourceKnown(sourceStatusOf(r).state));
     return rows.map((r) => ({
+      sourceLine: anyKnown ? sourceLine(sourceStatusOf(r)) : null,
       scanId: r.scan_id,
       instanceId: r.instance_id,
       projectName: r.project_name,
@@ -408,6 +415,8 @@ export class ExportService {
           cpe: string | null;
           paths: string[] | null;
           path_count: number | string | null;
+          in_image: boolean;
+          source_paths: string[] | null;
         }>
       >(sql`
         WITH picked AS (
@@ -419,8 +428,15 @@ export class ExportService {
           WHERE sc.scan_id = ANY(${sql.param(scanIds)}::uuid[])
         )
         SELECT c.identity_hash, c.name, c.version, c.ecosystem, c.kind, c.purl, c.cpe,
-               p.paths, p.path_count
+               p.paths, p.path_count, every.in_image, every.source_paths
         FROM picked p
+        -- Over every build in the document: one may have it in the image, another only in its lock file.
+        CROSS JOIN LATERAL (
+          SELECT bool_or(x.in_image) AS in_image,
+                 (SELECT array_agg(DISTINCT l ORDER BY l) FROM scan_component y, unnest(y.source_paths) AS l
+                   WHERE y.component_id = p.component_id AND y.scan_id = ANY(${sql.param(scanIds)}::uuid[]) AND y.source_paths IS NOT NULL) AS source_paths
+          FROM scan_component x WHERE x.component_id = p.component_id AND x.scan_id = ANY(${sql.param(scanIds)}::uuid[])
+        ) every
         JOIN component c ON c.id = p.component_id
         WHERE p.rn = 1
         ORDER BY lower(c.name) ASC, c.version ASC NULLS FIRST
@@ -435,7 +451,9 @@ export class ExportService {
       kind: r.kind,
       purl: r.purl,
       cpe: r.cpe,
-      origin: classifyComponentOrigin({ ecosystem: r.ecosystem, paths: r.paths, kind: r.kind }),
+      origin: r.in_image === false ? ("application" as const) : classifyComponentOrigin({ ecosystem: r.ecosystem, paths: r.paths, kind: r.kind }),
+      seenIn: seenIn(r),
+      lockFiles: r.source_paths ?? [],
       paths: r.paths,
       pathCount: r.path_count === null ? null : Number(r.path_count),
       vulnerabilities: [],

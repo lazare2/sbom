@@ -19,6 +19,7 @@ import { MultiSelect } from "../components/MultiSelect.tsx";
 import { FilterBar, FilterField, PanelSection, ViewsBar, type FilterChip, type FilterView } from "../components/FilterBar.tsx";
 import { CvssFilterSection, CvssTags, cvssChips } from "../components/CvssFilter.tsx";
 import { ComponentLocationCell, OriginBadge } from "../components/ComponentLocationCell.tsx";
+import { FromSourceBadge, SourceSinceNote } from "../components/SourcePackages.tsx";
 import {
   AdvisoryProjectsCell,
 } from "../components/ExpandableCounts.tsx";
@@ -569,7 +570,8 @@ function ImpactTable({
                             <span className="text-text-base">{pkg.name}</span>{" "}
                             <Mono>{pkg.version ?? "unknown"}</Mono>{" "}
                             <EcosystemBadge ecosystem={pkg.ecosystem} />{" "}
-                            <OriginBadge origin={pkg.location.origin} />
+                            <OriginBadge origin={pkg.location.origin} />{" "}
+                            {pkg.location.seenIn === "source" ? <FromSourceBadge /> : null}
                           </span>
                           {/* Stacked rather than wrapped now that each package carries a
                               path: side by side, two long paths become unreadable. */}
@@ -602,6 +604,7 @@ function ImpactTable({
                   </Td>
                   <Td>
                     <LastSeen scanId={row.lastSeenScanId} at={row.lastSeenAt} />
+                    {row.sourceNotChecked ? <SourceSinceNote /> : null}
                   </Td>
                 </Tr>
               ))}

@@ -41,6 +41,7 @@ import {
   Tr,
 } from "../components/ui.tsx";
 import { RepositoryLine, withRepositoryLine } from "../components/ProjectSidesTable.tsx";
+import { CoverageNote } from "../components/SourcePackages.tsx";
 
 const DEFAULTS = {
   severity: "",
@@ -138,6 +139,7 @@ export function GroupDetailPage() {
               )}
             </Field>
           </dl>
+          <CoverageNote coverage={group.sourceCoverage} className="px-4 pb-3" />
           <div className="border-t border-border-base px-4 pb-3">
             <Link
               to={`/projects?group=${group.id}`}

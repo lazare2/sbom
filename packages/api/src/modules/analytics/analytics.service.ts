@@ -16,6 +16,8 @@ import { rowsOf, toIso, type Row } from "../projects/project-instances.service.j
 import type { SettingsService } from "../settings/settings.service.js";
 import { takesPart, type ReadScope } from "../environments/environment.service.js";
 import { filteredProjects } from "../inventory/team-filter.js";
+import { sourceCoverage } from "../source/coverage.js";
+import { cameIntoViewSql, checkedUpTo, comparableMethodsSql, methodOf, movementSql } from "../source/compare.js";
 import type { ProgressService } from "./progress.service.js";
 
 /**
@@ -72,7 +74,7 @@ export class AnalyticsService {
       this.deps.settings.getPlatformSettings(),
     ]);
 
-    const [totals, coverage, newPackages, velocity, activity, sections] = await Promise.all([
+    const [totals, coverage, newPackages, velocity, activity, sections, checkedSource] = await Promise.all([
       this.totals(periodStart, args.scope, filter),
       this.coverage(limit, args.scope, filter),
       this.newPackages(periodStart, limit, args.scope, filter),
@@ -86,6 +88,7 @@ export class AnalyticsService {
         settings: attentionSettings,
         vulnEnabled,
       }),
+      sourceCoverage(this.deps.db, filteredProjects(args.scope, filter)),
     ]);
 
     return {
@@ -107,6 +110,7 @@ export class AnalyticsService {
       newPackages,
       velocity,
       activity,
+      sourceCoverage: checkedSource,
     };
   }
 
@@ -292,6 +296,10 @@ export class AnalyticsService {
       FROM first_seen fs
       JOIN component c ON c.id = fs.component_id AND c.kind = 'library'
       WHERE fs.first_seen_at >= ${periodStart}
+        -- Reading a project's source for the first time shows packages it already had: not new ones.
+        AND NOT EXISTS (
+          SELECT 1 FROM (SELECT * FROM scan_component f WHERE f.component_id = fs.component_id ORDER BY f.created_at, f.scan_id LIMIT 1) first
+           WHERE ${cameIntoViewSql(sql`first`)})
       ORDER BY fs.first_seen_at DESC, lower(c.name) ASC
       LIMIT ${limit}
     `);
@@ -349,38 +357,40 @@ export class AnalyticsService {
        * themselves would be wasted work.
        */
       pairs AS (
-        SELECT c.instance_id, b.scan_id AS from_scan, c.scan_id AS to_scan
+        SELECT c.instance_id, b.scan_id AS from_scan, c.scan_id AS to_scan, was.checked,
+               ${comparableMethodsSql(methodOf(sql`was.checked`), methodOf(sql`c.scan_id`))} AS alike
         FROM current_builds c
         JOIN baseline b ON b.instance_id = c.instance_id
+        CROSS JOIN LATERAL (SELECT ${checkedUpTo(sql`b.scan_id`)} AS checked) was
         WHERE b.scan_id <> c.scan_id
       ),
-      pkgs_before AS (
-        SELECT p.instance_id, lower(cm.name) AS name_key, cm.ecosystem,
-               array_agg(DISTINCT coalesce(cm.version, '')) AS versions
-        FROM pairs p
-        JOIN scan_component sc ON sc.scan_id = p.from_scan
-        JOIN component cm ON cm.id = sc.component_id AND cm.kind = 'library'
-        GROUP BY p.instance_id, lower(cm.name), cm.ecosystem
+      sides AS (
+        SELECT p.instance_id, p.alike, 'before' AS side, sc.component_id, sc.in_image, false AS checked_source
+        FROM pairs p JOIN scan_component sc ON sc.scan_id = p.from_scan
+        UNION ALL
+        SELECT p.instance_id, p.alike, 'now', sc.component_id, sc.in_image, false
+        FROM pairs p JOIN scan_component sc ON sc.scan_id = p.to_scan
+        UNION ALL
+        SELECT p.instance_id, p.alike, 'checked', sc.component_id, sc.in_image, true
+        FROM pairs p JOIN scan_component sc ON sc.scan_id = p.checked AND sc.source_paths IS NOT NULL
       ),
-      pkgs_after AS (
-        SELECT p.instance_id, lower(cm.name) AS name_key, cm.ecosystem,
-               array_agg(DISTINCT coalesce(cm.version, '')) AS versions
-        FROM pairs p
-        JOIN scan_component sc ON sc.scan_id = p.to_scan
-        JOIN component cm ON cm.id = sc.component_id AND cm.kind = 'library'
-        GROUP BY p.instance_id, lower(cm.name), cm.ecosystem
+      -- Versions are compared by the image alone where the two source parts cannot be.
+      moved AS (
+        SELECT ${movementSql({ now: sql`bool_or(x.side = 'now')`, nowImage: sql`bool_or(x.side = 'now' AND x.in_image)`, before: sql`bool_or(x.side = 'before')`, checkedSource: sql`bool_or(x.checked_source)`, alike: sql`bool_or(x.alike)` })} AS movement,
+               -- array_agg with DISTINCT sorts its input, so two identical version
+               -- sets always compare equal regardless of row order.
+               array_agg(DISTINCT coalesce(cm.version, '')) FILTER (WHERE x.side IN ('before', 'checked') AND (x.alike OR (x.in_image AND x.side = 'before'))) AS versions_before,
+               array_agg(DISTINCT coalesce(cm.version, '')) FILTER (WHERE x.side = 'now' AND (x.alike OR x.in_image)) AS versions_now
+        FROM sides x
+        JOIN component cm ON cm.id = x.component_id AND cm.kind = 'library'
+        GROUP BY x.instance_id, lower(cm.name), cm.ecosystem
       ),
       churn AS (
         SELECT
-          count(*) FILTER (WHERE b.name_key IS NULL)::int AS added,
-          count(*) FILTER (WHERE n.name_key IS NULL)::int AS removed,
-          -- array_agg with DISTINCT sorts its input, so two identical version
-          -- sets always compare equal regardless of row order.
-          count(*) FILTER (
-            WHERE b.name_key IS NOT NULL AND n.name_key IS NOT NULL AND b.versions <> n.versions
-          )::int AS upgraded
-        FROM pkgs_before b
-        FULL OUTER JOIN pkgs_after n USING (instance_id, name_key, ecosystem)
+          count(*) FILTER (WHERE movement = 'added')::int AS added,
+          count(*) FILTER (WHERE movement = 'gone')::int AS removed,
+          count(*) FILTER (WHERE movement = 'unchanged' AND versions_before <> versions_now)::int AS upgraded
+        FROM moved
       )
       SELECT
         -- Scoped like every other line: a bare scan count reported the whole deployment.

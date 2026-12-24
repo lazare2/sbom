@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { coverageText } from "@sbom/shared";
 import type {
   AnalyticsReport,
   BuildDeltaCounts,
@@ -194,6 +195,11 @@ function coverBlock(ctx: Layout, report: AnalyticsReport): void {
           coverage.neverScanned === 1 ? "has" : "have"
         } never reported one.`;
   ctx.paragraph(caveat, { color: coverage.coveragePct >= 100 ? COLOR.muted : COLOR.warn, size: 8.5 });
+  const sources = coverageText(report.sourceCoverage);
+  if (sources) {
+    ctx.gap(3);
+    ctx.paragraph(sources, { color: COLOR.muted, size: 8.5 });
+  }
   if (meta.vulnScanningEnabled) {
     ctx.gap(3);
     ctx.paragraph(
@@ -281,7 +287,9 @@ function progressSection(ctx: Layout, report: AnalyticsReport): void {
           header: "C+H chg",
           width: 0.1,
           align: "right",
-          value: (p) => (p.vulnerabilities?.criticalHighChange == null ? dash : signed(p.vulnerabilities.criticalHighChange)),
+          value: (p) => (p.vulnerabilities?.criticalHighChange == null
+              ? dash
+              : `${signed(p.vulnerabilities.criticalHighChange)}${p.vulnerabilities.criticalHighImageOnly ? "*" : ""}`),
         },
         { header: "Builds", width: 0.09, align: "right", value: (p) => fmt(p.builds.inWindow) },
         { header: "Every (d)", width: 0.1, align: "right", value: (p) => days(p.builds.averageDaysBetweenBuilds) },
@@ -300,6 +308,10 @@ function progressSection(ctx: Layout, report: AnalyticsReport): void {
       ],
       rows,
     );
+  }
+  if (rows.some((p) => p.vulnerabilities?.criticalHighImageOnly)) {
+    ctx.gap(3);
+    ctx.paragraph("* Compares the image alone: source packages were checked for only one of the two builds.", { color: COLOR.muted, size: 8 });
   }
   ctx.gap(10);
 }
@@ -474,6 +486,12 @@ function methodologySection(ctx: Layout, report: AnalyticsReport): void {
       "Finding identity",
       "A finding is a package name within its ecosystem plus an advisory. Upgrading a package from one affected version to another leaves the finding unchanged rather than counting a fix and a new finding.",
     ],
+    ...(report.sourceCoverage
+      ? [[
+          "Source packages",
+          "Packages of a project's lock file are compared only between builds whose source was checked. Those seen for the first time are not counted as introduced, and those of a build whose source was not checked are not counted as fixed.",
+        ] as [string, string]]
+      : []),
     [
       "Identical rebuilds",
       "A build whose SBOM is byte-identical to the build before changed nothing, so the build-to-build comparison skips it. Build counts and the usual build pace still include it - a pipeline that ran is evidence the project is alive.",

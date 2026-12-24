@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { paginationQuerySchema, type Paginated } from "./common.js";
 import { defineSortTable } from "./sort.js";
+import type { PackageSeenIn } from "./source.js";
 
 /**
  * How a package name is compared.
@@ -88,6 +89,10 @@ export interface ComponentSearchHit {
    * `historical` = present in some earlier scan but not the latest.
    */
   usage: "current" | "historical";
+  /** In the build it was last seen in. */
+  seenIn: PackageSeenIn;
+  /** Not in the latest build, whose source was not checked: it may still be in the lock file. */
+  sourceNotChecked: boolean;
   lastSeenScanId: string;
   lastSeenAt: string;
   lastSeenBuildNumber: string | null;
@@ -259,6 +264,10 @@ export interface PackageProjectEntry {
   tribes: string[];
   /** `current` when the latest build ships it, otherwise the last version it shipped. */
   usage: "current" | "historical";
+  /** Of the versions shown. */
+  seenIn: PackageSeenIn;
+  /** Not in the latest build, whose source was not checked: it may still be in the lock file. */
+  sourceNotChecked: boolean;
   /** The versions shipped: every one in the current build, or the last one for a dropped package. */
   versions: Array<string | null>;
   lastSeenScanId: string;

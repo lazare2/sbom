@@ -33,6 +33,8 @@
     SBOM_FILE: "sbom.cdx.json"
     # The environment this build is for. Leave empty with a token tied to one environment.
     SBOM_ENVIRONMENT: ""
+    # Optional: the pushed image's digest (sha256:...), for example from a dotenv report of the build job.
+    SBOM_IMAGE_DIGEST: ""
     # Set to "true" for projects where a failed upload should fail the pipeline.
     SBOM_REQUIRED: "false"
   before_script:
@@ -76,6 +78,9 @@
         -F "branch=${CI_COMMIT_REF_NAME}" \
         -F "repository_id=${CI_PROJECT_ID}" \
         -F "repository_url=${CI_PROJECT_URL}" \
+        -F "version_tag=${CI_COMMIT_TAG:-}" \
+        -F "build_url=${CI_JOB_URL:-}" \
+        -F "image_digest=${SBOM_IMAGE_DIGEST:-}" \
         ${SBOM_ENVIRONMENT:+-F "environment=${SBOM_ENVIRONMENT}"} \
         "${SBOM_PLATFORM_URL}/api/v1/scans"
       UPLOAD_STATUS=$?

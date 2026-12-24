@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { SOURCE_REPOS } from "./source-repos.mjs";
 const REPOS = path.join(path.dirname(fileURLToPath(import.meta.url)), "repos");
 const GIT_CORE = "C:/Program Files/Git/ucrt64/libexec/git-core";
 const GIT_BIN = "C:/Program Files/Git/ucrt64/bin";
@@ -54,6 +55,15 @@ names.forEach((n, i) => add(groups[i % groups.length], n,
   n === "legacy-reporting" ? { archived: true } : n === "orders-db" ? { marked_for_deletion_on: "2027-01-07" } : {}));
 for (const n of ["billing-service", "checkout-web", "identity-provider", "payments-worker", "event-bus"]) add("sandbox", n, { description: "Experiments" });
 for (let i = 0; i < 120; i++) add(groups[i % 6], `tool-${String(i).padStart(3, "0")}`);
+for (const r of SOURCE_REPOS) {
+  projects.push({ id: r.id, name: r.path.split("/").pop(), path_with_namespace: r.path, web_url: `https://gitlab.corp.example/${r.path}`,
+    description: "Lock files for source packages", default_branch: "main", last_activity_at: "2026-12-20T09:00:00Z", archived: false });
+}
+/** The files of a made-up repository at a commit; a branch name means the newest one. */
+const filesOf = (id, ref) => {
+  const r = SOURCE_REPOS.find((x) => x.id === id);
+  return r && (r.commits.get(ref) ?? (/^[0-9a-f]{40}$/.test(ref) ? undefined : [...r.commits.values()].at(-1)));
+};
 let count = 0;
 http.createServer((req, res) => {
   count++;
@@ -87,8 +97,24 @@ http.createServer((req, res) => {
   const commit = p.match(/^\/projects\/(\d+)\/repository\/commits\/([0-9a-f]+)$/);
   if (commit) {
     const repo = projects.find((x) => x.id === Number(commit[1]));
+    const source = SOURCE_REPOS.find((x) => x.id === Number(commit[1]));
+    if (source) return source.commits.has(commit[2]) ? json(200, { id: commit[2] }) : json(404, { message: "404 Commit Not Found" });
     // Built commits live in the team repository, never in the sandbox copy.
     return repo && !repo.path_with_namespace.startsWith("sandbox/") ? json(200, { id: commit[2] }) : json(404, { message: "404 Commit Not Found" });
+  }
+  const tree = p.match(/^\/projects\/(\d+)\/repository\/tree$/);
+  if (tree) {
+    const files = filesOf(Number(tree[1]), url.searchParams.get("ref") ?? "main");
+    if (!files) return json(404, { message: "404 Tree Not Found" });
+    const all = Object.keys(files).filter((f) => url.searchParams.get("recursive") === "true" || !f.includes("/"));
+    return json(200, all.map((f) => ({ path: f, name: f.split("/").pop(), type: "blob", mode: "100644" })), { "x-next-page": "" });
+  }
+  const raw = p.match(/^\/projects\/(\d+)\/repository\/files\/([^/]+)\/raw$/);
+  if (raw) {
+    const text = filesOf(Number(raw[1]), url.searchParams.get("ref") ?? "main")?.[decodeURIComponent(raw[2])];
+    if (text === undefined) return json(404, { message: "404 File Not Found" });
+    res.writeHead(200, { "content-type": "text/plain" });
+    return res.end(text);
   }
   const m = p.match(/^\/projects\/([^/]+)$/);
   const key = m ? decodeURIComponent(m[1]) : null;

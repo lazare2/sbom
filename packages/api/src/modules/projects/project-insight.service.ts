@@ -17,6 +17,7 @@ import { BadRequestError, NotFoundError } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import type { DiffService } from "../diff/diff.service.js";
 import { comparePromotion, type EnvironmentService, type ReadAccess } from "../environments/environment.service.js";
+import { comparableMethods, movement, type Seen } from "../source/compare.js";
 import { BASE_IMAGE_PREDICATE, NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
 
 interface FindingRow {
@@ -30,6 +31,8 @@ interface FindingRow {
   side: "app" | "os";
   package_name: string;
   package_version: string | null;
+  in_image: boolean;
+  in_source: boolean;
 }
 
 /**
@@ -75,16 +78,34 @@ export class ProjectInsightService {
     const incoming = await this.side(project, environments, fromEnvironmentId);
     const current = await this.side(project, environments, toEnvironmentId);
 
-    const packages = await this.deps.diff.componentDelta(current.scan.id, incoming.scan.id);
+    const packages = await this.deps.diff.componentDelta(current.scan.id, incoming.scan.id, false);
     let findings: PromotionDiff["findings"] = null;
     if (scanning) {
       const rows = await this.findingRows(project.projectId, [current.instanceId, incoming.instanceId]);
       const now = refsOf(rows.filter((r) => r.instance_id === current.instanceId));
       const next = refsOf(rows.filter((r) => r.instance_id === incoming.instanceId));
+      const seenIn = (instanceId: string) => {
+        const seen = new Map<string, Seen>();
+        for (const r of rows.filter((x) => x.instance_id === instanceId)) {
+          const s = seen.get(r.vulnerability_id) ?? { image: false, source: false };
+          seen.set(r.vulnerability_id, { image: s.image || r.in_image, source: s.source || r.in_source });
+        }
+        return seen;
+      };
+      const [seenNow, seenNext] = [seenIn(current.instanceId), seenIn(incoming.instanceId)];
+      const [methodNow, methodNext] = await Promise.all([this.methodOf(current.scan.id), this.methodOf(incoming.scan.id)]);
+      const alike = comparableMethods(methodNow, methodNext);
+      const moved = (id: string) => {
+        const before = seenNow.get(id) ?? null;
+        return movement(seenNext.get(id) ?? null, before, methodNow === null ? null : before, alike);
+      };
+      const which = (refs: Map<string, PromotionFindingRef>, m: ReturnType<typeof movement>) => [...refs.values()].filter((f) => moved(f.vulnerabilityId) === m);
       findings = {
-        fixed: sortRefs([...now.values()].filter((f) => !next.has(f.vulnerabilityId))),
-        introduced: sortRefs([...next.values()].filter((f) => !now.has(f.vulnerabilityId))),
-        unchanged: [...now.keys()].filter((id) => next.has(id)).length,
+        fixed: sortRefs(which(now, "gone")),
+        introduced: sortRefs(which(next, "added")),
+        unchanged: which(now, "unchanged").length,
+        newlyVisible: sortRefs(which(next, "newly_visible")),
+        notChecked: which(now, "not_checked").length,
       };
     }
 
@@ -143,6 +164,11 @@ export class ProjectInsightService {
     };
   }
 
+  private async methodOf(scanId: string): Promise<string | null> {
+    const rows = await this.deps.db.execute<Row<{ method: string | null }>>(sql`SELECT method FROM scan_source WHERE scan_id = ${scanId}::uuid`);
+    return rowsOf(rows)[0]?.method ?? null;
+  }
+
   /** Open (not accepted) findings in the current build of each given project of the project. */
   private async findingRows(projectId: string, instanceIds: string[] | null): Promise<FindingRow[]> {
     const only = instanceIds ? sql`AND a.id = ANY(${sql.param(instanceIds)}::uuid[])` : sql``;
@@ -151,7 +177,7 @@ export class ProjectInsightService {
         SELECT DISTINCT a.id AS instance_id, a.environment_id, v.id AS vulnerability_id, v.aliases, cv.severity, v.summary,
                v.known_exploited,
                CASE WHEN ${BASE_IMAGE_PREDICATE} THEN 'os' ELSE 'app' END AS side,
-               c.name AS package_name, c.version AS package_version
+               c.name AS package_name, c.version AS package_version, sc.in_image, sc.source_paths IS NOT NULL AS in_source
           FROM project_instance a
           JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
           JOIN component c ON c.id = sc.component_id

@@ -83,7 +83,7 @@ function creationComment(doc: ExportDocument): string {
   }
   const listed = builds
     .slice(0, 20)
-    .map((b) => `${b.projectName} (scan ${b.scanId}, ${b.createdAt})`)
+    .map((b) => `${b.projectName} (scan ${b.scanId}, ${b.createdAt}${b.sourceLine ? `, ${b.sourceLine}` : ""})`)
     .join("; ");
   const more = builds.length > 20 ? ` and ${builds.length - 20} more` : "";
   return `Export of ${doc.subject.kind} "${doc.subject.name}", assembled from ${builds.length} build(s): ${listed}${more}.`;
@@ -145,6 +145,7 @@ function spdxPackage(c: ExportComponent, created: string): Record<string, unknow
   if (externalRefs.length > 0) pkg.externalRefs = externalRefs;
 
   const notes = [`Ecosystem: ${c.ecosystem}.`, `Origin: ${c.origin}.`];
+  if (c.seenIn !== "image") notes.push(`Seen in: ${c.seenIn === "both" ? "image and source" : "source"} (${c.lockFiles.join(", ")}).`);
   if (c.paths && c.paths.length > 0) {
     const total =
       c.pathCount !== null && c.pathCount > COMPONENT_LOCATION_PATH_CAP

@@ -335,7 +335,9 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     notes:
       "Authenticated by a CI ingest token, not a personal one. multipart/form-data with an " +
       "`sbom` file part and `app_name`; an unknown name auto-creates an unconfirmed " +
-      "project rather than dropping the upload. 201 means durably stored.",
+      "project rather than dropping the upload. 201 means durably stored. Optional build details: " +
+      "`commit_sha`, `build_number`, `pipeline_id`, `branch`, `image_ref`, `image_digest`, `version_tag`, " +
+      "`build_url`, `repository_id`, `repository_url`. One that cannot be used is ignored, never refused.",
   },
   "GET /api/v1/scans/recent": {
     summary: "The most recent builds across the estate.",
