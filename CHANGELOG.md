@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Not released yet
+## 0.16.0 - 2026-12-25
 
 **After upgrading, the number of Critical vulnerabilities may rise.** Nothing new was found: some findings
 were shown lower than their scanners rated them, and now show their real severity. In other projects it may

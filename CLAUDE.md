@@ -15,7 +15,11 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Latest release **0.15.0** (2026-12-23): PostgreSQL 19 (`deploy/move-database.sh` copies and compares, called by the
+- Version **0.16.0** (2026-12-25; see GitHub for whether it is published): severity per finding (`cv.severity`), packages from GitLab
+  lock files (`modules/source` in the API), the vulnerabilities table by package with one shared next step
+  (`shared/next-step.ts`), status "KEV without a fix", and updates from the image registry (`.github/workflows/images.yml`,
+  `deploy/linux/update.sh`, `deploy/windows/update-windows.ps1`).
+- 0.15.0 (2026-12-23): PostgreSQL 19 (`deploy/move-database.sh` copies and compares, called by the
   start scripts; the old database stays until `remove-old-database.sh`), Debian updates for the VM
   (`deploy/windows/update-debian.ps1`), one Vulnerabilities box and KEV wording everywhere.
 - 0.14.1 (2026-12-22): Automatic Emails (`modules/automatic-emails`: `registry.ts` has every
