@@ -1883,7 +1883,53 @@ if (swept) {
    * would pass even with the bug present, because the teardown arrives a task later - so
    * this settles first, then checks the dialog is still there.
    */
+  // The list opens by package, where the button covers a whole row.
+  log("22g-0. accepting the risk of a whole row, by package");
+  await page.getByRole("button", { name: "By package" }).click();
+  await settled();
+  const rowButton = page.getByRole("button", { name: "Accept risk" }).first();
+  if ((await rowButton.count()) === 0) {
+    log("  note: no row on this project to accept");
+  } else {
+    await rowButton.click();
+    await page.waitForTimeout(1500);
+    const dialog = page.locator("dialog[open]");
+    if ((await dialog.count()) === 0) {
+      problems.push("the accept-risk dialog of a row closed immediately after opening");
+    } else {
+      await expectText("What it covers", "the list of what is accepted");
+      const submit = dialog.getByRole("button", { name: /^Accept \d/ });
+      const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+      await dialog.getByLabel("Until (required)").fill(day);
+      await dialog.getByLabel("Why (required)").fill("ui-drive: checking the form");
+      if (await submit.isEnabled()) {
+        problems.push("a row's risk could be accepted without a stated claim");
+      } else {
+        log("  OK   a row's risk needs a stated claim");
+      }
+      await pick("VEX status", /^Affected/, dialog);
+      if (!(await submit.isEnabled())) {
+        problems.push("a row's risk could not be accepted with everything filled in");
+      }
+      for (const box of await dialog.getByRole("checkbox").all()) await box.uncheck();
+      if ((await dialog.getByRole("button", { name: /^Accept [1-9]/ }).count()) > 0) {
+        problems.push("a row with nothing ticked still offers to accept something");
+      } else {
+        log("  OK   nothing ticked, nothing to accept");
+      }
+      await shot("accept-risk-row");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await page.waitForTimeout(600);
+      if ((await page.locator("dialog[open]").count()) > 0) {
+        problems.push("the accept-risk dialog of a row did not close on Cancel");
+      }
+    }
+  }
+
   log("22g. accepting a risk keeps its dialog open");
+  await page.getByRole("button", { name: "Every finding" }).click();
+  await settled();
+  await page.waitForTimeout(600);
   const acceptButton = page.getByRole("button", { name: "Accept risk" }).first();
   if ((await acceptButton.count()) === 0) {
     log("  note: no unsuppressed finding on this project to accept");
