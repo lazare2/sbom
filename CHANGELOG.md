@@ -61,6 +61,13 @@ to decide. The list with every finding is one click away. No count or severity c
 - API: only additions. New status value `kev-without-fix`, new action plan kinds `kev-no-fix` and `decision`, new filter `nextStep`
   on `GET /vulnerabilities`, and new addresses for the table by package and for accepting several risks at once.
 
+**Updates without the offline bundle.** A server that may reach `ghcr.io` can update itself on command: `update.sh` on Linux,
+`update-windows` on Windows Server. It downloads only what changed, often a few MB instead of 1 GB, and makes the same backup and
+goes back by itself in the same way. Nothing updates by itself, and the bundle stays for servers without internet. See
+[Updating from the registry](deploy/README.md#updating-from-the-registry).
+
+- The API image no longer carries build tools: 890 MB instead of 1.3 GB on disk.
+
 ## 0.15.0 - 2026-12-23
 
 **Before upgrading.** The database moves from PostgreSQL 16 to 19. The upgrade scripts do it by themselves:

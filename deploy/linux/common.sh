@@ -12,6 +12,33 @@ env_value() { grep "^$2=" "$1" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\
 
 backup_dir() { printf '%s' "${SBOM_BACKUP_DIR:-/var/backups/sbom-platform}"; }
 
+# --- registry --------------------------------------------------------------
+# Where update.sh downloads from: SBOM_REGISTRY in .env (an internal copy), or the public one.
+registry_of() { r="$(env_value "$1" SBOM_REGISTRY)"; r="${r%/}"; printf '%s' "${r:-ghcr.io/lazare2/sbom}"; }
+
+is_version() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
+
+pull_image() {
+  tries=1
+  until docker pull "$1"; do
+    [ "$tries" -lt 3 ] || die "Could not download $1. Nothing was changed.
+This machine needs HTTPS (443) to the registry: ghcr.io and pkg-containers.githubusercontent.com, or the
+one in SBOM_REGISTRY. Docker does not read the proxy in .env: README.md, 'Updating from the registry'."
+    tries=$((tries + 1)); sleep 5
+  done
+}
+
+# Downloads the images a release names in registry.txt, and gives them the names they have in a
+# bundle. Changes nothing that runs.
+pull_release_images() {
+  while read -r name remote; do
+    [ -n "$name" ] || continue
+    note "$name"
+    pull_image "$2/$remote" </dev/null
+    docker tag "$2/$remote" "$name" || die "Could not name $name. Nothing was changed."
+  done < "$1"
+}
+
 # --- docker ----------------------------------------------------------------
 # Uses an existing Docker Engine with Compose v2. Otherwise installs the static Docker
 # Engine and Compose plugin that ship in linux/docker/, so no package repository is needed.
@@ -91,6 +118,7 @@ install_platform_files() {
   [ -f "$src/ca/README.md" ] && install -m 0644 "$src/ca/README.md" "$dst/ca/README.md"
   install -m 0755 "$src/linux/backup.sh" "$dst/backup.sh"
   install -m 0755 "$src/linux/restore.sh" "$dst/restore.sh"
+  install -m 0755 "$src/linux/update.sh" "$dst/update.sh"
   install -m 0644 "$src/linux/common.sh" "$dst/common.sh"
   # An override written by an administrator (extra ports, a reverse proxy) is theirs: kept.
   return 0

@@ -18,7 +18,8 @@ RUN npm run build --workspace=@sbom/shared \
 
 FROM nginx:1.30-alpine AS runtime
 # Alpine's package fixes, taken when this image is built - not patched in a running container.
-RUN apk upgrade --no-cache
+# Its log goes: it holds the time of the build, and equal files must make an equal layer.
+RUN apk upgrade --no-cache && rm -f /var/log/apk.log
 COPY --from=build /app/packages/web/dist /usr/share/nginx/html
 COPY packages/web/nginx.conf /etc/nginx/conf.d/default.conf
 

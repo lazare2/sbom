@@ -28,6 +28,9 @@ param(
     [switch]$Compress,
     # Skip `docker build` and only re-package images already present locally.
     [switch]$SkipBuild,
+    # Take the released images from the registry instead of building them: the bundle then holds
+    # exactly what was tested, and the first update from the registry after it stays small.
+    [switch]$FromRegistry,
     # Leave out the Windows Server installer and its Linux disk (about 1.3 GB).
     [switch]$NoWindows
 )
@@ -129,7 +132,15 @@ Write-Note "version   $Version"
 Write-Note "platform  $platform"
 
 # --- 1. build ---------------------------------------------------------------
-if (-not $SkipBuild) {
+if ($FromRegistry) {
+    Write-Step "Downloading the released images"
+    $registry = "ghcr.io/lazare2/sbom"
+    foreach ($pair in @(@("$registry/api:$Version", $apiImage), @("$registry/web:$Version", $webImage), @("$registry/postgres:$($postgresImage -replace '^postgres:', '')", $postgresImage))) {
+        Invoke-Docker @("pull", "--platform", $platform, $pair[0]) "Could not download $($pair[0])."
+        Invoke-Docker @("tag", $pair[0], $pair[1]) "Could not name $($pair[1])."
+    }
+}
+elseif (-not $SkipBuild) {
     # --no-cache as well as --pull: a cached "apk upgrade" layer keeps the operating system
     # packages of the last build, so a fix published since (busybox, before 0.9.2) never arrives.
     Write-Step "Building the API image"
@@ -284,7 +295,7 @@ if (-not $NoWindows) {
     $winSource = Join-Path $deployDir "windows"
     $winTarget = Join-Path $bundleDir "windows"
     New-Item -ItemType Directory -Path $winTarget -Force | Out-Null
-    foreach ($f in @("install-windows.ps1", "upgrade-windows.ps1", "update-debian.ps1", "uninstall-windows.ps1", "common.ps1")) {
+    foreach ($f in @("install-windows.ps1", "upgrade-windows.ps1", "update-debian.ps1", "update-windows.ps1", "uninstall-windows.ps1", "common.ps1")) {
         Copy-Item (Join-Path $winSource $f) (Join-Path $winTarget $f)
     }
     $vmPins = @{}
@@ -336,7 +347,7 @@ if (-not $NoWindows) {
     Copy-Item (Join-Path $vmCache "debian-updates") (Join-Path $winTarget "debian-updates") -Recurse
     Write-Note ("windows/debian-updates ({0} packages)" -f @(Get-ChildItem (Join-Path $winTarget "debian-updates") -Filter *.deb).Count)
 
-    foreach ($name in @("install-windows", "upgrade-windows", "update-debian")) {
+    foreach ($name in @("install-windows", "upgrade-windows", "update-debian", "update-windows")) {
 @"
 @echo off
 REM Runs windows\$name.ps1 where the PowerShell policy blocks script files.

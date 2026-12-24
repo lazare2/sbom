@@ -87,41 +87,57 @@ COPY packages/api ./packages/api
 RUN npm run build --workspace=@sbom/shared \
  && npm run build --workspace=@sbom/api
 
-FROM base AS runtime
+# From the plain Node image, not from `base`: the build toolchain (300 MB) never enters the
+# image servers download.
+#
+# The order is what makes an update small. A server that already has a layer does not download it
+# again, but only while every layer below it is the same too. So: what changes least comes first
+# (scanners), what changes with every release comes last (our own code). Keep it that way, and
+# build releases with fixed timestamps (.github/workflows/images.yml), or equal files still make
+# a different layer.
+FROM node:26-alpine AS runtime
+WORKDIR /app
+
+# The scanners. On PATH, so binary resolution finds them without configuration. Their
+# findings are merged; see packages/api/src/services/scanner/merge.ts.
+COPY --from=trivy /trivy /usr/local/bin/trivy
+COPY --from=grype /grype /usr/local/bin/grype
+COPY --from=osv /osv-scanner /usr/local/bin/osv-scanner
+COPY --from=gitleaks /gitleaks /usr/local/bin/gitleaks
+
+# npm goes: the running API never installs anything, and npm's own bundled packages were most of
+# the image's findings.
+# Alpine's package fixes are taken at build time: this image is the release, nothing is
+# patched in a running container. git is for secret scanning: gitleaks reads a repository's
+# history through it (a temporary download, deleted after each scan). The log goes because it
+# holds the time of the build.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache git \
+ && rm -rf /var/log/apk.log /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 ENV NODE_ENV=production
 # Node's fetch ignores HTTP_PROXY/HTTPS_PROXY/NO_PROXY unless this is set. Without it, behind a
 # corporate proxy the malicious-package list and the Trivy/OSV reachability checks fail while
 # the scanners themselves (Go binaries, which read the variables) would have worked. No effect
 # when no proxy is configured.
 ENV NODE_USE_ENV_PROXY=1
-# Drop the build toolchain from the final image, and npm with it: the running API never
-# installs anything, and npm's own bundled packages were most of the image's findings.
-# Alpine's package fixes are taken at build time: this image is the release, nothing is
-# patched in a running container. git is for secret scanning: gitleaks reads a repository's
-# history through it (a temporary download, deleted after each scan).
-RUN apk del python3 make g++ || true;     apk upgrade --no-cache;     apk add --no-cache git;     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
-
-COPY --from=proddeps /app/node_modules ./node_modules
-COPY --from=build /app/package.json ./package.json
-COPY --from=build /app/packages/shared/package.json ./packages/shared/package.json
-COPY --from=build /app/packages/shared/dist ./packages/shared/dist
-COPY --from=build /app/packages/api/package.json ./packages/api/package.json
-COPY --from=build /app/packages/api/dist ./packages/api/dist
-# Migrations are shipped with the image so `db:migrate` runs the exact set the
-# code was built against.
-COPY --from=build /app/packages/api/drizzle ./packages/api/drizzle
-
-# The scanners. On PATH, so binary resolution finds them without configuration. Their
-# findings are merged; see packages/api/src/services/scanner/merge.ts.
-COPY --from=grype /grype /usr/local/bin/grype
-COPY --from=trivy /trivy /usr/local/bin/trivy
-COPY --from=osv /osv-scanner /usr/local/bin/osv-scanner
-COPY --from=gitleaks /gitleaks /usr/local/bin/gitleaks
 
 # Raw SBOM blobs and the vulnerability database both live on mounted volumes, not in
 # image layers. The database directory is created here so a first start with the volume
 # mounted does not have to make it as an unprivileged user.
 RUN mkdir -p /data/sboms /data/grype-db /data/trivy-db /data/osv-db && chown -R node:node /data
+
+COPY --from=proddeps /app/node_modules ./node_modules
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/packages/shared/package.json ./packages/shared/package.json
+COPY --from=build /app/packages/api/package.json ./packages/api/package.json
+# Migrations are shipped with the image so `db:migrate` runs the exact set the
+# code was built against.
+COPY --from=build /app/packages/api/drizzle ./packages/api/drizzle
+COPY --from=build /app/packages/shared/dist ./packages/shared/dist
+COPY --from=build /app/packages/api/dist ./packages/api/dist
+
 USER node
 WORKDIR /app/packages/api
 

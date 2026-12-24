@@ -94,10 +94,20 @@ $common = Read-Ast (Join-Path $WindowsDir "common.ps1")
 $commonBody = Convert-Body $common "common.ps1"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-foreach ($name in @("install-windows", "upgrade-windows", "update-debian", "uninstall-windows")) {
+foreach ($name in @("install-windows", "upgrade-windows", "update-debian", "update-windows", "uninstall-windows")) {
     $ast = Read-Ast (Join-Path $WindowsDir "$name.ps1")
     $settings = @(Convert-Params $ast) -join "`n"
     $body = Convert-Body $ast "$name.ps1"
+    # A script that takes nothing from the bundle can be pasted without one.
+    $needsBundle = $body -match '\$WindowsFolder'
+    $bundleSetting = if ($needsBundle) { "`$BundleFolder    = `"C:\sbom-platform-offline-$Version`"   # where this bundle was unzipped`n" } else { "" }
+    $bundleCheck = if ($needsBundle) { @'
+
+$WindowsFolder = Join-Path $BundleFolder "windows"
+if (-not (Test-Path (Join-Path $WindowsFolder "common.ps1"))) {
+    throw "$BundleFolder is not the unzipped bundle: set $BundleFolder at the top of the block."
+}
+'@ } else { "" }
     $text = @"
 & {
 # ===================== SBOM Platform $Version - $name, to paste =====================
@@ -107,17 +117,12 @@ foreach ($name in @("install-windows", "upgrade-windows", "update-debian", "unin
 # scripts/make-paste-scripts.ps1 - do not edit.
 
 # ---- Settings: the options of $name.cmd (README.md, "Windows Server") -------------
-`$BundleFolder    = "C:\sbom-platform-offline-$Version"   # where this bundle was unzipped
-$settings
+$bundleSetting$settings
 # -------------------------------------------------------------------------------------------
 
 if (`$ExecutionContext.SessionState.LanguageMode -ne "FullLanguage") {
     throw "PowerShell runs in `$(`$ExecutionContext.SessionState.LanguageMode) mode here (application control). The scripts cannot run, pasted or not: ask IT to sign them or allow them."
-}
-`$WindowsFolder = Join-Path `$BundleFolder "windows"
-if (-not (Test-Path (Join-Path `$WindowsFolder "common.ps1"))) {
-    throw "`$BundleFolder is not the unzipped bundle: set `$BundleFolder at the top of the block."
-}
+}$bundleCheck
 
 # ---- common.ps1 ---------------------------------------------------------------------------
 $commonBody

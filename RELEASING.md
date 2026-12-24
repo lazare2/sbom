@@ -33,11 +33,32 @@ years old because the Dockerfiles named fixed tags and the build reused cached c
    ```
    Same for `sbom-platform/web:X.Y.Z`. No critical or high finding with a fix may remain.
 
+## 1c. Images in the registry
+
+Pushing the tag `vX.Y.Z` starts `.github/workflows/images.yml`: it tests, builds, scans and publishes the images to
+`ghcr.io/lazare2/sbom`. Wait until it is green. Until step 4 a server gets this version only by naming it
+(`update.sh X.Y.Z`), so test it that way first.
+
+- **A version is published once.** After a mistake, release the next number.
+- A critical or high finding with a fix stops it. If the owner decides to release anyway (see step 6), run the workflow by
+  hand on the tag with *allow_findings*.
+- **Only the first time:** GitHub makes new packages private. Set `release`, `api`, `web` and `postgres` to public, once each
+  (the package's page, Package settings, Change visibility). This cannot be undone. Then `docker logout ghcr.io` and
+  pull one, to see what a server sees.
+- Servers download only layers they do not have. That works because `packages/api/Dockerfile` puts what changes least first and
+  the build uses fixed timestamps. A new Node, scanner or PostgreSQL version makes that one update bigger.
+
+A bundle is needed for a new PostgreSQL major version, for Debian updates, for new installations and for servers without
+internet. Say in the release notes which way to use.
+
 ## 2. Bundle
 
 ```powershell
-.\scripts\build-offline-bundle.ps1 -Compress
+.\scripts\build-offline-bundle.ps1 -Compress -FromRegistry
 ```
+
+`-FromRegistry` packs the images published in step 1c instead of building them again, so both ways deliver the same
+images. Leave it out to build here.
 
 - Writes `dist-offline\sbom-platform-offline-X.Y.Z.zip` **and** its `.sha256` file. That file is
   the only source of the checksum: upgrade scripts, manuals and release notes take it from there,
@@ -87,7 +108,7 @@ the `.sha256` file, and only then publish (`gh release edit vX.Y.Z --draft=false
 
 - whether the database changes (and from which versions the upgrade starts);
 - for Windows Server: `upgrade-windows.cmd`, or `windows\upgrade-windows-paste.txt` where
-  scripts must be signed;
+  scripts must be signed, or `update-windows` (step 1c);
 - anything the administrator has to do by hand, or "nothing".
 
 ## 6. In practice on this PC

@@ -117,6 +117,7 @@ sudo sh ./linux/install.sh            # or: --port 9000
 | Task | Command |
 |---|---|
 | Upgrade (from the new bundle) | `sudo sh ./linux/upgrade.sh` - backs up first, rolls back by itself if the new version does not start |
+| Update without a bundle | `sudo /opt/sbom-platform/update.sh` - see [Updating from the registry](#updating-from-the-registry) |
 | Back up now | `sudo /opt/sbom-platform/backup.sh` |
 | Restore a backup | `sudo sh /opt/sbom-platform/restore.sh /var/backups/sbom-platform/<folder>` |
 | Delete the old database after the move to 0.15.0 | `sudo sh /opt/sbom-platform/remove-old-database.sh` - see [The old database](#the-old-database) |
@@ -202,6 +203,9 @@ In **PowerShell as Administrator**, from the unpacked bundle:
 version does not start. Forwarded ports, the override and its files are kept. It first checks that the
 drive has enough free space, and changes nothing if not. If it was cut off (power, a closed window), run
 it again: it starts over from the previous version and its database.
+
+**Update without a bundle:** `.\update-windows.cmd`, or `windows\update-windows-paste.txt`. See
+[Updating from the registry](#updating-from-the-registry).
 
 **Debian updates** for the machine itself are a separate step, after the upgrade or on another day:
 `.\update-debian.cmd`, or `windows\update-debian-paste.txt`. It shuts the machine down, copies its system
@@ -387,6 +391,7 @@ everything else:
 | `mirror.gcr.io` | Trivy vulnerability database | the Trivy scanner is on (`TRIVY_DB_REPOSITORY` can name an internal mirror instead) |
 | `osv-vulnerabilities.storage.googleapis.com` | OSV vulnerability database | the OSV scanner is on |
 | `github.com`, `codeload.github.com` | malicious-package list (OpenSSF) | malicious-package checks are on |
+| `ghcr.io`, `pkg-containers.githubusercontent.com` | new versions of the platform | you [update from the registry](#updating-from-the-registry) instead of a bundle |
 
 Your own systems, if you connect them: single sign-on (for Microsoft Entra ID,
 `login.microsoftonline.com` and `graph.microsoft.com`), the mail relay, JFrog Xray, and your
@@ -655,6 +660,63 @@ Also keep `.env`. Losing `SESSION_SECRET` signs everyone out; losing
 ---
 
 ## Upgrading
+
+Two ways, with the same result, the same backup and the same automatic way back:
+
+| | Downloads or copies | Use when |
+|---|---|---|
+| **[From the registry](#updating-from-the-registry)** | Only what changed, often a few MB | The machine may reach the registry |
+| **From a bundle** | The whole bundle, about 1 GB | No internet; the version installed is older than 0.15.0; the release notes ask for it (a new PostgreSQL major version, Debian updates of the Windows Server machine) |
+
+### Updating from the registry
+
+For an installation as a service (Options 3 and 4), version 0.15.0 or later. Images are published at
+`ghcr.io/lazare2/sbom`. They are public, so no account or password is needed. They hold only the
+platform's code: no data, no settings.
+
+**The firewall must allow** HTTPS (443) from the platform's machine to `ghcr.io` and
+`pkg-containers.githubusercontent.com`. On Windows Server that is the virtual machine; Windows itself
+downloads nothing. Nothing is sent, and updates never start by themselves.
+
+| | Linux | Windows Server, as Administrator |
+|---|---|---|
+| Is there a newer version? | `sudo /opt/sbom-platform/update.sh --check` | `.\update-windows.cmd -CheckOnly` |
+| Update to the newest | `sudo /opt/sbom-platform/update.sh` | `.\update-windows.cmd` |
+| Update to one version | `sudo /opt/sbom-platform/update.sh 0.17.0` | `.\update-windows.cmd -Version 0.17.0` |
+
+Where scripts must be signed, paste `windows\update-windows-paste.txt` instead. It needs no bundle, so
+one copy can be kept and used for every update.
+
+The new version is downloaded while the old one still runs. Then the platform stops, a backup is made,
+and the new version starts. If it does not start within about ten minutes, the previous version and its
+data are put back.
+
+**The first time, on Linux.** Version 0.15.0 does not have `update.sh` yet. The release brings it
+(on Windows Server `update-windows` does this by itself):
+
+```sh
+sudo sh -c 'set -e; r=ghcr.io/lazare2/sbom/release:latest; docker pull $r; d=$(mktemp -d)
+  c=$(docker create $r none); docker cp $c:/ $d/release; docker rm $c
+  SBOM_HOME=/opt/sbom-platform sh $d/release/linux/update.sh'
+```
+
+**Behind a proxy.** Docker does the downloading, and it does not read the proxy in `.env`. Give it its own, in
+`/etc/systemd/system/docker.service.d/proxy.conf`, then
+`sudo systemctl daemon-reload && sudo systemctl restart docker` (the platform restarts with it):
+
+```
+[Service]
+Environment="HTTPS_PROXY=http://proxy.example.com:3128" "NO_PROXY=localhost,127.0.0.1"
+```
+
+If the proxy opens HTTPS traffic, the machine must also trust its certificate: put it in
+`/usr/local/share/ca-certificates/` as a `.crt` file, run `sudo update-ca-certificates`, and restart Docker.
+
+**An internal copy.** To let the machine reach only a registry of your own, copy `release`, `api`, `web`
+and `postgres` there and set `SBOM_REGISTRY=<host>/<path>` in `.env`. The first update of a 0.15.0
+installation must name that registry in the command above.
+
+### Upgrading from a bundle
 
 Build a new bundle on a connected machine, copy it across, and run its start
 script **in the new folder**. Keep the old `.env`:

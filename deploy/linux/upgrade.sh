@@ -3,11 +3,12 @@
 # Upgrades an installed SBOM Platform to the version in this bundle.
 #
 #   sudo sh ./linux/upgrade.sh          # from the unpacked NEW bundle
+#   (update.sh runs it too, with a release from the registry instead of a bundle)
 #
 #   1. Checks the installation and that this bundle is a different version.
 #   2. Stops the web and API containers (the database keeps running) and makes a backup,
 #      which must read back before anything changes.
-#   3. Loads the new images, keeps the current files in .previous/, copies in the new ones.
+#   3. Loads the new images (from a registry they were downloaded before step 2), keeps the current files in .previous/, copies in the new ones.
 #      .env is kept; keys new versions need are added to it, never replaced.
 #   4. Starts the new version. The API applies its database migrations on start.
 #      From a version before 0.15.0, start.sh first copies the database from PostgreSQL 16 to a
@@ -26,7 +27,7 @@ TARGET="${SBOM_HOME:-/opt/sbom-platform}"
 
 [ "$(id -u)" -eq 0 ] || die "Run as root: sudo sh $0"
 [ -f "$TARGET/.env" ] || die "No installation in $TARGET. Use linux/install.sh for a first install."
-[ -f "$BUNDLE/images.tar" ] || die "images.tar is missing. Run this from the unpacked NEW bundle."
+[ -f "$BUNDLE/images.tar" ] || [ -f "$BUNDLE/registry.txt" ] || die "images.tar is missing. Run this from the unpacked NEW bundle."
 
 old_version="$(env_value "$TARGET/.env" APP_VERSION)"
 new_version="$(env_value "$BUNDLE/images.env" APP_VERSION)"
@@ -56,6 +57,14 @@ fi
 # Hands deleted space back, so a virtual disk reuses it for the upgrade instead of growing.
 fstrim "$(docker info --format '{{.DockerRootDir}}')" >/dev/null 2>&1 || true
 
+# Downloaded while the old version still runs: a slow or broken connection costs no downtime.
+if [ ! -f "$BUNDLE/images.tar" ]; then
+  free="$(df -Pk "$(docker info --format '{{.DockerRootDir}}')" | awk 'NR == 2 { print $4 }')"
+  [ "$free" -gt 4194304 ] || die "Less than 4 GB is free for Docker. Nothing was changed."
+  step "Downloading what changed"
+  pull_release_images "$BUNDLE/registry.txt" "$(registry_of "$TARGET/.env")"
+fi
+
 # --- 2. backup -------------------------------------------------------------
 step "Stopping the web and API containers"
 docker compose stop web api
@@ -68,11 +77,13 @@ from16=0
 if docker compose config --images 2>/dev/null | grep -q '^postgres:16'; then from16=1; export SBOM_MOVE_AGAIN=1; fi
 
 # --- 3. files --------------------------------------------------------------
-step "Loading the new images"
-docker load --input "$BUNDLE/images.tar" >/dev/null
+if [ -f "$BUNDLE/images.tar" ]; then
+  step "Loading the new images"
+  docker load --input "$BUNDLE/images.tar" >/dev/null
+fi
 rm -rf "$TARGET/.previous"
 install -d -m 0750 "$TARGET/.previous"
-files="docker-compose.yml start.sh images.env images.txt README.md backup.sh restore.sh common.sh move-database.sh remove-old-database.sh .env"
+files="docker-compose.yml start.sh images.env images.txt README.md backup.sh restore.sh update.sh common.sh move-database.sh remove-old-database.sh .env"
 for f in $files; do
   [ -f "$TARGET/$f" ] && cp -p "$TARGET/$f" "$TARGET/.previous/$f"
 done
