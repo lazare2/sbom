@@ -27,6 +27,7 @@ fall, where findings were shown higher than rated. See the first point.
   "Entries skipped: 703". Entries with a real problem are shown apart, as a warning. The answer to a pipeline
   has a new field, `skippedByReason`; `skippedComponents` stays.
 - Scan History says under each date which moment its counts are from: **Today** or **When replaced**.
+- An access check was added for one build's vulnerabilities.
 
 **Source packages.** Packages that are bundled into an application's code cannot be seen in its image. The
 platform can now read them from the project's lock file in GitLab (npm, Yarn, pnpm), at the build's exact commit, and add

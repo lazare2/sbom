@@ -77,19 +77,18 @@ export class DiffService {
     const { db } = this.deps;
 
     /*
-      Checked once, here, rather than on each scan lookup below. requireScan already
-      confines a scan to this project, so establishing that the caller may read the
-      project settles every scan reachable from it -- including the explicitly named
-      ones, which otherwise arrive as ids with nothing tying them to an estate.
+      The project is checked here. An explicitly named build is checked again in
+      requireScan: it may be another project's, and then "not found" must not differ
+      from a build that does not exist.
     */
     await this.requireReadableInstance(instanceId, access);
 
     const toScan = opts.toScanId
-      ? await this.requireScan(opts.toScanId, instanceId)
+      ? await this.requireScan(opts.toScanId, instanceId, access)
       : await this.requireLatestScan(instanceId, access);
 
     const fromScan = opts.fromScanId
-      ? await this.requireScan(opts.fromScanId, instanceId)
+      ? await this.requireScan(opts.fromScanId, instanceId, access)
       : await this.requirePreviousScan(instanceId, toScan);
 
     if (fromScan.id === toScan.id) {
@@ -346,10 +345,11 @@ export class DiffService {
     });
   }
 
-  private async requireScan(scanId: string, instanceId: string): Promise<ScanRef> {
+  private async requireScan(scanId: string, instanceId: string, access: ReadAccess): Promise<ScanRef> {
     const rows = await this.deps.db.execute<Row<ScanRefRow>>(sql`
-      SELECT id, instance_id, created_at, commit_sha, build_number
-      FROM scan WHERE id = ${scanId}::uuid
+      SELECT s.id, s.instance_id, s.created_at, s.commit_sha, s.build_number
+      FROM scan s JOIN project_instance a ON a.id = s.instance_id
+      WHERE s.id = ${scanId}::uuid AND ${instanceReadableBy("a", access)}
     `);
     const row = rowsOf(rows)[0];
     if (!row) throw new NotFoundError("Scan");
