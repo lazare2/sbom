@@ -44,6 +44,10 @@ jobs:
       - name: Test
         run: npm test
 
+      # Fails on anything that copying from a text file can damage, such as a backtick.
+      - name: Blocks to paste
+        run: pwsh scripts/make-paste-scripts.ps1 -WindowsDir deploy/windows -OutDir "$RUNNER_TEMP/paste" -Version 0.0.0
+
       - name: Build
         run: npm run build
 

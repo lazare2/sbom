@@ -1,5 +1,6 @@
 # Shared by install-windows.ps1 and upgrade-windows.ps1. Dot-sourced, not run.
-# ASCII only: Windows PowerShell 5.1 reads a BOM-less file in the ANSI code page.
+# ASCII only: Windows PowerShell 5.1 reads a BOM-less file in the ANSI code page. No backticks in any
+# script of this folder: they are also shipped to paste, and copying can lose them. [char]10 is a new line.
 
 function Write-Step { param([string]$Text) Write-Host "==> $Text" -ForegroundColor Cyan }
 function Write-Note { param([string]$Text) Write-Host "    $Text" -ForegroundColor DarkGray }
@@ -87,6 +88,8 @@ function Invoke-VmCommand {
         [string]$KnownHosts,
         [switch]$AllowFail
     )
+    # Windows' ssh silently cuts a command off at about 8,000 characters.
+    if ($Command.Length -gt 7000) { throw "This command is too long for ssh on Windows: use Invoke-VmScript." }
     $sshArgs = @("-i", $KeyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
         "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=$KnownHosts",
         "sbomadmin@$Address", $Command)
@@ -97,13 +100,44 @@ function Invoke-VmCommand {
     return $code
 }
 
+<#
+    Runs a shell script as root in the machine and shows its output. The script goes in as input:
+    it can have any length, needs no quoting, and is not visible in a command line or a log, so
+    values such as a password may be in it. Each entry of $Values becomes a shell variable.
+
+    The script must set the variable "code". It is printed at the end, so an answer that was cut
+    off is an error and never a success.
+#>
+function Invoke-VmScript {
+    param([Parameter(Mandatory)]$Machine, [Parameter(Mandatory)][AllowEmptyString()][string[]]$Lines, [hashtable]$Values = @{})
+    $utf8 = New-Object Text.UTF8Encoding $false
+    $lf = [string][char]10
+    $set = @($Values.Keys | ForEach-Object {
+            $_ + '=$(echo ' + [Convert]::ToBase64String($utf8.GetBytes([string]$Values[$_])) + ' | base64 -d)' })
+    $text = (@('main() {') + $set + $Lines + @('echo "sbom-script-code $code"', '}', 'main 2>&1')) -join $lf
+    $sshArgs = @("-i", $Machine.KeyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "UserKnownHostsFile=$($Machine.KnownHosts)", "sbomadmin@$($Machine.Address)", "base64 -di | sudo sh")
+    $result = @{ Code = -1 }
+    $OutputEncoding = [Text.Encoding]::ASCII
+    $previous = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try {
+        [Convert]::ToBase64String($utf8.GetBytes($text + $lf)) | & ssh.exe @sshArgs 2>&1 | ForEach-Object {
+            if ("$_" -match '^sbom-script-code (\d+)$') { $result.Code = [int]$Matches[1] } else { Write-Host "$_" }
+        }
+    }
+    finally { $ErrorActionPreference = $previous }
+    if ($result.Code -lt 0) { throw "The machine did not answer to the end. Nothing is certain about what it did: run this again." }
+    return $result.Code
+}
+
 # The output lines of a command in the machine.
 function Get-VmOutput {
     param([Parameter(Mandatory)]$Machine, [Parameter(Mandatory)][string]$Command)
     $previous = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     try {
-        return @(& ssh.exe -i $Machine.KeyFile -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new `
-                -o "UserKnownHostsFile=$($Machine.KnownHosts)" "sbomadmin@$($Machine.Address)" $Command 2>$null | ForEach-Object { "$_".Trim() })
+        $sshArgs = @("-i", $Machine.KeyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "UserKnownHostsFile=$($Machine.KnownHosts)", "sbomadmin@$($Machine.Address)", $Command)
+        return @(& ssh.exe @sshArgs 2>$null | ForEach-Object { "$_".Trim() })
     }
     finally { $ErrorActionPreference = $previous }
 }
@@ -241,7 +275,7 @@ function Get-OverrideMigration {
         else { $line }
     }
     [pscustomobject]@{
-        Text   = ($out -join "`n") + "`n"
+        Text   = ($out -join [char]10) + [char]10
         Files  = @($files)
         Ports  = @($ports | Sort-Object -Unique)
         Images = @($images | Sort-Object -Unique)

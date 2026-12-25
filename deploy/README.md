@@ -676,13 +676,15 @@ platform's code: no data, no settings.
 
 **The firewall must allow** HTTPS (443) from the platform's machine to `ghcr.io` and
 `pkg-containers.githubusercontent.com`. On Windows Server that is the virtual machine; Windows itself
-downloads nothing. Nothing is sent, and updates never start by themselves.
+downloads nothing. Nothing is sent, and updates never start by themselves. Or use
+[a registry of your own](#from-a-registry-of-your-own); then the machine needs only that one.
 
 | | Linux | Windows Server, as Administrator |
 |---|---|---|
 | Is there a newer version? | `sudo /opt/sbom-platform/update.sh --check` | `.\update-windows.cmd -CheckOnly` |
 | Update to the newest | `sudo /opt/sbom-platform/update.sh` | `.\update-windows.cmd` |
 | Update to one version | `sudo /opt/sbom-platform/update.sh 0.17.0` | `.\update-windows.cmd -Version 0.17.0` |
+| Use a registry of your own | `--registry <host>/<path>` | `-Registry <host>/<path>` - see [below](#from-a-registry-of-your-own) |
 
 Where scripts must be signed, paste `windows\update-windows-paste.txt` instead. It needs no bundle, so
 one copy can be kept and used for every update.
@@ -712,9 +714,68 @@ Environment="HTTPS_PROXY=http://proxy.example.com:3128" "NO_PROXY=localhost,127.
 If the proxy opens HTTPS traffic, the machine must also trust its certificate: put it in
 `/usr/local/share/ca-certificates/` as a `.crt` file, run `sudo update-ca-certificates`, and restart Docker.
 
-**An internal copy.** To let the machine reach only a registry of your own, copy `release`, `api`, `web`
-and `postgres` there and set `SBOM_REGISTRY=<host>/<path>` in `.env`. The first update of a 0.15.0
-installation must name that registry in the command above.
+#### From a registry of your own
+
+Where the platform may not reach the internet, it can update from a registry inside your network, such as
+Artifactory, Nexus or Harbor. There are two kinds:
+
+| | A registry that passes `ghcr.io` on (remote or proxy repository) | A real copy |
+|---|---|---|
+| Who brings a new version in | The registry itself, when the platform first asks for it | You copy `release`, `api`, `web` and `postgres` for each version |
+| What must reach `ghcr.io` and `pkg-containers.githubusercontent.com` | The registry | The computer you copy from |
+| "Newest" | Can be some hours late: the registry remembers `release:latest`. Name the version, or clear its cache | What you copied as `release:latest` |
+| Set up as | Docker repository, URL `https://ghcr.io`, token authentication on | Docker repository, local |
+
+In both cases every image comes from that registry, and each is checked by its SHA-256.
+
+**1. The address** is `<host>/<path>`, without `https://` and without `/artifactory`. The repository's name (here
+`ghcr-io`) is in one of two places, and the registry decides which:
+
+| Form | Address |
+|---|---|
+| In the path | `registry.example.com/ghcr-io/lazare2/sbom` |
+| In front of the host | `ghcr-io.registry.example.com/lazare2/sbom` |
+
+The wrong form gives "not found". In Artifactory, *Set Me Up* on the repository shows the right one.
+
+**2. Set it once.** The address is tried first, and kept only when a download from it works. If not, everything stays as
+it was, and the message says why: name not found, not reachable, certificate not trusted, login needed or path not
+found.
+
+| | |
+|---|---|
+| Windows Server, as Administrator | `.\update-windows.cmd -CheckOnly -Registry registry.example.com/ghcr-io/lazare2/sbom` |
+| The same, pasted | set `$Registry` and `$CheckOnly = $true` at the top of `update-windows-paste.txt` |
+| Linux | `sudo /opt/sbom-platform/update.sh --check --registry registry.example.com/ghcr-io/lazare2/sbom` |
+
+It is saved as `SBOM_REGISTRY` in `.env`, and later updates use it by themselves. To go back, set
+`ghcr.io/lazare2/sbom` the same way.
+
+Versions 0.15.0 and 0.16.0 do not have `--registry` yet. On Windows Server, the paste block of a later version works for
+them. On Linux, use the command under *The first time, on Linux*: put your address in `r=<address>/release:latest`, and
+`--registry <address>` at the end, after `update.sh`. If the server does not know the registry's CA, first save it by
+hand as in step 3.
+
+**3. The certificate.** A registry inside a company often has a certificate from the company's own CA. Windows
+usually knows that CA, the platform's machine does not: "x509: certificate signed by unknown authority".
+
+- **Windows Server:** when the machine does not trust the registry and Windows does, `update-windows -Registry` shows the
+  CA's name, end date and SHA-256 fingerprint, and saves it in the machine after you type `yes`.
+- **Linux:** get the CA certificate from IT as a PEM file and add `--registry-ca <file>`. It shows the same and asks.
+- It is saved as `/etc/docker/certs.d/<host>/ca.crt`, and Docker uses it for that host only, at once, without a restart.
+  **Docker needs the file once for each host name:** `registry.example.com` and `ghcr-io.registry.example.com` are two.
+  With a port, the folder's name has it too (`registry.example.com:8443`).
+- When the CA is replaced one day, run the same command again.
+- An expired certificate, or one made for another name, cannot be solved here: the registry needs a new one. Never use
+  Docker's `insecure-registries`: it switches the check off.
+
+**4. A login**, if the registry wants one. Use an account or token that may only read.
+
+- **Windows Server:** `update-windows -Registry` asks for the name and password.
+- **Linux:** `update.sh --registry` lets Docker ask in the terminal, or run `sudo docker login <host>` yourself.
+
+The password is not part of any command, log or `.env`. Docker keeps it in the machine in `/root/.docker/config.json`,
+which only root can read but which is **not encrypted**.
 
 ### Upgrading from a bundle
 

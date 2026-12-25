@@ -89,7 +89,7 @@ try {
     Start-Sleep -Seconds 3
     $code = Invoke-VmCommand -Address $machine.Address -KeyFile $machine.KeyFile -KnownHosts $machine.KnownHosts -AllowFail -Command (
         "sudo mkdir -p /mnt/sbom-debian && sudo mount -o ro /dev/sr0 /mnt/sbom-debian && " +
-        "sudo sh /mnt/sbom-debian/update-debian.sh /mnt/sbom-debian/debian; rc=`$?; sudo umount /mnt/sbom-debian; exit `$rc")
+        'sudo sh /mnt/sbom-debian/update-debian.sh /mnt/sbom-debian/debian; rc=$?; sudo umount /mnt/sbom-debian; exit $rc')
     if ($code -ne 0) { throw "Installing the updates failed (exit $code)." }
 
     # --- 3. restart ---------------------------------------------------------------------------
@@ -98,7 +98,7 @@ try {
     Start-VM -Name $SbomVmName
     if (-not (Wait-MachineHealthy -Machine $machine)) { throw "The platform does not answer after the restart." }
     $code = Invoke-VmCommand -Address $machine.Address -KeyFile $machine.KeyFile -KnownHosts $machine.KnownHosts -AllowFail -Command (
-        "echo `"    Debian `$(cat /etc/debian_version), kernel `$(uname -r)`"; test -z `"`$(sudo dpkg --audit)`"")
+        'echo "    Debian $(cat /etc/debian_version), kernel $(uname -r)"; test -z "$(sudo dpkg --audit)"')
     if ($code -ne 0) { throw "The machine answers, but its packages are not in order." }
     $ok = $true
 }
@@ -123,8 +123,7 @@ Write-Step "Putting the system disk from before back"
 if (-not (Stop-SbomMachine)) { Stop-VM -Name $SbomVmName -TurnOff -Force }
 Move-Item -Force $copy $systemDisk
 # Attached again by name, so Hyper-V gives the machine its rights to the file.
-Set-VMHardDiskDrive -VMName $SbomVmName -ControllerType $disk.ControllerType -ControllerNumber $disk.ControllerNumber `
-    -ControllerLocation $disk.ControllerLocation -Path $systemDisk
+Set-VMHardDiskDrive -VMName $SbomVmName -ControllerType $disk.ControllerType -ControllerNumber $disk.ControllerNumber -ControllerLocation $disk.ControllerLocation -Path $systemDisk
 Start-VM -Name $SbomVmName
 if (Wait-MachineHealthy -Machine $machine) {
     Write-Host "The updates were not installed. The platform runs as before, with all its data." -ForegroundColor Yellow

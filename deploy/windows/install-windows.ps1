@@ -271,7 +271,7 @@ if ($MigrateFrom) {
 # --- the disc: cloud-init settings, the bundle, the first-boot script -------------------------
 Write-Step "Writing the installation disc"
 $lf = New-Object Text.UTF8Encoding $false
-function Write-LfFile { param([string]$Path, [string]$Text) [IO.File]::WriteAllText($Path, $Text.Replace("`r`n", "`n"), $lf) }
+function Write-LfFile { param([string]$Path, [string]$Text) [IO.File]::WriteAllText($Path, $Text.Replace([string][char]13 + [char]10, [string][char]10), $lf) }
 
 # The bundle, without the Windows parts (the machine has no use for its own disk image).
 Get-ChildItem $bundle -File | ForEach-Object { Copy-Item $_.FullName (Join-Path $stage "bundle") }
@@ -281,14 +281,14 @@ foreach ($dir in @("linux", "ca")) {
 Get-ChildItem (Join-Path $stage "bundle") -File -Include *.cmd, *.ps1 -Recurse | Remove-Item
 
 $instance = "sbom-" + [guid]::NewGuid().ToString("N").Substring(0, 12)
-Write-LfFile (Join-Path $stage "meta-data") "instance-id: $instance`nlocal-hostname: sbom-platform`n"
+Write-LfFile (Join-Path $stage "meta-data") ((@("instance-id: $instance", "local-hostname: sbom-platform") -join [char]10) + [char]10)
 
 if ($useNat) {
     $dns = @(Get-DnsClientServerAddress -AddressFamily IPv4 |
         Where-Object { $_.ServerAddresses -and $_.InterfaceAlias -notlike "vEthernet*" -and $_.InterfaceAlias -notlike "Loopback*" } |
         ForEach-Object { $_.ServerAddresses } | Select-Object -Unique)
     if ($dns.Count -eq 0) { Stop-WithError "Could not find this server's DNS servers; the machine needs them to reach the update addresses." }
-    $dnsYaml = ($dns | ForEach-Object { "          - $_" }) -join "`n"
+    $dnsYaml = ($dns | ForEach-Object { "          - $_" }) -join [char]10
     Write-LfFile (Join-Path $stage "network-config") @"
 version: 2
 ethernets:
@@ -307,7 +307,7 @@ $dnsYaml
 "@
 }
 else {
-    Write-LfFile (Join-Path $stage "network-config") "version: 2`nethernets:`n  eth0:`n    match:`n      driver: hv_netvsc`n    set-name: eth0`n    dhcp4: true`n"
+    Write-LfFile (Join-Path $stage "network-config") ((@("version: 2", "ethernets:", "  eth0:", "    match:", "      driver: hv_netvsc", "    set-name: eth0", "    dhcp4: true") -join [char]10) + [char]10)
 }
 
 Write-LfFile (Join-Path $stage "user-data") @"
@@ -381,8 +381,8 @@ Resize-VHD -Path $osDisk -SizeBytes 30GB
 if (-not (Test-Path $dataDisk)) { New-VHD -Path $dataDisk -SizeBytes ([int64]$DataDiskGB * 1GB) -Dynamic | Out-Null }
 
 New-VM -Name $SbomVmName -Generation 2 -MemoryStartupBytes ([int64]$MemoryGB * 1GB) -VHDPath $osDisk -SwitchName $switch -Path $vmDir | Out-Null
-Set-VM -Name $SbomVmName -StaticMemory -ProcessorCount $Cpu -AutomaticStartAction Start -AutomaticStartDelay 0 `
-    -AutomaticStopAction ShutDown -CheckpointType Disabled -Notes "SBOM Platform. Managed by install-windows.ps1 / upgrade-windows.ps1 in $InstallRoot."
+Set-VM -Name $SbomVmName -StaticMemory -ProcessorCount $Cpu -AutomaticStartAction Start -AutomaticStartDelay 0
+Set-VM -Name $SbomVmName -AutomaticStopAction ShutDown -CheckpointType Disabled -Notes "SBOM Platform. Managed by install-windows.ps1 / upgrade-windows.ps1 in $InstallRoot."
 Set-VMFirmware -VMName $SbomVmName -SecureBootTemplate MicrosoftUEFICertificateAuthority
 Add-VMHardDiskDrive -VMName $SbomVmName -Path $dataDisk
 Add-VMDvdDrive -VMName $SbomVmName -Path $iso
@@ -463,7 +463,7 @@ if (-not $MigrateFrom) {
     $previous = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     $text = & ssh.exe -i $keyFile -o BatchMode=yes -o "UserKnownHostsFile=$knownHosts" "sbomadmin@$address" "sudo cat /opt/sbom-platform/CREDENTIALS.txt" 2>$null
     $ErrorActionPreference = $previous
-    if ($text) { ($text -join "`r`n").Replace("http://localhost:8080", $(if ($PublicUrl) { $PublicUrl } else { $inner })) | Out-File $credentials -Encoding ascii }
+    if ($text) { ($text -join ([string][char]13 + [char]10)).Replace("http://localhost:8080", $(if ($PublicUrl) { $PublicUrl } else { $inner })) | Out-File $credentials -Encoding ascii }
 }
 
 Write-Host ""

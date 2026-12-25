@@ -24,6 +24,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 BUNDLE="$(cd "$HERE/.." && pwd)"
 TARGET="${SBOM_HOME:-/opt/sbom-platform}"
 . "$HERE/common.sh"
+. "$HERE/registry.sh"
 
 [ "$(id -u)" -eq 0 ] || die "Run as root: sudo sh $0"
 [ -f "$TARGET/.env" ] || die "No installation in $TARGET. Use linux/install.sh for a first install."
@@ -83,7 +84,7 @@ if [ -f "$BUNDLE/images.tar" ]; then
 fi
 rm -rf "$TARGET/.previous"
 install -d -m 0750 "$TARGET/.previous"
-files="docker-compose.yml start.sh images.env images.txt README.md backup.sh restore.sh update.sh common.sh move-database.sh remove-old-database.sh .env"
+files="docker-compose.yml start.sh images.env images.txt README.md backup.sh restore.sh update.sh common.sh registry.sh move-database.sh remove-old-database.sh .env"
 for f in $files; do
   [ -f "$TARGET/$f" ] && cp -p "$TARGET/$f" "$TARGET/.previous/$f"
 done

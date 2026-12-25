@@ -18,15 +18,7 @@ registry_of() { r="$(env_value "$1" SBOM_REGISTRY)"; r="${r%/}"; printf '%s' "${
 
 is_version() { printf '%s' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; }
 
-pull_image() {
-  tries=1
-  until docker pull "$1"; do
-    [ "$tries" -lt 3 ] || die "Could not download $1. Nothing was changed.
-This machine needs HTTPS (443) to the registry: ghcr.io and pkg-containers.githubusercontent.com, or the
-one in SBOM_REGISTRY. Docker does not read the proxy in .env: README.md, 'Updating from the registry'."
-    tries=$((tries + 1)); sleep 5
-  done
-}
+# pull_image is in registry.sh, with the messages for a download that fails.
 
 # Downloads the images a release names in registry.txt, and gives them the names they have in a
 # bundle. Changes nothing that runs.
@@ -120,6 +112,7 @@ install_platform_files() {
   install -m 0755 "$src/linux/restore.sh" "$dst/restore.sh"
   install -m 0755 "$src/linux/update.sh" "$dst/update.sh"
   install -m 0644 "$src/linux/common.sh" "$dst/common.sh"
+  install -m 0644 "$src/linux/registry.sh" "$dst/registry.sh"
   # An override written by an administrator (extra ports, a reverse proxy) is theirs: kept.
   return 0
 }

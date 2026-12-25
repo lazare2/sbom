@@ -2,6 +2,21 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Not released yet
+
+**Updates through a registry of your own** (Artifactory, Nexus, Harbor), for servers that may not reach `ghcr.io`. See
+[From a registry of your own](deploy/README.md#from-a-registry-of-your-own).
+
+- `update-windows -Registry <host>/<path>` and `update.sh --registry <host>/<path>` set it once, for all later updates. The
+  address is tried first; if it does not work, everything stays as it was.
+- When the machine does not trust the registry's certificate and Windows does, `update-windows` shows the CA and saves it
+  after a yes. On Linux, `--registry-ca <file>`. The file is checked before it replaces another.
+- A login is asked for when the registry wants one. The password is in no command, log or `.env`.
+- A failed download now says what is wrong: name not found, not reachable, certificate not trusted, login needed, or path
+  not found, with the other form of the address (repository name in the path or in front of the host).
+- The first update of a 0.15.0 installation on Windows Server now uses `SBOM_REGISTRY` too. It always went to `ghcr.io`.
+- The blocks to paste have no backticks any more, which copying can lose. The build refuses them.
+
 ## 0.16.0 - 2026-12-25
 
 **After upgrading, the number of Critical vulnerabilities may rise.** Nothing new was found: some findings

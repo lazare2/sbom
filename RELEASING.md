@@ -42,9 +42,8 @@ Pushing the tag `vX.Y.Z` starts `.github/workflows/images.yml`: it tests, builds
 - **A version is published once.** After a mistake, release the next number.
 - A critical or high finding with a fix stops it. If the owner decides to release anyway (see step 6), run the workflow by
   hand on the tag with *allow_findings*.
-- **Only the first time:** GitHub makes new packages private. Set `release`, `api`, `web` and `postgres` to public, once each
-  (the package's page, Package settings, Change visibility). This cannot be undone. Then `docker logout ghcr.io` and
-  pull one, to see what a server sees.
+- The four packages are public (they were from the start, 0.16.0). To see what a server sees: `docker logout ghcr.io` and
+  pull one.
 - Servers download only layers they do not have. That works because `packages/api/Dockerfile` puts what changes least first and
   the build uses fixed timestamps. A new Node, scanner or PostgreSQL version makes that one update bigger.
 

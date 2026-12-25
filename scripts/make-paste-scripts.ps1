@@ -58,6 +58,14 @@ function Convert-Body($ast, [string]$Name) {
         if ($d.Extent.Text -notmatch 'common\.ps1') { throw "$Name dot-sources something other than common.ps1: $($d.Extent.Text)" }
         [void]$edits.Add(@($d.Extent.StartOffset, $d.Extent.EndOffset, "# (common.ps1 is pasted above)"))
     }
+    # A Linux script that is sent into the machine: its lines are put in, so no bundle is needed.
+    $sent = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$registryScript' }, $true))
+    foreach ($s in $sent) {
+        $shell = @(Get-Content -LiteralPath (Join-Path (Split-Path (Resolve-Path $WindowsDir).Path -Parent) "linux/registry.sh"))
+        $list = @($shell | ForEach-Object { "    '" + $_.Replace("'", "''") + "'" }) -join ",`n"
+        [void]$edits.Add(@($s.Extent.StartOffset, $s.Extent.EndOffset, ('$registryScript = @(' + "`n" + $list + "`n)")))
+    }
+    $dots += $sent
     $inDot = { param($n) @($dots | Where-Object { $n.Extent.StartOffset -ge $_.Extent.StartOffset -and $n.Extent.EndOffset -le $_.Extent.EndOffset }).Count -gt 0 }
 
     foreach ($v in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq "PSScriptRoot" }, $true)) {
@@ -140,6 +148,9 @@ $body
     $check = $Lang::ParseInput($text, [ref]$tokens, [ref]$errors)
     if ($errors.Count -gt 0) { throw "The paste version of $name does not parse: $($errors[0].Message) (line $($errors[0].Extent.StartLineNumber))" }
     if ($check.FindAll({ param($n) $n -is [Management.Automation.Language.ExitStatementAst] }, $true).Count -gt 0) { throw "The paste version of $name still has exit." }
+    # Copying can lose a backtick or turn quotes curly, and the block then does something else.
+    # (Curly quotes are not ASCII, so they are already refused above.)
+    if ($text.Contains([string][char]96)) { throw "$name has a backtick (line $(($text.Substring(0, $text.IndexOf([char]96)) -split [char]10).Count)). Use [char]10, single quotes or splatting instead." }
     if ($text -match '\$PSScriptRoot') { throw "The paste version of $name still uses `$PSScriptRoot." }
 
     $out = Join-Path $OutDir "$name-paste.txt"

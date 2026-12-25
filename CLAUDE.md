@@ -19,6 +19,8 @@ which files to touch for common changes. Other documents, when needed:
   lock files (`modules/source` in the API), the vulnerabilities table by package with one shared next step
   (`shared/next-step.ts`), status "KEV without a fix", and updates from the image registry (`.github/workflows/images.yml`,
   `deploy/linux/update.sh`, `deploy/windows/update-windows.ps1`).
+- Not released yet: updates through a registry of your own (`deploy/linux/registry.sh`, `update-windows -Registry`,
+  `update.sh --registry`; both address forms, CA per host name, login).
 - 0.15.0 (2026-12-23): PostgreSQL 19 (`deploy/move-database.sh` copies and compares, called by the
   start scripts; the old database stays until `remove-old-database.sh`), Debian updates for the VM
   (`deploy/windows/update-debian.ps1`), one Vulnerabilities box and KEV wording everywhere.
@@ -155,6 +157,8 @@ known noise.
 - Never put passwords or tokens in files that are in git. `var/` and `.env` are ignored. Not even
   made-up ones in tests: GitHub's push protection refuses token-shaped text. Build fake tokens at run
   time (`["glpat", "..."].join("-")`).
+- The scripts in `deploy/windows` and `deploy/linux/registry.sh` are also shipped as blocks to paste: no backticks, plain
+  ASCII (a test checks it), and nothing long inside an ssh command (`Invoke-VmScript` sends it as input).
 - Database changes must keep existing data: servers upgrade in place.
 - No backticks in comments inside `` sql`...` ``. `.ps1` files with non-ASCII text need a UTF-8 BOM.
 - The working copy has Windows line endings: edit with tools that keep them.

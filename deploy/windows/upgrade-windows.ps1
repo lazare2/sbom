@@ -45,7 +45,8 @@ $newVersion = ((Get-Content (Join-Path $bundle "images.env")) -match '^APP_VERSI
 $inner = "http://$($address):8080"
 # After an upgrade that was cut off in the middle of copying the database the platform does not
 # answer, on purpose. upgrade.sh puts the previous version back and begins again.
-$cutOff = @(Get-VmOutput -Machine $machine -Command "sudo sh -c 'v=/srv/sbom/docker/volumes/sbom-platform_db; grep -q postgres:19 /opt/sbom-platform/docker-compose.yml && test -f `$v-data/_data/PG_VERSION && test ! -f `${v}19-data/_data/moved-from-16 && echo cut-off'") -contains "cut-off"
+$cutOff = @(Get-VmOutput -Machine $machine -Command ('sudo sh -c ''v=/srv/sbom/docker/volumes/sbom-platform_db; grep -q postgres:19 /opt/sbom-platform/docker-compose.yml && ' +
+    'test -f $v-data/_data/PG_VERSION && test ! -f ${v}19-data/_data/moved-from-16 && echo cut-off''')) -contains "cut-off"
 if ($cutOff) { Write-Note "An earlier upgrade was cut off. It starts again from the previous version; the old database is whole." }
 elseif (-not (Wait-PlatformHealthy -Url $inner -Minutes 10)) {
     Stop-WithError "The platform at $inner does not answer now. Fix that before upgrading (Hyper-V Manager, or ssh in)."
@@ -53,7 +54,7 @@ elseif (-not (Wait-PlatformHealthy -Url $inner -Minutes 10)) {
 # What the upgrade writes at most: its disc, the new images unpacked, a backup, and - from a
 # version before 0.15.0 - a second database beside the old one.
 $volumes = "/srv/sbom/docker/volumes/sbom-platform_"
-$sizes = @(Get-VmOutput -Machine $machine -Command "for v in db-data db19-data sbom-blobs; do sudo du -sk $volumes`$v 2>/dev/null | cut -f1 | grep . || echo 0; done" |
+$sizes = @(Get-VmOutput -Machine $machine -Command ('for v in db-data db19-data sbom-blobs; do sudo du -sk ' + $volumes + '$v 2>/dev/null | cut -f1 | grep . || echo 0; done') |
     Where-Object { $_ -match '^\d+$' } | ForEach-Object { [double]$_ * 1KB })
 if ($sizes.Count -ne 3) { Stop-WithError "The size of the database could not be read. Nothing was changed." }
 $moves = $sizes[0] -gt 100KB -and ($cutOff -or $sizes[1] -le 100KB)
@@ -85,7 +86,7 @@ try {
     Start-Sleep -Seconds 3
     $code = Invoke-VmCommand -Address $address -KeyFile $keyFile -KnownHosts $knownHosts -AllowFail -Command (
         "sudo mkdir -p /mnt/sbom-upgrade && sudo mount -o ro /dev/sr0 /mnt/sbom-upgrade && " +
-        "sudo sh /mnt/sbom-upgrade/linux/upgrade.sh; rc=`$?; sudo umount /mnt/sbom-upgrade; exit `$rc")
+        'sudo sh /mnt/sbom-upgrade/linux/upgrade.sh; rc=$?; sudo umount /mnt/sbom-upgrade; exit $rc')
 }
 finally {
     Set-VMDvdDrive -VMName $SbomVmName -ControllerNumber $dvd.ControllerNumber -ControllerLocation $dvd.ControllerLocation -Path $null
