@@ -22,6 +22,7 @@ export * from "./schemas/export.js";
 export * from "./schemas/vex.js";
 export * from "./schemas/project-access.js";
 export * from "./schemas/oidc.js";
+export * from "./schemas/database.js";
 export * from "./schemas/directory.js";
 export * from "./schemas/repositories.js";
 export * from "./schemas/source.js";

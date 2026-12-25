@@ -39,6 +39,13 @@ const envSchema = z
     DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
 
+    /**
+     * Folder that says which database is in use, when it is not the one in DATABASE_URL
+     * (db/connection-file.ts). Set by the server image; a mounted volume. Unset in development,
+     * where the database cannot be moved.
+     */
+    PLATFORM_CONFIG_DIR: z.string().trim().optional().or(z.literal("").transform(() => undefined)),
+
     SESSION_SECRET: z.string().min(32, "SESSION_SECRET must be at least 32 characters"),
 
     /**

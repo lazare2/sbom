@@ -40,6 +40,7 @@
     "nodemailer": "^11.1.0",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
+    "pg-copy-streams": "^7.0.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
@@ -47,6 +48,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.23.1",
+    "@types/pg-copy-streams": "^1.2.5",
     "drizzle-kit": "^0.31.11",
     "pdfjs-dist": "^6.5.438",
     "tsx": "^4.23.16",

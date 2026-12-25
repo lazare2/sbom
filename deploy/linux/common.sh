@@ -111,6 +111,7 @@ install_platform_files() {
   install -m 0755 "$src/linux/backup.sh" "$dst/backup.sh"
   install -m 0755 "$src/linux/restore.sh" "$dst/restore.sh"
   install -m 0755 "$src/linux/update.sh" "$dst/update.sh"
+  install -m 0755 "$src/linux/database.sh" "$dst/database.sh"
   install -m 0644 "$src/linux/common.sh" "$dst/common.sh"
   install -m 0644 "$src/linux/registry.sh" "$dst/registry.sh"
   # An override written by an administrator (extra ports, a reverse proxy) is theirs: kept.
@@ -126,16 +127,100 @@ install_units() {
   systemctl daemon-reload
 }
 
-# Waits until the platform answers on its health endpoint (or the API container is healthy).
+# --- database --------------------------------------------------------------
+# The database is the one in the db container, or one on another server (Admin > Database). The
+# tools of the db container reach both. Run these in the installation's folder.
+
+# Finds out which one is in use. Sets DB_REMOTE to 1 or 0, and the PG* variables for db_run.
+db_find() {
+  DB_REMOTE=0; DB_ID=""
+  unset PGHOST PGPORT PGSSLMODE PGSSLROOTCERT PGPASSWORD || true
+  PGUSER=sbom; PGDATABASE=sbom
+  # An image from before this existed has no such file: the database is here.
+  found="$(docker compose run --rm --no-deps -T api sh -c \
+    'if [ -s /data/platform/database.json ]; then exec node dist/db/database-cli.js env; fi' </dev/null)" \
+    || die "The database connection could not be read: sudo sh $(pwd)/database.sh status"
+  if [ -n "$found" ]; then
+    printf '%s\n' "$found" | tail -n 1 | grep -q '^END=' || die "The database connection arrived incomplete. Nothing was changed. Try again."
+    DB_REMOTE=1
+    db_value() { printf '%s\n' "$found" | sed -n "s/^$1=//p" | tr -d '\r' | base64 -d; }
+    PGHOST="$(db_value PGHOST)"; PGPORT="$(db_value PGPORT)"; PGDATABASE="$(db_value PGDATABASE)"
+    PGUSER="$(db_value PGUSER)"; PGPASSWORD="$(db_value PGPASSWORD)"; DB_ID="$(db_value DATABASE_ID)"
+    PGSSLMODE=verify-full; PGSSLROOTCERT=/tmp/sbom-db-ca.pem
+    export PGHOST PGPORT PGPASSWORD PGSSLMODE PGSSLROOTCERT
+    db_value CA | docker compose exec -T db sh -c "cat > $PGSSLROOTCERT"
+  fi
+  export PGUSER PGDATABASE
+}
+
+# Runs a PostgreSQL tool in the db container, on the database in use. The password goes through the
+# environment, never through a command line that other users of the machine can read.
+db_run() {
+  if [ "$DB_REMOTE" -eq 1 ]; then
+    docker compose exec -T -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGPASSWORD -e PGSSLMODE -e PGSSLROOTCERT db "$@"
+  else
+    docker compose exec -T -e PGUSER -e PGDATABASE db "$@"
+  fi
+}
+
+# Replaces everything in the database in use with a dump. On another server the platform may not
+# create a database, so there it empties the one it has, and all of it is one transaction.
+db_restore() {
+  docker compose cp "$1" db:/tmp/restore.dump >/dev/null 2>&1 || die "The backup could not be read: $1"
+  if [ "$DB_REMOTE" -eq 0 ]; then
+    db_run dropdb --if-exists --force --maintenance-db=postgres sbom
+    db_run createdb --maintenance-db=postgres -O sbom sbom
+    db_run pg_restore -d sbom --no-owner --role=sbom /tmp/restore.dump
+  else
+    db_run sh -s -- "$DB_ID" <<'RESTORE'
+set -eu
+set -o pipefail
+cd /tmp
+trap 'rm -f restore.list restore.sql' EXIT
+# The extensions belong to the database's administrators, and are there already.
+pg_restore -l restore.dump | grep -vE ' (EXTENSION|COMMENT) - ' > restore.list
+{
+  cat <<'SQL'
+SET client_min_messages = warning;
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT c.oid::regclass AS name, c.relkind AS kind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname IN ('public', 'drizzle') AND c.relkind IN ('r', 'p', 'v', 'm')
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+  LOOP
+    EXECUTE format('DROP %s IF EXISTS %s CASCADE', CASE r.kind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END, r.name);
+  END LOOP;
+  FOR r IN SELECT t.oid::regtype AS name FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+           WHERE n.nspname IN ('public', 'drizzle') AND t.typtype IN ('e', 'd')
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e')
+  LOOP
+    EXECUTE format('DROP TYPE IF EXISTS %s CASCADE', r.name);
+  END LOOP;
+END $$;
+DROP SCHEMA IF EXISTS drizzle CASCADE;
+SQL
+  # A setting that only newer servers know stands among the first lines.
+  pg_restore --no-owner --no-privileges -L restore.list -f - restore.dump | sed '1,60{/^SET transaction_timeout/d;}'
+  # The dump may be older than the move, or from another installation: this is still the platform's database.
+  printf "INSERT INTO public.setting (key, value) VALUES ('platform.database_id', to_jsonb('%s'::text)) ON CONFLICT (key) DO UPDATE SET value = excluded.value;\n" "$1"
+} > restore.sql
+psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f restore.sql >/dev/null
+RESTORE
+  fi
+  docker compose exec -T db rm -f /tmp/restore.dump
+}
+
+# Waits until the platform answers, and has its database (or the API container is healthy).
 wait_healthy() {
   dir="$1"; port="$(env_value "$dir/.env" SBOM_PORT)"; [ -n "$port" ] || port=8080
   # Ten minutes by the clock: a request to a platform that is down can itself take seconds.
   until_time=$(($(date +%s) + 600))
   while [ "$(date +%s)" -lt "$until_time" ]; do
     if command -v curl >/dev/null 2>&1; then
-      curl -fsS -m 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return 0
+      curl -fsS -m 3 "http://127.0.0.1:$port/health/ready" >/dev/null 2>&1 && return 0
     elif command -v wget >/dev/null 2>&1; then
-      wget -q -T 3 -O /dev/null "http://127.0.0.1:$port/health" 2>/dev/null && return 0
+      wget -q -T 3 -O /dev/null "http://127.0.0.1:$port/health/ready" 2>/dev/null && return 0
     else
       [ "$(cd "$dir" && docker compose ps --format '{{.Health}}' api 2>/dev/null)" = "healthy" ] && return 0
     fi

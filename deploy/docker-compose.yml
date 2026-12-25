@@ -108,6 +108,8 @@ services:
     #
     # The offline bundle loads its images under these same tags, which is what lets
     # one compose file serve both paths.
+    # Cleans up after processes the scanners leave behind.
+    init: true
     image: ${SBOM_IMAGE_API:?SBOM_IMAGE_API is not set - run start.ps1 or start.sh, which set it from images.env}
     restart: unless-stopped
     logging: *logging
@@ -188,6 +190,8 @@ services:
       # Trivy's database is ~1.7 GB; OSV's archives are a few hundred MB per ecosystem.
       - trivy-db:/data/trivy-db
       - osv-db:/data/osv-db
+      # Which database is in use, when it is on another server (Admin > Database). In the backup.
+      - platform-config:/data/platform
       # Read-only mount for a corporate / private CA, for GRYPE_DB_CA_CERT.
       #
       # A TLS-inspecting proxy re-signs every connection with its own authority, and grype
@@ -217,6 +221,7 @@ services:
       - "${SBOM_PORT:-8080}:80"
 
 volumes:
+  platform-config:
   db19-data:
   # PostgreSQL 16, before 0.15.0. Kept until remove-old-database.sh.
   db-data:

@@ -14,6 +14,7 @@ import { AdminProjectInstancesService } from "./modules/admin/project-instances.
 import { AdminUsersService } from "./modules/admin/users.service.js";
 import { AttributeDefinitionsService } from "./modules/admin/attribute-definitions.service.js";
 import { AuditService } from "./modules/admin/audit.service.js";
+import { DatabaseService } from "./modules/database/database.service.js";
 import { ApiErrorService } from "./modules/admin/api-error.service.js";
 import { AnalyticsService } from "./modules/analytics/analytics.service.js";
 import { ProjectInstancesService } from "./modules/projects/project-instances.service.js";
@@ -157,6 +158,8 @@ export interface AppContext {
   maliciousWorker: MaliciousWorker;
   // Write side. Every one of these is reachable only through `requireAdmin`.
   audit: AuditService;
+  /** Where the data is kept, and moving it to another server. */
+  database: DatabaseService;
   /**
    * The record of failed requests. Written from the error handler rather than from a route,
    * which is why it is constructed early and depends on nothing but the database.
@@ -238,6 +241,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
 
   // Needs only the pool, and the sign-in path records the accounts it provisions through it.
   const audit = new AuditService({ db });
+  const database = new DatabaseService({ db, config, audit });
 
   // Every sign-in attempt, for Admin > Users > Sign-ins.
   const signInLog = new SignInLogService({ db, logger });
@@ -427,6 +431,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     maliciousWorker,
     exports,
     audit,
+    database,
     apiErrors,
     adminUsers,
     adminProjects,

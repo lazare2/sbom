@@ -67,6 +67,7 @@ The full schema is `packages/api/src/db/schema.ts`; migrations are in `packages/
 | `config.ts` | The only place environment variables are read |
 | `context.ts` | Builds every service and connects them. Reached as `ctx` |
 | `app.ts` | Security, hooks and routes |
+| `start.ts` | What the server image runs: waits for the database, migrates, seeds, runs `server.ts` as a child process and starts it again when asked (exit code 75). Answers for the platform while the server is not running, and carries out a move of the database (`db/database-move.ts`) |
 | `server.ts` | Starts the server and the background jobs |
 | `modules/<name>` | One folder per subject: routes, services, SQL |
 | `modules/platform` | The module frame (next section) |

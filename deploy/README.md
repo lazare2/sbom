@@ -121,6 +121,7 @@ sudo sh ./linux/install.sh            # or: --port 9000
 | Back up now | `sudo /opt/sbom-platform/backup.sh` |
 | Restore a backup | `sudo sh /opt/sbom-platform/restore.sh /var/backups/sbom-platform/<folder>` |
 | Delete the old database after the move to 0.15.0 | `sudo sh /opt/sbom-platform/remove-old-database.sh` - see [The old database](#the-old-database) |
+| The database on another server: what is wrong, correct it | `sudo sh /opt/sbom-platform/database.sh status` - see [A database on another server](#a-database-on-another-server) |
 | Remove the service | `sudo sh ./linux/uninstall.sh` - keeps all data |
 
 ## Option 4 - Windows Server, in Hyper-V
@@ -629,15 +630,63 @@ The **History** tab shows every message and, for a failed one, what the mail ser
 
 ---
 
+## A database on another server
+
+The platform comes with its own PostgreSQL, and needs nothing else. An organization with a database team can keep the data
+on its own PostgreSQL server instead: **Admin > System > Database > On another server**. For installations as a service
+(Options 3 and 4). SBOM files and the scanners' databases stay on the platform's machine.
+
+**What to ask the database team for** (the page has this as text to copy):
+
+- An empty PostgreSQL database, version 16 to 19, encoding UTF8, for example `sbom`
+- A user that owns it, without administrator rights
+- The extensions `pg_trgm` and `pgcrypto`. They are part of PostgreSQL's "contrib" package; when it is installed, the move
+  adds them itself
+- Encrypted connections (TLS), and the CA certificate that signed the server's certificate. The platform never connects
+  without encryption
+- Access from the platform's machine to port 5432. On Windows Server the connection comes from the virtual machine; through
+  Hyper-V's NAT, the database server sees the address of the Windows server
+- At least 10 connections for this user, more while a backup runs
+- Regular backups
+
+A server close by on the network matters: a page asks the database many things, so 20 ms per question becomes seconds.
+
+**Moving.** Fill in the form, **Test connection**, then **Move the data**. Plan it: nobody can use the platform meanwhile, and
+uploads are refused with "try again". In a test, 350 MB took about half a minute between two databases on one machine; a
+network between them makes it slower. The machine that is left behind keeps its database until you delete it on the same page. To go back,
+choose **On this server**: everything is copied back, including what was added since.
+
+**When the platform cannot reach the database**, every page says so and it keeps trying. On the platform's machine:
+
+```sh
+sudo sh /opt/sbom-platform/database.sh status         # what is wrong
+sudo sh /opt/sbom-platform/database.sh change         # another address, password or certificate
+sudo sh /opt/sbom-platform/database.sh use-previous   # the other server is lost for good: go on with the old
+                                                      # database here, WITHOUT what was added since the move
+```
+
+A new password: save it on the page before the old one stops working, or use `database.sh change` afterwards.
+
+**Backups.** The database team makes the backups of its server. `backup.sh` still saves its own copy every night and before
+every update, and `restore.sh` restores to the database in use. A restore on another server is one step: it gets all of the backup or stays
+as it was.
+
+**An older version of the platform** (before this feature) does not know about the other server. It refuses to start, because the old
+database here has another name after a move. Move the data back before installing one.
+
+---
+
 ## Backups
 
-Two Docker volumes hold everything:
+`backup.sh` (Options 3 and 4) does all of this every night, also when the database is on another server. By hand, two Docker
+volumes hold everything:
 
 | Volume | Contents | Back up |
 |---|---|---|
 | `sbom-platform_db19-data` | Projects, scans, components, users, audit trail | **yes** |
 | `sbom-platform_db-data` | The PostgreSQL 16 database of versions before 0.15.0, no longer used | no |
 | `sbom-platform_sbom-blobs` | The original CycloneDX files, gzipped | **yes** |
+| `sbom-platform_platform-config` | Which database is in use, when it is [on another server](#a-database-on-another-server) | with `.env` |
 | `sbom-platform_grype-db` | Grype's vulnerability database | no - reproducible, and stale within a day |
 | `sbom-platform_trivy-db` | Trivy's vulnerability database | no - re-downloaded from `mirror.gcr.io` |
 | `sbom-platform_osv-db` | OSV.dev's per-ecosystem databases | no - re-downloaded from `osv-vulnerabilities.storage.googleapis.com` |

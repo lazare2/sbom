@@ -69,7 +69,10 @@ fi
 # --- 2. backup -------------------------------------------------------------
 step "Stopping the web and API containers"
 docker compose stop web api
-sh "$BUNDLE/linux/backup.sh" --dir "$TARGET" --keep 30
+if ! sh "$BUNDLE/linux/backup.sh" --dir "$TARGET" --keep 30; then
+  docker compose up -d
+  die "No backup, so no upgrade. Nothing was changed; ${old_version:-the installed version} is starting again."
+fi
 backup="$(ls -1d "$(backup_dir)"/[0-9]*-[0-9]* | sort | tail -n 1)"
 
 # The version that is running now decides: on PostgreSQL 16 its database is the current one,
@@ -84,7 +87,7 @@ if [ -f "$BUNDLE/images.tar" ]; then
 fi
 rm -rf "$TARGET/.previous"
 install -d -m 0750 "$TARGET/.previous"
-files="docker-compose.yml start.sh images.env images.txt README.md backup.sh restore.sh update.sh common.sh registry.sh move-database.sh remove-old-database.sh .env"
+files="docker-compose.yml start.sh images.env images.txt README.md backup.sh restore.sh update.sh database.sh common.sh registry.sh move-database.sh remove-old-database.sh .env"
 for f in $files; do
   [ -f "$TARGET/$f" ] && cp -p "$TARGET/$f" "$TARGET/.previous/$f"
 done
@@ -116,17 +119,14 @@ for f in $files; do
   [ -f "$TARGET/.previous/$f" ] && cp -p "$TARGET/.previous/$f" "$TARGET/$f"
 done
 docker compose up -d db
-i=0; until docker compose exec -T db pg_isready -U sbom -d sbom >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -gt 60 ] && die "The database did not come back. Backup: $backup"; sleep 2; done
+i=0; until docker compose exec -T db pg_isready -U sbom -d postgres >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -gt 60 ] && die "The database did not come back. Backup: $backup"; sleep 2; done
 if [ "$from16" -eq 1 ]; then
   # The new version never worked on this database, only on its copy: nothing to restore. The
   # copy goes, so that the next attempt starts from the data as it is then.
   docker volume rm "${project}_db19-data" >/dev/null 2>&1 || true
 else
-  docker compose cp "$backup/sbom.dump" db:/tmp/restore.dump >/dev/null
-  docker compose exec -T db dropdb -U sbom --force sbom
-  docker compose exec -T db createdb -U sbom -O sbom sbom
-  docker compose exec -T db pg_restore -U sbom -d sbom /tmp/restore.dump
-  docker compose exec -T db rm -f /tmp/restore.dump
+  db_find
+  db_restore "$backup/sbom.dump"
 fi
 # After a failed copy the new version never started, so the SBOM files are untouched too.
 if [ "$started" -ne 3 ]; then

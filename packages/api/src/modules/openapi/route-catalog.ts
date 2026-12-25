@@ -17,6 +17,9 @@ import {
   createSquadSchema,
   createSuppressionSchema,
   createUserRequestSchema,
+  databaseConnectionSchema,
+  databaseMoveSchema,
+  databaseTestSchema,
   loginRequestSchema,
   mergeProjectRequestSchema,
   oidcConnectionInputSchema,
@@ -1149,6 +1152,39 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Admin: platform",
     auth: "admin",
     body: updatePlatformSettingsSchema,
+  },
+  "GET /api/v1/admin/database": {
+    summary: "Where the platform keeps its data, how the last move ended, and previous databases on this server. Never the password.",
+    tag: "Admin: platform",
+    auth: "admin",
+  },
+  "POST /api/v1/admin/database/test": {
+    summary: "Tests a PostgreSQL database on another server. Changes nothing.",
+    tag: "Admin: platform",
+    auth: "admin",
+    body: databaseTestSchema,
+    notes: "Without a connection, tests the one in use. The answer is 200 also when a check fails: see `ok` and `checks`.",
+  },
+  "PUT /api/v1/admin/database/connection": {
+    summary: "Another address, password or certificate for the database in use, when it is on another server.",
+    tag: "Admin: platform",
+    auth: "admin",
+    body: databaseConnectionSchema,
+    notes: "Tested first, and saved only when every check passes. Then the platform restarts, which takes some seconds.",
+  },
+  "POST /api/v1/admin/database/move": {
+    summary: "Moves all data to a database on another server, or back.",
+    tag: "Admin: platform",
+    auth: "admin",
+    body: databaseMoveSchema,
+    notes:
+      "Answers 202 and starts at once. Until it ends every address answers 503 with the code database_moving and the " +
+      "progress. `stopToken` stops it: POST /api/v1/database-move/stop with { token }.",
+  },
+  "DELETE /api/v1/admin/database/previous/:name": {
+    summary: "Deletes a previous database that a move left on this server.",
+    tag: "Admin: platform",
+    auth: "admin",
   },
   "GET /api/v1/admin/audit-log": {
     summary: "The append-only record of admin writes, filterable by actor, action and target.",

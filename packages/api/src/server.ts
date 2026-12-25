@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { getConfig } from "./config.js";
 import { closeDb } from "./db/client.js";
+import { onRestartRequested, RESTART_EXIT_CODE } from "./restart.js";
 import { runModuleStartupChecks, startModuleJobs, stopModuleJobs } from "./modules/platform/lifecycle.js";
 
 /** Expired sessions are swept hourly. */
@@ -45,7 +46,7 @@ async function main(): Promise<void> {
 
   // --- graceful shutdown ---------------------------------------------------
   let shuttingDown = false;
-  const shutdown = async (signal: string): Promise<void> => {
+  const shutdown = async (signal: string, exitCode = 0): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
     app.log.info({ signal }, "shutting down");
@@ -59,15 +60,24 @@ async function main(): Promise<void> {
       // away - a half-committed scan would be worse than a slow shutdown.
       await app.close();
       await closeDb();
-      process.exit(0);
+      process.exit(exitCode);
     } catch (err) {
       app.log.error({ err }, "error during shutdown");
-      process.exit(1);
+      process.exit(exitCode || 1);
     }
   };
 
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => void shutdown(signal));
+  }
+
+  // start.ts starts the server again, after a move of the database or a changed connection.
+  if (process.env.SBOM_SUPERVISED === "1") {
+    onRestartRequested(() => {
+      // A long scan must not hold the restart up: its work is done again afterwards.
+      setTimeout(() => process.exit(RESTART_EXIT_CODE), 30_000).unref();
+      void shutdown("restart", RESTART_EXIT_CODE);
+    });
   }
 
   process.on("unhandledRejection", (reason) => {

@@ -2,6 +2,7 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import * as schema from "./schema.js";
 import { getConfig, type Config } from "../config.js";
+import { activeClientConfig, NOTICE_LOST_CLIENT, readActive } from "./connection-file.js";
 
 export type Database = NodePgDatabase<typeof schema>;
 
@@ -24,9 +25,9 @@ let db: Database | undefined;
  * end up connecting somewhere else because the module reached for
  * `process.env` on its own.
  */
-export function createPool(config: Config): pg.Pool {
+export function createPool(config: Config, connection: pg.ClientConfig = { connectionString: config.DATABASE_URL }): pg.Pool {
   return new pg.Pool({
-    connectionString: config.DATABASE_URL,
+    ...connection,
     max: config.DATABASE_POOL_MAX,
     // A long-running ingest transaction is normal; an idle client holding a
     // connection for ten minutes is not.
@@ -43,7 +44,10 @@ export function createDb(config: Config): Database {
 /** Process-wide pool, created on first access. Used by the server and CLI scripts. */
 export function getPool(config?: Config): pg.Pool {
   if (!pool) {
-    pool = createPool(config ?? getConfig());
+    // The database in use: the one installed with the platform, or one on another server.
+    const active = config ?? getConfig();
+    pool = createPool(active, activeClientConfig(active));
+    if (readActive(active)) pool.on("connect", (client) => void client.query(NOTICE_LOST_CLIENT).catch(() => undefined));
     pool.on("error", (err) => {
       // An idle client erroring out must not take the process down.
       console.error("[db] idle client error", err);

@@ -9,6 +9,7 @@
 #   sbom.dump            pg_dump custom format, checked with pg_restore -l before it counts
 #   sbom-blobs.tar.gz    every stored SBOM file
 #   env.txt              the installation's .env (secrets - the folder is root-only)
+#   database.json        the connection, when the database is on another server (password encrypted)
 #
 # The platform keeps running. Only backups this script made are removed when over --keep.
 
@@ -35,11 +36,13 @@ dest="$dest_root/$stamp"
 install -d -m 0700 "$dest_root" "$dest"
 
 step "Backing up to $dest"
-docker compose exec -T db pg_dump -U sbom -Fc sbom -f /tmp/sbom-backup.dump
-docker compose cp db:/tmp/sbom-backup.dump "$dest/sbom.dump" >/dev/null
+db_find
+[ "$DB_REMOTE" -eq 0 ] || note "The database is on another server: $PGHOST"
+db_run pg_dump -Fc -f /tmp/sbom-backup.dump || { rm -rf "$dest"; die "The database could not be read. No backup was made."; }
+docker compose cp db:/tmp/sbom-backup.dump "$dest/sbom.dump" >/dev/null 2>&1 || die "The backup could not be saved in $dest. Is the disk full?"
 docker compose exec -T db rm -f /tmp/sbom-backup.dump
 # Read it back: a dump that cannot be listed is not a backup.
-docker compose cp "$dest/sbom.dump" db:/tmp/check.dump >/dev/null
+docker compose cp "$dest/sbom.dump" db:/tmp/check.dump >/dev/null 2>&1 || die "The backup could not be read back."
 entries="$(docker compose exec -T db pg_restore -l /tmp/check.dump | wc -l)"
 docker compose exec -T db rm -f /tmp/check.dump
 [ "$entries" -gt 10 ] || die "The database backup could not be read back ($entries entries)."
@@ -51,11 +54,17 @@ docker run --rm -v "${project}_sbom-blobs:/data:ro" -v "$dest:/backup" --entrypo
   "${pg_image:-postgres:19-alpine}" czf /backup/sbom-blobs.tar.gz -C /data .
 
 install -m 0600 .env "$dest/env.txt"
+if [ "$DB_REMOTE" -eq 1 ]; then
+  docker compose run --rm --no-deps -T api cat /data/platform/database.json </dev/null > "$dest/database.json"
+fi
 chmod 0600 "$dest"/*
 note "database $(du -h "$dest/sbom.dump" | cut -f1) ($entries entries), SBOM files $(du -h "$dest/sbom-blobs.tar.gz" | cut -f1)"
 
 # Retention: only folders named like this script names them.
 ls -1d "$dest_root"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9] 2>/dev/null \
   | sort -r | tail -n +"$((KEEP + 1))" | while IFS= read -r old; do rm -rf "$old"; note "removed old backup $(basename "$old")"; done
+
+# Shown under Admin > Database. Not while the platform is stopped for an upgrade.
+docker compose exec -T api sh -c 'date -u +%Y-%m-%dT%H:%M:%SZ > /data/platform/last-backup' >/dev/null 2>&1 || true
 
 ok "Backup complete: $dest"

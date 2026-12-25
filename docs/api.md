@@ -413,10 +413,12 @@ Do not edit this part by hand.
 
 | Address | What it does | Who |
 |---|---|---|
+| `DELETE /admin/database/previous/:name` | Deletes a previous database that a move left on this server. | administrators |
 | `DELETE /admin/errors` | Clear the error log. | administrators |
 | `DELETE /admin/ingest-tokens/:id` | Revoke a CI ingest token, or delete it. | administrators |
 | `GET /admin/audit-log` | The append-only record of admin writes, filterable by actor, action and target. | administrators |
 | `GET /admin/auth/oidc` | The single sign-on connection. Never the client secret. | administrators |
+| `GET /admin/database` | Where the platform keeps its data, how the last move ended, and previous databases on this server. Never the password. | administrators |
 | `GET /admin/errors` | Recent API failures, with the request shape but never its body. | administrators |
 | `GET /admin/errors/summary` | Failure counts grouped by route and status. | administrators |
 | `GET /admin/ingest-tokens` | CI ingest tokens, with their estate and last use. | administrators |
@@ -425,8 +427,11 @@ Do not edit this part by hand.
 | `PATCH /admin/ingest-tokens/:id` | Rename a pipeline token, or change its description or which environment it uploads to. | administrators |
 | `PATCH /admin/settings` | Change platform settings. | administrators |
 | `POST /admin/auth/oidc/test` | Probe the provider and report which of the failures happened. | administrators |
+| `POST /admin/database/move` | Moves all data to a database on another server, or back. | administrators |
+| `POST /admin/database/test` | Tests a PostgreSQL database on another server. Changes nothing. | administrators |
 | `POST /admin/ingest-tokens` | Make a pipeline token. The secret is returned once. | administrators |
 | `PUT /admin/auth/oidc` | Save the single sign-on connection. | administrators |
+| `PUT /admin/database/connection` | Another address, password or certificate for the database in use, when it is on another server. | administrators |
 | `PUT /admin/settings/attention` | Replace the needs-attention thresholds. Audited. | administrators |
 | `PUT /admin/settings/severities` | Choose which severities tables show as columns for everyone: critical-high (default) or all. Audited. | administrators |
 

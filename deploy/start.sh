@@ -264,9 +264,9 @@ step "Waiting for the application to become ready"
 # for the container's own health status rather than giving up on the check.
 probe() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS -m 3 "http://localhost:$EFFECTIVE_PORT/health" >/dev/null 2>&1
+    curl -fsS -m 3 "http://localhost:$EFFECTIVE_PORT/health/ready" >/dev/null 2>&1
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -T 3 -O /dev/null "http://localhost:$EFFECTIVE_PORT/health" 2>/dev/null
+    wget -q -T 3 -O /dev/null "http://localhost:$EFFECTIVE_PORT/health/ready" 2>/dev/null
   else
     [ "$(docker compose ps --format '{{.Health}}' api 2>/dev/null)" = "healthy" ]
   fi

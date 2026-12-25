@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { closeDb, getDb } from "./client.js";
 import { getConfig } from "../config.js";
+import { readActive } from "./connection-file.js";
 
 /**
  * Applies pending migrations from ./drizzle.
@@ -19,7 +20,10 @@ async function main(): Promise<void> {
   const migrationsFolder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../drizzle");
 
   console.log(`[migrate] applying migrations from ${migrationsFolder}`);
-  console.log(`[migrate] target: ${config.DATABASE_URL.replace(/:[^:@/]*@/, ":****@")}`);
+  const external = readActive(config)?.connection;
+  console.log(
+    `[migrate] target: ${external ? `${external.database} on ${external.host}:${external.port}` : config.DATABASE_URL.replace(/:[^:@/]*@/, ":****@")}`,
+  );
 
   await migrate(db, { migrationsFolder });
 

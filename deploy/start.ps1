@@ -354,7 +354,7 @@ Write-Step "Waiting for the application to become ready"
 $ready = $false
 foreach ($attempt in 1..60) {
     try {
-        $response = Invoke-WebRequest -Uri "http://localhost:$effectivePort/health" -UseBasicParsing -TimeoutSec 3
+        $response = Invoke-WebRequest -Uri "http://localhost:$effectivePort/health/ready" -UseBasicParsing -TimeoutSec 3
         if ($response.StatusCode -eq 200) { $ready = $true; break }
     }
     catch { Start-Sleep -Seconds 2 }

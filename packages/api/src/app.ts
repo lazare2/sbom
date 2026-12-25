@@ -19,6 +19,7 @@ import {
 } from "./modules/environments/environment.routes.js";
 import { exportRoutes } from "./modules/exports/export.routes.js";
 import { projectRoutes } from "./modules/projects/projects.routes.js";
+import { databaseAdminRoutes } from "./modules/database/database.routes.js";
 import { dashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
 import { ingestionRoutes } from "./modules/ingestion/ingestion.routes.js";
@@ -265,6 +266,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       // Write APIs. Guarded as a whole scope by `requireAdmin`, so a route
       // added to that file is protected whether or not its author thought about it.
       await api.register(adminRoutes, { prefix: "/admin" });
+      await api.register(databaseAdminRoutes, { prefix: "/admin/database" });
       // `environmentAdminRoutes` applies `requireAdmin` in
       // its own scope rather than inheriting it from where it happens to be registered.
       await api.register(environmentAdminRoutes, { prefix: "/admin/environments" });

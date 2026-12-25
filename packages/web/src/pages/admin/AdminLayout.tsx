@@ -97,6 +97,7 @@ const GROUPS: AdminGroup[] = [
     title: "System",
     links: [
       { to: "/admin/modules", label: "Modules" },
+      { to: "/admin/database", label: "Database" },
       { to: "/admin/maintenance", label: "Maintenance" },
       { to: "/admin/audit", label: "Audit Log" },
       { to: "/admin/errors", label: "Error Log", count: "errors" },
@@ -153,6 +154,7 @@ const SETTINGS: Array<[label: string, to: string]> = [
   ["Monthly report recipients, send time and message", "/admin/automatic-emails"],
   ["Generate a report", "/admin/reports"],
   ["Switch modules on or off", "/admin/modules"],
+  ["Database on another server (PostgreSQL)", "/admin/database"],
   ["Package provenance repair", "/admin/maintenance"],
   ["Audit log", "/admin/audit"],
   ["Error log", "/admin/errors"],

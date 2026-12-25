@@ -93,6 +93,8 @@ services:
   # the app under Admin > Reports & Email > Mail Server.
 
   api:
+    # Cleans up after processes the scanners leave behind.
+    init: true
     build:
       context: .
       dockerfile: packages/api/Dockerfile
@@ -170,6 +172,8 @@ services:
       # Trivy's database is ~1.7 GB; OSV's archives are a few hundred MB per ecosystem.
       - trivy-db:/data/trivy-db
       - osv-db:/data/osv-db
+      # Which database is in use, when it is on another server (Admin > Database).
+      - platform-config:/data/platform
       # Read-only mount for a corporate / private CA, for GRYPE_DB_CA_CERT.
       #
       # A TLS-inspecting proxy re-signs every connection with its own authority, and grype
@@ -195,6 +199,7 @@ services:
       - "${SBOM_PORT:-8080}:80"
 
 volumes:
+  platform-config:
   db19-data:
   # PostgreSQL 16, before 0.15.0.
   db-data:

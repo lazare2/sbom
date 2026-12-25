@@ -181,7 +181,7 @@ API, so the browser sees one origin and the session cookie needs no CORS
 handling. Only port 8080 is published - PostgreSQL and the API are reachable
 only inside the compose network.
 
-The API container migrates and seeds on every start. Migrations are
+The API container migrates and seeds on every start (`src/start.ts`). Migrations are
 transactional and idempotent, so restarts and a second replica starting
 concurrently are both safe.
 
@@ -331,3 +331,17 @@ curl -f -H "Authorization: Bearer <token from INGEST_TOKENS in .env>" \
 
 `my-test-app` does not need to exist - it is auto-created with status
 `pending_confirmation`.
+
+## A database on another server
+
+`bash scripts/database-lab.sh up` makes a throwaway machine (one container with its own Docker) with the platform from the
+image `sbom-demo/api:dev` on http://localhost:3320 and three PostgreSQL servers with TLS; `down` deletes it. The copy itself is
+tested by `test/integration/database-move.test.ts`. `npm run dev` runs without `start.ts`, so there the page only says that the
+database cannot be moved.
+
+- Which database is in use is in `/data/platform/database.json` (`db/connection-file.ts`). No file means `DATABASE_URL`.
+- After a move the local database is called `sbom_old_<time>`. A lost file, or an older version of the platform, then fails
+  instead of going on with old data.
+- The moved database carries an id (`setting`, key `platform.database_id`). `start.ts` refuses a database without it.
+- The user on another server is no administrator. **A migration may not need more than the owner of a database may do**: no new
+  extension that is not trusted, no server setting.

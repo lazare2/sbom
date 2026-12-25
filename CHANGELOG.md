@@ -4,6 +4,20 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ## Not released yet
 
+**The platform's data can be kept on another server**: a PostgreSQL 16 to 19 of your organization, instead of the one
+installed with the platform. Nothing changes until you ask for it. See
+[A database on another server](deploy/README.md#a-database-on-another-server).
+
+- **Admin > System > Database** shows where the data is, tests another server without changing anything, and says what to
+  ask the database team for.
+- It moves the data there, and back. The platform is paused, everything is copied and every row compared, and only then it
+  switches. The database it had is only read and stays. A move that fails or is stopped leaves the new database empty.
+- The connection is always encrypted and the certificate checked. The password is stored encrypted, outside the database.
+- Backup, restore, updates and the way back from a failed update work the same for both places.
+- `database.sh` on the server says what is wrong with the connection, and corrects it, when nobody can sign in.
+- **While the database cannot be reached**, wherever it is, people see what is going on instead of an error, and pipelines get
+  the answer 503 with `Retry-After`. The platform comes back by itself.
+
 - **An opened row of the vulnerabilities table names every package it covers**: "Covers busybox, busybox-binsh and
   ssl_client, all built from busybox". Such packages come from one source and get the same fix.
 - **Two Java packages with the same name and version but another Maven group are no longer one row**, one step of the

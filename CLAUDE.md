@@ -57,6 +57,8 @@ which files to touch for common changes. Other documents, when needed:
   `pages/SecretsPages.tsx`, `pages/admin/AdminSecretScanningPage.tsx`.
 - `packages/api/src/modules/automatic-emails`: scheduled emails and alerts. Web:
   `pages/admin/automatic-emails`.
+- `packages/api/src/start.ts`, `src/db/database-*.ts`, `modules/database`: the database on another server (test, move, the
+  emergency command). Web: `pages/admin/AdminDatabasePage.tsx`, `components/NoDatabase.tsx`. Server: `deploy/linux/database.sh`.
 - `packages/web/src/pages`, `components/ui.tsx`, `lib/queries.ts`: the web app.
 
 ## Words

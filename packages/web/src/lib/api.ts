@@ -62,10 +62,30 @@ export class ApiError extends Error {
   /** Field-level messages from a 400, keyed by field path. */
   get fieldErrors(): Record<string, string[]> {
     if (this.details && typeof this.details === "object" && !Array.isArray(this.details)) {
-      return this.details as Record<string, string[]>;
+      // Some errors carry other details (a time, progress): those are no field messages.
+      return Object.fromEntries(
+        Object.entries(this.details).filter((e): e is [string, string[]] => Array.isArray(e[1])),
+      );
     }
     return {};
   }
+}
+
+/*
+  The platform has no database for the moment: it is down, or its data is being moved. Told to
+  whoever listens (components/NoDatabase.tsx) from every answer, so no page has to know about it.
+*/
+const NO_DATABASE = new Set(["database_unavailable", "database_moving"]);
+let noDatabase: ((error: ApiError) => void) | undefined;
+export function onNoDatabase(listener: ((error: ApiError) => void) | undefined): void {
+  noDatabase = listener;
+}
+function failed(status: number, body: ApiErrorBody | null): ApiError {
+  const message = `Request failed with status ${status}`;
+  if (status === 401) return new UnauthenticatedError(status, body, message);
+  const error = new ApiError(status, body, message);
+  if (NO_DATABASE.has(error.code)) noDatabase?.(error);
+  return error;
 }
 
 /** Raised on a 401 so the auth layer can distinguish "logged out" from a real failure. */
@@ -107,10 +127,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (!response.ok) {
-    const errorBody = (parsed as ApiErrorBody | null) ?? null;
-    const message = `Request failed with status ${response.status}`;
-    if (response.status === 401) throw new UnauthenticatedError(response.status, errorBody, message);
-    throw new ApiError(response.status, errorBody, message);
+    throw failed(response.status, (parsed as ApiErrorBody | null) ?? null);
   }
 
   return parsed as T;
@@ -164,10 +181,7 @@ async function upload<T>(path: string, form: FormData): Promise<T> {
   }
 
   if (!response.ok) {
-    const errorBody = (parsed as ApiErrorBody | null) ?? null;
-    const message = `Request failed with status ${response.status}`;
-    if (response.status === 401) throw new UnauthenticatedError(response.status, errorBody, message);
-    throw new ApiError(response.status, errorBody, message);
+    throw failed(response.status, (parsed as ApiErrorBody | null) ?? null);
   }
 
   return parsed as T;

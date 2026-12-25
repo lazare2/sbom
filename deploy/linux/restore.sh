@@ -8,6 +8,9 @@
 # installer when it moves an installation off Docker Desktop. The current database and files
 # are REPLACED, so a backup of them is taken first, into the usual backup folder.
 #
+# A database on another server (Admin > Database) is restored there, in one step: it gets all of the
+# backup, or stays as it is.
+#
 # .env is not touched: the backup's env.txt holds the secrets that belong with that data
 # (session key, CI tokens, the key that encrypts the Xray token). Put it in place yourself
 # if you are restoring onto a new installation - see "Moving to a new server" in README.md.
@@ -29,14 +32,11 @@ sh "$HOME_DIR/backup.sh" --keep 30
 step "Restoring $FROM"
 docker compose stop web api >/dev/null 2>&1 || true
 docker compose up -d db
-i=0; until docker compose exec -T db pg_isready -U sbom -d sbom >/dev/null 2>&1; do
+i=0; until docker compose exec -T db pg_isready -U sbom -d postgres >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -gt 60 ] && die "The database did not become ready."; sleep 2
 done
-docker compose cp "$FROM/sbom.dump" db:/tmp/restore.dump >/dev/null
-docker compose exec -T db dropdb -U sbom --force sbom
-docker compose exec -T db createdb -U sbom -O sbom sbom
-docker compose exec -T db pg_restore -U sbom -d sbom --no-owner --role=sbom /tmp/restore.dump
-docker compose exec -T db rm -f /tmp/restore.dump
+db_find
+db_restore "$FROM/sbom.dump"
 
 project="$(docker compose config --format json 2>/dev/null | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' | head -n 1)"
 pg_image="$(docker compose config --images 2>/dev/null | grep '^postgres' | head -n 1)"

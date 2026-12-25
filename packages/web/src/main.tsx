@@ -6,6 +6,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AuthProvider } from "./auth/AuthProvider.tsx";
 import { RequireAdmin, RequireAuth } from "./auth/RequireAuth.tsx";
 import { Layout } from "./components/Layout.tsx";
+import { NoDatabase } from "./components/NoDatabase.tsx";
 import { EnvironmentProvider } from "./environments/EnvironmentProvider.tsx";
 import { EmptyState, Card, LoadingBlock } from "./components/ui.tsx";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage.tsx";
@@ -13,7 +14,7 @@ import { LoginPage } from "./pages/LoginPage.tsx";
 import { AdminLayout } from "./pages/admin/AdminLayout.tsx";
 import { WEB_MODULES } from "./modules/index.tsx";
 import { ModuleGate } from "./modules/ModuleGate.tsx";
-import { UnauthenticatedError } from "./lib/api.ts";
+import { ApiError, UnauthenticatedError } from "./lib/api.ts";
 import "./index.css";
 
 // Each page is its own file in the build, downloaded the first time it is opened.
@@ -48,6 +49,7 @@ const AdminAccessLayout = lazy(() => import("./pages/admin/AdminSections.tsx").t
 const AdminScannersLayout = lazy(() => import("./pages/admin/AdminSections.tsx").then((m) => ({ default: m.AdminScannersLayout })));
 const MovedTo = lazy(() => import("./pages/admin/AdminSections.tsx").then((m) => ({ default: m.MovedTo })));
 const AdminHomePage = lazy(() => import("./pages/admin/AdminHomePage.tsx").then((m) => ({ default: m.AdminHomePage })));
+const AdminDatabasePage = lazy(() => import("./pages/admin/AdminDatabasePage.tsx").then((m) => ({ default: m.AdminDatabasePage })));
 const AdminModulesPage = lazy(() => import("./pages/admin/AdminModulesPage.tsx").then((m) => ({ default: m.AdminModulesPage })));
 
 const queryClient = new QueryClient({
@@ -61,6 +63,8 @@ const queryClient = new QueryClient({
         // A 401 means the session is gone; retrying cannot fix it and would just
         // delay the redirect to the login page.
         if (error instanceof UnauthenticatedError) return false;
+        // The page for a missing database asks again by itself.
+        if (error instanceof ApiError && error.code.startsWith("database_")) return false;
         return failureCount < 2;
       },
     },
@@ -81,6 +85,7 @@ function NotFoundPage() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
+      <NoDatabase>
       <BrowserRouter>
         <AuthProvider>
           <Suspense fallback={<LoadingBlock />}>
@@ -212,6 +217,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="fix-rules" element={<AdminFixRulesPage />} />
                 <Route path="accepted-risks" element={<AdminAcceptedRisksPage />} />
                 <Route path="email" element={<AdminEmailPage />} />
+                <Route path="database" element={<AdminDatabasePage />} />
                 <Route path="maintenance" element={<AdminMaintenancePage />} />
                 {/*
                   Configuration (once Settings) was split by subject into Fix Rules, Email and
@@ -246,6 +252,7 @@ createRoot(document.getElementById("root")!).render(
           </Suspense>
         </AuthProvider>
       </BrowserRouter>
+      </NoDatabase>
     </QueryClientProvider>
   </StrictMode>,
 );

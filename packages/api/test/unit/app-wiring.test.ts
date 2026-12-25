@@ -356,8 +356,16 @@ describe("app wiring", () => {
       url: "/api/v1/scans",
       headers: { authorization: "Bearer not-the-right-token" },
     });
-    expect(res.statusCode).toBeGreaterThanOrEqual(500);
-    expect(res.json()).toEqual({ error: { code: "internal_error", message: "Internal server error" } });
+    expect(res.statusCode).toBe(503);
+    expect(res.headers["retry-after"]).toBe("30");
+    // Says what is wrong, and nothing about where the database is.
+    expect(res.json()).toEqual({
+      error: {
+        code: "database_unavailable",
+        message: "The platform cannot reach its database. Try again in a few minutes.",
+        details: { lastTriedAt: expect.any(String) },
+      },
+    });
   });
 
   it("accepts the configured env token but rejects a non-multipart body", async () => {

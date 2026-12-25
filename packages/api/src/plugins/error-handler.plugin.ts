@@ -1,7 +1,9 @@
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
+import { sql } from "drizzle-orm";
 import { ZodError } from "zod";
 import type { ApiErrorBody } from "@sbom/shared";
+import { looksLikeLostDatabase } from "../db/database-check.js";
 import { AppError, isPgError, PG_UNIQUE_VIOLATION } from "../lib/errors.js";
 
 /**
@@ -42,6 +44,15 @@ function zodDetails(err: ZodError): Record<string, string[]> {
  */
 const NOT_WORTH_RECORDING = new Set(["unauthorized", "route_not_found", "vuln_scanning_disabled"]);
 
+async function databaseAnswers(fastify: FastifyInstance): Promise<boolean> {
+  try {
+    await fastify.ctx.db.execute(sql`SELECT 1`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const errorHandlerPlugin = fp(
   async (fastify: FastifyInstance) => {
     fastify.setNotFoundHandler((request, reply) => {
@@ -50,7 +61,7 @@ export const errorHandlerPlugin = fp(
         .send(toErrorBody("route_not_found", `Route ${request.method} ${request.url} not found`));
     });
 
-    fastify.setErrorHandler((error: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
+    fastify.setErrorHandler(async (error: FastifyError, request: FastifyRequest, reply: FastifyReply) => {
       /*
         Every exit from this handler goes through here, so that what the administrator reads
         in the error log is character-for-character what the client was told. A second
@@ -155,6 +166,21 @@ export const errorHandlerPlugin = fp(
       const statusCode = error.statusCode ?? 500;
       if (statusCode < 500) {
         return fail(statusCode, error.code ?? "bad_request", error.message);
+      }
+
+      // --- no database ----------------------------------------------------
+      // The same codes come from other services, so the database is asked before it is blamed.
+      // Not recorded: the error log is in the database.
+      if (looksLikeLostDatabase(error) && !(await databaseAnswers(fastify))) {
+        request.log.error({ err: error }, "the database cannot be reached");
+        return reply
+          .status(503)
+          .header("retry-after", "30")
+          .send(
+            toErrorBody("database_unavailable", "The platform cannot reach its database. Try again in a few minutes.", {
+              lastTriedAt: new Date().toISOString(),
+            }),
+          );
       }
 
       // --- anything else --------------------------------------------------
