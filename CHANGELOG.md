@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Not released yet
+## 0.16.1 - 2026-12-25
 
 **A calmer vulnerabilities table** on the project and build pages. No figure changed.
 

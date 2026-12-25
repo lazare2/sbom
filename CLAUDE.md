@@ -15,13 +15,13 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Version **0.16.0** (2026-12-25; see GitHub for whether it is published): severity per finding (`cv.severity`), packages from GitLab
+- Version **0.16.1** (2026-12-25; see GitHub for whether it is published): the vulnerabilities table with one line per package (`components/PackageRows.tsx`, scanner answers only in the
+  finding popup), and updates through a registry of your own (`deploy/linux/registry.sh`, `update-windows -Registry`,
+  `update.sh --registry`; both address forms, CA per host name, login).
+- 0.16.0 (2026-12-25): severity per finding (`cv.severity`), packages from GitLab
   lock files (`modules/source` in the API), the vulnerabilities table by package with one shared next step
   (`shared/next-step.ts`), status "KEV without a fix", and updates from the image registry (`.github/workflows/images.yml`,
   `deploy/linux/update.sh`, `deploy/windows/update-windows.ps1`).
-- Not released yet: the vulnerabilities table with one line per package (`components/PackageRows.tsx`, scanner answers only in the
-  finding popup), and updates through a registry of your own (`deploy/linux/registry.sh`, `update-windows -Registry`,
-  `update.sh --registry`; both address forms, CA per host name, login).
 - 0.15.0 (2026-12-23): PostgreSQL 19 (`deploy/move-database.sh` copies and compares, called by the
   start scripts; the old database stays until `remove-old-database.sh`), Debian updates for the VM
   (`deploy/windows/update-debian.ps1`), one Vulnerabilities box and KEV wording everywhere.
