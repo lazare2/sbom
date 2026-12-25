@@ -1,12 +1,12 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 import {
-  FINDING_SHOW_HELP,
   FINDING_SHOW_LABELS,
   findingShows,
   requiresJustification,
   shownId,
   sourceKnown,
+  sourceLine,
   VEX_JUSTIFICATION_LABELS,
   VEX_STATUS_HINTS,
   VEX_STATUS_LABELS,
@@ -20,88 +20,62 @@ import {
   type VexJustification,
   type VexStatus,
   type VulnerabilityFinding,
-  type VulnSeverity,
 } from "@sbom/shared";
 import { advisoryHeadline } from "../lib/advisory.ts";
 import { formatNumber } from "../lib/format.ts";
 import { useAcceptRisks } from "../lib/mutations.ts";
 import { useRowFindings } from "../lib/queries.ts";
 import { fetchAllPages } from "./ExportTable.tsx";
-import { describeSource, MajorUpgradeBadge } from "./ScannerSources.tsx";
-import { KevBadge, SEVERITY_ORDER, SEVERITY_TEXT, SeverityBadge, useShownSeverities } from "./Severity.tsx";
-import { FromSourceBadge, SourceNotes, SourceText } from "./SourcePackages.tsx";
-import { Badge, Button, Checkbox, EmptyState, ErrorBanner, FormError, FormRow, LoadingBlock, Modal, Mono, Pagination, Select, Textarea } from "./ui.tsx";
+import { MajorUpgradeBadge } from "./ScannerSources.tsx";
+import { KevBadge, SEVERITY_ORDER, SeverityBadge, SeverityBar } from "./Severity.tsx";
+import { FromSourceBadge } from "./SourcePackages.tsx";
+import { Badge, Button, Checkbox, EmptyState, ErrorBanner, FormError, FormRow, LoadingBlock, MenuButton, Modal, Mono, Pagination, Select, Textarea } from "./ui.tsx";
 
 /**
  * The findings of a build by package: one row is one package and one next step.
  *
- * Its own table rather than `Table` from ui.tsx: rows here are sentences that must wrap, a row opens
- * under itself, and on a phone each row becomes a card instead of a table to push sideways.
+ * One line for each, 40px high: how bad, which package, how many findings, and the fix. What to do in
+ * words and the vulnerabilities are under the row when it is opened; what each scanner said is only in
+ * the popup of one finding.
+ *
+ * Its own table rather than `Table` from ui.tsx: a row opens under itself, and on a phone it takes two
+ * lines instead of a table to push sideways.
  */
 
+/** Opens one finding; `all` are the same vulnerability in the other packages of the row. */
+export type OpenFinding = (finding: VulnerabilityFinding, all: VulnerabilityFinding[]) => void;
+
+/** Not "packages": one with a fix for a part of its findings has two rows. */
 const items = (n: number) => `${formatNumber(n)} ${n === 1 ? "item" : "items"}`;
 const findings = (n: number) => `${formatNumber(n)} ${n === 1 ? "finding" : "findings"}`;
 
 // ---- above the table ----------------------------------------------------------------------------
 
 /** What can be done, with how many findings each. The two sides stay two numbers. */
-export function ShowFilters({
-  shows,
-  scope,
-  value,
-  onChange,
-}: {
-  shows: PackageRowsReport["shows"] | undefined;
-  scope: "app" | "os" | "all";
-  value: FindingShow;
-  onChange: (show: FindingShow) => void;
-}) {
-  return (
-    <div role="group" aria-label="What can be done" className="flex flex-wrap gap-1.5">
-      {findingShows.map((show) => {
-        const app = shows?.app[show] ?? 0;
-        const os = shows?.os[show] ?? 0;
-        if (show === "waiting" && app + os === 0 && value !== show) return null;
-        const both = `Application ${formatNumber(app)}, Runtime image ${formatNumber(os)}`;
-        const on = value === show;
-        return (
-          <button
-            key={show}
-            type="button"
-            aria-pressed={on}
-            title={`${FINDING_SHOW_HELP[show]}.${scope === "all" && shows ? `\n${both}` : ""}`}
-            onClick={() => onChange(show)}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              on ? "border-accent bg-accent-subtle text-accent" : "border-border-strong bg-bg-raised text-text-muted hover:text-text-base"
-            }`}
-          >
-            {FINDING_SHOW_LABELS[show]}
-            {shows ? (
-              scope === "all" ? (
-                <span className="nums font-normal">
-                  <span className="max-lg:hidden">{`Application ${formatNumber(app)} · Runtime image ${formatNumber(os)}`}</span>
-                  <span className="lg:hidden" aria-hidden="true">{`${formatNumber(app)} · ${formatNumber(os)}`}</span>
-                  <span className="sr-only lg:hidden">{both}</span>
-                </span>
-              ) : (
-                <span className="nums font-normal">{formatNumber(scope === "app" ? app : os)}</span>
-              )
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
+export function showOptions(shows: PackageRowsReport["shows"] | undefined, scope: "app" | "os" | "all", value: FindingShow) {
+  return findingShows
+    .filter((show) => show !== "waiting" || value === show || (shows?.app.waiting ?? 0) + (shows?.os.waiting ?? 0) > 0)
+    .map((show) => {
+      const app = `Application ${formatNumber(shows?.app[show] ?? 0)}`;
+      const os = `Runtime image ${formatNumber(shows?.os[show] ?? 0)}`;
+      return {
+        value: show,
+        label: show === "all" ? "Show all" : FINDING_SHOW_LABELS[show],
+        ...(shows ? { hint: scope === "all" ? `${app} · ${os}` : scope === "app" ? app : os } : {}),
+      };
+    });
 }
 
 /** Shown whenever the project's own packages were not checked, so a short list is not read as a clean one. */
-export function SourceStateLine({ status }: { status: SourceStatus | null | undefined }) {
+export function SourceBadge({ status }: { status: SourceStatus | null | undefined }) {
   if (!status || sourceKnown(status.state)) return null;
+  const why = [`${sourceLine(status)}.`, "Vulnerabilities in packages that only the project's lock file lists are missing here.", status.why].filter(Boolean).join(" ");
   return (
-    <p className="border-b border-border-base px-4 py-2 text-xs text-text-muted" role="status">
-      <SourceText status={status} />. Vulnerabilities in packages that only the project&apos;s lock file lists are missing here.
-      <SourceNotes status={status} />
-    </p>
+    <span role="status">
+      <Badge title={why}>
+        Source not checked<span className="sr-only">. {why}</span>
+      </Badge>
+    </span>
   );
 }
 
@@ -136,7 +110,7 @@ export function PackageRowsTable({
   projectId: string | undefined;
   canAccept: boolean;
   onPage: (side: "app" | "os", page: number) => void;
-  onOpenFinding: (finding: VulnerabilityFinding) => void;
+  onOpenFinding: OpenFinding;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [accepting, setAccepting] = useState<PackageRow | null>(null);
@@ -148,7 +122,7 @@ export function PackageRowsTable({
   return (
     <>
       {report.checking ? (
-        <p className="px-4 pt-3 text-xs text-text-muted" role="status">
+        <p className="px-4 py-2 text-xs text-text-muted" role="status">
           The versions to upgrade to are still being checked by the scanners and can still change.
         </p>
       ) : null}
@@ -169,6 +143,7 @@ export function PackageRowsTable({
           path={path}
           params={params}
           isFetching={isFetching}
+          source={section.side === "app" ? source : null}
           onAccept={canAccept && projectId ? setAccepting : undefined}
           onPage={(page) => onPage(section.side, page)}
           onOpenFinding={onOpenFinding}
@@ -181,7 +156,10 @@ export function PackageRowsTable({
   );
 }
 
-const CELL = "px-4 py-3 align-top max-md:block max-md:px-0 max-md:py-0";
+/** One line per package. On a phone two: how bad and how many, then the package and its fix. */
+const CELL = "h-10 px-4 py-1 max-md:h-auto max-md:p-0";
+const ROW =
+  "cursor-pointer border-t border-border-base hover:bg-bg-subtle max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-1 max-md:px-4 max-md:py-2";
 
 function Section({
   section,
@@ -192,6 +170,7 @@ function Section({
   path,
   params,
   isFetching,
+  source,
   onAccept,
   onPage,
   onOpenFinding,
@@ -204,86 +183,51 @@ function Section({
   path: string;
   params: Record<string, unknown>;
   isFetching: boolean;
+  source: SourceStatus | null | undefined;
   onAccept: ((row: PackageRow) => void) | undefined;
   onPage: (page: number) => void;
-  onOpenFinding: (finding: VulnerabilityFinding) => void;
+  onOpenFinding: OpenFinding;
 }) {
   const { rows } = section;
   const id = `rows-${section.side}`;
   return (
     <section aria-labelledby={id} className="border-b border-border-base last:border-b-0">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 bg-bg-subtle px-4 py-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-bg-subtle px-4 py-2">
         <h3 id={id} className="text-sm font-semibold text-text-base">
           {title}
         </h3>
         <p className="nums text-xs text-text-muted">
           {items(rows.total)}, {findings(section.findings)}
         </p>
+        <SourceBadge status={source} />
+        {section.findings > 0 ? <SeverityBar counts={section.counts} className="ml-auto max-w-40 max-md:max-w-none" /> : null}
       </div>
       {rows.items.length === 0 ? (
-        <p className="px-4 py-5 text-sm text-text-muted">{empty}</p>
+        <p className="px-4 py-3 text-sm text-text-muted">{empty}</p>
       ) : (
         <table className="w-full table-fixed text-left text-sm max-md:block">
           <thead className="max-md:sr-only">
             <tr className="text-xs text-text-muted">
-              <th scope="col" className="w-[130px] px-4 py-2 font-medium">Severity</th>
-              <th scope="col" className="px-4 py-2 font-medium">Package</th>
-              <th scope="col" className="w-[21%] px-4 py-2 font-medium">Fixed In</th>
-              <th scope="col" className="w-[33%] px-4 py-2 font-medium">What to Do</th>
-              <th scope="col" className="w-[118px] px-4 py-2"><span className="sr-only">Actions</span></th>
+              <th scope="col" className="w-[150px] px-4 py-1.5 font-medium">Severity</th>
+              <th scope="col" className="px-4 py-1.5 font-medium">Package</th>
+              <th scope="col" className="w-[92px] px-4 py-1.5 font-medium">Findings</th>
+              <th scope="col" className="w-[36%] px-4 py-1.5 font-medium">Fix</th>
+              <th scope="col" className="w-[64px] px-4 py-1.5"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody className="max-md:block">
-            {rows.items.map((row) => {
-              const isOpen = open === row.key;
-              return (
-                <Fragment key={row.key}>
-                  <tr
-                    className="cursor-pointer border-t border-border-base hover:bg-bg-subtle max-md:grid max-md:gap-2 max-md:px-4 max-md:py-3"
-                    onClick={(e) => {
-                      // Selecting text, or using a button in the row, is not asking for the details.
-                      if ((e.target as HTMLElement).closest("a,button") || window.getSelection()?.toString()) return;
-                      onToggle(row.key);
-                    }}
-                  >
-                    <td className={CELL}>
-                      <RowSeverity row={row} />
-                    </td>
-                    <td className={CELL}>
-                      <RowPackage row={row} />
-                    </td>
-                    <td className={CELL}>
-                      <RowFix row={row} />
-                    </td>
-                    <td className={CELL}>
-                      <p className="font-semibold text-text-base" title={row.step.help ?? undefined}>
-                        {row.step.title}
-                      </p>
-                      <p className="mt-0.5 text-xs [overflow-wrap:anywhere] text-text-muted">{row.step.text}</p>
-                    </td>
-                    <td className={`${CELL} text-right max-md:text-left`}>
-                      <span className="flex flex-col items-end gap-1 max-md:flex-row max-md:items-center">
-                        <Button size="sm" onClick={() => onToggle(row.key)} expanded={isOpen}>
-                          {isOpen ? "Hide" : "Details"}
-                        </Button>
-                        {onAccept && row.accepted < row.findings ? (
-                          <Button size="sm" variant="ghost" onClick={() => onAccept(row)}>
-                            Accept risk
-                          </Button>
-                        ) : null}
-                      </span>
-                    </td>
-                  </tr>
-                  {isOpen ? (
-                    <tr className="max-md:block">
-                      <td colSpan={5} className="bg-bg-subtle px-4 py-3 max-md:block">
-                        <RowDetails row={row} path={path} params={params} onOpenFinding={onOpenFinding} />
-                      </td>
-                    </tr>
-                  ) : null}
-                </Fragment>
-              );
-            })}
+            {rows.items.map((row) => (
+              <RowLines
+                key={row.key}
+                row={row}
+                isOpen={open === row.key}
+                onToggle={() => onToggle(row.key)}
+                path={path}
+                params={params}
+                onAccept={onAccept}
+                onOpenFinding={onOpenFinding}
+              />
+            ))}
           </tbody>
         </table>
       )}
@@ -294,72 +238,117 @@ function Section({
   );
 }
 
-function RowSeverity({ row }: { row: PackageRow }) {
-  const shown = useShownSeverities();
-  // The highest is always said, also when the administrator's columns leave it out.
-  const counted = SEVERITY_ORDER.filter((s) => row.counts[s] > 0 && (s === row.highestSeverity || (shown as readonly VulnSeverity[]).includes(s)));
-  return (
-    <span className="flex flex-col items-start gap-1 max-md:flex-row max-md:flex-wrap max-md:items-center">
-      <span className="flex flex-wrap items-center gap-1">
-        <SeverityBadge severity={row.highestSeverity} />
-        {row.knownExploited > 0 ? <KevBadge /> : null}
-      </span>
-      {row.findings > 1 ? (
-        <span className="nums text-xs text-text-muted">
-          {counted.map((s, i) => (
-            <Fragment key={s}>
-              {i > 0 ? ", " : ""}
-              <span className={`whitespace-nowrap ${s in SEVERITY_TEXT ? SEVERITY_TEXT[s as keyof typeof SEVERITY_TEXT] : ""}`}>
-                {formatNumber(row.counts[s])} {s}
-              </span>
-            </Fragment>
-          ))}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-/** "1 vulnerability in 7 packages". */
-function coverage(row: PackageRow): string {
-  const vulnerabilities = `${formatNumber(row.vulnerabilities)} ${row.vulnerabilities === 1 ? "vulnerability" : "vulnerabilities"}`;
-  if (row.packageCount > 1) return `${vulnerabilities} in ${formatNumber(row.packageCount)} packages`;
-  // Built from a source of another name: the name a scanner reports has to be readable here.
-  const only = row.packages[0];
-  return only && only.toLowerCase() !== row.name.toLowerCase() ? `${vulnerabilities} in ${only}` : vulnerabilities;
-}
-
-function RowPackage({ row }: { row: PackageRow }) {
+function RowLines({
+  row,
+  isOpen,
+  onToggle,
+  path,
+  params,
+  onAccept,
+  onOpenFinding,
+}: {
+  row: PackageRow;
+  isOpen: boolean;
+  onToggle: () => void;
+  path: string;
+  params: Record<string, unknown>;
+  onAccept: ((row: PackageRow) => void) | undefined;
+  onOpenFinding: OpenFinding;
+}) {
+  const navigate = useNavigate();
+  const each = SEVERITY_ORDER.filter((s) => row.counts[s] > 0)
+    .map((s) => `${formatNumber(row.counts[s])} ${s}`)
+    .join(", ");
   return (
     <>
-      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 [overflow-wrap:anywhere]">
-        <span className="font-medium text-text-base">{row.name}</span>
-        <Mono>{row.version ?? "version unknown"}</Mono>
-        {row.fromSource ? <FromSourceBadge /> : null}
-      </p>
-      <p className="mt-0.5 text-xs text-text-muted" title={row.packageCount > 1 ? row.packages.join(", ") : undefined}>
-        {coverage(row)}
-        {row.accepted > 0 ? `, ${formatNumber(row.accepted)} accepted` : ""}
-      </p>
+      <tr
+        className={`${ROW} ${isOpen ? "bg-bg-subtle" : ""}`}
+        onClick={(e) => {
+          // Selecting text, or using a button or the menu of the row, is not asking for the details.
+          const target = e.target as HTMLElement;
+          if (!e.currentTarget.contains(target) || target.closest("a,button") || window.getSelection()?.toString()) return;
+          onToggle();
+        }}
+      >
+        <td className={`${CELL} max-md:col-start-1 max-md:row-start-1`}>
+          <span className="flex items-center gap-1 whitespace-nowrap">
+            <SeverityBadge severity={row.highestSeverity} />
+            {row.knownExploited > 0 ? <KevBadge /> : null}
+          </span>
+        </td>
+        <td className={`${CELL} max-md:col-start-1 max-md:row-start-2`}>
+          <span className="flex min-w-0 items-baseline gap-2">
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              onClick={onToggle}
+              className="min-w-0 truncate text-left font-medium text-text-base"
+              title={row.name}
+            >
+              {row.name}
+            </button>
+            <span className="max-w-[45%] shrink-0 truncate" title={row.version ?? undefined}>
+              <Mono>{row.version ?? "version unknown"}</Mono>
+            </span>
+            {row.fromSource ? <FromSourceBadge /> : null}
+            {row.accepted === row.findings ? <Badge>accepted</Badge> : null}
+          </span>
+        </td>
+        <td className={`${CELL} nums max-md:col-start-2 max-md:row-start-1 max-md:text-right max-md:text-xs max-md:text-text-muted`} title={each}>
+          {formatNumber(row.findings)}
+          <span className="md:hidden">{row.findings === 1 ? " finding" : " findings"}</span>
+          <span className="sr-only">: {each}</span>
+        </td>
+        <td className={`${CELL} max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:max-w-[52vw]`}>
+          <RowFix row={row} />
+        </td>
+        <td className={`${CELL} text-right max-md:col-start-3 max-md:row-start-1`}>
+          <MenuButton
+            dots
+            ariaLabel={`Actions for ${row.name}`}
+            items={[
+              ...(onAccept && row.accepted < row.findings ? [{ label: "Accept risk", onSelect: () => onAccept(row) }] : []),
+              {
+                label: "Find in all projects",
+                onSelect: () => void navigate(`/search?name=${encodeURIComponent(row.packages[0] ?? row.name)}&match=exact`),
+              },
+            ]}
+          />
+        </td>
+      </tr>
+      {isOpen ? (
+        <tr className="max-md:block">
+          <td colSpan={5} className="bg-bg-subtle px-4 pt-1 pb-3 max-md:block">
+            <RowDetails row={row} path={path} params={params} onOpenFinding={onOpenFinding} />
+          </td>
+        </tr>
+      ) : null}
     </>
   );
 }
 
+/** The version to go to, or why there is none. The sentence that goes with it is in the details. */
 function RowFix({ row }: { row: PackageRow }) {
   const { target, step } = row;
   if (step.group !== "fixable" || !target.version) {
-    return <span className={step.group === "decision" ? "text-text-base" : "text-text-muted"}>{step.fixedIn}</span>;
+    const why = step.fixedIn ?? step.title;
+    return (
+      <span className="block truncate text-text-muted max-md:text-right max-md:text-xs" title={`${why}. ${step.title}.`}>
+        {why}
+      </span>
+    );
   }
   return (
-    <span className="flex flex-col items-start gap-1">
-      {step.fixedIn ? <span className="text-xs text-text-muted">{step.fixedIn}</span> : null}
-      <span className="[overflow-wrap:anywhere]">
+    <span className="flex min-w-0 items-center gap-2 max-md:justify-end">
+      <span className="min-w-0 truncate" title={[step.fixedIn, target.version].filter(Boolean).join(": ")}>
+        <span className="sr-only">Fixed in </span>
+        <span aria-hidden="true" className="text-text-faint">→ </span>
         <Mono>{target.version}</Mono>
       </span>
       {target.major ? <MajorUpgradeBadge /> : null}
-      {target.newestLine ? (
-        <span className="text-xs text-text-muted">
-          newest line: <Mono>{target.newestLine}</Mono>
+      {row.scannersDiffer ? (
+        <span className="text-xs whitespace-nowrap text-text-muted max-md:hidden" title="The scanners name different fixed versions. Open a vulnerability, then Scanner details.">
+          scanners differ
         </span>
       ) : null}
     </span>
@@ -383,8 +372,6 @@ function byAdvisory(list: readonly VulnerabilityFinding[]): ByAdvisory[] {
   return [...out.values()];
 }
 
-const NAMES_SHOWN = 12;
-
 function RowDetails({
   row,
   path,
@@ -394,89 +381,70 @@ function RowDetails({
   row: PackageRow;
   path: string;
   params: Record<string, unknown>;
-  onOpenFinding: (finding: VulnerabilityFinding) => void;
+  onOpenFinding: OpenFinding;
 }) {
   const [page, setPage] = useState(1);
   const { data, isLoading, isFetching, error, refetch } = useRowFindings(path, { ...params, row: row.key, sortBy: "severity", sortDir: "desc", page, pageSize: 50 });
-  if (error) return <ErrorBanner error={error} onRetry={() => void refetch()} />;
-  if (isLoading || !data) return <LoadingBlock label="Loading the details" />;
+  const more = [
+    row.packageCount > 1 ? `${row.vulnerabilities === 1 ? "1 vulnerability" : `${formatNumber(row.vulnerabilities)} vulnerabilities`} in ${formatNumber(row.packageCount)} packages built from ${row.name}.` : null,
+    row.target.newestLine ? `Newest line: ${row.target.newestLine}.` : null,
+    row.accepted > 0 ? `${formatNumber(row.accepted)} accepted.` : null,
+    row.step.help,
+  ].filter(Boolean);
   return (
-    <div className="space-y-3">
-      {/*
-        The place for two answers there is no source for yet: the version the original project fixed it
-        in, and the distribution's reason for not fixing it. Neither may be guessed.
-      */}
-      {row.step.help ? <p className="text-xs text-text-muted">{row.step.help}</p> : null}
-      <ul className="divide-y divide-border-base rounded-md border border-border-base bg-bg-raised">
-        {byAdvisory(data.items).map((v) => (
-          <AdvisoryLine key={v.first.vulnerabilityId} {...v} onOpenFinding={onOpenFinding} />
-        ))}
-      </ul>
-      {data.totalPages > 1 ? (
-        <Pagination page={data.page} pageSize={data.pageSize} total={data.total} totalPages={data.totalPages} onPageChange={setPage} isFetching={isFetching} />
-      ) : null}
-    </div>
-  );
-}
-
-function AdvisoryLine({ first, all, onOpenFinding }: ByAdvisory & { onOpenFinding: (finding: VulnerabilityFinding) => void }) {
-  const [everyName, setEveryName] = useState(false);
-  const headline = advisoryHeadline(first);
-  const said = [...new Set(all.flatMap((f) => f.sources.map(describeSource)))];
-  const names = everyName ? all : all.slice(0, NAMES_SHOWN);
-  const places = [...new Set(all.flatMap((f) => f.location.paths ?? []))];
-  const lockFiles = [...new Set(all.flatMap((f) => f.location.lockFiles ?? []))];
-  const line = (label: string, value: React.ReactNode) => (
-    <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 max-sm:grid-cols-1 max-sm:gap-0">
-      <dt className="text-text-faint">{label}</dt>
-      <dd className="[overflow-wrap:anywhere] text-text-muted">{value}</dd>
-    </div>
-  );
-  return (
-    <li className="space-y-1.5 px-3 py-2.5">
-      <p className="flex flex-wrap items-center gap-2">
-        <SeverityBadge severity={first.severity} />
-        <Link to={`/vulnerabilities/${encodeURIComponent(first.vulnerabilityId)}`} className="font-mono text-xs font-medium text-accent hover:underline" title="This vulnerability across every project">
-          {shownId(first)}
-        </Link>
-        {first.knownExploited ? <KevBadge /> : null}
-        {all.every((f) => f.suppressed) ? <Badge title={first.suppressionReason ?? undefined}>accepted</Badge> : null}
-        {first.cvssBaseScore !== null ? <span className="nums text-xs text-text-muted">CVSS {first.cvssBaseScore.toFixed(1)}</span> : null}
-      </p>
-      {headline ? <p className="line-clamp-2 text-xs text-text-base">{headline}</p> : null}
-      <dl className="space-y-0.5 text-xs">
-        {line(
-          all.length === 1 ? "Package" : "Packages",
-          <span className="flex flex-wrap gap-x-3 gap-y-0.5">
-            {names.map((f) => (
-              <button key={f.componentId} type="button" className="text-left text-accent hover:underline" onClick={() => onOpenFinding(f)} title="Everything known about it here">
-                {f.componentName} {f.componentVersion ?? ""}
-              </button>
+    <div className="space-y-2">
+      <div>
+        <p className="text-sm [overflow-wrap:anywhere] text-text-base">
+          <span className="font-semibold">{row.step.title}.</span> {row.step.text}
+        </p>
+        {more.length > 0 ? <p className="mt-0.5 text-xs text-text-muted">{more.join(" ")}</p> : null}
+      </div>
+      {error ? (
+        <ErrorBanner error={error} onRetry={() => void refetch()} />
+      ) : isLoading || !data ? (
+        <LoadingBlock label="Loading the details" />
+      ) : (
+        <>
+          <ul className="divide-y divide-border-base overflow-hidden rounded-md border border-border-base bg-bg-raised">
+            {byAdvisory(data.items).map((v) => (
+              <AdvisoryLine key={v.first.vulnerabilityId} {...v} onOpenFinding={onOpenFinding} />
             ))}
-            {names.length < all.length ? (
-              <button type="button" className="text-text-muted underline" onClick={() => setEveryName(true)}>
-                {all.length - names.length} more
-              </button>
-            ) : null}
-          </span>,
-        )}
-        {line("Scanners", said.length > 0 ? said.map((s) => <span key={s} className="block">{s}</span>) : "-")}
-        {first.mentionedVersion ? line("Mentioned", `The description mentions ${first.mentionedVersion}. Not confirmed by a scanner.`) : null}
-        {places.length > 0 ? line("Where", <PathList paths={places} />) : null}
-        {lockFiles.length > 0 ? line("Lock file", lockFiles.join(", ")) : null}
-      </dl>
-    </li>
+          </ul>
+          {data.totalPages > 1 ? (
+            <Pagination page={data.page} pageSize={data.pageSize} total={data.total} totalPages={data.totalPages} onPageChange={setPage} isFetching={isFetching} />
+          ) : null}
+        </>
+      )}
+    </div>
   );
 }
 
-function PathList({ paths }: { paths: string[] }) {
+/** One line; everything else about it, the scanners' answers included, is in its popup. */
+function AdvisoryLine({ first, all, onOpenFinding }: ByAdvisory & { onOpenFinding: OpenFinding }) {
+  const fix = first.fixState === "fixed" ? first.fixVersions[0] : undefined;
+  const headline = advisoryHeadline(first);
   return (
-    <>
-      {paths.slice(0, 3).map((p) => (
-        <span key={p} className="block font-mono text-[11px]">{p}</span>
-      ))}
-      {paths.length > 3 ? <span className="text-text-faint">and {paths.length - 3} more</span> : null}
-    </>
+    <li>
+      <button
+        type="button"
+        onClick={() => onOpenFinding(first, all)}
+        title="Show the details"
+        className="grid w-full grid-cols-[74px_150px_minmax(0,1fr)_auto] items-center gap-x-3 px-3 py-1 text-left text-xs hover:bg-accent-subtle max-md:grid-cols-[auto_minmax(0,1fr)_auto] max-md:gap-y-0.5 max-md:py-1.5"
+      >
+        <span className="leading-5">
+          <SeverityBadge severity={first.severity} />
+        </span>
+        <span className="truncate font-mono font-medium text-accent">{shownId(first)}</span>
+        <span className="flex min-w-0 items-center gap-1.5 max-md:col-span-3 max-md:row-start-2">
+          {first.knownExploited ? <KevBadge /> : null}
+          {all.every((f) => f.suppressed) ? <Badge title={first.suppressionReason ?? undefined}>accepted</Badge> : null}
+          <span className="truncate text-text-base">{headline}</span>
+        </span>
+        <span className="nums max-w-[220px] truncate text-right text-text-muted max-md:max-w-[40vw]">
+          {[all.length > 1 ? `${all.length} packages` : null, fix ? `fixed in ${fix}` : null].filter(Boolean).join(", ")}
+        </span>
+      </button>
+    </li>
   );
 }
 

@@ -4,6 +4,14 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ## Not released yet
 
+**A calmer vulnerabilities table** on the project and build pages. No figure changed.
+
+- One line per package, 40 pixels high instead of about 85, and two short lines on a phone.
+- What to do in words, and one line per vulnerability, open under the row. Accepting a risk is in the menu at its end.
+- What each scanner said is only in the popup of a finding, under "Scanner details". A row says "scanners differ" when they
+  name another nearest fix.
+- One list replaces the five filter buttons. The choice of Application or Runtime image is under Filters.
+
 **Updates through a registry of your own** (Artifactory, Nexus, Harbor), for servers that may not reach `ghcr.io`. See
 [From a registry of your own](deploy/README.md#from-a-registry-of-your-own).
 

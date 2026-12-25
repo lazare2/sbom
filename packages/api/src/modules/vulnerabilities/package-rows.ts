@@ -50,8 +50,8 @@ export interface RowFinding {
   knownExploited: boolean;
   fixState: FixState;
   fixVersions: string[];
-  /** Only needed for "won't fix". */
-  sources: Pick<FindingSourceDetail, "scanner" | "fixState" | "fixReason">[];
+  /** Only needed for "won't fix", and where scanners name different versions. */
+  sources: Array<Pick<FindingSourceDetail, "scanner" | "fixState" | "fixReason"> & Partial<Pick<FindingSourceDetail, "fixVersions">>>;
   /** An accepted risk. */
   accepted: boolean;
   /** Passes the filters on the page. */
@@ -158,6 +158,16 @@ function nearestOf(g: PackageGroup): string | null {
   return nearestTarget(fixes.map((v) => ({ fixState: "fixed", fixVersions: [v] })), null);
 }
 
+/**
+ * Whether two scanners name another nearest fix. Only the nearest counts: Trivy lists the fix of every
+ * release line and Grype only one, which is the same answer.
+ */
+export function scannersDiffer(f: Pick<RowFinding, "fixState" | "version" | "sources">): boolean {
+  if (f.fixState !== "fixed") return false;
+  const nearest = f.sources.flatMap((s) => newerFixes({ fixState: "fixed", fixVersions: s.fixVersions ?? [] }, f.version)[0] ?? []);
+  return nearest.some((v) => compareVersions(v, nearest[0]!) !== 0);
+}
+
 const byName = new Intl.Collator("en");
 const RANK = (s: VulnSeverity) => vulnSeverities.indexOf(s); // 0 is critical
 export const findingKey = (componentId: number, vulnerabilityId: string) => `${componentId}|${vulnerabilityId}`;
@@ -235,6 +245,7 @@ export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<
         knownExploited: covers.filter((f) => f.knownExploited).length,
         target: fixable ? target : NO_TARGET,
         step,
+        scannersDiffer: covers.some(scannersDiffer),
         fromSource: covers.every((f) => !f.inImage),
         covers,
       });

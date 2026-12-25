@@ -140,11 +140,16 @@ package and vulnerability. The choice is remembered on that computer.
 
 - Application and Runtime image are two sections with their own totals, never added together. System packages built from
   one source (libmount1 and mount from util-linux) are one row.
-- **Fixed in** names the nearest version that clears the whole row, with **Major upgrade** when it is another major
-  version, or says why there is none: "Ubuntu will not fix". **What to do** says the next step in one line.
-- **Details** lists every vulnerability, package, scanner answer and place.
-- The filters **All, Can be fixed now, Major upgrade, Needs a decision** and **Waiting** show numbers of findings for each side.
-- **Accept risk** on a row takes one reason, one assessment and one end date for the vulnerabilities you leave ticked. It covers only
+- A row is one line: the highest severity, the package, its findings and the fix. A package with a fix for only a part of
+  its findings has two rows.
+- **Fix** names the nearest version that clears the whole row, with **Major upgrade** when it is another major
+  version, or says why there is none: "Ubuntu will not fix". **Scanners differ** means two scanners name another nearest fix.
+- A click on the row shows what to do in words and one line per vulnerability. A click on a vulnerability shows
+  everything about it; what each scanner said is under **Scanner details** there.
+- The first list above the table chooses **Can be fixed now, Major upgrade, Needs a decision** or **Waiting**, with the
+  number of findings for each side. **Filters** has the rest: one side only, severity, KEV, accepted risks.
+- **Source not checked** beside Application: vulnerabilities in packages that only the lock file lists are missing.
+- **Accept risk**, in the menu at the end of a row, takes one reason, one assessment and one end date for the vulnerabilities you leave ticked. It covers only
   this project and these exact versions. What is found later is not covered.
 
 ### Project status

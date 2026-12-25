@@ -194,7 +194,7 @@ export function CardHeader({
         button side by side line up instead of being three different sizes.
       */}
       {actions ? (
-        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 [&_button]:h-8 [&_button]:px-3 [&_button]:text-xs [&_input:not([type=checkbox])]:h-8 [&_input:not([type=checkbox])]:py-0 [&_input:not([type=checkbox])]:text-xs [&_select]:h-8 [&_select]:py-0 [&_select]:text-xs">
+        <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 [&_button]:h-8 [&_button]:px-3 [&_button]:text-xs [&_input:not([type=checkbox])]:h-8 [&_input:not([type=checkbox])]:py-0 [&_input:not([type=checkbox])]:text-xs [&_select]:h-8 [&_select]:py-0 [&_select]:text-xs">
           {actions}
         </div>
       ) : null}
@@ -1723,7 +1723,8 @@ export function Select<T extends string>({
 }: {
   value: T;
   onChange: (value: T) => void;
-  options: Array<{ value: T; label: string }>;
+  /** `hint`: a second, quiet line, only in the open list. */
+  options: Array<{ value: T; label: string; hint?: string }>;
   ariaLabel?: string;
   id?: string;
   disabled?: boolean;
@@ -1746,7 +1747,7 @@ export function Select<T extends string>({
     const place = () => {
       const r = buttonRef.current?.getBoundingClientRect();
       if (!r) return;
-      const width = Math.max(r.width, 220);
+      const width = Math.max(r.width, options.some((o) => o.hint) ? 290 : 220);
       const up = window.innerHeight - r.bottom < 300 && r.top > window.innerHeight - r.bottom;
       setPos({ top: up ? r.top - 4 : r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), width, up });
     };
@@ -1862,7 +1863,10 @@ export function Select<T extends string>({
                       <span className="w-3 shrink-0 text-xs" aria-hidden="true">
                         {o.value === value ? "✓" : ""}
                       </span>
-                      <span className="whitespace-pre-wrap">{o.label}</span>
+                      <span className="whitespace-pre-wrap">
+                        {o.label}
+                        {o.hint ? <span className="nums block text-xs font-normal text-text-muted">{o.hint}</span> : null}
+                      </span>
                     </li>
                   ))
                 )}
@@ -2376,7 +2380,18 @@ export interface MenuItem {
  * last row of a table inside a scrolling wrapper is not cut off. Arrow keys move between items,
  * Escape and a click elsewhere close it, and focus returns to the button.
  */
-export function MenuButton({ label = "More", items, ariaLabel }: { label?: string; items: MenuItem[]; ariaLabel?: string }) {
+export function MenuButton({
+  label = "More",
+  items,
+  ariaLabel,
+  dots = false,
+}: {
+  label?: string;
+  items: MenuItem[];
+  ariaLabel?: string;
+  /** Only three dots, for a table with low rows. Say in `ariaLabel` what the menu is for. */
+  dots?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number }>({ right: 0 });
   const button = useRef<HTMLButtonElement>(null);
@@ -2464,9 +2479,14 @@ export function MenuButton({ label = "More", items, ariaLabel }: { label?: strin
         aria-expanded={open}
         aria-label={ariaLabel}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center justify-center gap-1 rounded-md border border-border-strong bg-bg-raised px-2 py-1 text-xs font-medium text-text-base transition-colors hover:bg-bg-subtle"
+        title={dots ? "Actions" : undefined}
+        className={
+          dots
+            ? "inline-flex h-6 w-8 items-center justify-center rounded-md font-bold text-text-muted transition-colors hover:bg-neutral-subtle hover:text-text-base"
+            : "inline-flex items-center justify-center gap-1 rounded-md border border-border-strong bg-bg-raised px-2 py-1 text-xs font-medium text-text-base transition-colors hover:bg-bg-subtle"
+        }
       >
-        {label} <span aria-hidden="true">▾</span>
+        {dots ? <span aria-hidden="true">⋯</span> : <>{label} <span aria-hidden="true">▾</span></>}
       </button>
       {/* At the page's top level: a pinned table cell is its own layer and would trap the list under later rows. */}
       {open ? createPortal(

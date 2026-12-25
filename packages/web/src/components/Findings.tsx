@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { AdvisoryId } from "./AdvisoryId.tsx";
 import { Link } from "react-router";
-import type { FindingShow, Paginated, SortDirection, SourceStatus, VulnBreakdown, VulnerabilityFinding, VulnSeverity } from "@sbom/shared";
+import type { FindingShow, PackageRowsReport, Paginated, SortDirection, SourceStatus, VulnBreakdown, VulnerabilityFinding, VulnSeverity } from "@sbom/shared";
 import {
   VULN_SCANNER_LABELS,
   isBaseImagePackage,
@@ -27,8 +27,8 @@ import { formatNumber } from "../lib/format.ts";
 import { ComponentLocationCell } from "./ComponentLocationCell.tsx";
 import { FromSourceBadge } from "./SourcePackages.tsx";
 import { advisoryHeadline } from "../lib/advisory.ts";
-import { FixCell, FoundBy } from "./ScannerSources.tsx";
-import { PackageRowsTable, ShowFilters, SourceStateLine } from "./PackageRows.tsx";
+import { describeSource, FixCell, FoundBy } from "./ScannerSources.tsx";
+import { PackageRowsTable, showOptions, SourceBadge } from "./PackageRows.tsx";
 import { useFindingsList, usePackageRows } from "../lib/queries.ts";
 import { readBool, readEnum, readNumber } from "../lib/useUrlState.ts";
 import { ExportTableButton, exportList, fetchAllPages, locationColumns, type ExportColumn } from "./ExportTable.tsx";
@@ -196,55 +196,27 @@ export function useFindingsFilters(): {
  * account for roughly 99% of findings, so one combined bar would be a picture of the base
  * image with the application's own dependencies invisible inside it.
  */
-export function BreakdownTiles({ breakdown }: { breakdown: VulnBreakdown }) {
-  const appTotal = SEVERITY_ORDER.reduce((acc, k) => acc + breakdown.app[k], 0);
-  const osTotal = SEVERITY_ORDER.reduce((acc, k) => acc + breakdown.os[k], 0);
-  const scale = Math.max(appTotal, osTotal, 1);
-
+export function BreakdownTiles({ breakdown, source }: { breakdown: VulnBreakdown; source: SourceStatus | null | undefined }) {
+  const sides = [
+    { label: "Application", counts: breakdown.app, kev: breakdown.appKnownExploited, note: `${formatNumber(breakdown.appFixable)} with a fix`, status: source },
+    { label: "Runtime image", counts: breakdown.os, kev: 0, note: null, status: null },
+  ].map((side) => ({ ...side, total: SEVERITY_ORDER.reduce((n, k) => n + side.counts[k], 0) }));
+  const scale = Math.max(...sides.map((side) => side.total), 1);
   return (
-    <>
-      <StillChecking breakdown={breakdown} />
-      <div className="grid gap-4 border-b border-border-base p-4 sm:grid-cols-2">
-        <div>
-          <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-medium text-text-muted">Application</p>
-            <p className="nums text-lg font-semibold text-text-base">{formatNumber(appTotal)}</p>
-          </div>
-          <SeverityBar counts={breakdown.app} total={scale} className="mt-2" />
-          <p className="mt-2 text-xs text-text-muted">
-            {formatNumber(breakdown.app.critical)} critical · {formatNumber(breakdown.app.high)} high ·{" "}
-            {formatNumber(breakdown.appFixable)} with a fix
-            {breakdown.appKnownExploited > 0 ? (
-              <>
-                {" · "}
-                <span className="font-medium text-danger">
-                  {formatNumber(breakdown.appKnownExploited)} KEV
-                </span>
-              </>
-            ) : null}
+    <div className="grid gap-x-8 gap-y-2 border-b border-border-base bg-bg-subtle px-4 py-2 lg:grid-cols-2">
+      {sides.map((side) => (
+        <div key={side.label} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
+          <p className="text-sm font-semibold text-text-base">{side.label}</p>
+          <p className="nums">
+            {formatNumber(side.total)} {side.total === 1 ? "finding" : "findings"}
+            {side.note ? `, ${side.note}` : ""}
+            {side.kev > 0 ? <span className="font-medium text-danger">, {formatNumber(side.kev)} KEV</span> : null}
           </p>
-          <p className="mt-0.5 text-xs text-text-faint">
-            across {formatNumber(breakdown.appAffectedPackages)} package
-            {breakdown.appAffectedPackages === 1 ? "" : "s"}
-          </p>
+          <SourceBadge status={side.status} />
+          <SeverityBar counts={side.counts} total={scale} className="ml-auto max-w-40 max-md:max-w-none" />
         </div>
-
-        <div>
-          <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-medium text-text-muted">Runtime image</p>
-            <p className="nums text-lg font-semibold text-text-muted">{formatNumber(osTotal)}</p>
-          </div>
-          <SeverityBar counts={breakdown.os} total={scale} className="mt-2" />
-          <p className="mt-2 text-xs text-text-muted">
-            {formatNumber(breakdown.os.critical)} critical · {formatNumber(breakdown.os.high)} high
-          </p>
-          <p className="mt-0.5 text-xs text-text-faint">
-            {/* Says why this is a separate number rather than leaving the reader to wonder. */}
-            Fixed by rebuilding on a newer runtime image, not by changing a dependency.
-          </p>
-        </div>
-      </div>
-    </>
+      ))}
+    </div>
   );
 }
 
@@ -254,7 +226,7 @@ function StillChecking({ breakdown }: { breakdown: VulnBreakdown }) {
   if (notChecked === 0 && waitingForXray === 0) return null;
   const packages = (n: number) => `${formatNumber(n)} ${n === 1 ? "package" : "packages"}`;
   return (
-    <p className="px-4 pt-3 text-xs text-text-muted" role="status">
+    <p className="px-4 py-2 text-xs text-text-muted" role="status">
       {notChecked > 0 ? `${packages(notChecked)} of this build not checked yet, so these figures can still grow. ` : null}
       {waitingForXray > 0 ? `Xray is still checking ${packages(waitingForXray)}; the other scanners' results are below.` : null}
     </p>
@@ -268,27 +240,24 @@ export const FINDINGS_SCOPE_OPTIONS: Array<{ value: FindingsFilters["scope"]; la
   { value: "os", label: "Runtime image" },
 ];
 
-export function FindingsFilterBar({
+function FindingsFilterBar({
   filters,
+  shows,
   onChange,
 }: {
   filters: FindingsFilters;
+  shows: PackageRowsReport["shows"] | undefined;
   onChange: (patch: Partial<FindingsFilters>) => void;
 }) {
   return (
     <>
-      <Select
-        value={filters.scope}
-        onChange={(scope) => onChange({ scope: scope as FindingsFilters["scope"], page: 1 })}
-        ariaLabel="Package scope"
-        options={FINDINGS_SCOPE_OPTIONS}
-      />
+      <Select value={filters.show} onChange={(show) => onChange({ show })} ariaLabel="What can be done" options={showOptions(shows, filters.scope, filters.show)} />
       <FindingsFiltersButton filters={filters} onChange={onChange} />
     </>
   );
 }
 
-/** How many of the filters behind the Filters button differ from their defaults. */
+/** How many of the filters behind the Filters button differ from their defaults, the choice of a side left out. */
 function activeFilterCount(f: FindingsFilters): number {
   return [f.severity !== "", f.fixable, f.knownExploited, f.attackVector !== "", f.noPrerequisites, f.includeSuppressed].filter(
     Boolean,
@@ -309,9 +278,10 @@ function FindingsFiltersButton({
   return (
     <FilterButton
       label="Vulnerability filters"
-      active={activeFilterCount(filters)}
+      active={activeFilterCount(filters) + Number(filters.scope !== "all")}
       onClear={() =>
         onChange({
+          scope: "all",
           severity: "",
           attackVector: "",
           fixable: false,
@@ -322,6 +292,15 @@ function FindingsFiltersButton({
         })
       }
     >
+      <label className="block space-y-1 text-xs text-text-muted">
+        <span>Packages of</span>
+        <Select
+          value={filters.scope}
+          onChange={(scope) => onChange({ scope: scope as FindingsFilters["scope"], page: 1 })}
+          ariaLabel="Package scope"
+          options={FINDINGS_SCOPE_OPTIONS}
+        />
+      </label>
       <label className="block space-y-1 text-xs text-text-muted">
         <span>Severity</span>
         <Select
@@ -562,11 +541,16 @@ export function FindingsTable({
 /** One finding in this project: what it is, where the package sits, how to fix it. */
 function FindingDetailModal({
   finding,
+  all = [],
+  onPick,
   canAccept,
   onClose,
   onAccept,
 }: {
   finding: VulnerabilityFinding | null;
+  /** The same vulnerability in other packages built from one source, to change between them. */
+  all?: VulnerabilityFinding[];
+  onPick?: (finding: VulnerabilityFinding) => void;
   canAccept: boolean;
   onClose: () => void;
   onAccept: (f: VulnerabilityFinding) => void;
@@ -630,6 +614,20 @@ function FindingDetailModal({
               <span className="text-xs text-text-muted">{sideOf(finding)}</span>
             </span>,
           )}
+          {all.length > 1 && onPick
+            ? row(
+                "Also in",
+                <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
+                  {all
+                    .filter((f) => f.componentId !== finding.componentId)
+                    .map((f) => (
+                      <button key={f.componentId} type="button" className="text-accent hover:underline" onClick={() => onPick(f)}>
+                        {f.componentName} {f.componentVersion ?? ""}
+                      </button>
+                    ))}
+                </span>,
+              )
+            : null}
           {row("Where", <ComponentLocationCell location={finding.location} />)}
           {row(
             "Fixed in",
@@ -662,9 +660,14 @@ function FindingDetailModal({
           )}
           {row("Attack from", <AttackVectorBadge exploitability={finding.exploitability} />)}
           {finding.cwes.length > 0 ? row("Weakness", <Mono>{finding.cwes.join(", ")}</Mono>) : null}
-          {row("Found by", <FoundBy scanners={finding.foundBy} />)}
           {finding.suppressed ? row("Accepted because", finding.suppressionReason ?? "-") : null}
         </dl>
+        <details className="text-xs">
+          <summary className="cursor-pointer font-medium text-text-base">Scanner details</summary>
+          <div className="mt-1.5 space-y-1 [overflow-wrap:anywhere] text-text-muted">
+            {finding.sources.length > 0 ? finding.sources.map((s) => <p key={`${s.scanner}-${s.advisoryId}`}>{describeSource(s)}</p>) : <FoundBy scanners={finding.foundBy} />}
+          </div>
+        </details>
         {finding.urls.length > 0 ? (
           <div>
             <p className="mb-1 text-xs text-text-muted">References</p>
@@ -1064,7 +1067,7 @@ export function BuildFindings({
 }) {
   const { isAdmin } = useAuth();
   const { filters, onChange, view, setView } = useFindingsFilters();
-  const [viewing, setViewing] = useState<VulnerabilityFinding | null>(null);
+  const [viewing, setViewing] = useState<{ finding: VulnerabilityFinding; all: VulnerabilityFinding[] } | null>(null);
   const flatParams = useMemo(() => findingsParams(filters), [filters]);
   const { sortBy: _by, sortDir: _dir, page: _page, pageSize: _size, ...shared } = flatParams;
   const sort = useFindingsSort(filters, onChange);
@@ -1076,12 +1079,17 @@ export function BuildFindings({
   const filtered = filters.show !== "all" || activeFilterCount(filters) - Number(filters.includeSuppressed) > 0;
 
   return (
-    <FindingsCard title={title} subtitle={subtitle} hint={hint} filters={filters} onChange={onChange} exportFrom={{ path, filename }}>
-      {query.data ? <BreakdownTiles breakdown={query.data.breakdown} /> : null}
-      <SourceStateLine status={source} />
-      <div className="flex items-start justify-between gap-3 border-b border-border-base px-4 py-3 max-lg:flex-wrap">
-        <ShowFilters shows={shows} scope={filters.scope} value={filters.show} onChange={(show) => onChange({ show })} />
-        <div role="group" aria-label="List" className="flex shrink-0 gap-1 rounded-md bg-bg-subtle p-1">
+    <FindingsCard
+      title={title}
+      subtitle={subtitle}
+      hint={hint}
+      filters={filters}
+      shows={shows}
+      onChange={onChange}
+      exportFrom={{ path, filename }}
+      list={
+        // On a phone a line of its own, above the other buttons.
+        <div role="group" aria-label="List" className="flex shrink-0 gap-0.5 rounded-md bg-bg-subtle p-0.5 max-sm:w-full">
           {(
             [
               ["packages", "By package"],
@@ -1093,13 +1101,16 @@ export function BuildFindings({
               type="button"
               aria-pressed={view === id}
               onClick={() => setView(id)}
-              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${view === id ? "bg-bg-raised text-text-base shadow-sm ring-1 ring-border-strong" : "text-text-muted hover:text-text-base"}`}
+              className={`rounded font-medium whitespace-nowrap transition-colors max-sm:flex-1 ${view === id ? "bg-bg-raised text-text-base shadow-sm ring-1 ring-border-strong" : "text-text-muted hover:text-text-base"}`}
             >
               {label}
             </button>
           ))}
         </div>
-      </div>
+      }
+    >
+      {query.data ? <StillChecking breakdown={query.data.breakdown} /> : null}
+      {view === "findings" && query.data ? <BreakdownTiles breakdown={query.data.breakdown} source={source} /> : null}
       {view === "packages" ? (
         <PackageRowsTable
           report={rows.data?.report}
@@ -1114,7 +1125,7 @@ export function BuildFindings({
           projectId={projectId}
           canAccept={mayAccept}
           onPage={(side, page) => onChange(side === "app" ? { page } : { imagePage: page })}
-          onOpenFinding={setViewing}
+          onOpenFinding={(finding, all) => setViewing({ finding, all })}
         />
       ) : flat.error ? (
         <ErrorBanner error={flat.error} onRetry={() => void flat.refetch()} />
@@ -1130,7 +1141,14 @@ export function BuildFindings({
         />
       )}
       {/* From the details of a row: everything known about one finding, the same popup as the flat list. */}
-      <FindingDetailModal finding={viewing} canAccept={false} onClose={() => setViewing(null)} onAccept={() => undefined} />
+      <FindingDetailModal
+        finding={viewing?.finding ?? null}
+        all={viewing?.all}
+        onPick={(finding) => setViewing((v) => v && { ...v, finding })}
+        canAccept={false}
+        onClose={() => setViewing(null)}
+        onAccept={() => undefined}
+      />
     </FindingsCard>
   );
 }
@@ -1141,8 +1159,10 @@ export function FindingsCard({
   subtitle,
   hint,
   filters,
+  shows,
   onChange,
   exportFrom,
+  list,
   children,
 }: {
   title: string;
@@ -1150,7 +1170,11 @@ export function FindingsCard({
   /** Shown on hover over the title. */
   hint?: string;
   filters: FindingsFilters;
+  /** How many findings each choice of the first filter has. */
+  shows: PackageRowsReport["shows"] | undefined;
   onChange: (patch: Partial<FindingsFilters>) => void;
+  /** Changes between the two lists. */
+  list?: React.ReactNode;
   /** The findings endpoint and a file name stem, for "Export table" under the current filters. */
   exportFrom?: { path: string; filename: string };
   children: React.ReactNode;
@@ -1163,8 +1187,8 @@ export function FindingsCard({
         hint={hint}
         actions={
           <>
-
-            <FindingsFilterBar filters={filters} onChange={onChange} />
+            {list}
+            <FindingsFilterBar filters={filters} shows={shows} onChange={onChange} />
             {exportFrom ? (
               <ExportTableButton
                 title="Vulnerabilities"

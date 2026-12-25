@@ -1,14 +1,16 @@
 import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { SOURCE_NOT_CHECKED, sourceKnown, sourceStates, type PackageRowsReport } from "@sbom/shared";
-import { PackageRowsTable, ShowFilters, SourceStateLine } from "./PackageRows.tsx";
+import { EMPTY_SEVERITY_COUNTS, NO_TARGET, SOURCE_NOT_CHECKED, sourceKnown, sourceStates, type PackageRow, type PackageRowsReport } from "@sbom/shared";
+import { PackageRowsTable, showOptions, SourceBadge } from "./PackageRows.tsx";
 
 const none = { all: 0, fixable: 0, major: 0, decision: 0, waiting: 0 };
-const section = (side: "app" | "os") => ({ side, findings: 0, rows: { items: [], page: 1, pageSize: 50, total: 0, totalPages: 0 } });
+const section = (side: "app" | "os") => ({ side, findings: 0, counts: EMPTY_SEVERITY_COUNTS, rows: { items: [], page: 1, pageSize: 50, total: 0, totalPages: 0 } });
 const report: PackageRowsReport = { distribution: null, shows: { app: none, os: none }, sections: [section("app"), section("os")], checking: false };
 const text = (el: ReactElement) => renderToStaticMarkup(el).replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
 const skip = () => undefined;
+const runtimeImageOf = (shown: string) => shown.split("|Runtime image|")[1];
 
 const table = (state: (typeof sourceStates)[number], filtered = false) => (
   <PackageRowsTable
@@ -20,7 +22,8 @@ const table = (state: (typeof sourceStates)[number], filtered = false) => (
 describe("an empty table", () => {
   it.each(sourceStates)("does not look like a clean project when the source is not known: %s", (state) => {
     const shown = text(table(state));
-    const line = text(<SourceStateLine status={{ ...SOURCE_NOT_CHECKED, state }} />);
+    const line = text(<SourceBadge status={{ ...SOURCE_NOT_CHECKED, state }} />);
+    expect(runtimeImageOf(shown)).not.toContain("Source not checked");
     const [application, runtimeImage] = shown.split("|Runtime image|") as [string, string];
     expect(runtimeImage).toContain("No known vulnerabilities.");
     if (sourceKnown(state)) {
@@ -30,6 +33,7 @@ describe("an empty table", () => {
       expect(application).toContain("this is not the whole answer");
       expect(application).not.toContain("No known vulnerabilities.");
       expect(line).toContain("are missing here");
+      expect(application).toContain("Source not checked");
     }
   });
 
@@ -42,16 +46,49 @@ describe("the numbers of the filters", () => {
   const shows = { app: { ...none, all: 5, fixable: 5 }, os: { ...none, all: 33, waiting: 10 } };
 
   it("name both sides and are never one sum", () => {
-    const html = renderToStaticMarkup(<ShowFilters shows={shows} scope="all" value="all" onChange={skip} />);
-    expect(html).toContain("Application 5 · Runtime image 33");
-    expect(html).not.toMatch(/5 \+ 33|38/);
-    // The short form of a narrow screen is read out in full, and explained by the tooltip.
-    expect(html).toMatch(/aria-hidden="true"[^>]*>5 · 33</);
-    expect(html).toMatch(/sr-only[^>]*>Application 5, Runtime image 33</);
-    expect(html).toMatch(/title="[^"]*Application 5, Runtime image 33/);
+    const options = showOptions(shows, "all", "all");
+    expect(options.find((o) => o.value === "all")).toEqual({ value: "all", label: "Show all", hint: "Application 5 · Runtime image 33" });
+    expect(JSON.stringify(options)).not.toMatch(/5 \+ 33|38/);
   });
 
   it("are one number when one side is shown", () => {
-    expect(text(<ShowFilters shows={shows} scope="os" value="all" onChange={skip} />)).toContain("All|33|");
+    expect(showOptions(shows, "os", "all")[0]!.hint).toBe("Runtime image 33");
+  });
+
+  it("are left out while they are not known", () => {
+    expect(showOptions(undefined, "all", "all")[0]).toEqual({ value: "all", label: "Show all" });
+  });
+});
+
+describe("a row", () => {
+  const row: PackageRow = {
+    key: "k", side: "app", name: "demo-lib", version: "1.0.0", ecosystem: "npm", packages: ["demo-lib"], packageCount: 1, vulnerabilities: 4, findings: 4,
+    accepted: 0, counts: { ...EMPTY_SEVERITY_COUNTS, critical: 1, high: 3 }, highestSeverity: "critical", knownExploited: 1,
+    target: { ...NO_TARGET, version: "2.1.0", major: true }, scannersDiffer: false, fromSource: false,
+    step: { kind: "upgrade", group: "fixable", title: "Upgrade the package", text: "Check for breaking changes and test.", help: null, fixedIn: null },
+  };
+  const shown = (patch: Partial<PackageRow>) =>
+    text(
+      <MemoryRouter>
+        <PackageRowsTable
+          report={{ ...report, sections: [{ ...section("app"), findings: 4, counts: row.counts, rows: { items: [{ ...row, ...patch }], page: 1, pageSize: 25, total: 1, totalPages: 1 } }] }}
+          isLoading={false} isFetching={false} error={null} onRetry={skip} path="" params={{}} filtered={false}
+          source={null} projectId={undefined} canAccept={false} onPage={skip} onOpenFinding={skip}
+        />
+      </MemoryRouter>,
+    );
+
+  it("says how bad, which package, how many and the fix, and leaves the sentence for the details", () => {
+    const line = shown({});
+    for (const part of ["Critical", "KEV", "demo-lib", "1.0.0", "4", "2.1.0", "Major upgrade"]) expect(line).toContain(part);
+    expect(line).not.toContain("breaking changes");
+    expect(line).not.toMatch(/Grype|Trivy|scanners differ/);
+  });
+
+  it("says when the scanners differ, and why there is no version", () => {
+    expect(shown({ scannersDiffer: true })).toContain("scanners differ");
+    const none = shown({ target: NO_TARGET, step: { ...row.step, kind: "wait", group: "waiting", fixedIn: "No fix yet" } });
+    expect(none).toContain("No fix yet");
+    expect(none).not.toContain("Fixed in");
   });
 });

@@ -1,7 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
   distributionOf,
+  EMPTY_SEVERITY_COUNTS,
   findingsQuerySchema,
+  vulnSeverities,
   type Distribution,
   type FindingsQuery,
   type FindingSourceDetail,
@@ -64,7 +66,9 @@ export class PackageRowsService {
         // A row accepted away can leave the last page empty: show the one before it.
         const page = Math.min(side === "app" ? query.page : query.imagePage, Math.max(1, Math.ceil(rows.length / pageSize)));
         const items = rows.slice((page - 1) * pageSize, page * pageSize).map(({ covers: _covers, ...row }) => row);
-        return { side, findings: rows.reduce((n, r) => n + r.findings, 0), rows: paginate(items, rows.length, { page, pageSize }) };
+        const counts = { ...EMPTY_SEVERITY_COUNTS };
+        for (const r of rows) for (const s of vulnSeverities) counts[s] += r.counts[s];
+        return { side, findings: rows.reduce((n, r) => n + r.findings, 0), counts, rows: paginate(items, rows.length, { page, pageSize }) };
       }),
       checking,
     };
@@ -116,7 +120,11 @@ export class PackageRowsService {
         SELECT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl, ${SCOPE_GROUP_EXPR} AS side,
                sc.in_image, sc.source_paths, sc.paths, sc.path_count, sc.pulled_in_by,
                v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.fix_state, cv.fix_versions,
-               CASE WHEN cv.fix_state = 'wont-fix' THEN cv.source_details END AS sources,
+               CASE WHEN cv.fix_state = 'wont-fix' OR (cv.fix_state = 'fixed' AND (
+                 cv.source_details->0->'fixVersions' <> cv.source_details->1->'fixVersions'
+                 OR cv.source_details->1->'fixVersions' <> cv.source_details->2->'fixVersions'
+                 OR cv.source_details->2->'fixVersions' <> cv.source_details->3->'fixVersions'))
+                 THEN cv.source_details END AS sources,
                NOT ${notAccepted(sql`c.id`, sql`v.id`, instance)} AS accepted,
                coalesce(${sql.join(findingConditions(query), sql` AND `)}, false) AS matches
           FROM scan_component sc

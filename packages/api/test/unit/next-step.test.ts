@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { distributionOf, toolFolderOf, type FixReason, type FixState, type VulnScanner, type VulnSeverity } from "@sbom/shared";
-import { buildRows, findingKey, groupPackages, type RowFinding } from "../../src/modules/vulnerabilities/package-rows.js";
+import { buildRows, findingKey, groupPackages, scannersDiffer, type RowFinding } from "../../src/modules/vulnerabilities/package-rows.js";
 import { clears, describeTarget, nearestTarget } from "../../src/modules/vulnerabilities/fix-target.js";
 import { otherLineFromText } from "../../src/services/scanner/fix-versions.js";
 
@@ -254,4 +254,21 @@ it("a version of another major line in the description is only a mention", () =>
   expect(otherLineFromText("Users should upgrade to version 8.0.0 or later.", "6.8.0")).toBe("8.0.0");
   expect(otherLineFromText("Users should upgrade to version 6.9.0.", "6.8.0")).toBeNull();
   expect(otherLineFromText("Users should upgrade to version 5.0.0.", "6.8.0")).toBeNull();
+});
+
+describe("scanners that differ", () => {
+  const differ = (a: string[], b: string[], fixState: FixState = "fixed") =>
+    scannersDiffer({ fixState, version: "3.2.0", sources: [{ scanner: "grype", fixState, fixVersions: a }, { scanner: "trivy", fixState, fixVersions: b }] });
+
+  it("only counts the nearest fix, not the fixes of other release lines", () => {
+    expect(differ(["3.2.20"], ["3.2.20", "4.1.10"])).toBe(false);
+    expect(differ(["3.2.20"], ["2.9.9", "3.2.20"])).toBe(false);
+    expect(differ(["3.2.20"], ["3.2.21", "4.1.10"])).toBe(true);
+  });
+
+  it("says nothing where one scanner names no version, or nothing is fixed", () => {
+    expect(differ(["3.2.20"], [])).toBe(false);
+    expect(differ(["3.2.20"], ["3.2.21"], "wont-fix")).toBe(false);
+    expect(one({ fixState: "fixed", fixVersions: ["1.0.1"] }).scannersDiffer).toBe(false);
+  });
 });
