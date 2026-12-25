@@ -17,6 +17,7 @@ import {
   createSquadSchema,
   createSuppressionSchema,
   createUserRequestSchema,
+  databaseCertificateSchema,
   databaseConnectionSchema,
   databaseMoveSchema,
   databaseTestSchema,
@@ -1164,6 +1165,13 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "admin",
     body: databaseTestSchema,
     notes: "Without a connection, tests the one in use. The answer is 200 also when a check fails: see `ok` and `checks`.",
+  },
+  "POST /api/v1/admin/database/certificate": {
+    summary: "The certificate a PostgreSQL server shows, to compare its fingerprint before trusting it.",
+    tag: "Admin: platform",
+    auth: "admin",
+    body: databaseCertificateSchema,
+    notes: "Sends no user and no password, and trusts nothing by itself.",
   },
   "PUT /api/v1/admin/database/connection": {
     summary: "Another address, password or certificate for the database in use, when it is on another server.",

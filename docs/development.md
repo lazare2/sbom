@@ -343,5 +343,7 @@ database cannot be moved.
 - After a move the local database is called `sbom_old_<time>`. A lost file, or an older version of the platform, then fails
   instead of going on with old data.
 - The moved database carries an id (`setting`, key `platform.database_id`). `start.ts` refuses a database without it.
+- The three kinds of connection are in `sslOptions` (the platform) and `toolSettings` (`pg_dump` and the like, which cannot
+  accept exactly one certificate that a CA signed: there channel binding does the same job). Never add "accept any certificate".
 - The user on another server is no administrator. **A migration may not need more than the owner of a database may do**: no new
   extension that is not trusted, no server setting.

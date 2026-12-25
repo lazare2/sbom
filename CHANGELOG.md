@@ -12,7 +12,9 @@ installed with the platform. Nothing changes until you ask for it. See
   ask the database team for.
 - It moves the data there, and back. The platform is paused, everything is copied and every row compared, and only then it
   switches. The database it had is only read and stays. A move that fails or is stopped leaves the new database empty.
-- The connection is always encrypted and the certificate checked. The password is stored encrypted, outside the database.
+- **Three kinds of connection**: encrypted with the certificate checked against a CA (the default); encrypted, trusting the one
+  certificate you confirm by its fingerprint; or not encrypted, after accepting what that means. It can be changed later
+  without moving the data. The password is stored encrypted, outside the database.
 - Backup, restore, updates and the way back from a failed update work the same for both places.
 - `database.sh` on the server says what is wrong with the connection, and corrects it, when nobody can sign in.
 - **While the database cannot be reached**, wherever it is, people see what is going on instead of an error, and pipelines get

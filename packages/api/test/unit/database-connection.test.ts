@@ -8,7 +8,7 @@ import { loadConfig, type Config } from "../../src/config.js";
 import { activeClientConfig, configDir, externalClientConfig, readActive, readPending, removeActive, writeActive, writePending } from "../../src/db/connection-file.js";
 import { explainConnectError, looksLikeLostDatabase } from "../../src/db/database-check.js";
 
-const connection = { host: "db.example.com", port: 5432, database: "sbom", user: "sbom", password: "made up, with 'quotes'", caCertificate: "" };
+const connection = { host: "db.example.com", port: 5432, database: "sbom", user: "sbom", password: "made up, with 'quotes'", caCertificate: "", encryption: "ca" as const, pinnedCertificate: "" };
 const active = { connection, databaseId: "11111111-1111-4111-8111-111111111111", since: "2026-12-25T10:00:00.000Z" };
 
 describe("the file that says which database is in use", () => {
@@ -80,6 +80,14 @@ describe("what the form may send", () => {
     const parse = (host: string) => databaseConnectionSchema.safeParse({ ...connection, host }).success;
     expect([parse("db.example.com"), parse("192.0.2.7"), parse("2001:db8::7")]).toEqual([true, true, true]);
     expect([parse("https://db.example.com"), parse("db.example.com/sbom"), parse("")]).toEqual([false, false, false]);
+  });
+  it("needs a yes for a certificate trusted by hand, and for no encryption", () => {
+    const parse = (over: object) => databaseConnectionSchema.safeParse({ ...connection, ...over }).success;
+    expect(parse({ encryption: "pinned" })).toBe(false);
+    expect(parse({ encryption: "pinned", pinnedCertificate: "a certificate" })).toBe(true);
+    expect(parse({ encryption: "none" })).toBe(false);
+    expect(parse({ encryption: "none", acceptUnencrypted: true })).toBe(true);
+    expect(parse({ encryption: "any" })).toBe(false);
   });
   it("needs the promise that somebody makes backups", () => {
     expect(databaseMoveSchema.safeParse({ to: "external", connection }).success).toBe(false);

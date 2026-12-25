@@ -642,14 +642,38 @@ on its own PostgreSQL server instead: **Admin > System > Database > On another s
 - A user that owns it, without administrator rights
 - The extensions `pg_trgm` and `pgcrypto`. They are part of PostgreSQL's "contrib" package; when it is installed, the move
   adds them itself
-- Encrypted connections (TLS), and the CA certificate that signed the server's certificate. The platform never connects
-  without encryption
+- Encrypted connections (TLS), and the CA certificate that signed the server's certificate. Without a CA: the SHA-256
+  fingerprint of the server's certificate. See [Encryption](#encryption-of-the-connection)
+- Sign-in with SCRAM (`scram-sha-256`), PostgreSQL's default
 - Access from the platform's machine to port 5432. On Windows Server the connection comes from the virtual machine; through
   Hyper-V's NAT, the database server sees the address of the Windows server
 - At least 10 connections for this user, more while a backup runs
 - Regular backups
 
 A server close by on the network matters: a page asks the database many things, so 20 ms per question becomes seconds.
+
+#### Encryption of the connection
+
+| Choice on the page | Use it when | What is accepted |
+|---|---|---|
+| **Encrypted, certificate checked** | Always, if you can | A certificate from a public CA, from the pasted CA or from the [`ca` folder](ca/README.md), with the server's name on it |
+| **Encrypted, trust this server's certificate** | There is no CA certificate, or another name is on it | Only the one certificate you confirmed |
+| **Not encrypted** | The server offers no encryption | Anything. Who can listen on the network between the two servers can read the data, and change it on the way |
+
+To trust one certificate, click **Get the server's certificate** and compare its SHA-256 fingerprint with the one the database
+team gives you by another way, such as the phone. They get it on their server with:
+
+```sh
+openssl x509 -in server.crt -noout -fingerprint -sha256
+```
+
+When they renew that certificate, the platform stops connecting until the new one is confirmed with
+`database.sh change`; nobody can sign in to the page then, so agree on a time. With this choice and a certificate that a CA
+signed, the user has to sign in with SCRAM; the test says so when that is missing.
+
+The choice can be changed at any time under **Change the connection**, without moving the data.
+
+#### Moving, and when something is wrong
 
 **Moving.** Fill in the form, **Test connection**, then **Move the data**. Plan it: nobody can use the platform meanwhile, and
 uploads are refused with "try again". In a test, 350 MB took about half a minute between two databases on one machine; a
@@ -660,7 +684,7 @@ choose **On this server**: everything is copied back, including what was added s
 
 ```sh
 sudo sh /opt/sbom-platform/database.sh status         # what is wrong
-sudo sh /opt/sbom-platform/database.sh change         # another address, password or certificate
+sudo sh /opt/sbom-platform/database.sh change         # another address, password, certificate or encryption
 sudo sh /opt/sbom-platform/database.sh use-previous   # the other server is lost for good: go on with the old
                                                       # database here, WITHOUT what was added since the move
 ```

@@ -1,8 +1,10 @@
 import { createInterface } from "node:readline";
 import { getConfig } from "../config.js";
-import { databaseCertificates, readActive, writeActive, type ExternalConnection } from "./connection-file.js";
-import { testDatabase } from "./database-check.js";
+import { DATABASE_ENCRYPTIONS, type DatabaseEncryption } from "@sbom/shared";
+import { readActive, toolSettings, writeActive, type ExternalConnection } from "./connection-file.js";
+import { explainConnectError, testDatabase } from "./database-check.js";
 import { previousDatabases, reopenPreviousDatabase } from "./database-move.js";
+import { fetchServerCertificate } from "./server-certificate.js";
 
 /*
   The database connection from the command line, for when nobody can sign in. Run through
@@ -43,7 +45,7 @@ async function ask(question: string, secret = false): Promise<string> {
 }
 
 function show(result: Awaited<ReturnType<typeof testDatabase>>): void {
-  for (const c of result.checks) say(`  ${c.ok ? "ok    " : "FAILED"}  ${c.name}: ${c.text}`);
+  for (const c of result.checks) say(`  ${!c.ok ? "FAILED" : c.warn ? "note  " : "ok    "}  ${c.name}: ${c.text}`);
 }
 
 async function status(): Promise<number> {
@@ -57,6 +59,26 @@ async function status(): Promise<number> {
   const result = await testDatabase(config, c, { databaseId: active.databaseId });
   show(result);
   return result.ok ? 0 : 1;
+}
+
+/** Shows the server's certificate and asks. Null when it was not confirmed. */
+async function confirmCertificate(host: string, port: number, known: string): Promise<string | null> {
+  const shown = await fetchServerCertificate(host, port).catch((err: unknown) => {
+    say(explainConnectError(err, { host, port, user: "", database: "" }).text);
+    return null;
+  });
+  if (!shown) return null;
+  if (shown.pem === known) {
+    say("  The server shows the certificate that was confirmed before.");
+    return known;
+  }
+  say(`  The server shows ${known === "" ? "this certificate" : "ANOTHER certificate than the confirmed one"}:`);
+  say(`    For          ${shown.subject}`);
+  say(`    Signed by    ${shown.issuer ?? "itself"}`);
+  say(`    Valid until  ${shown.validTo.slice(0, 10)}`);
+  say(`    SHA-256      ${shown.fingerprint}`);
+  say("  Compare the SHA-256 fingerprint with the one the database team gives you.");
+  return (await ask("  Type yes when it is the same: ")) === "yes" ? shown.pem : null;
 }
 
 async function change(): Promise<number> {
@@ -76,16 +98,38 @@ async function change(): Promise<number> {
     const user = await or("User", old.user);
     const password = (await ask("  Password [unchanged]: ", true)) || old.password;
     say("");
-    const pem: string[] = [];
-    if (/^y/i.test(await ask("  Paste a new CA certificate? [no]: "))) {
-      say("  Paste it, ending with an empty line:");
-      for (let line = await ask(""); line !== ""; line = await ask("")) pem.push(line);
+    say("  Encryption: ca = certificate checked, pinned = trust this server's certificate, none = not encrypted");
+    const encryption = (await or("Encryption", old.encryption)) as DatabaseEncryption;
+    if (!DATABASE_ENCRYPTIONS.includes(encryption)) {
+      say("Encryption must be ca, pinned or none. Nothing was changed.");
+      return 1;
     }
-    const next: ExternalConnection = { host, port, database, user, password, caCertificate: pem.length > 0 ? pem.join("\n") : old.caCertificate };
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       say("The port must be a number from 1 to 65535. Nothing was changed.");
       return 1;
     }
+    let pinnedCertificate = "";
+    if (encryption === "pinned") {
+      const confirmed = await confirmCertificate(host, port, old.pinnedCertificate);
+      if (confirmed === null) {
+        say("Nothing was changed.");
+        return 1;
+      }
+      pinnedCertificate = confirmed;
+    }
+    if (encryption === "none" && old.encryption !== "none") {
+      say("  Without encryption, anybody who can listen on the network between the two servers can read the data.");
+      if ((await ask("  Type yes to accept that: ")) !== "yes") {
+        say("Nothing was changed.");
+        return 1;
+      }
+    }
+    const pem: string[] = [];
+    if (encryption === "ca" && /^y/i.test(await ask("  Paste a new CA certificate? [no]: "))) {
+      say("  Paste it, ending with an empty line:");
+      for (let line = await ask(""); line !== ""; line = await ask("")) pem.push(line);
+    }
+    const next: ExternalConnection = { host, port, database, user, password, encryption, pinnedCertificate, caCertificate: encryption !== "ca" ? "" : pem.length > 0 ? pem.join("\n") : old.caCertificate };
     const result = await testDatabase(config, next, { databaseId: active.databaseId });
     show(result);
     if (!result.ok) {
@@ -130,7 +174,7 @@ function env(): number {
   const c = active.connection;
   const values = {
     PGHOST: c.host, PGPORT: String(c.port), PGDATABASE: c.database, PGUSER: c.user, PGPASSWORD: c.password,
-    DATABASE_ID: active.databaseId, CA: databaseCertificates(config, c).join("\n"),
+    DATABASE_ID: active.databaseId, ...toolSettings(config, c),
   };
   for (const [name, value] of Object.entries(values)) say(`${name}=${Buffer.from(value).toString("base64")}`);
   say("END=");

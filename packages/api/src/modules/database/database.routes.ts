@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { databaseConnectionSchema, databaseMoveSchema, databaseTestSchema } from "@sbom/shared";
+import { databaseCertificateSchema, databaseConnectionSchema, databaseMoveSchema, databaseTestSchema } from "@sbom/shared";
 import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "../admin/audit.service.js";
@@ -19,6 +19,7 @@ export async function databaseAdminRoutes(fastify: FastifyInstance): Promise<voi
 
   fastify.get("/", async () => database.status());
   fastify.post("/test", async (request) => database.test(parseOrThrow(databaseTestSchema, request.body ?? {}).connection));
+  fastify.post("/certificate", async (request) => database.certificate(parseOrThrow(databaseCertificateSchema, request.body)));
   fastify.put("/connection", async (request) => database.changeConnection(parseOrThrow(databaseConnectionSchema, request.body), actorOf(request)));
   fastify.post("/move", async (request, reply) =>
     reply.status(202).send(await database.requestMove(parseOrThrow(databaseMoveSchema, request.body), actorOf(request))),

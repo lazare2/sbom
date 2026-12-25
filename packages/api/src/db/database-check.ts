@@ -1,8 +1,9 @@
+import type { EventEmitter } from "node:events";
 import type { TLSSocket } from "node:tls";
 import pg from "pg";
 import type { DatabaseCheck, DatabaseTestResult } from "@sbom/shared";
 import type { Config } from "../config.js";
-import { DATABASE_ID_KEY, externalClientConfig, type ExternalConnection } from "./connection-file.js";
+import { DATABASE_ID_KEY, externalClientConfig, OTHER_CERTIFICATE, toolSettings, type ExternalConnection } from "./connection-file.js";
 
 /** The PostgreSQL versions the platform is tested on. */
 export const OLDEST_POSTGRES = 16;
@@ -34,10 +35,12 @@ export function looksLikeLostDatabase(err: unknown): boolean {
   return false;
 }
 
+const NOT_ENCRYPTED = "None. The connection is not encrypted";
+
 type Refusal = { check: DatabaseCheck["name"]; text: string };
 
 /** Why a connection failed, for a person who has to do something about it. */
-export function explainConnectError(err: unknown, c: Pick<ExternalConnection, "host" | "port" | "user" | "database">): Refusal {
+export function explainConnectError(err: unknown, c: Pick<ExternalConnection, "host" | "port" | "user" | "database"> & Partial<Pick<ExternalConnection, "encryption">>): Refusal {
   const all = [...causes(err)];
   const has = (...codes: string[]) => all.some((e) => e.code !== undefined && codes.includes(e.code));
   const says = (pattern: RegExp) => all.some((e) => pattern.test(e.message));
@@ -46,15 +49,22 @@ export function explainConnectError(err: unknown, c: Pick<ExternalConnection, "h
   if (has("ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH") || says(/timeout/i)) {
     return { check: "Server", text: `No answer from ${c.host} on port ${c.port}. A firewall probably blocks it: ask for access from this server.` };
   }
-  if (says(/does not support SSL/i)) return { check: "Certificate", text: "The server offers no encrypted connections. Ask the database team to switch on TLS (ssl = on)." };
+  if (says(/does not support SSL/i)) return { check: "Certificate", text: "The server offers no encrypted connections. Ask the database team to switch on TLS (ssl = on), or choose \"Not encrypted\"." };
+  const untrusted = has("SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY");
+  if (has(OTHER_CERTIFICATE) || (untrusted && c.encryption === "pinned")) {
+    return { check: "Certificate", text: "The server shows another certificate than the one that was confirmed. Ask the database team whether they renewed it. If they did, confirm the new one." };
+  }
   if (has("ERR_TLS_CERT_ALTNAME_INVALID")) {
-    return { check: "Certificate", text: `The server's certificate is not for the name ${c.host}. Use the name that is on the certificate.` };
+    return { check: "Certificate", text: `The server's certificate is not for the name ${c.host}. Use the name that is on the certificate, or trust this server's certificate.` };
   }
   if (has("CERT_HAS_EXPIRED")) return { check: "Certificate", text: "The server's certificate has expired. Ask the database team for a new one." };
-  if (has("SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY")) {
-    return { check: "Certificate", text: "The server's certificate comes from a CA this server does not know. Paste your organization's CA certificate." };
+  if (untrusted) {
+    return { check: "Certificate", text: "The server's certificate comes from a CA this server does not know. Paste your organization's CA certificate, or trust this server's certificate." };
   }
   if (has("28P01")) return { check: "Sign-in", text: `The password of user ${c.user} is wrong, or the user does not exist.` };
+  if (has("28000") && c.encryption === "none" && says(/no encryption|SSL off/i)) {
+    return { check: "Sign-in", text: `The server does not let user ${c.user} in without encryption. Choose one of the encrypted connections, or ask the database team (pg_hba.conf).` };
+  }
   if (has("28000")) return { check: "Sign-in", text: `The server does not let user ${c.user} in from this address. Ask the database team to allow it (pg_hba.conf).` };
   if (has("3D000")) return { check: "Sign-in", text: `There is no database named ${c.database} on that server.` };
   if (has("53300")) return { check: "Free connections", text: "The server has no free connections left. Ask the database team for at least 10." };
@@ -66,8 +76,9 @@ export function explainConnectError(err: unknown, c: Pick<ExternalConnection, "h
   return { check: "Server", text: all[0]?.message || "The connection failed for an unknown reason." };
 }
 
-export async function openClient(config: pg.ClientConfig): Promise<pg.Client> {
+export async function openClient(config: pg.ClientConfig, prepare?: (client: pg.Client) => void): Promise<pg.Client> {
   const client = new pg.Client(config);
+  prepare?.(client);
   // A lost connection also fails the query that was running; without a listener it would end the process.
   client.on("error", () => undefined);
   try {
@@ -110,18 +121,26 @@ export async function testDatabase(
   expect: { empty: true } | { databaseId: string },
 ): Promise<DatabaseTestResult> {
   const checks: DatabaseCheck[] = [];
-  const add = (name: DatabaseCheck["name"], ok: boolean, text: string) => checks.push({ name, ok, text });
+  const add = (name: DatabaseCheck["name"], ok: boolean, text: string, warn = false) => checks.push({ name, ok, text, ...(warn ? { warn } : {}) });
+  const encrypted = connection.encryption !== "none";
   const done = (): DatabaseTestResult => ({ ok: checks.every((c) => c.ok), checks });
 
   let client: pg.Client;
+  // What the server offers for signing in, when it asks for a password the modern way (SCRAM).
+  let offered: string[] = [];
   try {
-    client = await openClient(externalClientConfig(config, connection));
+    client = await openClient(externalClientConfig(config, connection), (c) => {
+      (c as unknown as { connection: EventEmitter }).connection.once("authenticationSASL", (msg: { mechanisms: string[] }) => { offered = msg.mechanisms; });
+    });
   } catch (err) {
     const refusal = explainConnectError(err, connection);
     // What came before the refusal did work, and saying so narrows the search.
     const order: DatabaseCheck["name"][] = ["Server", "Certificate", "Sign-in"];
     const reached = order.indexOf(refusal.check);
-    for (const name of reached === -1 ? order.slice(0, 2) : order.slice(0, reached)) add(name, true, name === "Server" ? "Reached" : "Trusted");
+    for (const name of reached === -1 ? order.slice(0, 2) : order.slice(0, reached)) {
+      if (name === "Certificate" && !encrypted) add(name, true, NOT_ENCRYPTED, true);
+      else add(name, true, name === "Server" ? "Reached" : "Trusted");
+    }
     add(refusal.check, false, refusal.text);
     return done();
   }
@@ -137,10 +156,23 @@ export async function testDatabase(
     const answers = ms < 1 ? "less than 1 ms" : `${Math.round(ms)} ms`;
     add("Server", true, `Answers in ${answers}${ms > 10 ? ". That is slow: every page would take longer" : ""}`);
 
-    const socket = (client as unknown as { connection: { stream: TLSSocket } }).connection.stream;
-    const until = new Date(socket.getPeerCertificate().valid_to);
-    add("Certificate", true, Number.isNaN(until.getTime()) ? "Trusted" : `Valid until ${until.toISOString().slice(0, 10)}`);
-    add("Sign-in", true, `User ${connection.user}`);
+    if (encrypted) {
+      const socket = (client as unknown as { connection: { stream: TLSSocket } }).connection.stream;
+      const until = new Date(socket.getPeerCertificate().valid_to);
+      const what = connection.encryption === "pinned" ? "The confirmed one" : "Trusted";
+      add("Certificate", true, Number.isNaN(until.getTime()) ? what : `${what}, valid until ${until.toISOString().slice(0, 10)}`);
+    } else {
+      add("Certificate", true, NOT_ENCRYPTED, true);
+    }
+    // Backups of such a server need it: see toolSettings.
+    const canBackUp = toolSettings(config, connection).PGCHANNELBINDING !== "require" || offered.includes("SCRAM-SHA-256-PLUS");
+    add(
+      "Sign-in",
+      canBackUp,
+      canBackUp
+        ? `User ${connection.user}`
+        : "The server does not sign users in with SCRAM, which backups need when a certificate is trusted by hand. Paste the CA certificate instead, or ask the database team for SCRAM (scram-sha-256).",
+    );
 
     const { rows } = await client.query<{
       num: number; version: string; encoding: string; replica: boolean; readonly: string;

@@ -427,6 +427,7 @@ Do not edit this part by hand.
 | `PATCH /admin/ingest-tokens/:id` | Rename a pipeline token, or change its description or which environment it uploads to. | administrators |
 | `PATCH /admin/settings` | Change platform settings. | administrators |
 | `POST /admin/auth/oidc/test` | Probe the provider and report which of the failures happened. | administrators |
+| `POST /admin/database/certificate` | The certificate a PostgreSQL server shows, to compare its fingerprint before trusting it. | administrators |
 | `POST /admin/database/move` | Moves all data to a database on another server, or back. | administrators |
 | `POST /admin/database/test` | Tests a PostgreSQL database on another server. Changes nothing. | administrators |
 | `POST /admin/ingest-tokens` | Make a pipeline token. The secret is returned once. | administrators |

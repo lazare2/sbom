@@ -1,11 +1,13 @@
+import { X509Certificate } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import type pg from "pg";
-import type { DatabaseMoveResult } from "@sbom/shared";
+import type { DatabaseEncryption, DatabaseMoveResult } from "@sbom/shared";
 import type { Config } from "../config.js";
 import { trustedCertificates } from "../lib/ca-certificates.js";
 import { openSecret, sealSecret } from "../lib/secret-box.js";
+import { isSelfSigned } from "./server-certificate.js";
 
 /*
   Which database the platform uses, and a move that is waiting or has ended.
@@ -22,6 +24,9 @@ export interface ExternalConnection {
   user: string;
   password: string;
   caCertificate: string;
+  encryption: DatabaseEncryption;
+  /** The one certificate that is accepted, with `pinned`. */
+  pinnedCertificate: string;
 }
 
 interface SealedConnection extends Omit<ExternalConnection, "password"> {
@@ -138,7 +143,41 @@ export function lastBackupAt(config: Config): string | null {
 export const databaseCertificates = (config: Config, c: Pick<ExternalConnection, "caCertificate">): string[] =>
   trustedCertificates(config.GRYPE_DB_CA_DIR || null, c.caCertificate);
 
-/** Always encrypted, and the certificate always checked against the server's name. */
+/** The code of the error when a server shows another certificate than the confirmed one. */
+export const OTHER_CERTIFICATE = "ERR_DATABASE_OTHER_CERTIFICATE";
+
+/**
+ * Which certificate is accepted. Node checks it before pg sends the user or the password, so a
+ * refused server learns neither.
+ */
+function sslOptions(config: Config, c: ExternalConnection): Exclude<pg.ClientConfig["ssl"], undefined> {
+  if (c.encryption === "none") return false;
+  const servername = isIP(c.host) ? {} : { servername: c.host };
+  if (c.encryption !== "pinned") return { ca: databaseCertificates(config, c), rejectUnauthorized: true, ...servername };
+  const { fingerprint256 } = new X509Certificate(c.pinnedCertificate);
+  return {
+    // The confirmed certificate is the only one trusted, also when a CA signed it (partial chain).
+    ca: [c.pinnedCertificate],
+    allowPartialTrustChain: true,
+    rejectUnauthorized: true,
+    // Instead of the name. Also refuses what a confirmed certificate may have signed itself.
+    checkServerIdentity: (_host, shown) =>
+      shown.fingerprint256 === fingerprint256 ? undefined : Object.assign(new Error("The server showed another certificate"), { code: OTHER_CERTIFICATE }),
+    ...servername,
+  };
+}
+
+/** The same rules for pg_dump and the other tools of PostgreSQL (libpq). */
+export function toolSettings(config: Config, c: ExternalConnection): { PGSSLMODE: string; PGCHANNELBINDING: string; CA: string } {
+  if (c.encryption === "none") return { PGSSLMODE: "disable", PGCHANNELBINDING: "disable", CA: "" };
+  if (c.encryption !== "pinned") return { PGSSLMODE: "verify-full", PGCHANNELBINDING: "prefer", CA: databaseCertificates(config, c).join("\n") };
+  // They accept one certificate only when it is signed by itself. Otherwise the server has to prove,
+  // over this very connection, that it knows the password: nobody in between can.
+  return isSelfSigned(new X509Certificate(c.pinnedCertificate))
+    ? { PGSSLMODE: "verify-ca", PGCHANNELBINDING: "prefer", CA: c.pinnedCertificate }
+    : { PGSSLMODE: "require", PGCHANNELBINDING: "require", CA: "" };
+}
+
 export function externalClientConfig(config: Config, c: ExternalConnection): pg.ClientConfig {
   return {
     host: c.host,
@@ -146,7 +185,7 @@ export function externalClientConfig(config: Config, c: ExternalConnection): pg.
     database: c.database,
     user: c.user,
     password: c.password,
-    ssl: { ca: databaseCertificates(config, c), rejectUnauthorized: true, ...(isIP(c.host) ? {} : { servername: c.host }) },
+    ssl: sslOptions(config, c),
     // A firewall between the two servers forgets connections that say nothing.
     keepAlive: true,
     connectionTimeoutMillis: 10_000,

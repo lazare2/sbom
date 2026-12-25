@@ -134,7 +134,7 @@ install_units() {
 # Finds out which one is in use. Sets DB_REMOTE to 1 or 0, and the PG* variables for db_run.
 db_find() {
   DB_REMOTE=0; DB_ID=""
-  unset PGHOST PGPORT PGSSLMODE PGSSLROOTCERT PGPASSWORD || true
+  unset PGHOST PGPORT PGSSLMODE PGSSLROOTCERT PGCHANNELBINDING PGPASSWORD || true
   PGUSER=sbom; PGDATABASE=sbom
   # An image from before this existed has no such file: the database is here.
   found="$(docker compose run --rm --no-deps -T api sh -c \
@@ -146,9 +146,14 @@ db_find() {
     db_value() { printf '%s\n' "$found" | sed -n "s/^$1=//p" | tr -d '\r' | base64 -d; }
     PGHOST="$(db_value PGHOST)"; PGPORT="$(db_value PGPORT)"; PGDATABASE="$(db_value PGDATABASE)"
     PGUSER="$(db_value PGUSER)"; PGPASSWORD="$(db_value PGPASSWORD)"; DB_ID="$(db_value DATABASE_ID)"
-    PGSSLMODE=verify-full; PGSSLROOTCERT=/tmp/sbom-db-ca.pem
-    export PGHOST PGPORT PGPASSWORD PGSSLMODE PGSSLROOTCERT
-    db_value CA | docker compose exec -T db sh -c "cat > $PGSSLROOTCERT"
+    PGSSLMODE="$(db_value PGSSLMODE)"; PGCHANNELBINDING="$(db_value PGCHANNELBINDING)"; PGSSLROOTCERT=/tmp/sbom-db-ca.pem
+    [ -n "$PGSSLMODE" ] && [ -n "$PGCHANNELBINDING" ] || die "The database connection arrived incomplete. Nothing was changed. Try again."
+    # With "require" a file that is there is used to check the certificate, which only "verify-..." is meant to do.
+    case "$PGSSLMODE" in
+      verify-*) db_value CA | docker compose exec -T db sh -c "cat > $PGSSLROOTCERT" ;;
+      *) PGSSLROOTCERT=/tmp/sbom-db-no-ca.pem ;;
+    esac
+    export PGHOST PGPORT PGPASSWORD PGSSLMODE PGSSLROOTCERT PGCHANNELBINDING
   fi
   export PGUSER PGDATABASE
 }
@@ -157,7 +162,7 @@ db_find() {
 # environment, never through a command line that other users of the machine can read.
 db_run() {
   if [ "$DB_REMOTE" -eq 1 ]; then
-    docker compose exec -T -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGPASSWORD -e PGSSLMODE -e PGSSLROOTCERT db "$@"
+    docker compose exec -T -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGPASSWORD -e PGSSLMODE -e PGSSLROOTCERT -e PGCHANNELBINDING db "$@"
   else
     docker compose exec -T -e PGUSER -e PGDATABASE db "$@"
   fi

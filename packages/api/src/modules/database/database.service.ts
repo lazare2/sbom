@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { z } from "zod";
-import type { databaseConnectionSchema, databaseMoveSchema, DatabaseStatus, DatabaseTestResult } from "@sbom/shared";
+import type { databaseConnectionSchema, databaseMoveSchema, DatabaseStatus, DatabaseTestResult, ServerCertificate } from "@sbom/shared";
 import type { Config } from "../../config.js";
 import type { Database } from "../../db/client.js";
 import {
@@ -14,8 +14,9 @@ import {
   type ActiveExternal,
   type ExternalConnection,
 } from "../../db/connection-file.js";
-import { testDatabase } from "../../db/database-check.js";
+import { explainConnectError, testDatabase } from "../../db/database-check.js";
 import { dropPreviousDatabase, MoveRefused, previousDatabases } from "../../db/database-move.js";
+import { describeCertificate, fetchServerCertificate } from "../../db/server-certificate.js";
 import { AppError, BadRequestError } from "../../lib/errors.js";
 import { canRestart, requestRestart } from "../../restart.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
@@ -53,8 +54,8 @@ export class DatabaseService {
     };
   }
 
-  private shown({ connection: { password: _password, ...rest }, since }: ActiveExternal): DatabaseStatus["external"] {
-    return { ...rest, since };
+  private shown({ connection: { password: _password, pinnedCertificate, ...rest }, since }: ActiveExternal): DatabaseStatus["external"] {
+    return { ...rest, certificate: rest.encryption === "pinned" ? describeCertificate(pinnedCertificate) : null, since };
   }
 
   private cannotMove(): string | null {
@@ -69,9 +70,37 @@ export class DatabaseService {
     if (why) throw refused(why);
   }
 
+  private pinned(pem: string): string {
+    try {
+      return describeCertificate(pem).pem;
+    } catch {
+      throw new BadRequestError("The confirmed certificate cannot be read. Fetch it again.");
+    }
+  }
+
+  /** What the server shows, for a person to compare. Nothing is trusted by this. */
+  async certificate({ host, port }: { host: string; port: number }): Promise<ServerCertificate> {
+    try {
+      return await fetchServerCertificate(host, port);
+    } catch (err) {
+      throw new BadRequestError(explainConnectError(err, { host, port, user: "", database: "" }).text);
+    }
+  }
+
+  /** How the connection is protected, for the audit log. */
+  private protection(c: ExternalConnection): Record<string, string> {
+    return { encryption: c.encryption, ...(c.encryption === "pinned" ? { certificate: describeCertificate(c.pinnedCertificate).fingerprint } : {}) };
+  }
+
   /** The form, with the stored password when none was typed and the server is the same one. */
   private complete(input: ConnectionInput, active: ActiveExternal | null): ExternalConnection {
-    const { password, ...rest } = input;
+    const { password, acceptUnencrypted: _accepted, ...fields } = input;
+    // Only what belongs to the chosen encryption is kept.
+    const rest = {
+      ...fields,
+      caCertificate: fields.encryption === "ca" ? fields.caCertificate : "",
+      pinnedCertificate: fields.encryption === "pinned" ? this.pinned(fields.pinnedCertificate) : "",
+    };
     if (password !== undefined) return { ...rest, password };
     if (!active) throw new BadRequestError("Enter the password.");
     // Never sent to a server it was not typed for.
@@ -100,7 +129,7 @@ export class DatabaseService {
       actor,
       action: "database.connection_changed",
       targetType: "database",
-      metadata: { host: connection.host, port: connection.port, database: connection.database, user: connection.user, passwordChanged: input.password !== undefined },
+      metadata: { host: connection.host, port: connection.port, database: connection.database, user: connection.user, ...this.protection(connection), passwordChanged: input.password !== undefined },
     });
     writeActive(config, { ...active, connection });
     requestRestart();
@@ -125,7 +154,7 @@ export class DatabaseService {
       actor,
       action: "database.move_requested",
       targetType: "database",
-      metadata: { to: input.to, ...(connection ? { host: connection.host, port: connection.port, database: connection.database } : {}) },
+      metadata: { to: input.to, ...(connection ? { host: connection.host, port: connection.port, database: connection.database, ...this.protection(connection) } : {}) },
     });
     const common = { stopTokenHash: createHash("sha256").update(stopToken).digest("hex"), requestedAt: new Date().toISOString(), started: false };
     writePending(config, connection ? { ...common, to: "external", connection } : { ...common, to: "here" });

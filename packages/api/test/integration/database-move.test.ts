@@ -128,7 +128,7 @@ describe.skipIf(!SERVER)("moving the database", () => {
     expect(mine).toMatchObject([{ name }]);
     expect(mine[0]!.sizeBytes).toBeGreaterThan(1_000_000);
 
-    const connection = { host: "db.example.com", port: 5432, database: "sbom", user: "sbom", password: "made up", caCertificate: "" };
+    const connection = { host: "db.example.com", port: 5432, database: "sbom", user: "sbom", password: "made up", caCertificate: "", encryption: "ca" as const, pinnedCertificate: "" };
     writeActive(config, { connection, databaseId: "x", since: new Date().toISOString() });
     expect(readActive(config)!.connection).toEqual(connection);
     await reopenPreviousDatabase(config);

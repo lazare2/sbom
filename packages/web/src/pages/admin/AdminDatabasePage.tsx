@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
-import type { DatabaseConnectionInput, DatabaseStatus, DatabaseTestResult, PreviousDatabase } from "@sbom/shared";
+import type { DatabaseConnectionInput, DatabaseEncryption, DatabaseStatus, DatabaseTestResult, PreviousDatabase, ServerCertificate } from "@sbom/shared";
 import { CopyButton } from "../../components/ActionPlan.tsx";
 import { databaseMoveStarted, serverRestarting } from "../../components/NoDatabase.tsx";
 import { Badge, Button, Card, CardHeader, Checkbox, ErrorBanner, FormError, FormRow, LoadingBlock, Modal, PageHeader, Textarea, TextInput } from "../../components/ui.tsx";
-import { useChangeDatabaseConnection, useDatabaseStatus, useDeletePreviousDatabase, useMoveDatabase, useTestDatabase } from "../../lib/database.ts";
+import { useChangeDatabaseConnection, useDatabaseStatus, useDeletePreviousDatabase, useMoveDatabase, useServerCertificate, useTestDatabase } from "../../lib/database.ts";
 import { formatBytes, formatDateTime, formatNumber } from "../../lib/format.ts";
 
 const REQUEST = `An empty PostgreSQL database for the SBOM Platform, version 16 to 19.
@@ -11,7 +11,9 @@ const REQUEST = `An empty PostgreSQL database for the SBOM Platform, version 16 
 - Database: sbom, encoding UTF8
 - User: sbom, owner of that database, no administrator rights
 - Extensions in it: pg_trgm and pgcrypto
-- Encrypted connections (TLS), and the CA certificate that signed the server's certificate
+- Encrypted connections (TLS), and the CA certificate that signed the server's certificate.
+  Without a CA: the SHA-256 fingerprint of the server's certificate
+- Sign-in with SCRAM (scram-sha-256)
 - Access from the platform's server to port 5432
 - At least 10 connections for this user
 - Regular backups`;
@@ -34,7 +36,15 @@ function Content({ status }: { status: DatabaseStatus }) {
     <>
       <LastMove status={status} />
       <Card>
-        <CardHeader title="Current Database" actions={<Badge tone="ok">Connected</Badge>} />
+        <CardHeader
+          title="Current Database"
+          actions={
+            <span className="flex gap-1.5">
+              {external?.encryption === "none" ? <Badge tone="warn" title="Anybody who can listen on the network between the two servers can read the data.">Not encrypted</Badge> : null}
+              <Badge tone="ok">Connected</Badge>
+            </span>
+          }
+        />
         <dl className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
           <Fact name="Where">{external ? external.host : "On this server"}</Fact>
           <Fact name="Version">PostgreSQL {status.version}</Fact>
@@ -118,7 +128,7 @@ function Checks({ result }: { result: DatabaseTestResult }) {
     <ul className="divide-y divide-border-base rounded-md border border-border-base text-[13px]">
       {result.checks.map((c) => (
         <li key={c.name} className="grid grid-cols-[1.25rem_1fr] gap-x-2 px-3 py-1.5 sm:grid-cols-[1.25rem_9rem_1fr]">
-          <span className={`font-bold ${c.ok ? "text-ok" : "text-danger"}`} role="img" aria-label={c.ok ? "Passed" : "Failed"}>{c.ok ? "✓" : "✕"}</span>
+          <span className={`font-bold ${!c.ok ? "text-danger" : c.warn ? "text-warn" : "text-ok"}`} role="img" aria-label={!c.ok ? "Failed" : c.warn ? "Note" : "Passed"}>{!c.ok ? "✕" : c.warn ? "!" : "✓"}</span>
           <span className="font-medium">{c.name}</span>
           <span className="col-start-2 min-w-0 break-words text-text-muted sm:col-start-3">{c.text}</span>
         </li>
@@ -129,22 +139,60 @@ function Checks({ result }: { result: DatabaseTestResult }) {
 
 interface Fields { host: string; port: string; database: string; user: string; password: string; caCertificate: string }
 
-/** The fields, and the connection they make, or null while something is missing. */
-function useConnectionForm(initial: Omit<Fields, "password">, passwordStored: boolean) {
-  const [f, setF] = useState<Fields>({ ...initial, password: "" });
-  const port = Number(f.port);
-  const complete = f.host.trim() !== "" && f.database.trim() !== "" && f.user.trim() !== "" && Number.isInteger(port) && port > 0 && port < 65536 && (f.password !== "" || passwordStored);
-  const connection: DatabaseConnectionInput | null = complete
-    ? { host: f.host.trim(), port, database: f.database.trim(), user: f.user.trim(), caCertificate: f.caCertificate.trim(), ...(f.password === "" ? {} : { password: f.password }) }
-    : null;
-  return { f, connection, set: (key: keyof Fields) => (value: string) => setF((old) => ({ ...old, [key]: value })) };
+/** How the connection is protected, and what a person confirmed for it. */
+interface Protection {
+  encryption: DatabaseEncryption;
+  certificate: ServerCertificate | null;
+  certificateConfirmed: boolean;
+  acceptUnencrypted: boolean;
 }
 
-function ConnectionFields({ f, set, passwordStored }: { f: Fields; set: (key: keyof Fields) => (value: string) => void; passwordStored: boolean }) {
+interface ConnectionForm {
+  f: Fields;
+  protection: Protection;
+  /** The server and port typed, when they are complete. */
+  server: { host: string; port: number } | null;
+  /** The connection the fields make, or null while something is missing. */
+  connection: DatabaseConnectionInput | null;
+  set: (key: keyof Fields) => (value: string) => void;
+  setProtection: (change: Partial<Protection>) => void;
+}
+
+function useConnectionForm(initial: Omit<Fields, "password"> & Pick<Protection, "encryption" | "certificate">, passwordStored: boolean): ConnectionForm {
+  const { encryption, certificate, ...fields } = initial;
+  const [f, setF] = useState<Fields>({ ...fields, password: "" });
+  const [protection, setP] = useState<Protection>({ encryption, certificate, certificateConfirmed: certificate !== null, acceptUnencrypted: encryption === "none" });
+  const port = Number(f.port);
+  const server = f.host.trim() !== "" && Number.isInteger(port) && port > 0 && port < 65536 ? { host: f.host.trim(), port } : null;
+  const complete = f.database.trim() !== "" && f.user.trim() !== "" && (f.password !== "" || passwordStored);
+  const p = protection;
+  const chosen =
+    p.encryption === "ca" ? { encryption: p.encryption, caCertificate: f.caCertificate.trim() }
+    : p.encryption === "none" ? (p.acceptUnencrypted ? { encryption: p.encryption, acceptUnencrypted: true } : null)
+    : p.certificate && p.certificateConfirmed ? { encryption: p.encryption, pinnedCertificate: p.certificate.pem }
+    : null;
+  return {
+    f,
+    protection,
+    server,
+    connection: server && complete && chosen
+      ? { ...server, database: f.database.trim(), user: f.user.trim(), ...chosen, ...(f.password === "" ? {} : { password: f.password }) }
+      : null,
+    set: (key) => (value) => {
+      setF((old) => ({ ...old, [key]: value }));
+      // A certificate was confirmed for one server.
+      if (key === "host" || key === "port") setP((old) => ({ ...old, certificate: null, certificateConfirmed: false }));
+    },
+    setProtection: (change) => setP((old) => ({ ...old, ...change })),
+  };
+}
+
+function ConnectionFields({ form, passwordStored }: { form: ConnectionForm; passwordStored: boolean }) {
+  const { f, set, protection } = form;
   return (
     <div className="grid gap-3 sm:grid-cols-6">
       <div className="sm:col-span-4">
-        <FormRow label="Server" htmlFor="db-host" hint="The name that is on the server's certificate.">
+        <FormRow label="Server" htmlFor="db-host" hint={protection.encryption === "ca" ? "The name that is on the server's certificate." : undefined}>
           <TextInput id="db-host" value={f.host} onChange={set("host")} placeholder="db.example.com" autoComplete="off" />
         </FormRow>
       </div>
@@ -163,16 +211,116 @@ function ConnectionFields({ f, set, passwordStored }: { f: Fields; set: (key: ke
         </FormRow>
       </div>
       <div className="sm:col-span-6">
-        <FormRow label="CA certificate (only when your organization has its own CA)" htmlFor="db-ca" hint="The connection is always encrypted and the certificate is checked. The password is stored encrypted on this server.">
-          <Textarea id="db-ca" rows={3} value={f.caCertificate} onChange={set("caCertificate")} placeholder="-----BEGIN CERTIFICATE-----" />
-        </FormRow>
+        <EncryptionFields form={form} />
       </div>
     </div>
   );
 }
 
+const ENCRYPTIONS: { value: DatabaseEncryption; title: string; text: string }[] = [
+  { value: "ca", title: "Encrypted, certificate checked", text: "Recommended. The certificate must come from a known CA and carry the server's name." },
+  { value: "pinned", title: "Encrypted, trust this server's certificate", text: "When there is no CA certificate, or another name is on it. You confirm the certificate once." },
+  { value: "none", title: "Not encrypted", text: "Only when the server offers no encryption." },
+];
+
+function EncryptionFields({ form: { f, set, protection, setProtection, server } }: { form: ConnectionForm }) {
+  return (
+    <fieldset>
+      <legend className="mb-1 text-xs font-medium text-text-muted">Encryption</legend>
+      <div className="divide-y divide-border-base rounded-md border border-border-strong">
+        {ENCRYPTIONS.map((e) => {
+          const chosen = protection.encryption === e.value;
+          return (
+            <div key={e.value} className={chosen ? "bg-bg-subtle" : ""}>
+              <label className="flex cursor-pointer gap-2.5 px-3 py-2">
+                <input type="radio" name="database-encryption" checked={chosen} onChange={() => setProtection({ encryption: e.value })} className="mt-0.5 self-start accent-accent" />
+                <span>
+                  <span className="block text-[13px] font-medium">{e.title}</span>
+                  <span className="block text-xs text-text-muted">{e.text}</span>
+                </span>
+              </label>
+              {chosen ? (
+                <div className="px-3 pb-3 sm:pl-9">
+                  {e.value === "ca" ? (
+                    <FormRow label="CA certificate (only when your organization has its own CA)" htmlFor="db-ca">
+                      <Textarea id="db-ca" rows={3} value={f.caCertificate} onChange={set("caCertificate")} placeholder="-----BEGIN CERTIFICATE-----" />
+                    </FormRow>
+                  ) : e.value === "pinned" ? (
+                    <PinnedCertificate protection={protection} setProtection={setProtection} server={server} />
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="rounded-md bg-warn-subtle px-3 py-2 text-[13px] text-warn">
+                        Anybody who can listen on the network between the two servers can read the data: projects,
+                        vulnerabilities and users. They could also change it on the way.
+                      </p>
+                      <Checkbox checked={protection.acceptUnencrypted} onChange={(acceptUnencrypted) => setProtection({ acceptUnencrypted })} label="I accept that the data crosses the network unencrypted" />
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-1 text-xs text-text-muted">The password is stored encrypted on this server.</p>
+    </fieldset>
+  );
+}
+
+function PinnedCertificate({ protection: { certificate, certificateConfirmed }, setProtection, server }: { protection: Protection; setProtection: ConnectionForm["setProtection"]; server: ConnectionForm["server"] }) {
+  const fetched = useServerCertificate();
+  const get = async () => {
+    if (!server) return;
+    const shown = await fetched.mutateAsync(server);
+    // The one confirmed before stays confirmed.
+    setProtection({ certificate: shown, certificateConfirmed: certificateConfirmed && certificate?.fingerprint === shown.fingerprint });
+  };
+  return (
+    <div className="space-y-2">
+      {certificate ? (
+        <>
+          <dl className="grid gap-x-3 gap-y-1 rounded-md border border-border-base bg-bg-raised px-3 py-2 text-[13px] sm:grid-cols-[7rem_1fr]">
+            <CertificateLine name="For">{certificate.names.length > 0 ? certificate.names.join(", ") : certificate.subject}</CertificateLine>
+            <CertificateLine name="Signed by">{certificate.issuer ?? "Itself"}</CertificateLine>
+            <CertificateLine name="Valid">{formatDateTime(certificate.validFrom)} to {formatDateTime(certificate.validTo)}</CertificateLine>
+            <CertificateLine name="SHA-256"><Fingerprint value={certificate.fingerprint} /></CertificateLine>
+          </dl>
+          <Checkbox checked={certificateConfirmed} onChange={(confirmed) => setProtection({ certificateConfirmed: confirmed })} label="The database team gave me the same SHA-256 fingerprint" />
+        </>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={!server || fetched.isPending} onClick={() => void get().catch(() => undefined)}>
+          {fetched.isPending ? "Asking the server…" : certificate ? "Get it again" : "Get the server's certificate"}
+        </Button>
+        <span className="text-xs text-text-muted">Only this certificate is accepted then. When it is renewed, confirm the new one.</span>
+      </div>
+      <FormError error={fetched.error} />
+    </div>
+  );
+}
+
+/** Breaks only between groups of eight pairs, so it can be compared by eye. */
+function Fingerprint({ value }: { value: string }) {
+  const pairs = value.split(":");
+  return (
+    <span className="font-mono text-xs">
+      {[0, 8, 16, 24].map((i) => <span key={i} className="inline-block">{pairs.slice(i, i + 8).join(":")}{i < 24 ? ":" : ""}</span>)}
+    </span>
+  );
+}
+
+function CertificateLine({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-text-muted">{name}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </>
+  );
+}
+
 function NewConnection() {
-  const { f, set, connection } = useConnectionForm({ host: "", port: "5432", database: "sbom", user: "sbom", caCertificate: "" }, false);
+  const form = useConnectionForm({ host: "", port: "5432", database: "sbom", user: "sbom", caCertificate: "", encryption: "ca", certificate: null }, false);
+  const { connection } = form;
   const test = useTestDatabase();
   const [asking, setAsking] = useState(false);
   // A result is for what was tested, not for what was typed since.
@@ -181,7 +329,7 @@ function NewConnection() {
   const failed = result?.checks.filter((c) => !c.ok).length ?? 0;
   return (
     <>
-      <ConnectionFields f={f} set={set} passwordStored={false} />
+      <ConnectionFields form={form} passwordStored={false} />
       {result ? <Checks result={result} /> : null}
       <FormError error={tested ? test.error : null} />
       <details>
@@ -260,7 +408,8 @@ function InUse({ external }: { external: NonNullable<DatabaseStatus["external"]>
   return (
     <>
       <p className="text-sm">
-        Database <strong>{external.database}</strong> on <strong>{external.host}</strong>, port {external.port}, user <strong>{external.user}</strong>, since {formatDateTime(external.since)}.
+        Database <strong>{external.database}</strong> on <strong>{external.host}</strong>, port {external.port}, user <strong>{external.user}</strong>, since {formatDateTime(external.since)}.{" "}
+        {external.encryption === "none" ? "The connection is not encrypted." : external.encryption === "pinned" ? "Encrypted, only the confirmed certificate is accepted." : "Encrypted, certificate checked."}
       </p>
       {test.data ? <Checks result={test.data} /> : null}
       <FormError error={test.error} />
@@ -278,10 +427,11 @@ function InUse({ external }: { external: NonNullable<DatabaseStatus["external"]>
 }
 
 function ChangeDialog({ external, onClose }: { external: NonNullable<DatabaseStatus["external"]>; onClose: () => void }) {
-  const { f, set, connection } = useConnectionForm(
-    { host: external.host, port: String(external.port), database: external.database, user: external.user, caCertificate: external.caCertificate },
+  const form = useConnectionForm(
+    { host: external.host, port: String(external.port), database: external.database, user: external.user, caCertificate: external.caCertificate, encryption: external.encryption, certificate: external.certificate },
     true,
   );
+  const { connection } = form;
   const change = useChangeDatabaseConnection();
   const save = async () => {
     if (!connection || !(await change.mutateAsync(connection)).ok) return;
@@ -305,10 +455,10 @@ function ChangeDialog({ external, onClose }: { external: NonNullable<DatabaseSta
     >
       <div className="space-y-4">
         <p className="text-sm text-text-muted">
-          For a new password, certificate or address of the same database. It is tested first. After saving, the platform
+          For a new password, address, certificate or encryption of the same database. It is tested first. After saving, the platform
           restarts, which takes some seconds. To use another database, move the data.
         </p>
-        <ConnectionFields f={f} set={set} passwordStored />
+        <ConnectionFields form={form} passwordStored />
         {change.data && !change.data.ok ? <Checks result={change.data} /> : null}
         <FormError error={change.error} />
       </div>

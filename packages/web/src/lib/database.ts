@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { DatabaseConnectionInput, DatabaseMoveInput, DatabaseStatus, DatabaseTestResult } from "@sbom/shared";
+import type { DatabaseConnectionInput, DatabaseMoveInput, DatabaseStatus, DatabaseTestResult, ServerCertificate } from "@sbom/shared";
 import { api } from "./api.ts";
 
 /** Administration > Database. */
@@ -13,6 +13,10 @@ export function useTestDatabase() {
   return useMutation({
     mutationFn: (connection?: DatabaseConnectionInput) => api.post<DatabaseTestResult>("/admin/database/test", connection ? { connection } : {}),
   });
+}
+/** What a server shows, to compare. Trusts nothing. */
+export function useServerCertificate() {
+  return useMutation({ mutationFn: (server: { host: string; port: number }) => api.post<ServerCertificate>("/admin/database/certificate", server) });
 }
 export function useChangeDatabaseConnection() {
   return useMutation({ mutationFn: (connection: DatabaseConnectionInput) => api.put<DatabaseTestResult>("/admin/database/connection", connection) });

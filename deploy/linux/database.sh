@@ -3,7 +3,7 @@
 # The platform's database connection, from the command line: for when nobody can sign in.
 #
 #   sudo sh /opt/sbom-platform/database.sh status         # where the data is, and what is wrong
-#   sudo sh /opt/sbom-platform/database.sh change         # another address, password or certificate
+#   sudo sh /opt/sbom-platform/database.sh change         # another address, password, certificate or encryption
 #   sudo sh /opt/sbom-platform/database.sh use-previous   # the other server is lost for good: go back
 #                                                         # to the old database on this server
 #
