@@ -1,3 +1,4 @@
+import { packageIdentity } from "../../services/scanner/trivy-output.js";
 import {
   EMPTY_SEVERITY_COUNTS,
   findingUrgency,
@@ -246,7 +247,7 @@ export function buildActionPlan(
   const appFixable = findings.filter((f) => f.origin === "app" && fixable(f) && !f.tool);
   const byPackage = new Map<string, PlanFinding[]>();
   for (const f of appFixable) {
-    const key = `${f.ecosystem.toLowerCase()}:${f.name.toLowerCase()}`;
+    const key = packageIdentity(f);
     const list = byPackage.get(key);
     if (list) list.push(f);
     else byPackage.set(key, [f]);

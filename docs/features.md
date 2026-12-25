@@ -139,7 +139,8 @@ and next step: fourteen findings can be four things to do. **Every finding** is 
 package and vulnerability. The choice is remembered on that computer.
 
 - Application and Runtime image are two sections with their own totals, never added together. System packages built from
-  one source (libmount1 and mount from util-linux) are one row.
+  one source (libmount1 and mount from util-linux) are one row, and the opened row names them. Java packages are told apart
+  by their Maven group too.
 - A row is one line: the highest severity, the package, its findings and the fix. A package with a fix for only a part of
   its findings has two rows.
 - **Fix** names the nearest version that clears the whole row, with **Major upgrade** when it is another major

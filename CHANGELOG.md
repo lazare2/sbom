@@ -2,6 +2,13 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Not released yet
+
+- **An opened row of the vulnerabilities table names every package it covers**: "Covers busybox, busybox-binsh and
+  ssl_client, all built from busybox". Such packages come from one source and get the same fix.
+- **Two Java packages with the same name and version but another Maven group are no longer one row**, one step of the
+  action plan or one recommendation. The number of findings does not change.
+
 ## 0.16.1 - 2026-12-25
 
 **A calmer vulnerabilities table** on the project and build pages. No figure changed.

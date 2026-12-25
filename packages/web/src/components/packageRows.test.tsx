@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { EMPTY_SEVERITY_COUNTS, NO_TARGET, SOURCE_NOT_CHECKED, sourceKnown, sourceStates, type PackageRow, type PackageRowsReport } from "@sbom/shared";
-import { PackageRowsTable, showOptions, SourceBadge } from "./PackageRows.tsx";
+import { coversText, PackageRowsTable, showOptions, SourceBadge } from "./PackageRows.tsx";
 
 const none = { all: 0, fixable: 0, major: 0, decision: 0, waiting: 0 };
 const section = (side: "app" | "os") => ({ side, findings: 0, counts: EMPTY_SEVERITY_COUNTS, rows: { items: [], page: 1, pageSize: 50, total: 0, totalPages: 0 } });
@@ -62,7 +62,7 @@ describe("the numbers of the filters", () => {
 
 describe("a row", () => {
   const row: PackageRow = {
-    key: "k", side: "app", name: "demo-lib", version: "1.0.0", ecosystem: "npm", packages: ["demo-lib"], packageCount: 1, vulnerabilities: 4, findings: 4,
+    key: "k", side: "app", name: "demo-lib", version: "1.0.0", ecosystem: "npm", mavenGroup: null, packages: ["demo-lib"], packageCount: 1, vulnerabilities: 4, findings: 4,
     accepted: 0, counts: { ...EMPTY_SEVERITY_COUNTS, critical: 1, high: 3 }, highestSeverity: "critical", knownExploited: 1,
     target: { ...NO_TARGET, version: "2.1.0", major: true }, scannersDiffer: false, fromSource: false,
     step: { kind: "upgrade", group: "fixable", title: "Upgrade the package", text: "Check for breaking changes and test.", help: null, fixedIn: null },
@@ -83,6 +83,14 @@ describe("a row", () => {
     for (const part of ["Critical", "KEV", "demo-lib", "1.0.0", "4", "2.1.0", "Major upgrade"]) expect(line).toContain(part);
     expect(line).not.toContain("breaking changes");
     expect(line).not.toMatch(/Grype|Trivy|scanners differ/);
+  });
+
+  it("names every package it covers", () => {
+    const several = { ...row, name: "demo-box", packages: ["demo-box", "demo-box-sh", "demo_client"], packageCount: 3 };
+    expect(coversText(several)).toBe("Covers demo-box, demo-box-sh and demo_client, all built from demo-box. A rebuild updates all of them. By hand, update each one.");
+    expect(coversText({ ...several, packages: ["a", "b"], packageCount: 2, step: { ...row.step, group: "waiting" } })).toBe("Covers a and b, both built from demo-box.");
+    const many = Array.from({ length: 20 }, (_, i) => `p${i}`);
+    expect(coversText({ ...several, packages: many, packageCount: 20 })).toContain("p11 and 8 more, all");
   });
 
   it("says when the scanners differ, and why there is no version", () => {

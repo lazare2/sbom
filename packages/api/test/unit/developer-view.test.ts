@@ -167,7 +167,7 @@ describe("the action plan", () => {
   const plan = buildActionPlan(findings, { osPretty: "Debian GNU/Linux 12 (bookworm)", imageRef: "registry/payments:1.4" });
 
   it("is one line per thing to do, not per vulnerability", () => {
-    expect(plan.map((i) => i.key).sort()).toEqual(["base-image", "no-fix", "upgrade:maven:jackson-databind", "upgrade:npm:lodash"]);
+    expect(plan.map((i) => i.key).sort()).toEqual(["base-image", "no-fix", "upgrade:maven:com.fasterxml.jackson.core/jackson-databind", "upgrade:npm:lodash"]);
   });
 
   it("puts every vulnerability in exactly one line, so it adds up to the list", () => {
@@ -191,7 +191,7 @@ describe("the action plan", () => {
   });
 
   it("says which direct dependency brings a transitive one in", () => {
-    const jackson = plan.find((i) => i.key === "upgrade:maven:jackson-databind")!;
+    const jackson = plan.find((i) => i.key === "upgrade:maven:com.fasterxml.jackson.core/jackson-databind")!;
     expect(jackson.where).toContain("Brought in by spring-boot-starter-web");
     expect(jackson.size).toBe("minor");
     expect(jackson.copyLine).toContain("<artifactId>jackson-databind</artifactId><version>2.18.0</version>");

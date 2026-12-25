@@ -82,6 +82,28 @@ export function parsePurl(purl: string | null): ParsedPurl | null {
 }
 
 /**
+ * The group of a Maven package: `org.example` in `pkg:maven/org.example/core@1.0`. Null for others.
+ *
+ * Maven is the one ecosystem whose package names here leave out a part that tells two packages apart:
+ * org.a:core and org.b:core are both "core".
+ */
+export function mavenGroup(purl: string | null): string | null {
+  const m = /^pkg:maven\/([^/@?#]+)\/[^/@?#]+/i.exec(purl ?? "");
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]!);
+  } catch {
+    return m[1]!;
+  }
+}
+
+/** One package, whatever its version: "npm:lodash", "maven:org.example/core". */
+export function packageIdentity(p: { ecosystem: string; name: string; purl: string | null }): string {
+  const group = mavenGroup(p.purl);
+  return `${p.ecosystem}:${group ? `${group}/` : ""}${p.name}`.toLowerCase();
+}
+
+/**
  * `debian-12.11` -> `{ family: "debian", version: "12.11" }`.
  *
  * The version is everything after the last hyphen followed by a digit, so a family with a

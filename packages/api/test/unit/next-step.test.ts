@@ -3,6 +3,8 @@ import { distributionOf, toolFolderOf, type FixReason, type FixState, type VulnS
 import { buildRows, findingKey, groupPackages, scannersDiffer, type RowFinding } from "../../src/modules/vulnerabilities/package-rows.js";
 import { clears, describeTarget, nearestTarget } from "../../src/modules/vulnerabilities/fix-target.js";
 import { otherLineFromText } from "../../src/services/scanner/fix-versions.js";
+import { packageIdentity } from "../../src/services/scanner/trivy-output.js";
+import { planPackages } from "../../src/modules/vulnerabilities/fix-advisor.js";
 
 /** What to do about a finding, and how findings become rows. All names and numbers are made up. */
 const TODAY = new Date("2026-12-24T12:00:00Z");
@@ -270,5 +272,29 @@ describe("scanners that differ", () => {
     expect(differ(["3.2.20"], [])).toBe(false);
     expect(differ(["3.2.20"], ["3.2.21"], "wont-fix")).toBe(false);
     expect(one({ fixState: "fixed", fixVersions: ["1.0.1"] }).scannersDiffer).toBe(false);
+  });
+});
+
+describe("packages with the same name", () => {
+  const maven = (group: string, fix: string) =>
+    finding({ name: "core", version: "1.0", ecosystem: "maven", purl: `pkg:maven/${group}/core@1.0`, fixState: "fixed", fixVersions: [fix] });
+  const two = [maven("org.first", "1.1"), maven("org.second", "3.0")];
+
+  it("are two rows when their Maven groups differ, each with its own fix", () => {
+    expect(rowsOf(two).rows.map((r) => [r.mavenGroup, r.target.version]).sort()).toEqual([["org.first", "1.1"], ["org.second", "3.0"]]);
+    expect(rowsOf([maven("org.first", "1.1"), maven("org.first", "1.2")]).rows).toHaveLength(1);
+  });
+
+  it("are two recommendations as well", () => {
+    const plans = planPackages(two.map((f) => ({ ...f, origin: "app" as const })), packageIdentity);
+    expect(plans.map((p) => p.minimumVersion).sort()).toEqual(["1.1", "3.0"]);
+    expect(packageIdentity({ ecosystem: "npm", name: "Lodash", purl: "pkg:npm/lodash@4.17.20" })).toBe("npm:lodash");
+  });
+
+  it("keep system packages of one source together", () => {
+    const apk = (name: string) => finding({ name, version: "1.36.1-r0", ecosystem: "apk", side: "os", purl: `pkg:apk/alpine/${name}@1.36.1-r0?distro=alpine-3.18.2${name === "busybox" ? "" : "&upstream=busybox"}`, fixState: "fixed", fixVersions: ["1.36.1-r7"] });
+    const [row, ...rest] = rowsOf([apk("busybox"), apk("ssl_client")]).rows;
+    expect(rest).toEqual([]);
+    expect(row!.packages).toEqual(["busybox", "ssl_client"]);
   });
 });

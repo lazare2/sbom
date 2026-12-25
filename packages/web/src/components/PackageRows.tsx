@@ -220,6 +220,8 @@ function Section({
               <RowLines
                 key={row.key}
                 row={row}
+                // Said only where the name alone does not tell two packages apart.
+                group={rows.items.some((r) => r.name === row.name && r.mavenGroup !== row.mavenGroup) ? row.mavenGroup : null}
                 isOpen={open === row.key}
                 onToggle={() => onToggle(row.key)}
                 path={path}
@@ -240,6 +242,7 @@ function Section({
 
 function RowLines({
   row,
+  group,
   isOpen,
   onToggle,
   path,
@@ -248,6 +251,7 @@ function RowLines({
   onOpenFinding,
 }: {
   row: PackageRow;
+  group: string | null;
   isOpen: boolean;
   onToggle: () => void;
   path: string;
@@ -283,8 +287,9 @@ function RowLines({
               aria-expanded={isOpen}
               onClick={onToggle}
               className="min-w-0 truncate text-left font-medium text-text-base"
-              title={row.name}
+              title={row.packageCount > 1 ? `${row.name}: ${row.packages.join(", ")}` : row.mavenGroup ? `${row.mavenGroup}:${row.name}` : row.name}
             >
+              {group ? <span className="font-normal text-text-muted">{group}:</span> : null}
               {row.name}
             </button>
             <span className="max-w-[45%] shrink-0 truncate" title={row.version ?? undefined}>
@@ -372,6 +377,17 @@ function byAdvisory(list: readonly VulnerabilityFinding[]): ByAdvisory[] {
   return [...out.values()];
 }
 
+const NAMES_SHOWN = 12;
+
+/** "Covers busybox and ssl_client, both built from busybox." The names a scanner reports have to be readable here. */
+export function coversText(row: Pick<PackageRow, "name" | "packages" | "packageCount" | "step">): string {
+  const shown = row.packages.slice(0, row.packageCount > NAMES_SHOWN + 1 ? NAMES_SHOWN : row.packageCount);
+  const left = row.packageCount - shown.length;
+  const names = left > 0 ? `${shown.join(", ")} and ${formatNumber(left)} more` : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+  const all = `Covers ${names}, ${row.packageCount === 2 ? "both" : "all"} built from ${row.name}.`;
+  return row.step.group === "fixable" ? `${all} A rebuild updates all of them. By hand, update each one.` : all;
+}
+
 function RowDetails({
   row,
   path,
@@ -386,7 +402,8 @@ function RowDetails({
   const [page, setPage] = useState(1);
   const { data, isLoading, isFetching, error, refetch } = useRowFindings(path, { ...params, row: row.key, sortBy: "severity", sortDir: "desc", page, pageSize: 50 });
   const more = [
-    row.packageCount > 1 ? `${row.vulnerabilities === 1 ? "1 vulnerability" : `${formatNumber(row.vulnerabilities)} vulnerabilities`} in ${formatNumber(row.packageCount)} packages built from ${row.name}.` : null,
+    row.packageCount > 1 ? coversText(row) : null,
+    row.mavenGroup ? `Maven group: ${row.mavenGroup}.` : null,
     row.target.newestLine ? `Newest line: ${row.target.newestLine}.` : null,
     row.accepted > 0 ? `${formatNumber(row.accepted)} accepted.` : null,
     row.step.help,

@@ -1,3 +1,4 @@
+import { packageIdentity } from "../../services/scanner/trivy-output.js";
 import { sql } from "drizzle-orm";
 import {
   EMPTY_SEVERITY_COUNTS,
@@ -269,10 +270,14 @@ const SEVERITY_RANK: Record<VulnSeverity, number> = {
  * The minimum is the highest of the per-advisory fixes, and never below a version already
  * shipped - recommending 2.15 to a build that also ships 2.16 would be advising a downgrade.
  */
-export function planPackages(findings: readonly FindingInput[]): PackagePlan[] {
+export function planPackages(
+  findings: readonly FindingInput[],
+  /** What one package is. A caller that knows only names keeps the default. */
+  identity: (f: FindingInput) => string = (f) => `${f.ecosystem.toLowerCase()}:${f.name.toLowerCase()}`,
+): PackagePlan[] {
   const groups = new Map<string, FindingInput[]>();
   for (const finding of findings) {
-    const key = `${finding.ecosystem.toLowerCase()}:${finding.name.toLowerCase()}`;
+    const key = identity(finding);
     const list = groups.get(key);
     if (list) list.push(finding);
     else groups.set(key, [finding]);
@@ -531,6 +536,7 @@ export class FixAdvisorService {
         fixState: r.fix_state,
         fixVersions: r.fix_versions ?? [],
       })),
+      packageIdentity,
     );
 
     // Each installed version has its own nearest fix, worked out once for the table, the plan and here.
@@ -539,7 +545,7 @@ export class FixAdvisorService {
     const groupsOf = new Map<string, PackageGroup[]>();
     const componentOf = new Map<string, number>();
     for (const r of rowsOf(rows)) {
-      const key = `${r.ecosystem.toLowerCase()}:${r.name.toLowerCase()}`;
+      const key = packageIdentity(r);
       componentOf.set(`${key}@${r.version ?? ""}`, Number(r.component_id));
       const list = groupsOf.get(key) ?? [];
       const group = groupOf.get(Number(r.component_id));

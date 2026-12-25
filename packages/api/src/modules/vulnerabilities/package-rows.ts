@@ -22,7 +22,7 @@ import {
   type StepPlace,
   type VulnSeverity,
 } from "@sbom/shared";
-import { parseDistro, parsePurl, sourcePackage } from "../../services/scanner/trivy-output.js";
+import { mavenGroup, parseDistro, parsePurl, sourcePackage } from "../../services/scanner/trivy-output.js";
 import { compareVersions } from "../../services/scanner/versions.js";
 import { describeTarget, isMajorFix, nearestTarget, newerFixes } from "./fix-target.js";
 
@@ -99,7 +99,11 @@ export function groupPackages(findings: readonly RowFinding[], build: Distributi
       const name = source?.name ?? f.name;
       const version = source?.version ?? f.version;
       const tool = f.side === "app" && f.inImage && !f.inSource ? toolFolderOf(f.paths, f.pathCount) : null;
-      const key = [f.side, f.ecosystem.toLowerCase(), name.toLowerCase(), os ? joinable(version) : (version ?? ""), ...(tool ? [tool] : [])].join("|");
+      const maven = mavenGroup(f.purl);
+      const key = [
+        f.side, f.ecosystem.toLowerCase(), name.toLowerCase(), os ? joinable(version) : (version ?? ""),
+        ...(tool ? [tool] : []), ...(maven ? [maven.toLowerCase()] : []),
+      ].join("|");
       group = groups.get(key);
       if (!group) {
         const named = purl?.qualifiers.distro;
@@ -235,7 +239,7 @@ export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<
       const packages = [...new Set(covers.map((f) => f.name))].sort();
       rows.push({
         key: `${g.key}|${kind}`,
-        side: g.side, name: g.name, version: g.version, ecosystem: g.ecosystem,
+        side: g.side, name: g.name, version: g.version, ecosystem: g.ecosystem, mavenGroup: mavenGroup(g.purl),
         packages: packages.slice(0, 50), packageCount: packages.length,
         vulnerabilities: new Set(covers.map((f) => f.vulnerabilityId)).size,
         findings: covers.length,
