@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Not released yet
+## 0.16.2 - 2026-12-25
 
 **The platform's data can be kept on another server**: a PostgreSQL 16 to 19 of your organization, instead of the one
 installed with the platform. Nothing changes until you ask for it. See
