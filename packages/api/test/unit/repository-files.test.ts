@@ -74,7 +74,8 @@ describe("composer.json", () => {
 describe("hostile files", () => {
   it.each([
     ["spaces", `FROM ${" ".repeat(190_000)}x`], ["dollars", `ARG A=${"$A".repeat(50_000)}\nFROM $A`], ["braces", `FROM ${"${A:-".repeat(30_000)}`],
-    ["heredocs", `RUN ${"<<A ".repeat(40_000)}\n${"A\n".repeat(10_000)}`], ["continuations", "\\\n".repeat(90_000)],
+    ["heredocs", `RUN ${"<<A ".repeat(40_000)}\n${"A\n".repeat(10_000)}`], ["heredocs after their ends", `${"A\n".repeat(50_000)}RUN ${"<<A ".repeat(25_000)}`],
+    ["continuations", "\\\n".repeat(90_000)],
     ["growing", `${Array.from({ length: 60 }, (_, i) => `ARG A${i + 1}=$A${i}$A${i}`).join("\n").replace("$A0$A0", "xx")}\nFROM $A60`],
   ])("%s end quickly", (_name, text) => {
     const start = Date.now();

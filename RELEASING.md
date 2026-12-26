@@ -5,11 +5,25 @@ problem on a real server.
 
 ## 1. Code
 
-1. Merge the release branch into `main`; `npm run typecheck`, `npm test` and `npm run build` pass.
-2. In `CHANGELOG.md`, rename *Not released yet* to the new version and date. The release notes are
+All of it on the release branch. `main` gets only commits that GitHub has already checked, so it is
+never broken.
+
+1. In `CHANGELOG.md`, rename *Not released yet* to the new version and date. The release notes are
    written from it.
-3. Set the version in `package.json` (and the two root entries of `package-lock.json`), commit
-   `Release X.Y.Z`, tag `vX.Y.Z`, push `main` and the tag.
+2. Do step 1b. Set the version in `package.json` (and the two root entries of `package-lock.json`)
+   and commit `Release X.Y.Z`.
+3. Check that commit from a **fresh clone**, never only in the working folder: files that git leaves
+   out are still there, so everything passes (0.17.0 was pushed to `main` without three files).
+   ```powershell
+   git clone --no-local . <empty folder>
+   ```
+   In the clone: `npm ci`, `npm run build --workspace=@sbom/shared`, `npm run typecheck`, `npm test`
+   and `npm run build`. Best on Linux (a `node:26` container), as GitHub does.
+4. Run **all** database tests on that commit (`npm run test:integration --workspace=@sbom/api` with
+   `TEST_DATABASE_URL`). GitHub does not run them.
+5. Push the **release branch** and wait until CI is green on exactly that commit.
+6. Only then merge into `main` without a new commit (`git merge --ff-only`) and push `main`.
+7. Tag that same commit `vX.Y.Z` and push the tag (step 1c). After any further change, start again at 3.
 
 ## 1b. Images and packages up to date
 

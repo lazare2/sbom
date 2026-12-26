@@ -1,8 +1,6 @@
 node_modules/
 dist/
 build/
-# Source code, not a result: what a project needs for building only.
-!packages/api/src/**/build/
 coverage/
 *.tsbuildinfo
 
@@ -64,3 +62,9 @@ __pycache__/
 *.pyc
 scripts/fake-gitlab/repos/
 scripts/fake-gitlab/work/
+
+# A folder of source code is never a result, whatever its name (build, data, storage, var, dist).
+# After every rule for folders, or it does not count. 0.17.0 was first pushed without a folder named build.
+# Checked by packages/api/test/unit/source-files.test.ts.
+!packages/*/src/**/
+!packages/*/test/**/

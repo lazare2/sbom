@@ -46,6 +46,8 @@ scripts
 # the build machine; running tests inside the image build would need the dev
 # dependencies the runtime stage deliberately drops.
 **/test
+# Source code is always copied, whatever its folder is called.
+!packages/*/src/**
 **/*.test.ts
 
 .vscode
