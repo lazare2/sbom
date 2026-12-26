@@ -93,6 +93,13 @@ describe("a row", () => {
     expect(coversText({ ...several, packages: many, packageCount: 20 })).toContain("p11 and 8 more, all");
   });
 
+  it("shows a name with HTML as text, and how many findings stay open", () => {
+    const strange = "=1+1<img src=x onerror=alert(1)>";
+    const line = shown({ name: strange, packages: [strange], target: { ...row.target, staysOpen: 7 } });
+    expect(line).toContain("=1+1&lt;img src=x onerror=alert(1)&gt;");
+    expect(line).toContain("7 stay open");
+  });
+
   it("says when the scanners differ, and why there is no version", () => {
     expect(shown({ scannersDiffer: true })).toContain("scanners differ");
     const none = shown({ target: NO_TARGET, step: { ...row.step, kind: "wait", group: "waiting", fixedIn: "No fix yet" } });

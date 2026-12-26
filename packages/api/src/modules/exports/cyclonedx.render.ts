@@ -205,8 +205,13 @@ function vulnerabilityEntries(doc: ExportDocument): Array<Record<string, unknown
     for (const { id } of c.vulnerabilities) {
       const v = worst.get(id)!;
       const existing = byId.get(v.id);
+      // Each package's own: one advisory can have a fix for one package and not for another.
+      const own = c.vulnerabilities.find((x) => x.id === id)!;
+      const answer = [own.fixAnswer, ...own.fixElsewhere].filter(Boolean).join(". ");
+      const answers = answer === "" ? [] : [{ name: "sbom:fix-answer", value: `${c.name} ${c.version ?? ""}`.trim() + `: ${answer}` }];
       if (existing) {
         existing.affects.add(c.identityHash);
+        (existing.entry.properties as Array<{ name: string; value: string }>).push(...answers);
         continue;
       }
 
@@ -253,6 +258,7 @@ function vulnerabilityEntries(doc: ExportDocument): Array<Record<string, unknown
       // Emitted only when true. A `false` on every entry would bury the handful that matter.
       if (v.knownExploited) props.push({ name: "sbom:known-exploited", value: "true" });
       if (v.epssScore !== null) props.push({ name: "sbom:epss", value: String(v.epssScore) });
+      props.push(...answers);
       entry.properties = props;
 
       byId.set(v.id, { entry, affects: new Set([c.identityHash]) });

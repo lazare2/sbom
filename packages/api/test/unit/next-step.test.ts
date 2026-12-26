@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { distributionOf, toolFolderOf, type FixReason, type FixState, type VulnScanner, type VulnSeverity } from "@sbom/shared";
+import { distributionOf, smallerStepsText, staysOpenShort, staysOpenText, toolFolderOf, type FixReason, type FixState, type VulnScanner, type VulnSeverity } from "@sbom/shared";
 import { buildRows, findingKey, groupPackages, scannersDiffer, type RowFinding } from "../../src/modules/vulnerabilities/package-rows.js";
-import { clears, describeTarget, nearestTarget } from "../../src/modules/vulnerabilities/fix-target.js";
+import { clears, describeTarget, nearestTarget, smallerStep } from "../../src/modules/vulnerabilities/fix-target.js";
 import { otherLineFromText } from "../../src/services/scanner/fix-versions.js";
 import { packageIdentity } from "../../src/services/scanner/trivy-output.js";
 import { planPackages } from "../../src/modules/vulnerabilities/fix-advisor.js";
@@ -182,6 +182,56 @@ describe("the version", () => {
     expect(target).toMatchObject({ version: "7.7.3", major: true, noFixIn: null, partial: { version: "6.9.1", clears: 3, of: 5 } });
     // 2.4.0 before 2.4.1 is the same kind of step: not worth a sentence.
     expect(describeTarget([f("2.4.1"), f("2.4.0")], "2.3.0", "2.4.1").partial).toBeNull();
+  });
+
+  it("says how many stay open: 1.8.1 fixes 1 of 8", () => {
+    const eight = [finding({ fixState: "fixed", fixVersions: ["1.8.1"], componentId: 1, version: "1.8.0", vulnerabilityId: "CVE-2099-1" }),
+      ...[2, 3, 4, 5, 6, 7, 8].map((i) => finding({ componentId: 1, version: "1.8.0", vulnerabilityId: `CVE-2099-${i}`, fixAnswer: i === 2 ? "other-package" : null }))];
+    const upgrade = (rows: ReturnType<typeof rowsOf>) => rows.rows.find((r) => r.step.kind === "upgrade")!;
+    const row = upgrade(rowsOf(eight));
+    expect([row.target.version, row.target.staysOpen]).toEqual(["1.8.1", 7]);
+    expect(row.step.text).toBe("To 1.8.1 or later. 7 more have no fix in this package and stay open.");
+    // Asked about 1.8.1, the scanners still report five of them.
+    const [group] = groupPackages(eight, null, TODAY);
+    const asked = buildRows([group!], new Map([[group!.key, "1.8.1"]]), "all", new Map([[group!.key, new Set([4, 5, 6, 7, 8].map((i) => `CVE-2099-${i}`))]]));
+    expect(upgrade(asked).target.staysOpen).toBe(5);
+    // An accepted risk is not open, and nothing is said when nothing is left.
+    expect(upgrade(rowsOf(eight.map((x, i) => ({ ...x, accepted: i > 1 })))).target.staysOpen).toBe(1);
+    expect(upgrade(rowsOf(eight.slice(0, 1))).target).not.toHaveProperty("staysOpen");
+    expect([staysOpenShort(1), staysOpenShort(7), staysOpenShort(0), staysOpenText(1)]).toEqual(["1 stays open", "7 stay open", null, "1 more has no fix in this package and stays open."]);
+  });
+
+  it("a rebuild says it too", () => {
+    const list = [{ fixState: "fixed" as const, fixVersions: ["1.0-2"] }, { fixState: "not-fixed" as const }].map((x, i) => ({ ...deb("libdemo", "1.0-1", "ubuntu-24.04", null, x), componentId: 1, vulnerabilityId: `CVE-2099-${i}` }));
+    const { target, step } = rowsOf(list).rows.find((r) => r.step.kind === "rebuild")!;
+    expect(target.staysOpen).toBe(1);
+    expect(step.text).toContain("1 more has no fix in this package and stays open.");
+  });
+
+  it.each(["possible", "other-package"] as const)("a KEV keeps limiting access with the answer %s", (fixAnswer) => {
+    const row = one({ fixState: "not-fixed", knownExploited: true, fixAnswer });
+    expect([row.step.kind, row.step.group, row.target.version]).toEqual(["limit-access", "decision", null]);
+  });
+
+  it("counts it for the row, and for each package the row covers", () => {
+    const of = (componentId: number, name: string) => [
+      { ...deb(name, "1.0-1", "ubuntu-24.04", "demo", { fixState: "fixed", fixVersions: ["1.0-2"] }), componentId, vulnerabilityId: "CVE-2099-1" },
+      { ...deb(name, "1.0-1", "ubuntu-24.04", "demo", { fixState: "not-fixed" }), componentId, vulnerabilityId: "CVE-2099-2" },
+    ];
+    const { rows, staysOpen } = rowsOf([...of(1, "libdemo"), ...of(2, "libdemo-bin")]);
+    expect(rows.find((r) => r.step.kind === "rebuild")!.target.staysOpen).toBe(2);
+    expect([...staysOpen]).toEqual([[1, 1], [2, 1]]);
+  });
+
+  it("names a smaller step that clears every critical, high and KEV one", () => {
+    const all = [{ ...f("4.2.9"), bad: true }, { ...f("4.2.5"), bad: true }, { ...f("5.0.1"), bad: false }];
+    expect(smallerStep(all, "4.2.1", "5.0.1", (x) => x.bad)).toEqual({ from: "4.2.1", version: "4.2.9", clears: 2, of: 3 });
+    // Within one major version too: 2.17.0 is a much smaller step than 2.25.4.
+    expect(smallerStep([{ ...f("2.17.0"), bad: true }, { ...f("2.25.4"), bad: false }], "2.14.1", "2.25.4", (x) => x.bad)).toEqual({ from: "2.14.1", version: "2.17.0", clears: 1, of: 2 });
+    // Not when a high one needs the big step as well, nor when only the last number differs.
+    expect(smallerStep([...all, { ...f("5.0.0"), bad: true }], "4.2.1", "5.0.1", (x) => x.bad)).toBeNull();
+    expect(smallerStep([{ ...f("4.2.5"), bad: true }, { ...f("4.2.9"), bad: false }], "4.2.1", "4.2.9", (x) => x.bad)).toBeNull();
+    expect(smallerStepsText([{ from: "4.2.1", version: "4.2.9", clears: 2, of: 3 }])).toBe("Smaller step: 4.2.9 clears 2 of 3, with every critical, high and KEV one that has a fix.");
   });
 
   it("below 1.0", () => {

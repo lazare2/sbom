@@ -1,3 +1,4 @@
+import type { FixInput } from "./decide-fix.js";
 import type { FindingSourceDetail, FixReason, FixState, VulnScanner, VulnSeverity } from "@sbom/shared";
 
 /**
@@ -55,6 +56,8 @@ export interface ParsedFinding {
    */
   foundBy?: VulnScanner[];
   sources?: FindingSourceDetail[];
+  /** Set only on a merged finding: what its fix was decided from, to decide it again with more sources. */
+  fixInput?: FixInput;
 }
 
 export interface ParsedReport {

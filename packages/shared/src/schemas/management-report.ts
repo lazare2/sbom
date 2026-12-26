@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SmallerStep } from "../next-step.js";
 import { teamFilterSchema, type TeamFilter } from "./inventory.js";
 
 /**
@@ -223,12 +224,16 @@ export interface ReportTopPackage {
   low: number;
   exploited: number;
   projects: number;
-  /** The nearest version that clears every critical and high one, for each installed version. At most 3. */
+  /** The nearest version that clears everything with a fix, for each installed version. At most 3. */
   fixVersions: string[];
   /** One of them is in another major version than the installed one. Absent in reports made before 0.16.0. */
   majorUpgrade?: boolean;
   /** Without a fix: why. */
   noFix?: string;
+  /** Advisories on the versions in use that these versions do not clear, because no fix is known. Left out when none. */
+  staysOpen?: number;
+  /** Where the version is a bigger step: a smaller one that clears the critical, high and KEV ones. */
+  smallerSteps?: SmallerStep[];
 }
 
 export interface ReportTopVulnerability {

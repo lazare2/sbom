@@ -79,7 +79,7 @@ The full schema is `packages/api/src/db/schema.ts`; migrations are in `packages/
 | `modules/platform` | The module frame (next section) |
 | `modules/projects/project-address.ts` | Turns `/projects/:id/environments/:environment` into the instance the services work with |
 | `modules/environments/scope.ts` | Works out what the caller may read |
-| `services/scanner` | Grype, Trivy, OSV and Xray, and the code that merges their answers |
+| `services/scanner` | Grype, Trivy, OSV and Xray, and the code that merges their answers. `decide-fix.ts` decides every fix, `advisories.ts` is what OSV says about all packages of an advisory |
 | `services/blob-store` | Raw SBOM files, on disk or S3 |
 
 ### Modules

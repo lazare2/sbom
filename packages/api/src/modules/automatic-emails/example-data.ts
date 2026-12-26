@@ -46,7 +46,7 @@ export function exampleData(type: TemplateTypeId, input: { publicUrl: string; se
             {
               id: "CVE-0000-0001", severity: "critical", summary: "Remote code execution when a crafted request is parsed.",
               projects: [
-                { name: "payments-api", packageName: "example-web-core", version: "4.1.2", fix: "4.1.9" },
+                { name: "payments-api", packageName: "example-web-core", version: "4.1.2", fix: "4.1.9", staysOpen: 2 },
                 { name: "orders-service", packageName: "example-web-core", version: "4.1.0", fix: "4.1.9" },
               ],
             },

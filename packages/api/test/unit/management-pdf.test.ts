@@ -72,6 +72,9 @@ function report(over: Partial<ManagementReport> = {}): ManagementReport {
     ],
     topPackages: [
       { name: "openssl", ecosystem: "deb", packages: ["libssl3", "openssl"], versions: 3, critical: 2, high: 14, exploited: 0, projects: 21, fixVersions: ["3.0.15"] },
+      { name: "org.acme:zip", ecosystem: "maven", packages: ["org.acme:zip"], versions: 2, critical: 1, high: 2, exploited: 0, projects: 3, fixVersions: ["1.8.1", "2.0.1"], majorUpgrade: true, staysOpen: 7,
+        smallerSteps: [{ from: "1.7.0", version: "1.7.9", clears: 3, of: 5 }] },
+      { name: "org.acme:mini", ecosystem: "maven", packages: ["org.acme:mini"], versions: 1, critical: 1, high: 0, exploited: 0, projects: 2, fixVersions: [], noFix: "No common version" },
     ],
     topVulnerabilities: [
       { id: "CVE-2026-21841", vulnerabilityId: "CVE-2026-21841", severity: "critical", exploited: true, packages: ["openssl"], projects: 21, fixAvailable: true },
@@ -109,6 +112,11 @@ describe("management report PDF", () => {
     expect(pages[1]).toContain("signup-api");
     expect(pages[2]).toContain("openssl (libssl3, openssl)");
     expect(pages[2]).toContain("CVE-2026-21841");
+    // What a version leaves open, and a smaller step, are in the PDF as on the page.
+    expect(pages[2]).toContain("1.8.1, 2.0.1 (Major upgrade)");
+    expect(pages[2]).toContain("7 more have no fix in this package and stay open.");
+    expect(pages[2]).toContain("1.7.9 clears 3 of 5");
+    expect(pages[2]).toContain("No common version");
     expect(pages[3]).toContain("Payments");
     expect(pages[3]).toContain("All tribes");
     for (const [i, text] of pages.entries()) expect(text).toContain(`Page ${i + 1} of 4`);

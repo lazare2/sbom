@@ -25,6 +25,7 @@ import {
   MALICIOUS_DEFAULT_FEED_URL,
   type MaliciousSettings,
   type VulnProvider,
+  type FixSourceSettings,
   type VulnScannerSettings,
   DEFAULT_VULN_SCANNERS,
   type XrayConnectionInput,
@@ -105,6 +106,8 @@ export const SETTING_KEYS = {
    * folding it into the provider settings would invalidate their cache on every change.
    */
   vulnWatermark: "vuln.watermark",
+  /** Which sources besides the scanners may name a fix. All off until an administrator switches them on. */
+  fixSources: "vuln.fix_sources",
   /**
    * Single sign-on: the provider connection and the last verdict on it.
    *
@@ -727,6 +730,20 @@ export class SettingsService {
   async setVulnScanners(scanners: VulnScannerSettings): Promise<void> {
     const current = await this.getProviderSettings();
     await this.writeProviderSettings({ ...current, scanners });
+  }
+
+  /** Not cached: read again for every batch of findings that is stored. */
+  async fixSources(): Promise<FixSourceSettings> {
+    const rows = await this.deps.db.execute<Row<{ value: unknown }>>(sql`SELECT value FROM setting WHERE key = ${SETTING_KEYS.fixSources}`);
+    const value = rowsOf(rows)[0]?.value as Partial<FixSourceSettings> | undefined;
+    return { otherPackages: value?.otherPackages === true };
+  }
+
+  async setFixSources(value: FixSourceSettings, db: Pick<Database, "insert"> = this.deps.db): Promise<void> {
+    await db
+      .insert(setting)
+      .values({ key: SETTING_KEYS.fixSources, value })
+      .onConflictDoUpdate({ target: setting.key, set: { value, updatedAt: new Date() } });
   }
 
   /** Not cached: the sweep reads it once per run, and a stale copy would re-queue the estate. */

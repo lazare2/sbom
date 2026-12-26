@@ -1,7 +1,10 @@
+import { findingsOfPackages, fixesForAll } from "../vulnerabilities/package-fixes.js";
+import type { WalkStored } from "../vulnerabilities/fix-advisor.js";
 import { listCapSql } from "../../lib/list-detail.js";
 import { sql, type SQL } from "drizzle-orm";
 import {
   EXPANDABLE_LIST_CAP,
+  staysOpenText,
   type AnalyticsReport,
   type AttentionPackage,
   type AttentionSettings,
@@ -57,7 +60,7 @@ const CAP = (): SQL => listCapSql();
  * accepted risks through the shared predicate.
  */
 export class ProgressService {
-  constructor(private readonly deps: { db: Database }) {}
+  constructor(private readonly deps: { db: Database; walk?: WalkStored }) {}
 
   async sections(args: {
     scope: ReadScope;
@@ -435,20 +438,25 @@ export class ProgressService {
              count(DISTINCT v.id) FILTER (WHERE cv.severity = 'critical')::int AS critical,
              count(DISTINCT v.id) FILTER (WHERE v.known_exploited)::int AS kev,
              count(DISTINCT coalesce(c.version, ''))::int AS versions,
-             (array_agg(DISTINCT fv ORDER BY fv) FILTER (WHERE fv IS NOT NULL))[1:5] AS fix_versions
+             array_agg(DISTINCT c.id) AS components
       FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id
       JOIN component_vulnerability cv ON cv.component_id = c.id AND cv.fix_state = 'fixed'
       JOIN vulnerability v ON v.id = cv.vulnerability_id
-      LEFT JOIN LATERAL unnest(cv.fix_versions) AS fv ON TRUE
       WHERE a.status <> 'inactive' AND ${apps} AND ${APP_DEPENDENCY_PREDICATE} AND ${NOT_SUPPRESSED}
         AND (cv.severity = 'critical' OR v.known_exploited)
       GROUP BY lower(c.name), c.ecosystem
       ORDER BY projects DESC, kev DESC, critical DESC, lower(min(c.name)) ASC
       LIMIT ${PACKAGE_LIMIT}
     `);
+    const findings = await findingsOfPackages(this.deps.db, rowsOf(rows).flatMap((r) => r.components.map(Number)));
+    const fixes = await fixesForAll(
+      new Map(rowsOf(rows).map((r) => [r, { all: r.components.flatMap((id) => findings.get(Number(id)) ?? []), listed: (f) => f.severity === "critical" || f.knownExploited }])),
+      this.deps.walk,
+    );
     return rowsOf(rows).map((r) => {
+      const fix = fixes.get(r)!;
       const apps = Number(r.projects);
       const critical = Number(r.critical);
       const kev = Number(r.kev);
@@ -466,8 +474,12 @@ export class ProgressService {
         critical,
         knownExploited: kev,
         versionsInUse: Number(r.versions),
-        fixVersions: r.fix_versions ?? [],
-        reason: `${what} with a fix available, in ${apps} project${apps === 1 ? "" : "s"} - one upgrade clears ${apps === 1 ? "it" : "all of them"}.`,
+        fixVersions: fix.versions.slice(-5),
+        ...(fix.versions.length === 0 && fix.noFix ? { noFix: fix.noFix } : {}),
+        ...(fix.majorUpgrade ? { majorUpgrade: true } : {}),
+        ...(fix.staysOpen > 0 ? { staysOpen: fix.staysOpen } : {}),
+        ...(fix.smallerSteps.length > 0 ? { smallerSteps: fix.smallerSteps } : {}),
+        reason: `${what} with a fix available, in ${apps} project${apps === 1 ? "" : "s"}${fix.versions.length === 0 ? ", but no single version is known to clear every one that has a fix" : ` - one upgrade clears ${apps === 1 ? "it" : "all of them"}`}.${fix.staysOpen > 0 ? ` ${staysOpenText(fix.staysOpen)}` : ""}`,
       };
     });
   }
@@ -595,7 +607,7 @@ interface AttentionPackageRow {
   critical: number | string;
   kev: number | string;
   versions: number | string;
-  fix_versions: string[] | null;
+  components: Array<number | string>;
 }
 
 interface FragmentationRow {

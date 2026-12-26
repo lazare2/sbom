@@ -20,6 +20,7 @@ import {
   type VexJustification,
   type VexStatus,
   type VulnerabilityFinding,
+  staysOpenShort, staysOpenText,
 } from "@sbom/shared";
 import { advisoryHeadline } from "../lib/advisory.ts";
 import { formatNumber } from "../lib/format.ts";
@@ -347,13 +348,18 @@ function RowFix({ row }: { row: PackageRow }) {
     );
   }
   return (
-    <span className="flex min-w-0 items-center gap-2 max-md:justify-end">
+    <span className="flex min-w-0 items-center gap-2 max-md:flex-wrap max-md:justify-end max-md:gap-y-0.5">
       <span className="min-w-0 truncate" title={[step.fixedIn, target.version].filter(Boolean).join(": ")}>
         <span className="sr-only">Fixed in </span>
         <span aria-hidden="true" className="text-text-faint">→ </span>
         <Mono>{target.version}</Mono>
       </span>
       {target.major ? <MajorUpgradeBadge /> : null}
+      {target.staysOpen ? (
+        <span className="text-xs whitespace-nowrap text-text-muted" title={staysOpenText(target.staysOpen) ?? undefined}>
+          {staysOpenShort(target.staysOpen)}
+        </span>
+      ) : null}
       {row.scannersDiffer ? (
         <span className="text-xs whitespace-nowrap text-text-muted max-md:hidden" title="The scanners name different fixed versions. Open a vulnerability, then Scanner details.">
           scanners differ

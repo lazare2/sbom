@@ -1,4 +1,5 @@
-import { isMajorUpgrade, NO_TARGET, type FixTarget } from "@sbom/shared";
+import { isMajorUpgrade, NO_TARGET, type FixRanges, type FixTarget, type SmallerStep } from "@sbom/shared";
+import { knownOutside } from "../../services/scanner/decide-fix.js";
 import { compareVersions, normalizeVersion } from "./fix-advisor.js";
 
 /**
@@ -10,7 +11,12 @@ import { compareVersions, normalizeVersion } from "./fix-advisor.js";
  */
 export interface TargetFinding {
   fixState: string;
+  /** Versions that may be offered. */
   fixVersions: readonly string[];
+  /** Every version named as fixed, offered or not. Null or absent: the same. */
+  fixBoundaries?: readonly string[] | null;
+  /** The affected ranges, where the advisory gives this package no fixed version. */
+  fixRanges?: FixRanges | null;
 }
 
 const numbers = (v: string): number[] => (normalizeVersion(v) ?? "").replace(/^\d+:/, "").match(/\d+/g)?.map(Number) ?? [];
@@ -40,17 +46,39 @@ export function clears(version: string, fixes: readonly string[]): boolean {
   return next === undefined || shared(reached, version) >= shared(next, version);
 }
 
-/** The lowest version from `start` up that clears all, raised one named fix at a time. */
-function raise(start: string, all: readonly string[][]): string | null {
-  let version = start;
-  for (let i = 0; i < 100; i++) {
-    const open = all.filter((fixes) => !clears(version, fixes));
-    if (open.length === 0) return version;
-    const next = open.map((fixes) => fixes.find((f) => compareVersions(f, version) > 0));
-    if (next.some((v) => v === undefined)) return null;
-    version = next.reduce((a, b) => (compareVersions(a!, b!) >= 0 ? a : b))!;
+/** What a version has to meet for one finding. */
+export interface FixRule {
+  /** The versions that may be offered, lowest first. */
+  offered: string[];
+  clears(version: string): boolean;
+}
+
+export function ruleOf(f: TargetFinding, installed: string | null): FixRule {
+  const offered = newerFixes(f, installed);
+  const named = f.fixBoundaries ? newerFixes({ ...f, fixVersions: f.fixBoundaries }, installed) : offered;
+  const ranges = f.fixRanges ? [...f.fixRanges.own, ...f.fixRanges.owner] : [];
+  return {
+    offered,
+    clears: (version) =>
+      offered.some((v) => compareVersions(v, version) === 0) ||
+      // The advisory gives this package no fixed version: a version nobody names has to be known as not affected.
+      (clears(version, named) && (ranges.length === 0 || knownOutside(version, ranges, named))),
+  };
+}
+
+/** The lowest version from `start` up that clears all, raised one offered fix at a time. Null when none is known. */
+export function raise(start: string, all: readonly FixRule[]): string | null {
+  const clearsAll = (version: string) => all.every((r) => r.clears(version));
+  let version: string | undefined = start;
+  for (let i = 0; i < 100 && version !== undefined; i++) {
+    const at: string = version;
+    const open = all.filter((r) => !r.clears(at));
+    if (open.length === 0) return at;
+    const next = open.map((r) => r.offered.find((f) => compareVersions(f, at) > 0));
+    version = next.includes(undefined) ? undefined : (next as string[]).reduce((a, b) => (compareVersions(a, b) >= 0 ? a : b));
   }
-  return null;
+  // One finding names nothing higher, but a version offered for another can clear it too.
+  return [...new Set(all.flatMap((r) => r.offered))].filter((v) => compareVersions(v, start) > 0).sort(compareVersions).find(clearsAll) ?? null;
 }
 
 const highest = (versions: readonly string[]) => versions.reduce((a, b) => (compareVersions(a, b) >= 0 ? a : b));
@@ -61,12 +89,14 @@ function stepSize(from: string, to: string): number {
   return same === 0 ? 2 : same === 1 ? 1 : 0;
 }
 
-/** The nearest version that clears every finding that has a fix. Null when none names a usable one. */
+/** The rules of the findings that name a version. */
+export const rulesOf = (findings: readonly TargetFinding[], installed: string | null): FixRule[] =>
+  findings.filter((f) => f.fixState === "fixed").map((f) => ruleOf(f, installed)).filter((r) => r.offered.length > 0);
+
+/** The nearest version that clears every finding that has a fix. Null when none names a usable one, or none clears all. */
 export function nearestTarget(findings: readonly TargetFinding[], installed: string | null): string | null {
-  const all = findings.filter((f) => f.fixState === "fixed").map((f) => newerFixes(f, installed)).filter((f) => f.length > 0);
-  if (all.length === 0) return null;
-  const start = highest(all.map((f) => f[0]!));
-  return raise(start, all) ?? start;
+  const all = rulesOf(findings, installed);
+  return all.length === 0 ? null : raise(highest(all.map((r) => r.offered[0]!)), all);
 }
 
 /**
@@ -74,17 +104,18 @@ export function nearestTarget(findings: readonly TargetFinding[], installed: str
  * it ended (`FixAdvisorService`), which can be further.
  */
 export function describeTarget(findings: readonly TargetFinding[], installed: string | null, version: string | null): FixTarget {
-  if (version === null) return NO_TARGET;
   const fixable = findings.filter((f) => f.fixState === "fixed");
-  const all = fixable.map((f) => newerFixes(f, installed)).filter((f) => f.length > 0);
+  const all = rulesOf(fixable, installed);
+  if (version === null) return all.length > 0 ? { ...NO_TARGET, noCommon: true } : NO_TARGET;
+  const offered = all.flatMap((r) => r.offered);
   const from = majorOf(installed);
   const to = majorOf(version);
   const major = isMajorUpgrade(installed, version);
 
   // Another major version than the target, newer, that clears everything as well.
   let newestLine: string | null = null;
-  for (const line of [...new Set(all.flat().map(majorOf))].filter((m): m is number => m !== null && to !== null && m > to)) {
-    const inLine = all.flatMap((fixes) => fixes.filter((f) => majorOf(f) === line).slice(0, 1));
+  for (const line of [...new Set(offered.map(majorOf))].filter((m): m is number => m !== null && to !== null && m > to)) {
+    const inLine = all.flatMap((r) => r.offered.filter((f) => majorOf(f) === line).slice(0, 1));
     const candidate = raise(highest(inLine), all);
     if (candidate !== null && majorOf(candidate) === line && (newestLine === null || compareVersions(candidate, newestLine) > 0)) newestLine = candidate;
   }
@@ -92,9 +123,9 @@ export function describeTarget(findings: readonly TargetFinding[], installed: st
   // A smaller step that already helps: named only when it is smaller in kind, not 2.4.0 before 2.4.1.
   let partial: FixTarget["partial"] = null;
   if (installed !== null) {
-    for (const v of [...new Set(all.map((f) => f[0]!))].sort(compareVersions)) {
+    for (const v of [...new Set(all.map((r) => r.offered[0]!))].sort(compareVersions)) {
       if (compareVersions(v, version) >= 0 || stepSize(installed, v) >= stepSize(installed, version)) continue;
-      const count = all.filter((fixes) => clears(v, fixes)).length;
+      const count = all.filter((r) => r.clears(v)).length;
       if (count < fixable.length && count > (partial?.clears ?? 0)) partial = { version: v, clears: count, of: fixable.length };
     }
   }
@@ -103,11 +134,24 @@ export function describeTarget(findings: readonly TargetFinding[], installed: st
   return {
     version,
     major,
-    noFixIn: major && named && !all.flat().some((v) => majorOf(v) === from) ? `${from}.x` : null,
+    noFixIn: major && named && !offered.some((v) => majorOf(v) === from) ? `${from}.x` : null,
     newestLine,
     partial,
     belowOne: from === 0 && installed !== null && stepSize(installed, version) >= 1,
   };
+}
+
+/** Whether a finding names a fix that is newer than what is installed. The others stay open whatever version is taken. */
+export const hasFix = (f: TargetFinding, installed: string | null): boolean => f.fixState === "fixed" && newerFixes(f, installed).length > 0;
+
+/** A version before `version`, by more than its last number, that clears every urgent finding with a fix. Or null. */
+export function smallerStep<T extends TargetFinding>(findings: readonly T[], installed: string | null, version: string | null, urgent: (f: T) => boolean): SmallerStep | null {
+  if (installed === null || version === null) return null;
+  const all = rulesOf(findings, installed);
+  const first = nearestTarget(findings.filter(urgent), installed);
+  if (first === null || compareVersions(first, version) >= 0 || stepSize(first, version) === 0) return null;
+  const count = all.filter((r) => r.clears(first)).length;
+  return count < all.length ? { from: installed, version: first, clears: count, of: all.length } : null;
 }
 
 /** The nearest fix of one finding is in another major version. Never said below 1.0. */

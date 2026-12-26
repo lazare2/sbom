@@ -1,4 +1,4 @@
-import type { FindingSourceDetail, FindingStep, FixState, VulnScanner } from "@sbom/shared";
+import type { FindingSourceDetail, FindingStep, FixAnswer, FixState, VulnScanner } from "@sbom/shared";
 import { isMajorUpgrade, osPackageEcosystems, VULN_SCANNER_LABELS } from "@sbom/shared";
 import { Badge, Mono } from "./ui.tsx";
 
@@ -72,7 +72,10 @@ export function FixCell({
   sources,
   step,
   ecosystem,
+  answer,
 }: {
+  /** Where the fix comes from. Absent until the package was checked with 0.18.0. */
+  answer?: FixAnswer;
   step?: FindingStep;
   /** Where there is no `step`: a distribution's versions are never "major". */
   ecosystem?: string;
@@ -83,7 +86,7 @@ export function FixCell({
 }) {
   const detail = sources.length > 0 ? sources.map(describeSource).join("\n") : undefined;
   // No scanner named this version: it was read from the advisory's own text.
-  const fromText = sources.length > 0 && sources.every((s) => s.fixVersions.length === 0);
+  const fromText = answer ? answer === "description" : sources.length > 0 && sources.every((s) => s.fixVersions.length === 0);
 
   if (fixVersions.length > 0) {
     const first = fixVersions[0]!;

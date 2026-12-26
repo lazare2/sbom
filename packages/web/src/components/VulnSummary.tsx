@@ -1,6 +1,6 @@
 import { MajorUpgradeBadge } from "./ScannerSources.tsx";
 import { AdvisoryId } from "./AdvisoryId.tsx";
-import { otherIds, shownId } from "@sbom/shared";
+import { staysOpenShort, staysOpenText, otherIds, shownId } from "@sbom/shared";
 import { projectHref } from "../lib/projectPaths.ts";
 import { ExportTableButton, exportList, severityColumns } from "./ExportTable.tsx";
 import { Link } from "react-router";
@@ -647,7 +647,7 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
                 : // Undefined when there is no published fix, which sorts last in both
                   // directions - so this column answers "what can we actually fix" rather
                   // than burying the fixable rows among the ones with nowhere to go.
-                  (row.nearestFix ?? row.fixVersions[0]),
+                  (row.nearestFix === undefined ? row.fixVersions[0] : row.nearestFix),
     (row) => row.componentId,
   );
 
@@ -675,6 +675,7 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
               { header: "Project Names", value: (r) => exportList(r.projectList), width: 40 },
               { header: "Fixed In", value: (r) => exportList(r.fixVersions), width: 20 },
               { header: "Major upgrade", value: (r) => (r.majorUpgrade ? "yes" : "no"), width: 14 },
+              { header: "Stay Open", value: (r) => (r.nearestFix ? (r.staysOpen ?? 0) : null), width: 11 },
               {
                 header: "What to do",
                 value: (r) =>
@@ -765,14 +766,15 @@ export function TopVulnerablePackagesCard({ report }: { report: VulnerabilityRep
                     what="ship this package version"
                   />
                   <Td>
-                    {row.fixVersions.length > 0 ? (
+                    {row.fixVersions.length > 0 && row.nearestFix !== null ? ( // null: no version clears all
                       <span className="flex flex-col items-start gap-0.5">
                         <Mono title={`Named by the scanners: ${row.fixVersions.join(", ")}`}>{row.nearestFix ?? row.fixVersions[0]}</Mono>
                         {row.majorUpgrade ? <MajorUpgradeBadge /> : null}
+                        {row.staysOpen ? <span className="text-xs text-text-muted" title={staysOpenText(row.staysOpen) ?? undefined}>{staysOpenShort(row.staysOpen)}</span> : null}
                       </span>
                     ) : (
                       <span className="text-xs text-text-faint">
-                        {row.fixAvailable ? "yes" : (row.noFix ?? "no fix")}
+                        {row.noFix ?? (row.fixAvailable ? "yes" : "no fix")}
                       </span>
                     )}
                   </Td>

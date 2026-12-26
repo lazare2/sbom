@@ -1,4 +1,5 @@
 import type { VulnDbUpdateOutcome, VulnScanner, VulnScannerStatus } from "@sbom/shared";
+import type { AdvisoryRecord } from "./advisories.js";
 import type { ParsedFinding, ScannablePackage } from "./grype-output.js";
 import type { GatePriority } from "./local-gate.js";
 
@@ -42,6 +43,8 @@ export interface MatchResult {
   submittedComponentIds: number[];
   /** For versions nobody has installed: the scanners that could judge them. */
   answeredBy?: VulnScanner[];
+  /** From OSV: its advisories with every package they name. */
+  advisories?: AdvisoryRecord[];
 }
 
 export interface DbUpdateResult {

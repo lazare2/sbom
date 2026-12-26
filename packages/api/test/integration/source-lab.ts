@@ -182,6 +182,8 @@ export class Lab {
   known: Known = {};
   /** Fixed answers of the scanners for a package, instead of `known`. */
   answers: ((p: ScannablePackage) => Partial<ParsedFinding>[]) | null = null;
+  /** Runs once while the scanner is busy with a check, before its answer is stored. */
+  during: (() => Promise<void>) | null = null;
   app!: FastifyInstance;
   db!: Database;
   pool!: pg.Pool;
@@ -235,9 +237,13 @@ export class Lab {
         availability: async () => ({ available: true, version: "test", path: null, resolvedBy: null, supportedDbSchema: null, attempts: [] }),
         dbStatus: async () => ({ present: true, builtAt: built, schemaVersion: "6", error: null }),
         watermark: async () => built,
-        match: async (packages: ScannablePackage[]) => ({
-          findings: packages.flatMap((p) => this.findingsOf(p)), submittedComponentIds: packages.map((p) => p.componentId), unmappedFindings: 0, dbBuiltAt: built,
-        }),
+        match: async (packages: ScannablePackage[]) => {
+          const findings = packages.flatMap((p) => this.findingsOf(p));
+          const during = this.during;
+          this.during = null;
+          await during?.();
+          return { findings, submittedComponentIds: packages.map((p) => p.componentId), unmappedFindings: 0, dbBuiltAt: built };
+        },
       } as never,
     });
   }
@@ -278,9 +284,9 @@ export class Lab {
     this.answers = null;
     resetGitlabPoliteness();
     await this.db.execute(sql`TRUNCATE project, project_instance, scan, component, vulnerability, vuln_finding_span, vuln_snapshot_day,
-      source_lock_file, source_project, source_choice, repository_link_suggestion, repository_list, repository_look, repository_round, repository_packages, malicious_package, build_package, build_list CASCADE`);
+      source_lock_file, source_project, source_choice, repository_link_suggestion, repository_list, repository_look, repository_round, repository_packages, malicious_package, build_package, build_list, advisory_affected CASCADE`);
     await this.db.execute(sql`UPDATE repository_server SET listed_at = NULL, last_test = NULL`);
-    await this.db.execute(sql`DELETE FROM setting WHERE key IN ('repositories.source', 'repositories.look', 'repositories.packages', 'repositories.build_packages', 'repositories.suggestions', 'repositories.check')`);
+    await this.db.execute(sql`DELETE FROM setting WHERE key IN ('repositories.source', 'repositories.look', 'repositories.packages', 'repositories.build_packages', 'repositories.suggestions', 'repositories.check', 'vuln.fix_sources', 'vulnerabilities.fixes')`);
   }
 
   async one(query: ReturnType<typeof sql>): Promise<any> {

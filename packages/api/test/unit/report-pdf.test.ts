@@ -182,6 +182,7 @@ function fullReport(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
           knownExploited: 1,
           versionsInUse: 3,
           fixVersions: ["2.17.3", "2.18.1"],
+          staysOpen: 7,
           reason: "",
         },
       ],
@@ -297,6 +298,7 @@ describe("renderReportPdf", () => {
     expect(allText).toContain("Projects that need attention");
     expect(allText).toContain("CVE-2026-0001");
     expect(allText).toContain("Usually built every 4.5 days");
+    expect(allText).toContain("7 more have no fix in this package and stay open.");
   });
 
   it("renders every section heading", () => {

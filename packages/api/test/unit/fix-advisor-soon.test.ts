@@ -50,7 +50,7 @@ describe("recommended versions without waiting for the scanner", () => {
     const { advisor, asked, release } = setup();
     const first = await advisor.walkSoon([LODASH]);
     expect(first.checking).toBe(true);
-    expect(first.versions.get("npm:lodash")).toEqual({ version: "4.17.19", checked: false });
+    expect(first.versions.get("npm:lodash")).toEqual({ version: "4.17.19", checked: false, left: null });
 
     // A second reader meanwhile does not start a second scan.
     expect((await advisor.walkSoon([LODASH])).checking).toBe(true);
@@ -61,7 +61,7 @@ describe("recommended versions without waiting for the scanner", () => {
     await tick(10);
     const last = await advisor.walkSoon([LODASH]);
     expect(last.checking).toBe(false);
-    expect(last.versions.get("npm:lodash")).toEqual({ version: "4.17.21", checked: true });
+    expect(last.versions.get("npm:lodash")).toEqual({ version: "4.17.21", checked: true, left: new Set() });
     expect(asked).toEqual([["4.17.19"], ["4.17.21"]]);
   });
 

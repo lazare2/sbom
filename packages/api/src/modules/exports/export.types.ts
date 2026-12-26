@@ -62,6 +62,10 @@ export interface ExportVulnerability {
   cwes?: string[];
   fixState: string;
   fixVersions: string[];
+  /** What the advisory says about a fix in other packages, in words. Empty in most cases. */
+  fixElsewhere: string[];
+  /** Where the fix comes from, when it is no scanner and not the description. */
+  fixAnswer: string | null;
   urls: string[];
   dataSource: string | null;
 }

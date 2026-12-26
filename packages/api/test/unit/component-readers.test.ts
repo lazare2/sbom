@@ -10,7 +10,7 @@ import { expect, it } from "vitest";
  * go through a build, use `ofBuilds`, or say here why neither is needed.
  */
 const LOOKED_AT: Record<string, [count: number, why: string]> = {
-  "analytics/management-report.service.ts": [4, "packages of the report's builds, by id"],
+  "analytics/management-report.service.ts": [3, "packages of the report's builds, by id"],
   "components/bulk-search.service.ts": [1, "ids found by the guarded search"],
   "components/package-search.service.ts": [2, "packages of the builds found"],
   "developer/teams.service.ts": [1, "accepted risks, by id"],
@@ -23,6 +23,8 @@ const LOOKED_AT: Record<string, [count: number, why: string]> = {
   "repositories/packages/only.ts": [4, "this feature"],
   "repositories/packages/packages.service.ts": [11, "this feature"],
   "source/source.service.ts": [1, "adds a build's packages"],
+  "vulnerabilities/fix-answers.ts": [2, "works stored findings out again, all of them like the scanners do"],
+  "vulnerabilities/package-fixes.ts": [1, "packages of the lists' and an advisory's builds, by id"],
   "vulnerabilities/scan-results.ts": [2, "answers of the scanners, by id"],
   "vulnerabilities/scope.ts": [1, "asks about one package"],
   "vulnerabilities/services.ts": [2, "one package per kind to download databases, and versions by id"],

@@ -113,6 +113,10 @@ removals, deactivations and address changes for approval past the safety limits.
 - Severity and CVSS are the finding's (`cv.severity`), not the advisory's. One advisory over several packages
   shows and counts the highest once (`highestSeverity` in `vulnerabilities/scope.ts`).
 - No invented risk score.
+- `decideFix` (`services/scanner/decide-fix.ts`) decides every fix; in doubt the weaker answer. A possible fix is never an upgrade target, and
+  no text says "replace with". Read `fix_state` and `fix_versions` for the final answer, `fix_answer` for where it comes from.
+- A version is recommended only when it clears **all findings of the package that have a fix** (`nearestTarget`, `raise` in `fix-target.ts`). None is named otherwise.
+  Whatever names a version also says how many findings stay open (`staysOpen`), and names the version the scanner's check ended at (`fixesForAll`, `walkCached`).
 - Every query over project data takes a `ReadScope` and uses `instanceInScope`.
 - The screen, PDF and export of one thing come from one service call.
 - Account emails are only user names; never send mail to them. Automatic emails go to a user's notification

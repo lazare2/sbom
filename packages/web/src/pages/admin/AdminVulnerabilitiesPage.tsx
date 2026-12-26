@@ -38,6 +38,7 @@ import {
   useUpdateSeverityDisplay,
   useDeleteSuppression,
   useClassifySuppression,
+  useSetFixSources,
   useSetVulnProvider,
   useSetXrayConnection,
   useSetXrayParallel,
@@ -45,6 +46,7 @@ import {
   useTestXrayConnection,
 } from "../../lib/mutations.ts";
 import {
+  useFixSources,
   useVulnAdminStatus,
   useVulnHistory,
   useVulnProvider,
@@ -77,6 +79,7 @@ import {
 import { SeverityBadge, SEVERITY_ORDER } from "../../components/Severity.tsx";
 import { useClientSort } from "../../lib/useSort.ts";
 import { VulnIntervalCard } from "./AdminSettingsPages.tsx";
+import { Switch } from "./automatic-emails/parts.tsx";
 import { useRepositoryPackagesStatus } from "../../lib/repository-packages.ts";
 
 /**
@@ -103,6 +106,7 @@ export function AdminVulnerabilitiesPage() {
   return (
     <div className="space-y-4">
       <ProviderCard status={status} />
+      <FixSourcesCard />
       <EnableCard status={status} />
       <DatabaseCard status={status} />
       <div id="update-interval" className="scroll-mt-20">
@@ -111,6 +115,46 @@ export function AdminVulnerabilitiesPage() {
       <CoverageCard status={status} />
       <HistoryCard />
     </div>
+  );
+}
+
+/** Fixes the scanners leave out. Each source is a switch of its own, off until somebody wants it. */
+function FixSourcesCard() {
+  const query = useFixSources();
+  const save = useSetFixSources();
+  const s = query.data;
+  if (query.error) return <Card><ErrorBanner error={query.error} onRetry={() => void query.refetch()} /></Card>;
+  if (!s) return <Card><LoadingBlock /></Card>;
+  const { done, total } = s.packages;
+  return (
+    <Card>
+      <CardHeader title="Fixes From Other Sources" subtitle="A scanner names a fix only when the advisory gives one to exactly this package. These sources can know more." />
+      <div className="space-y-2 p-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1.5">
+            <p className="text-sm font-medium text-text-base">Use fixes named for other packages of the same advisory</p>
+            <p className="text-xs text-text-muted">
+              Some findings then move from Waiting to Needs a decision, as "Possible fix" or "Fixed in another package". A possible fix is never recommended as an upgrade.
+              Switching this off brings the earlier answers back at once. Nothing is sent anywhere: the advisories come with the OSV database.
+            </p>
+          </div>
+          <Switch on={s.otherPackages} onChange={(otherPackages) => save.mutate({ otherPackages })} disabled={save.isPending} label="Use fixes named for other packages of the same advisory" />
+        </div>
+        {!s.osvOn ? (
+          <p className="text-xs text-warn">OSV is switched off above. Its advisories are needed for this, so it has no effect now.</p>
+        ) : (
+          <p className="text-xs text-text-muted" role="status">
+            {total === 0
+              ? "No application packages yet."
+              : done < total
+                ? `The advisories are read for ${formatNumber(done)} of ${formatNumber(total)} application packages. The others keep the earlier answer until OSV has checked them again.`
+                : `The advisories are read for all ${formatNumber(total)} application packages.`}
+            {s.working ? " The stored findings are being updated." : ""}
+          </p>
+        )}
+        <FormError error={save.error} />
+      </div>
+    </Card>
   );
 }
 

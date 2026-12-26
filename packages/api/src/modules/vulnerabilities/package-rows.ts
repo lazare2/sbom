@@ -1,9 +1,12 @@
 import {
   distributionOf,
   EMPTY_SEVERITY_COUNTS,
+  describeFixDetails,
   describeStep,
   findingShows,
   isMajorUpgrade,
+  isUndecidedFix,
+  NO_COMMON_VERSION,
   NO_TARGET,
   osPackageEcosystems,
   stepGroup,
@@ -14,17 +17,21 @@ import {
   type FindingShow,
   type FindingSourceDetail,
   type FindingStep,
+  type FixAnswer,
+  type FixDetails,
+  type FixRanges,
   type FixState,
   type FixTarget,
   type NextStepKind,
   type PackageRow,
   type ShowCounts,
+  type StepContext,
   type StepPlace,
   type VulnSeverity,
 } from "@sbom/shared";
 import { mavenGroup, parseDistro, parsePurl, sourcePackage } from "../../services/scanner/trivy-output.js";
 import { compareVersions } from "../../services/scanner/versions.js";
-import { describeTarget, isMajorFix, nearestTarget, newerFixes } from "./fix-target.js";
+import { describeTarget, hasFix, isMajorFix, nearestTarget, newerFixes } from "./fix-target.js";
 
 /**
  * A build's findings as rows of one package and one next step.
@@ -50,6 +57,11 @@ export interface RowFinding {
   knownExploited: boolean;
   fixState: FixState;
   fixVersions: string[];
+  fixAnswer?: FixAnswer | null;
+  /** Only needed where the answer is another package's version. */
+  fixDetails?: FixDetails | null;
+  fixBoundaries?: string[] | null;
+  fixRanges?: FixRanges | null;
   /** Only needed for "won't fix", and where scanners name different versions. */
   sources: Array<Pick<FindingSourceDetail, "scanner" | "fixState" | "fixReason"> & Partial<Pick<FindingSourceDetail, "fixVersions">>>;
   /** An accepted risk. */
@@ -144,12 +156,12 @@ export function fixOf(groups: readonly PackageGroup[], steps: BuiltRows["steps"]
   const majorUpgrade = groups.some((g) => (g.place === "app" || g.place === "program") && isMajorUpgrade(g.version, g.nearest));
   if (versions.length > 0) return { versions, majorUpgrade, noFix: null };
   const why = [...new Map([...steps.values()].map((s) => [s.fixedIn, s])).values()];
-  const noFix = why.length === 1 ? why[0]!.fixedIn : why.some((s) => s.group === "decision") ? "Needs a decision" : "No fix yet";
+  const noFix = why.some((s) => s.fixedIn === NO_COMMON_VERSION) ? NO_COMMON_VERSION : why.length === 1 ? why[0]!.fixedIn : why.some((s) => s.group === "decision") ? "Needs a decision" : "No fix yet";
   return { versions, majorUpgrade, noFix };
 }
 
 /** What is still to fix. An accepted risk decides nothing, unless everything here was accepted. */
-function openOf(g: PackageGroup): RowFinding[] {
+export function openOf(g: PackageGroup): RowFinding[] {
   const open = g.findings.filter((f) => !f.accepted && f.fixState === "fixed");
   return open.length > 0 ? open : g.findings.filter((f) => f.fixState === "fixed");
 }
@@ -160,6 +172,14 @@ function nearestOf(g: PackageGroup): string | null {
   // The distribution names one fix for its release, sometimes numbered apart from the package.
   const fixes = open.flatMap((f) => (newerFixes(f, g.version)[0] ?? newerFixes(f, f.version)[0] ?? newerFixes(f, null)[0]) ?? []);
   return nearestTarget(fixes.map((v) => ({ fixState: "fixed", fixVersions: [v] })), null);
+}
+
+/**
+ * The open findings no version of the package is known to fix. They stay when the package is upgraded,
+ * unless the scanners were asked about that version (`left`: what they still report) and no longer name them.
+ */
+export function stayingOpen(g: PackageGroup, left: ReadonlySet<string> | null = null): RowFinding[] {
+  return g.findings.filter((f) => !f.accepted && !(g.place === "os" ? f.fixState === "fixed" : hasFix(f, g.version)) && (left === null || left.has(f.vulnerabilityId)));
 }
 
 /**
@@ -185,27 +205,34 @@ export interface BuiltRows {
   steps: Map<string, FindingStep>;
   /** The version of every group, by its key. */
   targets: Map<string, FixTarget>;
+  /** How many findings of one installed package stay open at its target. A row can cover several packages. */
+  staysOpen: Map<number, number>;
 }
 
 const noShows = (): ShowCounts => Object.fromEntries(findingShows.map((s) => [s, 0])) as ShowCounts;
 
-/** `checked`: per group key, the version the scanner's check ended at. */
-export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<string, string>, show: FindingShow): BuiltRows {
+/** `checked`: per group key, the version the scanner's check ended at. `left`: what it still reports there. */
+export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<string, string>, show: FindingShow, left: ReadonlyMap<string, ReadonlySet<string> | null> = new Map()): BuiltRows {
   const rows: BuiltRows["rows"] = [];
   const shows = { app: noShows(), os: noShows() };
   const steps: BuiltRows["steps"] = new Map();
   const targets: BuiltRows["targets"] = new Map();
+  const openBy: BuiltRows["staysOpen"] = new Map();
 
   for (const g of groups) {
     const version = checked.get(g.key) ?? g.nearest;
     // What the image brings is not chosen line by line, so "major upgrade" says nothing there.
     const chosen = g.place === "app" || g.place === "program";
-    const target: FixTarget = chosen ? describeTarget(openOf(g), g.version, version) : { ...NO_TARGET, version };
+    const named: FixTarget = chosen ? describeTarget(openOf(g), g.version, version) : { ...NO_TARGET, version };
+    const open = named.version === null ? [] : stayingOpen(g, left.get(g.key));
+    for (const f of open) openBy.set(f.componentId, (openBy.get(f.componentId) ?? 0) + 1);
+    const staysOpen = open.length;
+    const target: FixTarget = staysOpen > 0 ? { ...named, staysOpen } : named;
     targets.set(g.key, target);
 
     const byStep = new Map<NextStepKind, RowFinding[]>();
     for (const f of g.findings) {
-      const kind = stepOf({ place: g.place, fixState: f.fixState, knownExploited: f.knownExploited, sources: f.sources, distribution: g.distribution });
+      const kind = stepOf({ place: g.place, fixState: f.fixState, knownExploited: f.knownExploited, sources: f.sources, distribution: g.distribution, fixAnswer: f.fixAnswer ?? null });
       const list = byStep.get(kind);
       if (list) list.push(f);
       else byStep.set(kind, [f]);
@@ -218,13 +245,20 @@ export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<
       // The check can end in another major version although every nearest fix is in this one.
       const wholeRow = fixable && target.major && ownMajor.size === 0;
       const isMajor = (f: RowFinding) => wholeRow || ownMajor.has(f);
-      const step = describeStep({
+      const words = (list: readonly RowFinding[]) => {
+        const known = list.filter((f) => isUndecidedFix(f.fixAnswer));
+        return { fixAnswer: known[0]?.fixAnswer ?? null, elsewhere: [...new Set(known.map((f) => describeFixDetails(f.fixAnswer, f.fixDetails).join(" ")))].filter((s) => s !== "") };
+      };
+      const context: StepContext = {
         kind, place: g.place, distribution: g.distribution, target: fixable ? target : NO_TARGET,
         knownExploited: all.some((f) => f.knownExploited && !f.accepted) || all.every((f) => f.accepted && f.knownExploited),
         broughtInBy: [...new Set(all.flatMap((f) => f.pulledInBy))],
-        lockFileOnly: all.every((f) => !f.inImage), tool: g.tool, name: g.name,
-      });
-      for (const f of all) steps.set(findingKey(f.componentId, f.vulnerabilityId), { ...step, majorUpgrade: isMajor(f) });
+        lockFileOnly: all.every((f) => !f.inImage), tool: g.tool, name: g.name, ...words(all),
+      };
+      const step = describeStep(context);
+      // The version to go to is the row's; what is known about another package is each finding's own.
+      const own = all.length > 1 && all.some((f) => isUndecidedFix(f.fixAnswer)) ? (f: RowFinding) => describeStep({ ...context, ...words([f]) }) : () => step;
+      for (const f of all) steps.set(findingKey(f.componentId, f.vulnerabilityId), { ...own(f), majorUpgrade: isMajor(f) });
 
       const matching = all.filter((f) => f.matches);
       const counts = shows[g.side];
@@ -264,5 +298,5 @@ export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<
       byName.compare(a.name, b.name) ||
       byName.compare(a.key, b.key),
   );
-  return { rows, shows, steps, targets };
+  return { rows, shows, steps, targets, staysOpen: openBy };
 }

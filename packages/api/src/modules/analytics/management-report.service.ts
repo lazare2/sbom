@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
-import { fixOf, looseFinding, looseSteps } from "../vulnerabilities/package-rows.js";
+import { findingsOfPackages, fixesForAll, type PackageFix } from "../vulnerabilities/package-fixes.js";
+import type { WalkStored } from "../vulnerabilities/fix-advisor.js";
 import { highestSeverity, isMalwareFinding, needsDecision, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import {
   EMPTY_TEAM_FILTER,
@@ -20,8 +21,6 @@ import {
   type ReportTribeRow,
   type SeverityFour,
   type TeamFilter,
-  type FindingSourceDetail,
-  type FixState,
 } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
@@ -53,35 +52,16 @@ const FIX_ROWS = 5;
 
 type Kind = "start" | "end" | "added" | "newly_visible" | "fixed" | "not_checked" | "new" | "removed";
 
-interface TopPackageFix {
-  component: number;
-  id: string;
-  name: string;
-  version: string | null;
-  purl: string | null;
-  state: FixState;
-  versions: string[];
-  sources: FindingSourceDetail[] | null;
-  kev: boolean;
-}
-
 /** The nearest version for each installed one, worked out as in a project's own table. */
-function fixOfTopPackage(ecosystem: string, fixes: TopPackageFix[]): Pick<ReportTopPackage, "fixVersions" | "majorUpgrade" | "noFix"> {
-  const { groups, steps } = looseSteps(
-    fixes.map((f) =>
-      looseFinding({
-        componentId: f.component, name: f.name, version: f.version, ecosystem, purl: f.purl,
-        vulnerabilityId: f.id, fixState: f.state, fixVersions: f.versions, sources: f.sources ?? [], knownExploited: f.kev,
-      }),
-    ),
-    null,
-  );
-  const { versions, majorUpgrade, noFix } = fixOf(groups, steps);
-  return { fixVersions: versions.slice(-3), ...(majorUpgrade ? { majorUpgrade } : {}), ...(noFix ? { noFix } : {}) };
+function fixOfTopPackage({ versions, majorUpgrade, noFix, staysOpen, smallerSteps }: PackageFix): Pick<ReportTopPackage, "fixVersions" | "majorUpgrade" | "noFix" | "staysOpen" | "smallerSteps"> {
+  return {
+    fixVersions: versions.slice(-3), ...(majorUpgrade ? { majorUpgrade } : {}), ...(noFix ? { noFix } : {}),
+    ...(staysOpen > 0 ? { staysOpen } : {}), ...(smallerSteps.length > 0 ? { smallerSteps } : {}),
+  };
 }
 
 export class ManagementReportService {
-  constructor(private readonly deps: { db: Database; settings: SettingsService }) {}
+  constructor(private readonly deps: { db: Database; settings: SettingsService; walk?: WalkStored }) {}
 
   async report(args: {
     query: ManagementReportQuery;
@@ -494,10 +474,14 @@ export class ManagementReportService {
       vulnerabilities: [...(r.ids ?? [])].sort(),
     }));
     // Only for the rows the report shows: over every open finding this took most of a minute.
-    const [fixes, undecided] = await Promise.all([
-      this.fixesOf(rowsOf(packages).flatMap((r) => r.components ?? [])),
+    const [findings, undecided] = await Promise.all([
+      findingsOfPackages(this.deps.db, (rowsOf(packages).flatMap((r) => r.components ?? [])).map(Number)),
       this.undecided(rowsOf(vulns).filter((r) => !r.fix)),
     ]);
+    const fixes = await fixesForAll(
+      new Map(rowsOf(packages).map((r) => [r, { all: (r.components ?? []).flatMap((c) => findings.get(Number(c)) ?? []), listed: (f) => f.severity === "critical" || f.severity === "high" }])),
+      this.deps.walk,
+    );
     const topPackages: ReportTopPackage[] = rowsOf(packages).map((r) => ({
       name: r.name,
       ecosystem: r.ecosystem,
@@ -509,7 +493,7 @@ export class ManagementReportService {
       low: Number(r.l),
       exploited: Number(r.k),
       projects: Number(r.projects),
-      ...fixOfTopPackage(r.ecosystem, (r.components ?? []).flatMap((c) => fixes.get(Number(c)) ?? [])),
+      ...fixOfTopPackage(fixes.get(r)!),
     }));
     const topVulnerabilities: ReportTopVulnerability[] = rowsOf(vulns).map((r) => ({
       id: r.id,
@@ -554,21 +538,6 @@ export class ManagementReportService {
       topSquads,
       tribes: tribeRows,
     };
-  }
-
-  /** The critical and high findings of some packages, with what the scanners say about a fix. */
-  private async fixesOf(components: Array<number | string>): Promise<Map<number, TopPackageFix[]>> {
-    const out = new Map<number, TopPackageFix[]>();
-    if (components.length === 0) return out;
-    const rows = await this.deps.db.execute<Row<TopPackageFix>>(sql`
-      SELECT c.id::int AS component, v.id, c.name, c.version, c.purl, cv.fix_state AS state, coalesce(cv.fix_versions, '{}') AS versions,
-             CASE WHEN cv.fix_state = 'wont-fix' THEN cv.source_details END AS sources, v.known_exploited AS kev
-        FROM component c JOIN component_vulnerability cv ON cv.component_id = c.id JOIN vulnerability v ON v.id = cv.vulnerability_id
-       WHERE c.id = ANY(${sql.param(components.map(Number))}::bigint[]) AND cv.severity IN ('critical', 'high')
-         AND NOT ${isMalwareFinding(sql`c.id`, sql`v.id`)}
-    `);
-    for (const r of rowsOf(rows)) out.set(r.component, [...(out.get(r.component) ?? []), r]);
-    return out;
   }
 
   /** Which of these CVEs, all without a fix, will not get one by waiting. */

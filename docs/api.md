@@ -480,6 +480,7 @@ Do not edit this part by hand.
 | `DELETE /admin/vuln/suppressions/:id` | Withdraw a suppression, so its findings count again. | administrators |
 | `GET /admin/malicious/history` | Past feed updates and their outcomes. | administrators |
 | `GET /admin/malicious/settings` | Malicious-package feed settings. | administrators |
+| `GET /admin/vuln/fix-sources` | Where fixes come from besides the scanners, and for how many packages the advisories are read. | administrators |
 | `GET /admin/vuln/history` | Past database updates and their outcomes. | administrators |
 | `GET /admin/vuln/provider` | Which scanner is active, and how to reach it. Never the token. | administrators |
 | `GET /admin/vuln/status` | Scanner state, database age, sweep progress and ecosystem coverage. | administrators |
@@ -496,6 +497,7 @@ Do not edit this part by hand.
 | `POST /admin/vuln/suppressions` | Accept a risk, estate-wide or for one project or package version. | administrators |
 | `POST /admin/vuln/sweep` | Re-match every current build against the database now. | administrators |
 | `POST /admin/vuln/update` | Fetch the vulnerability database now. | administrators |
+| `PUT /admin/vuln/fix-sources` | Switch the sources of fixes on or off. The stored findings are worked out again in the background. | administrators |
 | `PUT /admin/vuln/provider` | Select the active scanner. | administrators |
 | `PUT /admin/vuln/provider/xray` | Save the JFrog Xray connection. | administrators |
 | `PUT /admin/vuln/provider/xray/parallel` | How many requests go to JFrog Xray at the same time (1 to 8, default 2). | administrators |

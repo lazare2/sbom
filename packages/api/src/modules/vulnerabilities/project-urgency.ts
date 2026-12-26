@@ -1,3 +1,4 @@
+import type { FixAnswer } from "@sbom/shared";
 import { sql } from "drizzle-orm";
 import { distributionOf, osPackageEcosystems, type ProjectUrgencyCounts, type TargetDates, type VulnSeverity } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
@@ -19,7 +20,8 @@ import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR } from "./scope.js";
  */
 
 const FIXABLE = sql`cv.fix_state = 'fixed'`;
-const REMOTE = sql`substring(upper(cv.cvss_vector) from ${sql.raw(`'${AV_PATTERN}'`)}) = 'N'`;
+// Without a vector it is not known to be remote. NULL here would leave the finding out of every count.
+const REMOTE = sql`coalesce(substring(upper(cv.cvss_vector) from ${sql.raw(`'${AV_PATTERN}'`)}) = 'N', false)`;
 const NOW = sql`(${FIXABLE} AND (v.known_exploited OR (cv.severity = 'critical' AND ${REMOTE})))`;
 const SOON = sql`(${FIXABLE} AND NOT ${NOW} AND cv.severity IN ('critical', 'high'))`;
 
@@ -122,12 +124,12 @@ export async function urgencyCountsFor(
 
 /**
  * Splits what has no fix into "needs a decision" and "waiting", as `stepOf` in @sbom/shared does: a
- * KEV or a "won't fix" is a decision, and so is a distribution package whose release gets no more
+ * KEV, a "won't fix" or a fix named only for another package is a decision, and so is a distribution package whose release gets no more
  * updates. Whether it still does is a date the platform knows, not the database, so findings are
  * counted per distribution here and sorted out in code.
  */
 async function addWithoutFix(db: Database, ids: readonly string[], counts: Map<string, ProjectUrgencyCounts>): Promise<void> {
-  const DECIDED = sql`(v.known_exploited OR cv.fix_state = 'wont-fix')`;
+  const DECIDED = sql`(v.known_exploited OR cv.fix_state = 'wont-fix' OR coalesce(cv.fix_answer IN ('other-package', 'possible'), false))`;
   const SERIOUS = sql`cv.severity IN ('critical', 'high')`;
   const rows = await db.execute<
     Row<{ id: string; os_name: string | null; os_version: string | null; distro: string | null; os_package: boolean; kev: number; decided: number; open: number; open_serious: number }>
@@ -198,6 +200,7 @@ export async function planInputFor(
       known_exploited: boolean;
       fix_state: string;
       fix_versions: string[] | null;
+      fix_answer: FixAnswer | null;
       cvss_vector: string | null;
       paths: string[] | null;
       pulled_in_by: string[] | null;
@@ -208,7 +211,7 @@ export async function planInputFor(
     SELECT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
            ${SCOPE_GROUP_EXPR} AS origin,
            v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.cvss_vector,
-           cv.fix_state, cv.fix_versions, sc.paths, sc.pulled_in_by, sc.in_image,
+           cv.fix_state, cv.fix_versions, cv.fix_answer, sc.paths, sc.pulled_in_by, sc.in_image,
            ${STARTED_AT} AS started_at
       FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
@@ -235,6 +238,7 @@ export async function planInputFor(
       knownExploited: r.known_exploited === true,
       fixState: r.fix_state,
       fixVersions: r.fix_versions ?? [],
+      fixAnswer: r.fix_answer,
       cvssVector: r.cvss_vector,
       paths: r.paths ?? [],
       pulledInBy: r.pulled_in_by ?? [],

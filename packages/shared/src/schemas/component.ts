@@ -329,6 +329,10 @@ export interface PackageRecommendation {
   checking: boolean;
   clears: number;
   withoutFix: number;
+  /** Known advisories the version does not clear, because no fix is known. */
+  staysOpen: number;
+  /** Fixes are named, but no single version is known to clear every advisory that has one. */
+  noCommonVersion: boolean;
 }
 
 export interface VersionCheck {
@@ -345,6 +349,8 @@ export interface VersionCheck {
   databaseBuiltAt: string | null;
   /** The package page's recommended version, when the package is in use here. */
   recommendedVersion: string | null;
+  /** Advisories the recommended version does not clear, because no fix is known. */
+  recommendedLeavesOpen: number;
   /** The switched-on scanners that answered for this version, and those that did not. */
   answeredBy: string[];
   notAnsweredBy: string[];

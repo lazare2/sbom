@@ -1,4 +1,4 @@
-import { FINDING_SHOW_LABELS, otherIds, shownId, stepInWords, type FindingShow } from "@sbom/shared";
+import { staysOpenText, FINDING_SHOW_LABELS, isUndecidedFix, otherIds, shownId, stepInWords, type FindingShow } from "@sbom/shared";
 import { projectHref } from "../lib/projectPaths.ts";
 import { api } from "../lib/api.ts";
 import { AdvisoryId } from "../components/AdvisoryId.tsx";
@@ -605,6 +605,7 @@ function ImpactTable({
                           installed={pkg.version}
                           sources={pkg.sources}
                           {...(pkg.step ? { step: pkg.step } : {})}
+                          {...(pkg.fixAnswer ? { answer: pkg.fixAnswer } : {})}
                           ecosystem={pkg.ecosystem}
                         />
                       ))}
@@ -730,6 +731,7 @@ function InPlainWords({
   const remote = advisory.exploitability.attackVector === "network";
   const open = current.flatMap((a) => a.packages).filter((p) => p.fixState !== "fixed");
   const needsDecision = open.some((p) => p.step?.group === "decision");
+  const namedElsewhere = open.some((p) => isUndecidedFix(p.fixAnswer));
   const urgency = findingUrgency({
     fixable: advisory.fixAvailable,
     usedInAttacks: advisory.knownExploited,
@@ -746,7 +748,9 @@ function InPlainWords({
         : urgency === "later"
           ? `it is ${advisory.severity} severity; plan the upgrade with your next change.`
           : advisory.knownExploited
-            ? "it is on the KEV list (used in real attacks), and no fix is known. Decide now."
+            ? `it is on the KEV list (used in real attacks), and no fix is ${namedElsewhere ? "confirmed" : "known"}. Decide now.`
+            : namedElsewhere
+              ? "a fix is named only for another package of the same advisory. Check it, and decide."
             : needsDecision
               ? "waiting will not bring a fix for at least one of your packages."
               : "no fix has been published. It moves up in the action plan as soon as one is.";
@@ -763,7 +767,8 @@ function InPlainWords({
       continue;
     }
     if (isOs(p)) steps.add("Move to a newer release of the runtime image and rebuild the application on it (docker build --pull). Do not upgrade its packages one by one.");
-    else steps.add(`Require ${p.name} ${p.fixVersions[0] ?? "(a fixed version)"} in the application${p.version ? ` (now ${p.version})` : ""}, then rebuild.${p.step?.majorUpgrade ? " Major upgrade: check for breaking changes and test." : ""}`);
+    else if (p.upgradeTo === null) steps.add(`${p.fixVersions.join(" or ")} of ${p.name} fixes this one, but no single version is known to clear every vulnerability of the package that has a fix. Check the advisories.`);
+    else steps.add(`Require ${p.name} ${p.upgradeTo ?? p.fixVersions[0] ?? "(a fixed version)"} in the application${p.version ? ` (now ${p.version})` : ""}, then rebuild.${p.staysOpen ? ` ${staysOpenText(p.staysOpen)}` : ""}${(p.upgradeTo ? p.upgradeMajor : p.step?.majorUpgrade) ? " Major upgrade: check for breaking changes and test." : ""}`);
   }
   const names = current.map((a) => a.projectName);
 

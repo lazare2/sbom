@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
-import type { VulnSeverity } from "@sbom/shared";
+import type { FixRanges, VulnSeverity } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
-import { planPackages, type FixAdvisorService, type WalkStart } from "./fix-advisor.js";
+import { planPackages, type FixAdvisorService, type Walked, type WalkStart } from "./fix-advisor.js";
 import type { PackageRowsService } from "./package-rows.service.js";
 import { isMalwareFinding, scopePredicate } from "./scope.js";
 
@@ -27,10 +27,14 @@ export interface Recommendation {
    * but may itself be affected.
    */
   checked: boolean;
+  /** Fixes are named, but no version is known to clear them all. */
+  noCommon: boolean;
   /** Advisories with a fix that the version clears. */
   clears: number;
   /** Advisories with no fix anywhere: no version clears these. */
   withoutFix: number;
+  /** Those that stay open at `version`: what the scanners no longer report there is left out. */
+  staysOpen: number;
 }
 
 export function packageKey(ecosystem: string, name: string): string {
@@ -42,7 +46,7 @@ export async function recommendedVersions(
   environmentId: string,
   packages: ReadonlyArray<{ ecosystem: string; name: string }>,
   /** Walks candidates forward through the scanner (FixAdvisorService.walkMany). */
-  walk?: FixAdvisorService["walkMany"],
+  walk?: (packages: readonly WalkStart[]) => Promise<Map<string, Walked>>,
 ): Promise<Map<string, Recommendation>> {
   const out = new Map<string, Recommendation>();
   if (packages.length === 0) return out;
@@ -59,10 +63,12 @@ export async function recommendedVersions(
       known_exploited: boolean;
       fix_state: string;
       fix_versions: string[] | null;
+      fix_boundaries: string[] | null;
+      fix_ranges: FixRanges | null;
     }>
   >(sql`
     SELECT DISTINCT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
-           v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.fix_state, cv.fix_versions
+           v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.fix_state, cv.fix_versions, cv.fix_boundaries, cv.fix_ranges
       FROM project_instance a
       JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
       JOIN component c ON c.id = sc.component_id
@@ -86,6 +92,8 @@ export async function recommendedVersions(
       knownExploited: r.known_exploited === true,
       fixState: r.fix_state,
       fixVersions: r.fix_versions ?? [],
+      fixBoundaries: r.fix_boundaries,
+      fixRanges: r.fix_ranges,
     })),
   );
   /*
@@ -95,15 +103,18 @@ export async function recommendedVersions(
   */
   const walkable = plans
     .filter((p) => p.minimumVersion !== null && p.purl !== null)
-    .map((p) => ({ key: p.key, name: p.name, ecosystem: p.ecosystem, purl: p.purl!, start: p.minimumVersion! }));
-  const walked = walk ? await walk(walkable) : new Map<string, { version: string; checked: boolean }>();
+    .map((p) => ({ key: p.key, name: p.name, ecosystem: p.ecosystem, purl: p.purl!, start: p.minimumVersion!, lift: p.lift }));
+  const walked = walk ? await walk(walkable) : new Map<string, Walked>();
   for (const plan of plans) {
     const w = walked.get(plan.key);
+    const unfixed = [...new Set(plan.advisories.filter((a) => a.fixedIn === null).map((a) => a.vulnerabilityId))];
     out.set(plan.key, {
       version: w?.version ?? plan.minimumVersion,
       checked: w?.checked ?? false,
-      clears: plan.resolvedByMinimum,
-      withoutFix: plan.advisories.length - plan.resolvedByMinimum,
+      clears: plan.minimumVersion === null ? 0 : new Set(plan.advisories.filter((a) => a.fixedIn !== null).map((a) => a.vulnerabilityId)).size,
+      noCommon: plan.noCommon,
+      withoutFix: unfixed.length,
+      staysOpen: plan.minimumVersion === null ? 0 : unfixed.filter((id) => !w?.left || w.left.has(id)).length,
     });
   }
   return out;

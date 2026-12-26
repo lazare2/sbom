@@ -5,7 +5,8 @@ import type { VulnScanner, VulnScannerSettings, VulnScannerStatus, VulnScannerTi
 import { vulnScanners, VULN_SCANNER_LABELS } from "@sbom/shared";
 import type { ParsedFinding } from "./grype-output.js";
 import { LocalGate, type GatePriority } from "./local-gate.js";
-import { completeFromText, forInstalled } from "./fix-versions.js";
+import { ADVISORY_RULE, advisoriesFor as findAdvisories, byName, findingNames, type AdvisoryRecord, type AdvisoryStore } from "./advisories.js";
+import { forInstalled, withFix } from "./fix-versions.js";
 import { mergeFindings } from "./merge.js";
 import type {
   DbUpdateResult,
@@ -78,7 +79,7 @@ const STATE_TTL_MS = 10_000;
  * Part of the watermark fingerprint. Raise it when `mergeFindings` changes what counts as one
  * finding, so every stored package is matched again under the new rule.
  */
-const MERGE_RULES = 3;
+const MERGE_RULES = 4;
 
 /**
  * Part of each stored answer's rules. Raise it when `ParsedFinding` changes shape, so answers
@@ -121,8 +122,8 @@ export interface WatermarkStore {
 }
 
 /** What, besides the database build, a stored answer depends on: the scanner's version. */
-function rulesOf(state: { availability: ScannerAvailability }): string {
-  return `v${state.availability.version ?? ""} ${FORMAT_RULE}`;
+function rulesOf(state: { name: VulnScanner; availability: ScannerAvailability }): string {
+  return `v${state.availability.version ?? ""} ${FORMAT_RULE}${state.name === "osv" ? ` ${ADVISORY_RULE}` : ""}`;
 }
 
 const FORMAT_RULE = `format@${STORED_FORMAT}`;
@@ -152,6 +153,11 @@ function sameFindings(a: readonly ParsedFinding[], b: readonly ParsedFinding[]):
   return a.length === b.length && key(a) === key(b);
 }
 
+type AdvisoriesOf = (f: ParsedFinding) => AdvisoryRecord[];
+
+/** The names an advisory about this finding can be kept under. */
+const advisoryNames = (f: ParsedFinding): string[] => findingNames(f.vulnerabilityId, f.aliases, f.sources ?? []);
+
 export class CompositeScanner implements VulnerabilityScanner {
   readonly name = "composite";
   private cache: { at: number; states: MemberState[] } | null = null;
@@ -174,6 +180,8 @@ export class CompositeScanner implements VulnerabilityScanner {
       watermarkStore: WatermarkStore;
       /** Each scanner's stored answers per package. */
       results: ScanResultStore;
+      /** OSV's advisories with every package they name. */
+      advisories: AdvisoryStore;
       /**
        * For these advisory names (as reported), the stored advisory carrying each one - as
        * its id or an alias - keyed by the upper-cased name.
@@ -587,6 +595,8 @@ export class CompositeScanner implements VulnerabilityScanner {
       done.unmappedFindings += result.unmappedFindings;
       const byComponent = new Map<number, ParsedFinding[]>(todo.map((p) => [p.componentId, []]));
       for (const f of result.findings) byComponent.get(f.componentId)?.push({ ...f, source: state.name });
+      // Before the answers: an answer that is stored promises that its advisories are.
+      if (result.advisories?.length) await this.deps.advisories.write(result.advisories, builtAt);
       await this.deps.results.write(
         [...byComponent].map(([componentId, findings]) => ({ componentId, scanner: state.name, dbBuiltAt: builtAt, rules, findings })),
       );
@@ -598,11 +608,22 @@ export class CompositeScanner implements VulnerabilityScanner {
   async merge(componentIds: readonly number[]): Promise<ParsedFinding[]> {
     const names = (await this.usableLocal()).map((s) => s.name);
     if (await this.xrayMember()) names.push("xray");
-    const answers = (await this.deps.results.read(componentIds, names)).filter((a) => !a.skipped && a.rules.includes(FORMAT_RULE));
+    // OSV sitting out after an error adds no findings, but what its advisories say still counts.
+    const osvOn = (await this.localStates()).some((s) => s.name === "osv");
+    const stored = await this.deps.results.read(componentIds, osvOn && !names.includes("osv") ? [...names, "osv"] : names);
+    const osvSaid = new Map(stored.filter((a) => a.scanner === "osv" && a.rules.includes(ADVISORY_RULE)).map((a) => [a.componentId, a.dbBuiltAt]));
+    const answers = stored.filter((a) => names.includes(a.scanner) && !a.skipped && a.rules.includes(FORMAT_RULE));
     // In the order the scanners are listed, so merging does not depend on which answered first.
     answers.sort((a, b) => names.indexOf(a.scanner) - names.indexOf(b.scanner));
     const collected = answers.flatMap((a) => a.findings.map((f) => ({ ...f, componentId: a.componentId, source: a.scanner })));
-    return this.combine(collected, await this.deps.installed([...new Set(collected.map((f) => f.componentId))]));
+    return this.combine(collected, await this.deps.installed([...new Set(collected.map((f) => f.componentId))]), async (merged) => {
+      const known = await this.deps.advisories.read([...new Set(merged.filter((f) => osvSaid.has(f.componentId)).flatMap(advisoryNames))]);
+      // As new as OSV's answer for this package: what OSV sent for others since then is no older.
+      return (f) => {
+        const said = osvSaid.get(f.componentId);
+        return said ? findAdvisories(advisoryNames(f), known).filter((a) => a.osvBuiltAt >= said) : [];
+      };
+    });
   }
 
   /**
@@ -658,6 +679,7 @@ export class CompositeScanner implements VulnerabilityScanner {
       findings: await this.combine(
         outcomes.flatMap((o) => o.result.findings.map((f) => ({ ...f, source: o.state.name }))),
         new Map(packages.map((p) => [p.componentId, { version: p.version, purl: p.purl }])),
+        this.justAsked(outcomes),
       ),
       grypeVersion: null,
       dbBuiltAt: await this.watermark(),
@@ -690,6 +712,7 @@ export class CompositeScanner implements VulnerabilityScanner {
       findings: await this.combine(
         outcomes.flatMap((o) => o.result.findings.map((f) => ({ ...f, source: o.state.name }))),
         new Map(packages.map((p) => [p.componentId, { version: p.version, purl: p.purl }])),
+        this.justAsked(outcomes),
       ),
       grypeVersion: null,
       dbBuiltAt: watermark,
@@ -699,7 +722,21 @@ export class CompositeScanner implements VulnerabilityScanner {
     };
   }
 
-  private async combine(answers: ParsedFinding[], installed: ReadonlyMap<number, InstalledPackage>): Promise<ParsedFinding[]> {
+  /** For answers that are not stored: the advisories OSV sent with them, or the kept ones while it sits out. */
+  private justAsked(outcomes: ReadonlyArray<{ state: MemberState; result: MatchResult }>) {
+    return async (merged: readonly ParsedFinding[]): Promise<AdvisoriesOf> => {
+      const osv = outcomes.find((o) => o.state.name === "osv");
+      if (!osv && !(await this.localStates()).some((s) => s.name === "osv")) return () => [];
+      const known = osv ? byName(osv.result.advisories ?? []) : await this.deps.advisories.read([...new Set(merged.flatMap(advisoryNames))]);
+      return (f) => findAdvisories(advisoryNames(f), known);
+    };
+  }
+
+  private async combine(
+    answers: ParsedFinding[],
+    installed: ReadonlyMap<number, InstalledPackage>,
+    advisories: (merged: readonly ParsedFinding[]) => Promise<AdvisoriesOf>,
+  ): Promise<ParsedFinding[]> {
     const collected = answers.map((f) => {
       const pkg = installed.get(f.componentId);
       return forInstalled(f, pkg?.version ?? null, pkg?.purl ?? null);
@@ -709,9 +746,11 @@ export class CompositeScanner implements VulnerabilityScanner {
       this.deps.knownAdvisories(names),
       this.deps.acceptedAdvisories([...new Set(collected.map((f) => f.vulnerabilityId))]),
     ]);
-    return mergeFindings(collected, known, accepted).map((f) => {
+    const merged = mergeFindings(collected, known, accepted);
+    const about = await advisories(merged);
+    return merged.map((f) => {
       const pkg = installed.get(f.componentId);
-      return completeFromText(f, pkg?.version ?? null, pkg?.purl ?? null);
+      return withFix(f, pkg?.version ?? null, pkg?.purl ?? null, about(f));
     });
   }
 }

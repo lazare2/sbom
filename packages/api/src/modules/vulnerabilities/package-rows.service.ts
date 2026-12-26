@@ -8,6 +8,9 @@ import {
   type FindingsQuery,
   type FindingSourceDetail,
   type FindingStep,
+  type FixAnswer,
+  type FixDetails,
+  type FixRanges,
   type FixState,
   type FixTarget,
   type PackageRowsQuery,
@@ -19,8 +22,9 @@ import type { Database } from "../../db/client.js";
 import { paginate } from "../../lib/pagination.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import type { FixAdvisorService, WalkStart } from "./fix-advisor.js";
+import { rulesOf, raise } from "./fix-target.js";
 import { findingConditions } from "./finding-filters.js";
-import { buildRows, findingKey, groupPackages, type BuiltRows, type PackageGroup, type RowFinding } from "./package-rows.js";
+import { buildRows, findingKey, groupPackages, openOf, type BuiltRows, type PackageGroup, type RowFinding } from "./package-rows.js";
 import { isMalwareFinding, notAccepted, SCOPE_GROUP_EXPR } from "./scope.js";
 
 type Filters = Pick<FindingsQuery, "show"> & Parameters<typeof findingConditions>[0] & { includeSuppressed: boolean };
@@ -40,6 +44,8 @@ export interface BuildSteps {
   steps: ReadonlyMap<string, FindingStep>;
   /** By the group's key. */
   targets: ReadonlyMap<string, FixTarget>;
+  /** By component id: what one package leaves open at its target. */
+  staysOpen: ReadonlyMap<number, number>;
   checking: boolean;
 }
 
@@ -102,7 +108,7 @@ export class PackageRowsService {
   /** The same steps and versions as the table, whatever it is filtered by. */
   async stepsOf(scanId: string, instanceId: string, cachedOnly = false): Promise<BuildSteps> {
     const { built, groups, checking } = await this.build({ scanId, instanceId }, EVERYTHING, cachedOnly);
-    return { groups, steps: built.steps, targets: built.targets, checking };
+    return { groups, steps: built.steps, targets: built.targets, staysOpen: built.staysOpen, checking };
   }
 
   /** The versions a build's packages would go to, to be put to the scanner ahead of time. */
@@ -117,7 +123,8 @@ export class PackageRowsService {
     const advisor = this.deps.fixAdvisor();
     const { versions, checking } = await ("scanId" in of ? advisor.walkForProject(of.instanceId, startsOf(groups), cachedOnly) : advisor.walkSoon(startsOf(groups)));
     const checked = new Map([...versions].map(([key, v]) => [key, v.version]));
-    return { built: buildRows(groups, checked, query.show), groups, distribution, checking };
+    const left = new Map([...versions].map(([key, v]) => [key, v.left]));
+    return { built: buildRows(groups, checked, query.show, left), groups, distribution, checking };
   }
 
   private async read(of: PackagesOf, query: Filters): Promise<{ findings: RowFinding[]; distribution: Distribution | null }> {
@@ -128,12 +135,14 @@ export class PackageRowsService {
           component_id: number | string; name: string; version: string | null; ecosystem: string; purl: string | null; side: "app" | "os";
           in_image: boolean; source_paths: string[] | null; paths: string[] | null; path_count: number | null; pulled_in_by: string[] | null;
           vulnerability_id: string; severity: VulnSeverity; known_exploited: boolean; fix_state: FixState; fix_versions: string[] | null;
+          fix_answer: FixAnswer | null; fix_details: FixDetails | null; fix_boundaries: string[] | null; fix_ranges: FixRanges | null;
           sources: FindingSourceDetail[] | null; accepted: boolean; matches: boolean;
         }>
       >(sql`
         SELECT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl, ${SCOPE_GROUP_EXPR} AS side,
                sc.in_image, sc.source_paths, sc.paths, sc.path_count, sc.pulled_in_by,
-               v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.fix_state, cv.fix_versions,
+               v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.fix_state, cv.fix_versions, cv.fix_answer, cv.fix_boundaries, cv.fix_ranges,
+               CASE WHEN cv.fix_answer IN ('other-package', 'possible') THEN cv.fix_details END AS fix_details,
                CASE WHEN cv.fix_state = 'wont-fix' OR (cv.fix_state = 'fixed' AND (
                  cv.source_details->0->'fixVersions' <> cv.source_details->1->'fixVersions'
                  OR cv.source_details->1->'fixVersions' <> cv.source_details->2->'fixVersions'
@@ -155,7 +164,7 @@ export class PackageRowsService {
         componentId: Number(r.component_id), name: r.name, version: r.version, ecosystem: r.ecosystem, purl: r.purl, side: r.side,
         inImage: r.in_image !== false, inSource: r.source_paths !== null, paths: r.paths, pathCount: r.path_count, pulledInBy: r.pulled_in_by ?? [],
         vulnerabilityId: r.vulnerability_id, severity: r.severity, knownExploited: r.known_exploited === true,
-        fixState: r.fix_state, fixVersions: r.fix_versions ?? [], sources: r.sources ?? [], accepted: r.accepted === true,
+        fixState: r.fix_state, fixVersions: r.fix_versions ?? [], fixAnswer: r.fix_answer, fixDetails: r.fix_details, fixBoundaries: r.fix_boundaries, fixRanges: r.fix_ranges, sources: r.sources ?? [], accepted: r.accepted === true,
         matches: r.matches === true && (query.includeSuppressed || r.accepted !== true),
       })),
     };
@@ -164,11 +173,11 @@ export class PackageRowsService {
 
 /** The distribution's own fix needs no check: a rebuild takes whatever is newest. */
 export function startsOf(groups: readonly PackageGroup[]): WalkStart[] {
-  return groups.flatMap((g) =>
-    g.place !== "os" && g.nearest !== null && g.purl !== null
-      ? [{ key: g.key, name: g.name, ecosystem: g.ecosystem, purl: g.purl, start: g.nearest }]
-      : [],
-  );
+  return groups.flatMap((g) => {
+    if (g.place === "os" || g.nearest === null || g.purl === null) return [];
+    const rules = rulesOf(openOf(g), g.version);
+    return [{ key: g.key, name: g.name, ecosystem: g.ecosystem, purl: g.purl, start: g.nearest, lift: (v: string) => raise(v, rules) }];
+  });
 }
 
 export { findingKey };

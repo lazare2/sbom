@@ -13,6 +13,7 @@ import { TrivyScanner } from "../../services/scanner/trivy.js";
 import { XrayScanner } from "../../services/scanner/xray.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
+import { advisoryStore } from "./fix-answers.js";
 import { FixAdvisorService } from "./fix-advisor.js";
 import { PackageRowsService } from "./package-rows.service.js";
 import { checkAllRecommendations } from "./recommend.js";
@@ -92,6 +93,7 @@ export function buildVulnerabilityServices(deps: {
         write: (value) => settings.writeVulnWatermark(value),
       },
       results: scanResultStore(db),
+      advisories: advisoryStore(db),
       members: async () => {
         const enabled = await settings.vulnScanners();
         const members: ScannerMember[] = [];
@@ -161,7 +163,7 @@ export function buildVulnerabilityServices(deps: {
         xray: async () => (await settings.xraySettings()).connection?.baseUrl ?? null,
       },
     });
-  const vulnerabilities = new VulnerabilityService({ db, xrayOn: async () => (await settings.vulnScanners()).xray, packageRows: () => packageRows });
+  const vulnerabilities = new VulnerabilityService({ db, xrayOn: async () => (await settings.vulnScanners()).xray, packageRows: () => packageRows, walk: (p) => fixAdvisor.walkCached(p) });
   const packageRows = new PackageRowsService({ db, fixAdvisor: () => fixAdvisor });
   const vulnDb = new VulnDbService({ db, config, scanner, settings });
   const sweep = new SweepService({

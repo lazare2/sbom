@@ -1,3 +1,4 @@
+import { staysOpenText } from "@sbom/shared";
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { PackageDetailPanel } from "../components/PackageResults.tsx";
@@ -41,9 +42,9 @@ export function PackagePage() {
               <>
                 <div className="font-mono text-xl font-semibold text-text-base">{rec.data.recommendedVersion}</div>
                 <p className="mt-1 text-text-muted">
-                  The lowest version that clears all {rec.data.clears} known {rec.data.clears === 1 ? "advisory" : "advisories"} with a
+                  The lowest version that clears {rec.data.clears === 1 ? "the 1 known advisory" : `all ${rec.data.clears} known advisories`} with a
                   fix, in every version used here, and not older than the newest version already in use.
-                  {rec.data.withoutFix > 0 ? ` ${rec.data.withoutFix} more have no fix; no version clears those.` : ""}
+                  {rec.data.staysOpen > 0 ? ` ${staysOpenText(rec.data.staysOpen)}` : ""}
                 </p>
                 <p className="mt-1 text-xs text-text-muted">
                   {rec.data.checked
@@ -55,8 +56,9 @@ export function PackagePage() {
               </>
             ) : (
               <p className="text-text-muted">
+                {rec.data?.noCommonVersion ? "No recommendation: fixes are named, but no single version is known to clear every advisory that has one." : <>
                 No recommendation: nothing with a fix is known against the versions used here
-                {rec.data && rec.data.withoutFix > 0 ? ` (${rec.data.withoutFix} without a fix)` : ""}.
+                {rec.data && rec.data.withoutFix > 0 ? ` (${rec.data.withoutFix} without a fix)` : ""}.</>}
               </p>
             )}
           </div>

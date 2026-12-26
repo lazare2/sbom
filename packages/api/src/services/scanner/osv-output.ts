@@ -1,4 +1,5 @@
 import type { FixState, VulnSeverity } from "@sbom/shared";
+import { advisoryRecord, type AdvisoryRecord } from "./advisories.js";
 import type { ParsedFinding, ScannablePackage } from "./grype-output.js";
 import { isKernelHeaders, sourcePackage } from "./trivy-output.js";
 import { compareVersions, upgradeFixes } from "./versions.js";
@@ -144,6 +145,8 @@ interface OsvRecord {
   id?: unknown;
   aliases?: unknown;
   upstream?: unknown;
+  published?: unknown;
+  withdrawn?: unknown;
   summary?: unknown;
   details?: unknown;
   severity?: unknown;
@@ -267,7 +270,7 @@ export function osvFix(
 }
 
 /** Parse one osv-scanner JSON report into findings against the submitted components. */
-export function parseOsvReport(raw: string, byPurl: ReadonlyMap<string, number[]>): { findings: ParsedFinding[]; unmappedFindings: number } {
+export function parseOsvReport(raw: string, byPurl: ReadonlyMap<string, number[]>): { findings: ParsedFinding[]; unmappedFindings: number; advisories: AdvisoryRecord[] } {
   let doc: unknown;
   try {
     doc = JSON.parse(raw);
@@ -278,6 +281,7 @@ export function parseOsvReport(raw: string, byPurl: ReadonlyMap<string, number[]
   const results = (doc as { results?: unknown }).results;
 
   const findings: ParsedFinding[] = [];
+  const advisories = new Map<string, AdvisoryRecord>();
   let unmappedFindings = 0;
   // Built only when OSV echoes a purl other than the one sent.
   let identities: Map<string, number[]> | null = null;
@@ -301,7 +305,12 @@ export function parseOsvReport(raw: string, byPurl: ReadonlyMap<string, number[]
       const records = new Map<string, OsvRecord>();
       for (const r of p.vulnerabilities ?? []) {
         const id = str(r.id, 128);
-        if (id) records.set(id, r);
+        if (!id) continue;
+        records.set(id, r);
+        if (!advisories.has(id)) {
+          const record = advisoryRecord(r);
+          if (record) advisories.set(id, record);
+        }
       }
       if (records.size === 0) continue;
 
@@ -421,5 +430,5 @@ export function parseOsvReport(raw: string, byPurl: ReadonlyMap<string, number[]
     }
   }
 
-  return { findings, unmappedFindings };
+  return { findings, unmappedFindings, advisories: [...advisories.values()] };
 }

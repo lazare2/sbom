@@ -71,6 +71,13 @@ export class MaliciousWorker {
     this.refreshFigures = refresh;
   }
 
+  /** Runs after the list of malicious packages changed (context.ts). */
+  private listChanged: (() => Promise<void>) | null = null;
+
+  setListChanged(hook: () => Promise<void>): void {
+    this.listChanged = hook;
+  }
+
   /**
    * Called by the vulnerability sweep after each batch it stores: malware the scanners
    * reported moves to Malicious Packages before the sweep counts the figures, and Xray's
@@ -139,6 +146,7 @@ export class MaliciousWorker {
     this.ticking = true;
 
     let moved = false;
+    let updated = false;
     try {
       const settings = await this.deps.settings.getMaliciousSettings();
       if (!settings.enabled) {
@@ -156,6 +164,7 @@ export class MaliciousWorker {
 
       if (forced !== null || (await this.deps.feed.isDue())) {
         const result = await this.deps.feed.update(forced === "enable" ? "enable" : "scheduled", null);
+        updated = result.outcome === "updated";
         if (result.outcome === "unreachable" || result.outcome === "failed") {
           // Logged, never thrown. An air-gapped install lives here permanently and the admin
           // page explains it from the attempt history.
@@ -201,6 +210,11 @@ export class MaliciousWorker {
       if (moved && this.refreshFigures) {
         await this.refreshFigures().catch((err: unknown) =>
           this.deps.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "vulnerability figures not recounted"),
+        );
+      }
+      if ((moved || updated) && this.listChanged) {
+        await this.listChanged().catch((err: unknown) =>
+          this.deps.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "fixes not worked out again"),
         );
       }
       this.ticking = false;

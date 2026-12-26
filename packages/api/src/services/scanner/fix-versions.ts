@@ -1,3 +1,5 @@
+import type { AdvisoryRecord } from "./advisories.js";
+import { decideFix, NO_SOURCES, type FixInput } from "./decide-fix.js";
 import type { ParsedFinding } from "./grype-output.js";
 import { compareVersions, upgradeFixes } from "./versions.js";
 
@@ -71,11 +73,19 @@ function namedInText(text: string | null, installed: string | null, wanted: (lin
 }
 
 /**
- * A merged finding with no fix from any scanner, completed from its description. The scanners' own
- * answers stay as they were, which is how the page knows to say "from the description".
+ * A merged finding with its fix decided from the scanners, the description and OSV's advisories.
+ * What it was decided from stays on it, so that whoever stores it can add the other sources. The
+ * scanners' own answers stay as they were.
  */
-export function completeFromText(f: ParsedFinding, installed: string | null, purl: string | null): ParsedFinding {
-  if (f.fixVersions.length > 0 || f.fixState === "wont-fix" || (purl !== null && OS_PACKAGE.test(purl))) return f;
-  const fix = fixFromText(f.description, installed);
-  return fix ? { ...f, fixState: "fixed", fixVersions: [fix] } : f;
+export function withFix(f: ParsedFinding, installed: string | null, purl: string | null, advisories: readonly AdvisoryRecord[]): ParsedFinding {
+  const os = purl !== null && OS_PACKAGE.test(purl);
+  const input: FixInput = {
+    base: { state: f.fixState, versions: f.fixVersions },
+    described: os || f.fixVersions.length > 0 || f.fixState === "wont-fix" ? null : fixFromText(f.description, installed),
+    installed,
+    purl,
+    advisories: os ? [] : advisories,
+  };
+  const { state, versions } = decideFix(input, NO_SOURCES);
+  return { ...f, fixState: state, fixVersions: versions, fixInput: input };
 }

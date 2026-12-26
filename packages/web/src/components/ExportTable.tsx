@@ -41,6 +41,8 @@ export interface ExportColumn<T> {
   value: (row: T) => XlsxCell;
   /** Excel character width. Defaults to 16. */
   width?: number;
+  /** Left out when no row has a value. */
+  onlyWhenUsed?: boolean;
 }
 
 /** An ISO timestamp from the API as a real date cell, so Excel can sort and filter on it. */
@@ -297,12 +299,13 @@ export function ExportTableButton<T>({
         ]);
       }
 
+      const used = columns.filter((c) => !c.onlyWhenUsed || fetched.rows.some((row) => c.value(row)));
       const bytes = await writeXlsx(
         [
           {
             name: title,
-            columns: columns.map((c) => ({ header: c.header, width: c.width })),
-            rows: fetched.rows.map((row) => columns.map((c) => c.value(row))),
+            columns: used.map((c) => ({ header: c.header, width: c.width })),
+            rows: fetched.rows.map((row) => used.map((c) => c.value(row))),
           },
           {
             name: "Export info",

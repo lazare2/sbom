@@ -90,6 +90,8 @@ export type FixRecommendationStatus =
   | "residual"
   /** Not checked - the scanner was unavailable, verification was not asked for, or the cap was hit. */
   | "unverified"
+  /** Nothing to recommend: fixes are named, but no single version is known to clear all that have one. */
+  | "no_common"
   /** Nothing to recommend: none of the advisories reported against it has a fix. */
   | "no_fix";
 
@@ -101,6 +103,8 @@ export interface FixRecommendationTarget {
   majorUpgrade: boolean;
   status: FixRecommendationStatus;
   checks: CandidateCheck[];
+  /** Findings of this version that the recommended one does not clear, because no fix is known. */
+  staysOpen: number;
 }
 
 export interface FixRecommendation {

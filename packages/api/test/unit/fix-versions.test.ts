@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completeFromText, fixFromText, forInstalled } from "../../src/services/scanner/fix-versions.js";
+import { withFix, fixFromText, forInstalled } from "../../src/services/scanner/fix-versions.js";
 import type { ParsedFinding } from "../../src/services/scanner/grype-output.js";
 
 const finding = (over: Partial<ParsedFinding>) => ({ fixState: "fixed", fixVersions: [], description: null, ...over }) as ParsedFinding;
@@ -41,7 +41,7 @@ describe("a fix named only in the description", () => {
   });
   it("only fills a gap, and never for operating system packages", () => {
     const description = text("upgrade to version 11.0.30.");
-    const go = (over: Partial<ParsedFinding>, purl = "pkg:maven/a/b@11.0.29") => completeFromText(finding({ description, ...over }), "11.0.29", purl).fixVersions;
+    const go = (over: Partial<ParsedFinding>, purl = "pkg:maven/a/b@11.0.29") => withFix(finding({ description, ...over }), "11.0.29", purl, []).fixVersions;
     expect(go({ fixState: "unknown" })).toEqual(["11.0.30"]);
     expect(go({ fixVersions: ["11.0.31"] })).toEqual(["11.0.31"]);
     expect(go({ fixState: "wont-fix" })).toEqual([]);

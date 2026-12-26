@@ -57,6 +57,8 @@ import type {
   UserProjectAccess,
   UserSummary,
   VulnScannerSettings,
+  FixSourceSettings,
+  FixSourcesStatus,
   VulnProviderSettings,
   VulnScanStatus,
   OidcConnectionInput,
@@ -336,6 +338,14 @@ function invalidateVulnProvider(qc: QueryClient): Promise<unknown> {
     qc.invalidateQueries({ queryKey: ["dashboard"] }),
     qc.invalidateQueries({ queryKey: ["projects"] }),
   ]);
+}
+
+export function useSetFixSources() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: FixSourceSettings) => api.put<FixSourcesStatus>("/admin/vuln/fix-sources", body),
+    onSuccess: () => invalidateVulnProvider(qc),
+  });
 }
 
 export function useSetVulnProvider() {

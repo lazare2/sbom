@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   classifySuppressionSchema,
   createSuppressionSchema,
+  fixSourceSettingsSchema,
   idParamSchema,
   setVulnProviderSchema,
   setXrayParallelSchema,
@@ -16,6 +17,7 @@ import {
   testXrayConnectionSchema,
   updateVulnSettingsSchema,
   updateXrayConnectionSchema,
+  type FixSourcesStatus,
   type VulnScanStatus,
   type XrayCoverage,
   type XrayDiagnosis,
@@ -25,6 +27,7 @@ import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "../admin/audit.service.js";
 import type { AppContext } from "../../context.js";
+import { advisoriesProgress, askForFixes, fixesWaiting } from "./fix-answers.js";
 import { XrayScanner } from "../../services/scanner/xray.js";
 import { XrayClient, type XrayCredentials } from "../../services/scanner/xray-client.js";
 
@@ -83,7 +86,7 @@ export async function updateVulnSettings(
 }
 
 export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
-  const { vulnDb, vulnWorker, vulnerabilities, settings, sweep, audit, config, xrayLane } = fastify.ctx;
+  const { db, vulnDb, vulnWorker, vulnerabilities, settings, sweep, audit, config, xrayLane } = fastify.ctx;
 
   /**
    * Assembles the status payload, filling in the in-process sweep state the database
@@ -142,6 +145,34 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
     const body = parseOrThrow(updateVulnSettingsSchema, request.body);
     await updateVulnSettings(fastify.ctx, body, actorOf(request));
     return reply.send(await status());
+  });
+
+  /** The sources of fixes besides the scanners. */
+  const fixSources = async (): Promise<FixSourcesStatus> => {
+    const [chosen, scanners, packages, waiting] = await Promise.all([
+      settings.fixSources(),
+      settings.vulnScanners(),
+      advisoriesProgress(db),
+      fixesWaiting(db),
+    ]);
+    return { ...chosen, osvOn: scanners.osv, packages, working: waiting };
+  };
+
+  fastify.get("/fix-sources", async (_request, reply) => reply.send(await fixSources()));
+
+  fastify.put("/fix-sources", async (request, reply) => {
+    const body = parseOrThrow(fixSourceSettingsSchema, request.body);
+    const before = await settings.fixSources();
+    if (before.otherPackages !== body.otherPackages) {
+      // Together, so that a restart right after the switch still works the findings out again.
+      await db.transaction(async (tx) => {
+        await settings.setFixSources(body, tx);
+        await askForFixes(tx);
+      });
+      await audit.record({ actor: actorOf(request), action: "vuln.fix_sources", targetType: "setting", targetId: "vuln", metadata: { before, after: body } });
+      void sweep.workOutFixes().catch((err: unknown) => request.log.warn({ err }, "fixes not worked out again"));
+    }
+    return reply.send(await fixSources());
   });
 
   /**

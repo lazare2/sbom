@@ -20,6 +20,7 @@ import { loadConfig } from "../../src/config.js";
 import { createDb } from "../../src/db/client.js";
 import { SettingsService } from "../../src/modules/settings/settings.service.js";
 import { buildVulnerabilityServices } from "../../src/modules/vulnerabilities/services.js";
+import { advisoryStore } from "../../src/modules/vulnerabilities/fix-answers.js";
 import { scanResultStore } from "../../src/modules/vulnerabilities/scan-results.js";
 import { CompositeScanner, XRAY_RULES } from "../../src/services/scanner/composite.js";
 import type { ParsedFinding, ScannablePackage, VulnerabilityScanner } from "../../src/services/scanner/types.js";
@@ -129,6 +130,7 @@ async function main() {
     knownAdvisories: async () => new Map(),
     acceptedAdvisories: async () => new Set(),
     installed: async () => new Map(),
+    advisories: advisoryStore(db),
     updateSources: { grype: async () => null, trivy: async () => null, osv: async () => null, xray: async () => null },
   });
   const services = buildVulnerabilityServices({ db, config, settings, logger: quiet, scanner, speedup: SPEEDUP });

@@ -58,7 +58,8 @@ How it works:
   newer than the installed one are dropped before merging; when none is left the finding says "no fix
   yet". When no scanner names a fix, the version after "upgrade to" in the description is used if it is
   newer and of the same major version, and shown as "from the description"; never for "won't fix" or
-  sentences about paid releases. Operating system packages are left out of both: the distribution
+  sentences about paid releases, and never when the advisory gives that version to another package
+  only (see [Fixes named for other packages](#fixes-named-for-other-packages)). Operating system packages are left out of both: the distribution
   states the one fix for its release.
 - **"No fix yet", "fix unknown" and "won't fix" are three different answers** and are shown
   as such. They used to render identically. See [What to do about a finding](#what-to-do-about-a-finding).
@@ -786,7 +787,7 @@ exports and emails all use it. Every finding is in exactly one of three groups:
 | Group | When |
 |---|---|
 | Can be fixed now | A fixed version exists. Major upgrades are included |
-| Needs a decision | It will not be fixed here, the distribution's support has ended, or it is a KEV without a known fix |
+| Needs a decision | It will not be fixed here, the distribution's support has ended, it is a KEV without a known fix, or a fix is named only for another package (off until switched on) |
 | Waiting | No fix yet, or the scanners do not say |
 
 - **"Won't fix" is the distribution's answer, not the original project's.** NVD can name a fixed version that
@@ -796,7 +797,7 @@ exports and emails all use it. Every finding is in exactly one of three groups:
 - The scanner's reason (`will_not_fix`, `end_of_life`, `fix_deferred`, `under_investigation`) is kept in
   `source_details` as `fixReason`. Answers stored before 0.16.0 have none and get the softer words until the next check.
 - **End of support** comes from the list in `shared/support.ts`. A release that is not listed is never called ended.
-- **The version** is the nearest one that clears everything on that installed version, checked by the scanner
+- **The version** is the nearest one that clears everything with a fix on that installed version, checked by the scanner
   (`fix-target.ts`). It is worked out for each installed version: with 5.7.1 and 7.3.7 in one build, one goes to
   5.7.3 and the other to 7.8.6. The table, the action plan and Recommendations always name the same one. The
   package page speaks about the whole environment, so its version can be higher.
@@ -821,7 +822,15 @@ installed version:
    row then reads *2.8 - no known vulnerabilities*, with *not 2.3 - it is affected too*
    beneath it, and **Why** shows the chain.
 
-Statuses: *no known vulnerabilities*, *N unfixed remain* (the best version still carries
+**Every recommended version clears every finding of that package that has a fix**, on every page, in emails, exports and
+PDFs, also after the scanner check. Next to it stands how many **stay open** because no version fixes them ("7 stay open");
+what the scanners no longer report in the new version is not counted. The Analytics PDF and the management report
+also name a **smaller step** when an earlier version already clears every critical, high and KEV finding with a fix. All fixed versions an advisory names count as limits (`fix_boundaries`), not only those that may
+be offered: with fixes in 4.0.10 and 4.1.3, 4.1.0 is no fix. When the advisory gives the package no fixed version of its
+own, the version must also be known to be outside every affected range (`fix_ranges`). After a "last affected" version
+nothing is known on that release line. If no version passes, none is recommended: "No common version".
+
+Statuses: *no version clears all*, *no known vulnerabilities*, *N unfixed remain* (what the scanners report against the recommended version itself: it still carries
 advisories with no fix), *not checked*, and *no fix published*. Packages with no fix are
 hidden behind a toggle, since on a runtime image they are usually most of the list. The
 scope filter (show all / application dependencies / runtime image) is shared with the
@@ -836,6 +845,41 @@ packages here); at most 400 packages are checked per request.
 Version ordering is a cross-ecosystem heuristic (numeric runs, pre-release words, Debian
 `~` and epochs); the scanner check is what catches its mistakes. These are
 recommendations about vulnerabilities, not about compatibility.
+
+### Fixes named for other packages
+
+One advisory often names several packages. The scanners read only the installed one, so "no fix" can stand beside a
+fixed version of a sister package. **Admin → Vulnerability Scanning → Fixes From Other Sources** switches on what
+the same advisory says about the others. It is off after an upgrade and sends nothing anywhere: OSV's local database has it all.
+
+| Answer | When | Group |
+|---|---|---|
+| Named by a scanner | A scanner names a newer version for this package. Always wins | Can be fixed now |
+| From the description | As before | Can be fixed now |
+| Fixed in another package | The same Go module under another `/vN`, or a package of the same name from another owner, while this one only has "last affected" | Needs a decision |
+| Possible fix | A package of the same owner (Maven group, npm scope, first two parts of a NuGet name) has the fix | Needs a decision |
+| No answer | Any other package: only a line in the finding's details | As before |
+
+- **A possible fix is never an upgrade target.** It has no version in `fix_versions`. "Confirmed from the advisory" exists in
+  the code, but needs the vendor's CVE record and the published versions, which are not read yet.
+- One function decides, `decideFix` in `services/scanner/decide-fix.ts`: no database, no network. In doubt it gives the weaker answer.
+  When every version of this package is affected, a fix for the same owner's other package is only a line in the details.
+- Operating system packages, "won't fix", pre-releases, withdrawn advisories and packages on the malicious list are left out.
+- **The description's version.** `org.lz4:lz4-java` was shown as fixed in 1.10.1, which only `at.yawk.lz4:lz4-java` has. Such a version is
+  no longer offered, also with the switch off; the details say which package the advisory gives it to.
+
+How it is kept:
+
+- `advisory_affected` has one row per OSV advisory that names an application package, written **before** the answers that rely on it.
+  An advisory is used for a package when it is not older than OSV's answer **for that package**. While OSV sits out after an
+  error it still counts; with OSV switched off it does not.
+- `component_vulnerability` keeps the scanners' answer (`base_fix_state`, `base_fix_versions`, `text_fix_version`, `advisory_ids`) beside the
+  final one (`fix_state`, `fix_versions`, `fix_answer`, `fix_details`). Everything that counts or filters reads the final one.
+- **Deciding happens in the turn that stores** (`exclusively` in `sweep.service.ts`), and the switch is read there. Changing the switch sets the
+  mark `vulnerabilities.fixes` with it; `workOutFixes` then goes through the findings in batches of 2,000 in the same turn, so a
+  running scan cannot store answers for the old position.
+- After an upgrade the new columns are empty until OSV has checked a package again. Empty means today's answer is the base answer, and the
+  switch does not change such a finding. The page shows how many packages are done.
 
 ### Disabled means "not assessed", never "zero"
 

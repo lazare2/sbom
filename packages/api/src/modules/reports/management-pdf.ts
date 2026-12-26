@@ -12,6 +12,8 @@ import {
   stampFooters,
   table,
   type Doc,
+  fixCell,
+  fixNote,
 } from "./pdf-layout.js";
 
 /**
@@ -397,9 +399,10 @@ function packages(ctx: Layout, report: ManagementReport): void {
         { header: "Critical", width: 0.09, align: "right", value: (r) => fmt(r.critical) },
         { header: "High", width: 0.07, align: "right", value: (r) => fmt(r.high) },
         { header: "Projects", width: 0.1, align: "right", value: (r) => fmt(r.projects) },
-        { header: "Fixed in", width: 0.28, mono: true, value: (r) => (r.fixVersions.length === 0 ? (r.noFix ?? "No fix yet") : r.majorUpgrade ? `${r.fixVersions[r.fixVersions.length - 1]} (Major upgrade)` : r.fixVersions.join(", ")) },
+        { header: "Fixed in", width: 0.28, mono: true, value: (r) => fixCell(r, "No fix yet") },
       ],
       report.topPackages,
+      fixNote,
     );
 
   ctx.heading("Top 10 CVEs", "Critical and high, by how many projects have them.");

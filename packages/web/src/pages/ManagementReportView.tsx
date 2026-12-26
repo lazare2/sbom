@@ -12,6 +12,7 @@ import {
   type ReportSquadFixes,
   type SeverityFour,
   type TeamFilter,
+  staysOpenShort, staysOpenText, smallerStepsText,
 } from "@sbom/shared";
 import { StatTile } from "../components/StatTile.tsx";
 import { KEV_TITLE, KevBadge, useShownSeverities } from "../components/Severity.tsx";
@@ -477,6 +478,8 @@ function ReportBody({ report, updating }: { report: ManagementReport; updating: 
                         <span className="flex flex-col items-start gap-0.5">
                           <Mono>{r.fixVersions.join(", ")}</Mono>
                           {r.majorUpgrade ? <MajorUpgradeBadge /> : null}
+                          {r.staysOpen ? <span className="text-xs text-text-muted" title={staysOpenText(r.staysOpen) ?? undefined}>{staysOpenShort(r.staysOpen)}</span> : null}
+                          {r.smallerSteps ? <span className="text-xs text-text-muted">{smallerStepsText(r.smallerSteps, r.fixVersions.length)}</span> : null}
                         </span>
                       ) : (
                         <span className="text-xs text-text-muted">{r.noFix ?? "No fix yet"}</span>

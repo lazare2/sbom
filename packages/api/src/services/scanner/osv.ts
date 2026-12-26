@@ -285,6 +285,7 @@ export class OsvScanner implements VulnerabilityScanner {
       const report = parseOsvReport(result.stdout, document.byPurl);
       return {
         findings: report.findings,
+        advisories: report.advisories,
         grypeVersion: null,
         dbBuiltAt: status.builtAt,
         unmappedFindings: report.unmappedFindings,

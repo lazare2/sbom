@@ -95,6 +95,7 @@ import type {
   VulnDbUpdateAttempt,
   VulnerabilityFinding,
   VulnerabilityReport,
+  FixSourcesStatus,
   VulnProviderSettings,
   VulnScanStatus,
   CoverageReport,
@@ -901,6 +902,18 @@ export function useVulnProvider() {
   return useQuery({
     queryKey: ["admin", "vuln-provider"] as const,
     queryFn: () => api.get<VulnProviderSettings>("/admin/vuln/provider"),
+  });
+}
+
+/** The sources of fixes besides the scanners, and how far they are read. */
+export function useFixSources() {
+  return useQuery({
+    queryKey: ["admin", "fix-sources"] as const,
+    queryFn: () => api.get<FixSourcesStatus>("/admin/vuln/fix-sources"),
+    refetchInterval: (query) => {
+      const d = query.state.data;
+      return d?.working ? 2_000 : d && d.packages.done < d.packages.total ? 15_000 : false;
+    },
   });
 }
 

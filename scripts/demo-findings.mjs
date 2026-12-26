@@ -64,6 +64,24 @@ const PROJECTS = {
       u20("tar", "1.30+dfsg-7ubuntu0.20.04.3"), u20("libpcre3", "2:8.39-12ubuntu0.1", "pcre3"), npm("minimist", "1.2.5"),
     ],
   },
+  // Fixes named for other packages: one finding of each kind, once OSV's switch is on.
+  "parcel-tracker": {
+    os: ["ubuntu", "24.04", "Ubuntu 24.04.1 LTS"],
+    packages: [
+      maven("org.springframework.boot", "spring-boot-autoconfigure", "3.5.14"), maven("org.lz4", "lz4-java", "1.8.0"),
+      maven("org.apache.activemq", "artemis-server", "2.40.0"), maven("org.apache.kafka", "kafka_2.11", "2.4.1"),
+      npm("xmldom", "0.6.0"), npm("lodash.template", "4.5.0"), npm("ip", "2.0.1"),
+      { name: "github.com/argoproj/argo-cd", version: "v1.8.7", purl: "pkg:golang/github.com/argoproj/argo-cd@v1.8.7", properties: at("/app/server") },
+    ],
+  },
+  // "No common version": fixes are named, but none is known to clear every vulnerability that has one.
+  "config-center": {
+    os: ["ubuntu", "24.04", "Ubuntu 24.04.1 LTS"],
+    packages: [
+      maven("com.ctrip.framework.apollo", "apollo", "2.0.1"),
+      { name: "github.com/git-lfs/git-lfs", version: "v3.0.0", purl: "pkg:golang/github.com/git-lfs/git-lfs@v3.0.0", properties: at("/usr/bin/git-lfs") },
+    ],
+  },
   // The status "KEV without a fix", and "Nothing to do" with something to decide.
   "door-badges": { os: ["ubuntu", "20.04", "Ubuntu 20.04.6 LTS"], packages: [u20("libbrotli1", "1.0.7-6ubuntu0.1", "brotli"), u20("libacl1", "2.2.53-6", "acl")] },
   "meeting-lights": { os: ["ubuntu", "24.04", "Ubuntu 24.04.1 LTS"], packages: [...utilLinux, u24("libacl1", "2.3.2-1build1", "acl")] },

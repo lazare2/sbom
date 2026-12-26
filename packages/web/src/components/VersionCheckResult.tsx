@@ -1,4 +1,4 @@
-import { VULN_SCANNER_LABELS, type VersionCheck, type VulnScanner } from "@sbom/shared";
+import { staysOpenText, VULN_SCANNER_LABELS, type VersionCheck, type VulnScanner } from "@sbom/shared";
 import { AdvisoryId } from "./AdvisoryId.tsx";
 import { SEVERITY_ORDER, SeverityBadge } from "./Severity.tsx";
 import { Badge } from "./ui.tsx";
@@ -37,7 +37,7 @@ export function VersionCheckResult({ result: r, limit }: { result: VersionCheck;
           <p>
             <Badge tone="danger">{r.advisories.length} known</Badge>{" "}
             <span className="text-text-muted">
-              in {r.name} {r.version}.{r.recommendedVersion ? ` The recommended version is ${r.recommendedVersion}.` : ""}
+              in {r.name} {r.version}.{r.recommendedVersion ? ` The recommended version is ${r.recommendedVersion}.${r.recommendedLeavesOpen > 0 ? ` ${staysOpenText(r.recommendedLeavesOpen)}` : ""}` : ""}
             </span>
           </p>
           <ul className="space-y-1">

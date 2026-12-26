@@ -85,6 +85,8 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
       checking: rec?.checking ?? false,
       clears: rec?.clears ?? 0,
       withoutFix: rec?.withoutFix ?? 0,
+      staysOpen: rec?.staysOpen ?? 0,
+      noCommonVersion: rec?.noCommon ?? false,
     };
     return reply.send(body);
   });
@@ -101,6 +103,7 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
         ecosystem,
         version,
         recommendedVersion: null,
+        recommendedLeavesOpen: 0,
         answeredBy: [],
         notAnsweredBy: [],
         malicious: await maliciousReports(ecosystem.toLowerCase(), name, version),
@@ -124,8 +127,10 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
       const existing = rowsOf(known)[0]?.purl;
       const purl = existing ? withVersion(existing, version) : buildPurl(ecosystem, name, version);
       // Chosen for the versions in use here, so it can be older than the one asked about.
-      const recommended = (await recommendation(scope.id, ecosystem, name))?.version ?? null;
+      const rec = await recommendation(scope.id, ecosystem, name);
+      const recommended = rec?.version ?? null;
       const recommendedVersion = recommended === null ? null : chooseFix([recommended], version);
+      base.recommendedLeavesOpen = recommendedVersion === null ? 0 : (rec?.staysOpen ?? 0);
       if (!purl) {
         return reply.send({
           ...base,

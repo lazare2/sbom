@@ -148,6 +148,8 @@ describe("CycloneDX: the shape of a finding", () => {
     description: "Command injection.",
     fixState: "fixed",
     fixVersions: ["4.17.21"],
+    fixAnswer: null as string | null,
+    fixElsewhere: [] as string[],
     urls: ["https://nvd.nist.gov/vuln/detail/CVE-2021-23337"],
     dataSource: "github:language:javascript",
   };

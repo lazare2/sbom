@@ -1,4 +1,4 @@
-import { BUILD_ONLY_HELP, BUILD_ONLY_LABEL } from "@sbom/shared";
+import { BUILD_ONLY_HELP, BUILD_ONLY_LABEL, staysOpenShort } from "@sbom/shared";
 import type { MailAttachment } from "../reports/mailer.js";
 import type { EmailData, EmailExploitedLine, EmailMaliciousLine, EmailProjectLine, ShownSeverity } from "./email-data.js";
 import { button, esc, figures, heading, link, notice, paragraph, plainText, table, type Column } from "./html.js";
@@ -134,7 +134,7 @@ function rows(columns: string[], lines: string[][]): string {
 
 function exploitedProjects(line: EmailExploitedLine): Rendered {
   const shown = line.projects.slice(0, MAX_PROJECTS);
-  const cells = shown.map((p) => [p.name, packageLabel({ name: p.packageName, version: p.version }), p.fix ? `${p.fix}${p.majorUpgrade ? " (Major upgrade)" : ""}` : (p.noFix ?? "No fix yet")]);
+  const cells = shown.map((p) => [p.name, packageLabel({ name: p.packageName, version: p.version }), p.fix ? `${p.fix}${p.majorUpgrade ? " (Major upgrade)" : ""}${p.staysOpen ? `, ${staysOpenShort(p.staysOpen)}` : ""}` : (p.noFix ?? "No fix yet")]);
   const more = andMore(line.projects.length, shown.length);
   const columns = ["Project", "Package", "Upgrade to"];
   return {

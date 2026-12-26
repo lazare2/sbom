@@ -142,7 +142,7 @@ export const NOT_SUPPRESSED: SQL = sql`(NOT EXISTS (
 export function needsDecision(of: { component: SQL; finding: SQL; knownExploited: SQL; scan: SQL | null }): SQL {
   const { component: c, finding: cv } = of;
   const build = of.scan ? sql`(SELECT s2.os_name || '-' || s2.os_version FROM scan s2 WHERE s2.id = ${of.scan})` : sql`NULL`;
-  return sql`(${cv}.fix_state <> 'fixed' AND (${of.knownExploited} OR ${cv}.fix_state = 'wont-fix' OR (
+  return sql`(${cv}.fix_state <> 'fixed' AND (${of.knownExploited} OR ${cv}.fix_state = 'wont-fix' OR coalesce(${cv}.fix_answer IN ('other-package', 'possible'), false) OR (
     lower(${c}.ecosystem) = ANY(${sql.param([...osPackageEcosystems])}::text[])
     AND coalesce(lower(coalesce(substring(${c}.purl from '[?&]distro=([^&#]+-[0-9][^&#-]*)'), ${build})) ~ ${endedReleasePattern()}::text, false)
   )))`;

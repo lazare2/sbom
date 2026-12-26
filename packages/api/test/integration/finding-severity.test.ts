@@ -117,7 +117,7 @@ describe.skipIf(!SERVER)("the severity of a finding", () => {
     sweep = new SweepService({
       db,
       config: { GRYPE_BATCH_SIZE: 5000 } as never,
-      settings: { vulnScanningEnabled: async () => true } as never,
+      settings: { vulnScanningEnabled: async () => true, fixSources: async () => ({ otherPackages: false }) } as never,
       logger: { info() {}, warn() {}, error() {}, debug() {} } as never,
       scanner: {
         name: "grype",

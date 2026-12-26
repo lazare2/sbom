@@ -1,3 +1,4 @@
+import { decisionValues, fixColumns, FIXES_MARK, readFixSources, textArray, workOutPage } from "./fix-answers.js";
 import { sql } from "drizzle-orm";
 import { vulnScanners, type FindingSourceDetail } from "@sbom/shared";
 import type { Config } from "../../config.js";
@@ -712,13 +713,23 @@ export class SweepService {
       `);
     }
 
+    // The switch is read here, in the turn that stores: answers for its old position cannot come after it.
+    const sources = await readFixSources(this.deps.db, this.deps.settings, findings.flatMap((f) => f.fixInput?.advisories ?? []));
     for (const batch of chunk(collapsePairings(findings), FINDING_UPSERT_CHUNK)) {
-      const values = batch.map(
-        (f) => sql`(
+      const values = batch.map((f) => {
+        const fix = f.fixInput
+          ? fixColumns(f.fixInput, sources)
+          : { state: f.fixState, versions: f.fixVersions, baseState: null, baseVersions: null, textVersion: null, advisoryIds: null, decision: { answer: null, boundaries: null, ranges: null, details: null } };
+        return sql`(
           ${f.componentId},
           ${f.vulnerabilityId},
-          ${f.fixState},
-          ${sql.param(f.fixVersions)}::text[],
+          ${fix.state},
+          ${sql.param(fix.versions)}::text[],
+          ${fix.baseState},
+          ${textArray(fix.baseVersions)},
+          ${fix.textVersion},
+          ${textArray(fix.advisoryIds)},
+          ${sql.join(decisionValues(fix.decision), sql`, `)},
           ${f.matchType},
           ${sql.param(f.foundBy ?? [f.source])}::text[],
           ${JSON.stringify(f.sources ?? [sourceOf(f)])}::jsonb,
@@ -729,18 +740,27 @@ export class SweepService {
           ${f.epssScore}::double precision,
           ${f.epssPercentile}::double precision,
           ${sql.param(f.cwes)}::text[]
-        )`,
-      );
+        )`;
+      });
 
       await this.deps.db.execute(sql`
         INSERT INTO component_vulnerability (
-          component_id, vulnerability_id, fix_state, fix_versions, match_type, found_by, source_details,
+          component_id, vulnerability_id, fix_state, fix_versions,
+          base_fix_state, base_fix_versions, text_fix_version, advisory_ids, fix_answer, fix_details, fix_boundaries, fix_ranges, match_type, found_by, source_details,
           severity, cvss_base_score, cvss_vector, known_exploited, epss_score, epss_percentile, cwes
         )
         VALUES ${sql.join(values, sql`, `)}
         ON CONFLICT (component_id, vulnerability_id) DO UPDATE SET
           fix_state = EXCLUDED.fix_state,
           fix_versions = EXCLUDED.fix_versions,
+          base_fix_state = EXCLUDED.base_fix_state,
+          base_fix_versions = EXCLUDED.base_fix_versions,
+          text_fix_version = EXCLUDED.text_fix_version,
+          advisory_ids = EXCLUDED.advisory_ids,
+          fix_answer = EXCLUDED.fix_answer,
+          fix_details = EXCLUDED.fix_details,
+          fix_boundaries = EXCLUDED.fix_boundaries,
+          fix_ranges = EXCLUDED.fix_ranges,
           match_type = EXCLUDED.match_type,
           found_by = EXCLUDED.found_by,
           source_details = EXCLUDED.source_details,
@@ -1059,6 +1079,46 @@ export class SweepService {
     await this.deps.db.execute(sql`DELETE FROM setting WHERE key = ${RECOUNT_MARK}`);
     this.deps.logger.info({}, "every build recounted after the upgrade");
     return true;
+  }
+
+  private workingOut = false;
+
+  /** Findings are being worked out again after a change of the fix sources. */
+  get workingOutFixes(): boolean {
+    return this.workingOut;
+  }
+
+  /**
+   * Works the stored fixes out again after a switch or the list of malicious packages changed, when
+   * the settings ask for it (`askForFixes`). In small batches, each in the turn that scans store
+   * their answers in, so neither can put back what the other just replaced.
+   */
+  async workOutFixes(): Promise<number> {
+    if (this.workingOut) return 0;
+    this.workingOut = true;
+    let changed = 0;
+    try {
+      for (;;) {
+        const asked = rowsOf(await this.deps.db.execute<Row<{ value: string }>>(sql`SELECT value::text AS value FROM setting WHERE key = ${FIXES_MARK}`))[0];
+        if (!asked) break;
+        let after: Parameters<typeof workOutPage>[2] = null;
+        do {
+          const from = after;
+          const page: Awaited<ReturnType<typeof workOutPage>> = await this.exclusively(() => workOutPage(this.deps.db, this.deps.settings, from));
+          changed += page.changed;
+          after = page.next;
+        } while (after !== null);
+        // Asked again meanwhile: another round.
+        await this.deps.db.execute(sql`DELETE FROM setting WHERE key = ${FIXES_MARK} AND value = ${asked.value}::jsonb`);
+      }
+    } finally {
+      this.workingOut = false;
+    }
+    if (changed > 0) {
+      this.deps.logger.info({ changed }, "fixes worked out again");
+      await this.refreshFigures();
+    }
+    return changed;
   }
 
   /** Recounts every build's figures: after a suppression changes, or malware moved in or out. */

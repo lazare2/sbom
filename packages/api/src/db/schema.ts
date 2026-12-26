@@ -24,7 +24,11 @@ import type {
   AttributeType,
   AuthProviderName,
   BaseImage,
+  AffectedPackage,
   FindingSourceDetail,
+  FixAnswer,
+  FixDetails,
+  FixRanges,
   FixState,
   MaliciousAckState,
   MaliciousFeedOutcome,
@@ -2109,6 +2113,24 @@ export const componentVulnerability = pgTable(
     fixState: text("fix_state").$type<FixState>().notNull().default("unknown"),
     /** Versions that resolve it. The actionable half of a finding. */
     fixVersions: text("fix_versions").array().notNull().default([]),
+    /**
+     * The two columns above hold the final answer, worked out by `decideFix` from these and the
+     * advisory. Null in rows from before 0.18.0 until the package is checked again: the final answer
+     * is then the scanners' own.
+     */
+    baseFixState: text("base_fix_state").$type<FixState>(),
+    baseFixVersions: text("base_fix_versions").array(),
+    /** The version the advisory's description names for the installed major version. */
+    textFixVersion: text("text_fix_version"),
+    /** Rows of `advisory_affected` that are about this finding and count for this package. */
+    advisoryIds: text("advisory_ids").array(),
+    /** Where the final answer comes from. Null: nothing names a version, or an operating system package. */
+    fixAnswer: text("fix_answer").$type<FixAnswer>(),
+    fixDetails: jsonb("fix_details").$type<FixDetails>(),
+    /** Every version named as fixed, offered or not. Null: the same as `fix_versions`. */
+    fixBoundaries: text("fix_boundaries").array(),
+    /** The affected ranges, only where the advisory gives this package no fixed version. Never shown. */
+    fixRanges: jsonb("fix_ranges").$type<FixRanges>(),
     /** Grype's match type, e.g. `exact-direct-match` - why it believes this matches. */
     matchType: text("match_type"),
     /** The scanners that reported this pairing; their findings are merged into this row. */
@@ -2184,6 +2206,27 @@ export const componentScanResult = pgTable(
     index("component_scan_result_checked_idx").on(t.scanner, t.checkedAt),
   ],
 );
+
+/**
+ * What OSV's advisories say about every package they name, not only the installed one: another
+ * package of the same advisory can have a fixed version where this one has none (`decide-fix.ts`).
+ * Application packages only; an operating system's advisories name hundreds of packages each.
+ */
+export const advisoryAffected = pgTable("advisory_affected", {
+  id: text("id").primaryKey(),
+  /** The CVEs it is about. */
+  cves: text("cves").array().notNull().default([]),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+  affected: jsonb("affected").$type<AffectedPackage[]>().notNull().default([]),
+  /** False when it names more packages than are kept: no new answer comes from it. */
+  complete: boolean("complete").notNull().default(true),
+  /**
+   * The OSV data it was last read from. A row counts for a package only when it is as new as OSV's
+   * answer for that package: OSV stops sending a withdrawn advisory, and its row stays behind.
+   */
+  osvBuiltAt: timestamp("osv_built_at", { withTimezone: true }).notNull(),
+}, (t) => [index("advisory_affected_name_idx").on(sql`upper(${t.id})`), index("advisory_affected_cves_idx").using("gin", t.cves)]);
 
 /** One scanner's text for one advisory, as it last reported it; shared by its stored answers. */
 export const scannerAdvisoryText = pgTable(
@@ -2426,6 +2469,8 @@ export const fixCandidateCheck = pgTable("fix_candidate_check", {
     >()
     .notNull()
     .default([]),
+  /** `CANDIDATE_RULES` when it was asked. An answer under older rules is asked again, never used. */
+  rules: integer("rules").notNull().default(0),
   /** The scanners that could judge this version. Empty in rows from before 0.14.1. */
   answeredBy: text("answered_by").array().notNull().default([]),
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),

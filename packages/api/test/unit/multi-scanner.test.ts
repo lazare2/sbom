@@ -8,6 +8,7 @@ import { linkNames, mergeFindings } from "../../src/services/scanner/merge.js";
 import { CompositeScanner, type ScannerMember, type StoredScanResult } from "../../src/services/scanner/composite.js";
 import type { VulnerabilityScanner } from "../../src/services/scanner/types.js";
 import { XrayScanner } from "../../src/services/scanner/xray.js";
+import type { AdvisoryStore } from "../../src/services/scanner/advisories.js";
 import type { XrayClient } from "../../src/services/scanner/xray-client.js";
 
 /**
@@ -474,6 +475,7 @@ describe("CompositeScanner", () => {
     initial: { fingerprint: string; at: Date } | null = null,
     answers: Map<string, StoredScanResult> = new Map(),
     installed: Map<number, { version: string | null; purl: string | null }> = new Map(),
+    advisories: AdvisoryStore = { read: async () => new Map(), write: async () => undefined },
   ) {
     let stored: { fingerprint: string; at: Date } | null = initial;
     const scanner = new CompositeScanner({
@@ -490,6 +492,7 @@ describe("CompositeScanner", () => {
       knownAdvisories: async () => new Map(),
       acceptedAdvisories: async () => new Set(),
       installed: async () => installed,
+      advisories,
       updateSources: { grype: async () => null, trivy: async () => null, osv: async () => null, xray: async () => null },
       logger: { info: () => undefined, warn: () => undefined } as never,
     });
@@ -529,7 +532,7 @@ describe("CompositeScanner", () => {
 
     // Without Xray nothing is re-queued.
     const grypeOnly = composite(() => [{ name: "grype", scanner: fake("grype", built) }], {
-      fingerprint: `grype@${built.toISOString()}@1|merge@3`,
+      fingerprint: `grype@${built.toISOString()}@1|merge@4`,
       at: built,
     });
     expect(await grypeOnly.watermark()).toEqual(built);

@@ -321,12 +321,16 @@ function groupExploited(rows: ExploitedRow[], plans: ReadonlyMap<string, BuildSt
     const step = plan?.steps.get(findingKey(Number(r.component_id), r.vulnerability_id));
     const group = plan?.groups.find((g) => g.findings.some((f) => f.componentId === Number(r.component_id)));
     const target = group ? plan!.targets.get(group.key) : undefined;
+    // Of this package alone: the row of the table also counts its sister packages.
+    const open = plan?.staysOpen.get(Number(r.component_id)) ?? 0;
     const own = step?.group === "fixable" ? target : undefined;
-    const fix = own?.version ?? chooseFix(r.fixes ?? [], r.version);
+    // No single version clears everything with a fix on this package: naming this one's own would promise too much.
+    const fix = own?.noCommon ? null : (own?.version ?? chooseFix(r.fixes ?? [], r.version));
     line.projects.push({
       name: r.project_name, packageName: r.name, version: r.version,
       fix,
       ...(own?.major ? { majorUpgrade: true } : {}),
+      ...(own?.version && open > 0 ? { staysOpen: open } : {}),
       ...(fix === null && step?.fixedIn ? { noFix: step.fixedIn } : {}),
     });
   }

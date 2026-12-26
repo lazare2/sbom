@@ -52,6 +52,7 @@ import {
   verifySmtpSchema,
   xrayConnectionInputSchema,
   setXrayParallelSchema,
+  fixSourceSettingsSchema,
   setXrayRoundSchema,
 } from "@sbom/shared";
 import type { ZodTypeAny } from "zod";
@@ -1333,6 +1334,17 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     summary: "Withdraw a suppression, so its findings count again.",
     tag: "Admin: scanning",
     auth: "admin",
+  },
+  "GET /api/v1/admin/vuln/fix-sources": {
+    summary: "Where fixes come from besides the scanners, and for how many packages the advisories are read.",
+    tag: "Admin: scanning",
+    auth: "admin",
+  },
+  "PUT /api/v1/admin/vuln/fix-sources": {
+    summary: "Switch the sources of fixes on or off. The stored findings are worked out again in the background.",
+    tag: "Admin: scanning",
+    auth: "admin",
+    body: fixSourceSettingsSchema,
   },
   "GET /api/v1/admin/vuln/provider": {
     summary: "Which scanner is active, and how to reach it. Never the token.",

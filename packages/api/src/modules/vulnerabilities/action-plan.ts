@@ -3,10 +3,13 @@ import {
   EMPTY_SEVERITY_COUNTS,
   findingUrgency,
   isMajorUpgrade,
+  isUndecidedFix,
   programFileEcosystems,
+  staysOpenText,
   targetFor,
   type ActionPlanItem,
   type FindingStep,
+  type FixAnswer,
   type FixTarget,
   type StepGroup,
   type TargetDates,
@@ -59,6 +62,8 @@ export interface PlanFinding {
   startedAt: string;
   /** What the vulnerability table says about it. Absent only where a test leaves it out. */
   step?: FindingStep;
+  /** Where its fix comes from, when that was decided. */
+  fixAnswer?: FixAnswer | null;
   /** The version its package goes to, as the table names it. */
   target?: FixTarget;
   /** The tool the image brings that contains it: "npm". */
@@ -71,7 +76,7 @@ export interface PlanFinding {
 export function groupOf(f: PlanFinding): StepGroup {
   if (f.step) return f.step.group;
   if (f.fixState === "fixed") return "fixable";
-  return f.knownExploited || f.fixState === "wont-fix" ? "decision" : "waiting";
+  return f.knownExploited || f.fixState === "wont-fix" || isUndecidedFix(f.fixAnswer) ? "decision" : "waiting";
 }
 
 /** What the dates on the plan are measured against. */
@@ -283,7 +288,7 @@ export function buildActionPlan(
         : to
         ? `Require ${first.name} ${to} in the application (now ${from ?? "?"})`
         : `Require a fixed version of ${first.name} in the application`,
-      reason: `Clears ${plural(rows.length, "vulnerability", "vulnerabilities")}: ${describeFindings(rows)}. The next build of the application picks up the new version; the running container is replaced, not patched.${notes}`,
+      reason: `${versions.every((v) => v.target?.noCommon) ? "About" : "Clears"} ${plural(rows.length, "vulnerability", "vulnerabilities")}: ${describeFindings(rows)}. The next build of the application picks up the new version; the running container is replaced, not patched.${notes}`,
       urgency,
       priority: URGENCY_RANK[urgency] * 100_000 - rows.length,
       clears: rows.length,
@@ -334,13 +339,14 @@ export function buildActionPlan(
     const packages = new Set(osFixable.map((f) => `${f.ecosystem}:${f.name}`)).size;
     const base = context.osPretty ?? "runtime image";
     const programs = programUpgrades(osFixable);
+    const osOpen = findings.filter((f) => f.origin === "os" && !fixable(f)).length;
     items.push({
       key: "base-image",
       kind: "base-image",
       title: `Move to a newer release of the runtime image (${base})`,
       reason: `Clears ${plural(osFixable.length, "vulnerability", "vulnerabilities")} in ${plural(packages, "package")} that come with the runtime image: ${describeFindings(osFixable)}. Do not upgrade these packages one by one: take the newer release of the image the application is built on, and rebuild the application on it.${
         programs.length > 0 ? ` The new image must have ${programs.join(", ")} or newer.` : ""
-      }`,
+      }${osOpen > 0 ? ` ${osOpen} more in the image ${osOpen === 1 ? "has no fix and stays" : "have no fix and stay"} open.` : ""}`,
       urgency,
       priority: URGENCY_RANK[urgency] * 100_000 - osFixable.length,
       clears: osFixable.length,
@@ -378,12 +384,15 @@ export function buildActionPlan(
   const waiting = noFix.filter((f) => !f.knownExploited && groupOf(f) === "waiting");
   const names = (rows: readonly PlanFinding[]) => listed([...new Set(rows.map((f) => f.name))]);
   // After what can be fixed now, before what can be fixed soon: the place of the status.
+  // A fix named for another package only: known, but not one to install.
+  const named = (f: PlanFinding) => isUndecidedFix(f.fixAnswer);
+  const kevNamed = kev.filter(named);
   without("kev-no-fix", kev, 50_000,
-    `No fix is known for ${plural(kev.length, "KEV vulnerability", "KEV vulnerabilities")} in ${names(kev)}`,
-    "Attackers already use this. Limit access, replace it, or accept the risk.");
+    `No fix is ${kevNamed.length > 0 ? "confirmed" : "known"} for ${plural(kev.length, "KEV vulnerability", "KEV vulnerabilities")} in ${names(kev)}`,
+    `Attackers already use this. Limit access, replace it, or accept the risk.${kevNamed.length > 0 ? ` For ${names(kevNamed)}, the advisory names a fix in another package: open the vulnerability.` : ""}`);
   without("decision", decision, 900_000,
-    `Decide about ${plural(decision.length, "vulnerability", "vulnerabilities")} that will not be fixed here`,
-    `${describeFindings(decision)}. ${reasonsOf(decision)} Use another image or package, remove it, or accept the risk.`);
+    `Decide about ${plural(decision.length, "vulnerability", "vulnerabilities")} ${decision.some(named) ? "without a confirmed fix" : "that will not be fixed here"}`,
+    `${describeFindings(decision)}. ${reasonsOf(decision)}${decision.some(named) ? " Where a fix is named for another package, check the advisory first." : ""} Use another image or package, remove it, or accept the risk.`);
   without("no-fix", waiting, 1_000_000,
     `No fix yet for ${plural(waiting.length, "vulnerability", "vulnerabilities")}`,
     `In ${names(waiting)}: ${describeFindings(waiting)}. Nothing to do until a fix is published; they will move up here when one is.`);
@@ -428,12 +437,17 @@ function versionsOf(rows: readonly PlanFinding[]): VersionStep[] {
 /** What the table says beside the version: a smaller upgrade that helps, and what to look out for. */
 function versionNotes(versions: readonly VersionStep[]): string {
   const several = versions.length > 1;
-  const notes = versions.flatMap((v) => {
+  const notes = versions.some((v) => v.target?.noCommon)
+    ? ["No single version is known to clear every one that has a fix: open each vulnerability to see its own fixed versions."]
+    : [];
+  notes.push(...versions.flatMap((v) => {
     const p = v.target?.partial;
     return p ? [`${several ? `From ${v.from}, ` : ""}${p.version} already clears ${p.clears} of ${p.of}.`] : [];
-  });
+  }));
   if (versions.some((v) => isMajorUpgrade(v.from, v.to))) notes.push("Major upgrade: check for breaking changes and test.");
   if (versions.some((v) => v.target?.belowOne)) notes.push("Versions below 1.0 can break things in any update. Test it.");
+  const open = staysOpenText(versions.reduce((n, v) => n + (v.target?.staysOpen ?? 0), 0));
+  if (open) notes.push(open);
   return notes.length > 0 ? ` ${notes.join(" ")}` : "";
 }
 

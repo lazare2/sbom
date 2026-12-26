@@ -1,3 +1,4 @@
+import type { WalkStored } from "./modules/vulnerabilities/fix-advisor.js";
 import type { FastifyBaseLogger } from "fastify";
 import { getConfig, type Config } from "./config.js";
 import { getDb, type Database } from "./db/client.js";
@@ -50,6 +51,7 @@ import { Mailer } from "./modules/reports/mailer.js";
 import { ReportService } from "./modules/reports/report.service.js";
 import { ScansService } from "./modules/scans/scans.service.js";
 import { SettingsService } from "./modules/settings/settings.service.js";
+import { askForFixes } from "./modules/vulnerabilities/fix-answers.js";
 import { SweepService } from "./modules/vulnerabilities/sweep.service.js";
 import type { PackageRowsService } from "./modules/vulnerabilities/package-rows.service.js";
 import { FixAdvisorService } from "./modules/vulnerabilities/fix-advisor.js";
@@ -317,13 +319,15 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     if (!coverage) return ["deb", "rpm", "apk"];
     return coverage.uncovered;
   };
-  const vulnReport = new VulnReportService({ db, uncoveredEcosystems });
+  // Built further down; asked only when a request needs it.
+  const walk: WalkStored = (packages) => fixAdvisor.walkCached(packages);
+  const vulnReport = new VulnReportService({ db, uncoveredEcosystems, walk });
   const inventory = new InventoryService({ db, settings, uncoveredEcosystems });
-  const progress = new ProgressService({ db });
+  const progress = new ProgressService({ db, walk });
   const analytics = new AnalyticsService({ db, config, settings, progress });
 
   const mailer = new Mailer({ logger, caDir: config.GRYPE_DB_CA_DIR || null });
-  const managementReport = new ManagementReportService({ db, settings });
+  const managementReport = new ManagementReportService({ db, settings, walk });
   const reports = new ReportService({ db, blobStore, analytics, managementReport, settings, mailer, logger });
   const vulnHistory = new VulnHistoryService({ db, settings, logger });
 
@@ -350,6 +354,12 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
   // vulnerability figures are recounted when findings move in or out outside a sweep.
   sweep.setAfterBatch(() => maliciousWorker.afterSweepBatch());
   maliciousWorker.setFigureRefresh(() => sweep.refreshFigures());
+  // A package on that list is never named as the place of a fix.
+  maliciousWorker.setListChanged(async () => {
+    if (!(await settings.fixSources()).otherPackages) return;
+    await askForFixes(db);
+    await sweep.workOutFixes();
+  });
 
   // The organization's directory: its module (directory/module.ts) switches and configures it.
   const directory = new DirectoryService({ db, config, audit });

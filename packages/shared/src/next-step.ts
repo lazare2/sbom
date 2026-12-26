@@ -1,5 +1,6 @@
 import { findCycle, SUPPORT_CYCLES } from "./support.js";
 import { normalizeLocationPath } from "./schemas/location.js";
+import { FIX_ANSWER_LABELS, isUndecidedFix, type FixAnswer } from "./fix-answer.js";
 import type { FindingSourceDetail, FixState } from "./schemas/vulnerability.js";
 
 /**
@@ -34,6 +35,10 @@ export const nextStepKinds = [
   "none-planned",
   "package-ended",
   "replace",
+  /** The advisory gives the fix only to a renamed or moved package. */
+  "other-package",
+  /** The advisory gives the fix to a sister package; not proven for this one. */
+  "possible-fix",
   "wait",
   "check-advisory",
 ] as const;
@@ -52,6 +57,8 @@ const GROUP_OF: Record<NextStepKind, StepGroup> = {
   "none-planned": "decision",
   "package-ended": "decision",
   replace: "decision",
+  "other-package": "decision",
+  "possible-fix": "decision",
   wait: "waiting",
   "check-advisory": "waiting",
 };
@@ -71,7 +78,7 @@ export const FINDING_SHOW_HELP: Record<FindingShow, string> = {
   all: "Every vulnerability",
   fixable: "A fixed version exists, major upgrades included",
   major: "The nearest fix is in another major version",
-  decision: "It will not be fixed here, support has ended, or it is a KEV without a known fix",
+  decision: "It will not be fixed here, support has ended, a fix is named only for another package, or it is a KEV without a known fix",
   waiting: "No fix yet, or the scanners do not say whether one exists",
 };
 export type ShowCounts = Record<FindingShow, number>;
@@ -153,6 +160,8 @@ export interface StepFinding {
   /** What each scanner said. Only read for "won't fix". */
   sources: readonly Pick<FindingSourceDetail, "scanner" | "fixState" | "fixReason">[];
   distribution: Distribution | null;
+  /** Where the fix comes from, when that was decided. */
+  fixAnswer?: FixAnswer | null;
 }
 
 /**
@@ -180,6 +189,7 @@ export function stepOf(f: StepFinding): NextStepKind {
   if (f.place === "os" && f.distribution?.endedOn) return "support-ended";
   if (f.fixState === "wont-fix") return f.place === "os" ? wontFixKind(f) : "replace";
   if (f.knownExploited) return "limit-access";
+  if (isUndecidedFix(f.fixAnswer)) return f.fixAnswer === "possible" ? "possible-fix" : "other-package";
   return f.fixState === "not-fixed" ? "wait" : "check-advisory";
 }
 
@@ -207,7 +217,36 @@ export interface FixTarget {
   partial: { version: string; clears: number; of: number } | null;
   /** Below 1.0, and the second number changes. */
   belowOne: boolean;
+  /** The findings with a fix name different versions, and none is known to clear them all: `version` is null. */
+  noCommon?: true;
+  /** Findings of this package that `version` does not clear, because no fix is known for them. Left out when none. */
+  staysOpen?: number;
 }
+export const NO_COMMON_VERSION = "No common version";
+export const NO_COMMON_TEXT = "Fixes are named, but no single version is known to clear every vulnerability that has one.";
+
+/** A version clears what has a fix. This says how many it leaves: "7 stay open". Null when none. */
+export const staysOpenShort = (n: number | null | undefined): string | null => (n ? `${n} ${n === 1 ? "stays" : "stay"} open` : null);
+export const staysOpenText = (n: number | null | undefined): string | null =>
+  n ? `${n} more ${n === 1 ? "has" : "have"} no fix in this package and ${n === 1 ? "stays" : "stay"} open.` : null;
+
+/** A smaller upgrade than the named one that already clears every critical, high and KEV finding with a fix. */
+export interface SmallerStep {
+  from: string | null;
+  version: string;
+  clears: number;
+  /** All findings with a fix. */
+  of: number;
+}
+const STEPS_NAMED = 3;
+/** "Smaller step: 5.2.17 clears 12 of 14, with every critical, high and KEV one." Null when there is none. */
+export function smallerStepsText(steps: readonly SmallerStep[] | undefined, versions = 1): string | null {
+  if (!steps || steps.length === 0) return null;
+  const named = steps.slice(0, STEPS_NAMED).map((s) => `${versions > 1 && s.from ? `from ${s.from}, ` : ""}${s.version} clears ${s.clears} of ${s.of}`);
+  const more = steps.length - named.length;
+  return `Smaller step: ${named.join("; ")}${more > 0 ? `; and ${more} more` : ""}, with every critical, high and KEV one that has a fix.`;
+}
+
 export const NO_TARGET: FixTarget = { version: null, major: false, noFixIn: null, newestLine: null, partial: null, belowOne: false };
 
 export interface StepContext {
@@ -225,6 +264,10 @@ export interface StepContext {
   tool: string | null;
   /** The program's or package's name. */
   name: string;
+  /** What the advisories say about a fix in other packages, one sentence each (`describeFixDetails`). */
+  elsewhere?: readonly string[];
+  /** The answer behind them. */
+  fixAnswer?: FixAnswer | null;
 }
 
 export interface NextStep {
@@ -253,8 +296,15 @@ export function describeStep(c: StepContext): NextStep {
     kind: c.kind, group: stepGroup(c.kind), title, text, help, fixedIn,
   });
 
+  /** The versions are different for each finding: said in the finding. */
+  const noCommon = () =>
+    say("Check the advisories", NO_COMMON_TEXT, NO_COMMON_VERSION, "Open a vulnerability to see its own fixed versions.");
+  const open = staysOpenText(t.staysOpen);
+  const elsewhere = c.elsewhere?.length === 1 ? c.elsewhere[0]! : null;
+
   switch (c.kind) {
     case "upgrade": {
+      if (t.noCommon) return noCommon();
       if (!t.version) return say("Check the advisory", "A fix exists, but no version newer than the installed one is named.", "Version not named");
       const care = [
         t.noFixIn ? `No fix exists in ${t.noFixIn}.` : null,
@@ -262,14 +312,15 @@ export function describeStep(c: StepContext): NextStep {
         t.major ? "Check for breaking changes and test." : null,
         t.belowOne ? "Versions below 1.0 can break things in any update. Test it." : null,
       ].filter(Boolean);
+      const last = open ? [open] : [];
       if (c.broughtInBy.length > 0) {
         const more = c.broughtInBy.length - MAX_PARENTS;
         const parents = c.broughtInBy.slice(0, MAX_PARENTS).join(", ") + (more > 0 ? ` and ${more} more` : "");
-        return say("Upgrade the package that brings it in", [`Brought in by ${parents}.`, ...care].join(" "), null, `The upgrade has to bring ${c.name} ${t.version} or later.`);
+        return say("Upgrade the package that brings it in", [`Brought in by ${parents}.`, ...care, ...last].join(" "), null, `The upgrade has to bring ${c.name} ${t.version} or later.`);
       }
       return say(
         c.lockFileOnly ? "Upgrade the package, or the one that brings it in" : "Upgrade the package",
-        [t.major && care.length > 0 ? null : `To ${t.version} or later.`, ...care].filter(Boolean).join(" "),
+        [t.major && care.length > 0 ? null : `To ${t.version} or later.`, ...care, ...last].filter(Boolean).join(" "),
         null,
       );
     }
@@ -279,15 +330,23 @@ export function describeStep(c: StepContext): NextStep {
       }
       return say(
         "Rebuild on the newest image",
-        [d ? `Same ${d.release}. No code change.` : "Same distribution release. No code change.", ended ? `${ended} Plan the move to a supported release.` : null].filter(Boolean).join(" "),
+        [d ? `Same ${d.release}. No code change.` : "Same distribution release. No code change.", ended ? `${ended} Plan the move to a supported release.` : null, open].filter(Boolean).join(" "),
         `Fixed by ${by}`,
         "The newest image may not contain a fix released yesterday. If it does not, rebuild again in a few days.",
       );
     case "newer-image":
+      if (t.noCommon) return noCommon();
       return t.version
-        ? say("Use a newer image", `One that contains ${c.name} ${t.version} or later.${t.major ? " Another major version: check for breaking changes and test." : ""}`, null, `${c.name} was found as a file in the image, not as a package of the distribution.`)
+        ? say("Use a newer image", `One that contains ${c.name} ${t.version} or later.${t.major ? " Another major version: check for breaking changes and test." : ""}${open ? ` ${open}` : ""}`, null, `${c.name} was found as a file in the image, not as a package of the distribution.`)
         : say("Check the advisory", "A fix exists, but no version newer than the installed one is named.", "Version not named");
     case "limit-access":
+      if (isUndecidedFix(c.fixAnswer)) {
+        return say(
+          "Limit access or replace it",
+          `KEV, and no fix is confirmed. ${elsewhere ?? "The advisory names a fix for another package: open the vulnerability."} Until that is clear, limit access, replace it${removeTool ? `, ${removeTool}` : ""}, or accept the risk.`,
+          FIX_ANSWER_LABELS[c.fixAnswer],
+        );
+      }
       return say("Limit access or replace it", `KEV, and no fix is known. Limit access, replace it${removeTool ? `, ${removeTool}` : ""}, or accept the risk.`, c.place === "os" ? `No fix from ${by} yet` : "No fix known");
     case "support-ended":
       return say("Move to a supported release", `${kev}${ended ?? ""}`.trim(), `No more updates for ${release}`);
@@ -315,6 +374,10 @@ export function describeStep(c: StepContext): NextStep {
         `${kev}${c.place === "tool" ? `It will not be fixed. ${capital(removeTool!)}, or accept the risk.` : "It will not be fixed. Use another one, or accept the risk."}`,
         "Will not be fixed",
       );
+    case "other-package":
+      return say("Check the other package", `${elsewhere ?? "The advisories name other packages as fixed. Open a vulnerability to see them, and check who publishes them before you switch."}`, FIX_ANSWER_LABELS["other-package"]);
+    case "possible-fix":
+      return say("Check the possible fix", elsewhere ?? "The advisories are fixed in other packages of the same owner. Not confirmed for this package. Open a vulnerability to see the versions.", FIX_ANSWER_LABELS.possible);
     case "wait":
       if (c.place === "os") return say(`Wait for ${by}`, "Rebuild when a fix is released.", `No fix from ${by} yet`);
       return say(

@@ -14,14 +14,13 @@ import {
   type VulnFilterState,
   type VulnScopeTotals,
   type VulnSeverity,
-  type FindingSourceDetail,
-  type FixState,
 } from "@sbom/shared";
 import type { ProjectRepositoryRef } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { sourceCoverage } from "../source/coverage.js";
 import { REPOSITORIES, rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
-import { fixOf, looseFinding, looseSteps } from "./package-rows.js";
+import { findingsOfPackages, fixesForAll, type PackageFix } from "./package-fixes.js";
+import type { WalkStored } from "./fix-advisor.js";
 import {
   instanceScopePredicate,
   NOT_SUPPRESSED,
@@ -169,6 +168,8 @@ export class VulnReportService {
        * everything it is handed -- so the behaviour below is inert until Xray is selected.
        */
       uncoveredEcosystems: () => Promise<string[]>;
+      /** The scanners' stored check of a version, as the project's own table uses it. */
+      walk?: WalkStored;
     },
   ) {}
 
@@ -680,14 +681,12 @@ export class VulnReportService {
         project_list: string[] | null;
         fix_available: boolean;
         fix_versions: string[] | null;
-        purl: string | null;
-        fixes: Array<{ id: string; state: FixState; versions: string[]; sources: FindingSourceDetail[] | null; kev: boolean }>;
+        listed: string[];
       }>
     >(sql`
       SELECT
-        c.id AS component_id, c.name, c.version, c.ecosystem, c.purl,
-        jsonb_agg(DISTINCT jsonb_build_object('id', v.id, 'state', cv.fix_state, 'versions', coalesce(cv.fix_versions, '{}'), 'kev', v.known_exploited,
-          'sources', CASE WHEN cv.fix_state = 'wont-fix' THEN cv.source_details END)) AS fixes,
+        c.id AS component_id, c.name, c.version, c.ecosystem,
+        array_agg(DISTINCT v.id) AS listed,
         ${SCOPE_GROUP_EXPR} = 'os' AS base_image,
         count(DISTINCT v.id)::int AS findings,
         count(DISTINCT v.id) FILTER (WHERE cv.severity = 'critical')::int AS critical,
@@ -715,6 +714,11 @@ export class VulnReportService {
       LIMIT ${limit}
     `);
 
+    const findings = await findingsOfPackages(this.deps.db, rowsOf(rows).map((r) => Number(r.component_id)));
+    const fixes = await fixesForAll(
+      new Map(rowsOf(rows).map((r) => [Number(r.component_id), { all: findings.get(Number(r.component_id)) ?? [], listed: (f) => r.listed.includes(f.vulnerabilityId) }])),
+      this.deps.walk,
+    );
     return rowsOf(rows).map((row) => ({
       componentId: Number(row.component_id),
       name: row.name,
@@ -729,7 +733,7 @@ export class VulnReportService {
       projects: Number(row.projects),
       fixAvailable: row.fix_available === true,
       fixVersions: [...(row.fix_versions ?? [])].sort(compareVersions).slice(0, 5),
-      ...nearestOfPackage(row),
+      ...nearestOfPackage(fixes.get(Number(row.component_id))!),
     }));
   }
 
@@ -790,22 +794,9 @@ export class VulnReportService {
   }
 }
 
-/** The version that clears every advisory on one package version, as a project's own table works it out. */
-function nearestOfPackage(row: {
-  component_id: number | string; name: string; version: string | null; ecosystem: string; purl: string | null; base_image: boolean;
-  fixes: Array<{ id: string; state: FixState; versions: string[]; sources: FindingSourceDetail[] | null; kev: boolean }>;
-}): Pick<TopVulnerablePackage, "nearestFix" | "majorUpgrade" | "noFix"> {
-  const { groups, steps } = looseSteps(
-    row.fixes.map((f) =>
-      looseFinding({
-        componentId: Number(row.component_id), name: row.name, version: row.version, ecosystem: row.ecosystem, purl: row.purl,
-        side: row.base_image ? "os" : "app", vulnerabilityId: f.id, fixState: f.state, fixVersions: f.versions, sources: f.sources ?? [], knownExploited: f.kev,
-      }),
-    ),
-    null,
-  );
-  const { versions, majorUpgrade, noFix } = fixOf(groups, steps);
-  return { nearestFix: versions[versions.length - 1] ?? null, majorUpgrade, noFix };
+/** The version that clears every advisory with a fix on one package version, as a project's own table works it out. */
+function nearestOfPackage({ versions, majorUpgrade, noFix, staysOpen }: PackageFix): Pick<TopVulnerablePackage, "nearestFix" | "majorUpgrade" | "noFix" | "staysOpen"> {
+  return { nearestFix: versions[versions.length - 1] ?? null, majorUpgrade, noFix, ...(staysOpen > 0 ? { staysOpen } : {}) };
 }
 
 interface TeamsAndRepositories {

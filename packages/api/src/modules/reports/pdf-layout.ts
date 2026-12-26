@@ -1,3 +1,5 @@
+import { smallerStepsText, staysOpenText, type ReportTopPackage } from "@sbom/shared";
+
 /**
  * Page furniture shared by every PDF this platform renders.
  *
@@ -247,9 +249,16 @@ export function statRow(
  * exactly one line tall: a long purl or a 90-character image reference would
  * otherwise wrap and silently overlap the row beneath it.
  */
-export function table<T>(ctx: Layout, columns: readonly Column<T>[], rows: readonly T[]): void {
+export function table<T>(
+  ctx: Layout,
+  columns: readonly Column<T>[],
+  rows: readonly T[],
+  /** A second line under a row, over the full width. Null: none. */
+  note?: (row: T) => string | null,
+): void {
   const { doc } = ctx;
-  const rowHeight = 15;
+  const lineHeight = 15;
+  const noteHeight = 11;
   const headerHeight = 16;
 
   const widths = columns.map((c) => c.width * CONTENT_WIDTH);
@@ -259,7 +268,7 @@ export function table<T>(ctx: Layout, columns: readonly Column<T>[], rows: reado
   }, []);
 
   function header(): void {
-    ctx.ensureSpace(headerHeight + rowHeight * 2);
+    ctx.ensureSpace(headerHeight + lineHeight * 2);
     const top = doc.y;
     doc.rect(MARGIN, top, CONTENT_WIDTH, headerHeight).fillColor(COLOR.headerFill).fill();
     columns.forEach((col, i) => {
@@ -278,6 +287,8 @@ export function table<T>(ctx: Layout, columns: readonly Column<T>[], rows: reado
   header();
 
   rows.forEach((row, index) => {
+    const second = note?.(row) ?? null;
+    const rowHeight = lineHeight + (second === null ? 0 : noteHeight);
     // A break mid-table needs the header again on the new page, or the columns
     // downstream are unlabelled.
     if (doc.y + rowHeight > FOOTER_TOP) {
@@ -305,6 +316,11 @@ export function table<T>(ctx: Layout, columns: readonly Column<T>[], rows: reado
         lineBreak: false,
       });
     });
+
+    if (second !== null) {
+      doc.font("Helvetica").fontSize(7).fillColor(COLOR.muted);
+      doc.text(fit(doc, second, CONTENT_WIDTH - 10), MARGIN + 5, top + lineHeight - 1, { width: CONTENT_WIDTH - 10, lineBreak: false });
+    }
 
     doc.y = top + rowHeight;
   });
@@ -347,3 +363,15 @@ export function stampFooters(doc: Doc, title: string, generatedAt: string): void
       });
   }
 }
+
+type UpgradeFields = Pick<ReportTopPackage, "fixVersions" | "majorUpgrade" | "noFix" | "staysOpen" | "smallerSteps">;
+const named = (r: UpgradeFields) => `${r.fixVersions.join(", ")}${r.majorUpgrade ? " (Major upgrade)" : ""}`;
+/** What fits the narrowest "Fixed in" column. Longer lists go under the row, where nothing is cut. */
+const CELL_CHARS = 32;
+/** The version, and under the row what it leaves open and a smaller step. The same words as on the page. */
+export const fixCell = (r: UpgradeFields, none: string): string => {
+  if (r.fixVersions.length === 0) return r.noFix ?? none;
+  return named(r).length <= CELL_CHARS ? named(r) : `${r.fixVersions.length === 1 ? "See" : `${r.fixVersions.length} versions, see`} below${r.majorUpgrade ? " (Major upgrade)" : ""}`;
+};
+export const fixNote = (r: UpgradeFields): string | null =>
+  [named(r).length > CELL_CHARS ? `${r.fixVersions.join(", ")}.` : null, staysOpenText(r.staysOpen), smallerStepsText(r.smallerSteps, r.fixVersions.length)].filter(Boolean).join(" ") || null;

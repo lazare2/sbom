@@ -20,6 +20,8 @@ import {
   stampFooters,
   statRow,
   table,
+  fixCell,
+  fixNote,
 } from "./pdf-layout.js";
 
 export interface RenderReportOptions {
@@ -418,7 +420,7 @@ function attentionPackagesSection(ctx: Layout, report: AnalyticsReport): void {
   if (!report.meta.vulnScanningEnabled) return;
   ctx.heading(
     "Packages to upgrade first",
-    "Application dependencies with critical or KEV advisories that have a fixed version, ranked by how many projects one upgrade clears.",
+    "Application dependencies with critical or KEV advisories that have a fixed version, ranked by how many projects one upgrade clears. The version clears every vulnerability that has a fix.",
   );
   const rows = report.attention.packages;
   if (rows.length === 0) {
@@ -429,15 +431,16 @@ function attentionPackagesSection(ctx: Layout, report: AnalyticsReport): void {
   table(
     ctx,
     [
-      { header: "Package", width: 0.24, value: (r) => r.name },
+      { header: "Package", width: 0.21, value: (r) => r.name },
       { header: "Ecosystem", width: 0.13, value: (r) => r.ecosystem, mono: true },
-      { header: "Projects", width: 0.11, align: "right", value: (r) => fmt(r.projects) },
-      { header: "Critical", width: 0.1, align: "right", value: (r) => fmt(r.critical) },
+      { header: "Projects", width: 0.1, align: "right", value: (r) => fmt(r.projects) },
+      { header: "Critical", width: 0.09, align: "right", value: (r) => fmt(r.critical) },
       { header: "KEV", width: 0.07, align: "right", value: (r) => fmt(r.knownExploited) },
-      { header: "Versions", width: 0.11, align: "right", value: (r) => fmt(r.versionsInUse) },
-      { header: "Fixed in", width: 0.24, value: (r) => (r.fixVersions.length > 0 ? r.fixVersions.join(", ") : dash), mono: true },
+      { header: "Versions", width: 0.1, align: "right", value: (r) => fmt(r.versionsInUse) },
+      { header: "Fixed in", width: 0.3, value: (r) => fixCell(r, dash), mono: true },
     ],
     rows,
+    fixNote,
   );
   ctx.gap(10);
 }

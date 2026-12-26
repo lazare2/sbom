@@ -152,6 +152,12 @@ restart), rather than in a container of their own as first planned: git and gitl
 processes already, the limits (size, time, how many at once) keep the load bounded, and one fewer
 container keeps the offline install simple. Worth revisiting if scanning ever slows the pages.
 
+**A fix is never guessed.** A version that is too low looks fixed and is not, so a version named for a sister package is a
+"possible fix" and no upgrade target. Between two answers the platform gives the weaker one.
+
+**NVD is not used for fixes.** It adds product data late or never, names products and not packages, and for Spring Framework it named
+versions that are not public. Grype's own use of NVD data stays as it is.
+
 ## Repositories nobody checks
 
 - **Never "fully checked".** A link and a build say that a project checks the repository, not that every folder in it is checked.

@@ -117,6 +117,7 @@ export class VulnWorker {
     if (!(await this.deps.settings.vulnScanningEnabled().catch(() => false))) return;
     await this.once("recount", reason, async () => {
       await this.deps.sweep.recountAfterUpgrade();
+      await this.deps.sweep.workOutFixes();
     });
   }
 

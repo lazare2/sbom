@@ -142,6 +142,18 @@ describe("rendering", () => {
   });
 });
 
+describe("the KEV email", () => {
+  it("says what the version leaves open, and shows a strange name as text", async () => {
+    const t = TEMPLATE_TYPES.find((x) => x.type === "exploited_vulnerability")!;
+    const name = '=1+1<img src=x onerror=alert(1)>';
+    const line = { id: "CVE-0000-0001", severity: "critical", summary: null, projects: [{ name: "payments-api", packageName: name, version: "1.8.0", fix: "1.8.1", majorUpgrade: true, staysOpen: 7 }] };
+    const r = await renderEmail({ type: "exploited_vulnerability", subject: t.defaultSubject, blocks: t.defaultBlocks, data: example("exploited_vulnerability", { exploited: async () => [line] as never }) });
+    expect(r.html).toContain("1.8.1 (Major upgrade), 7 stay open");
+    expect(r.html).toContain("=1+1&lt;img src=x");
+    expect(r.html).not.toContain("<img src=x");
+  });
+});
+
 describe("placeholders", () => {
   it("fills every monthly report placeholder there has been, old names included", async () => {
     const names = ["period", "projects", "applications", "findings", "critical", "high", "fixed", "resolved", "introduced", "net", "exploited", "newProjects", "attention", "generatedAt"];

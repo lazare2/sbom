@@ -14,7 +14,7 @@ import { NotFoundError } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { seenIn } from "../ingestion/location-row.js";
 import { SOURCE_COLUMNS, sourceStatusOf, type SourceRow } from "../source/status.js";
-import { sourceKnown, sourceLine } from "@sbom/shared";
+import { describeFixDetails, FIX_ANSWER_LABELS, sourceKnown, sourceLine, type FixAnswer, type FixDetails } from "@sbom/shared";
 import { NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
 import type {
   ExportComponent,
@@ -483,6 +483,8 @@ export class ExportService {
           cwes: string[] | null;
           fix_state: string;
           fix_versions: string[] | null;
+          fix_answer: FixAnswer | null;
+          fix_details: FixDetails | null;
           urls: string[] | null;
           data_source: string | null;
         }>
@@ -490,7 +492,7 @@ export class ExportService {
         SELECT DISTINCT ON (c.identity_hash, v.id)
                c.identity_hash, v.id, cv.severity, cv.cvss_base_score, cv.cvss_vector,
                v.epss_score, v.known_exploited, v.description, v.summary, v.cwes, v.data_source,
-               cv.fix_state, cv.fix_versions, v.urls
+               cv.fix_state, cv.fix_versions, cv.fix_answer, cv.fix_details, v.urls
         FROM scan_component sc
         JOIN component c ON c.id = sc.component_id
         JOIN project_instance a ON a.id = sc.instance_id
@@ -517,6 +519,9 @@ export class ExportService {
         cwes: r.cwes ?? [],
         fixState: r.fix_state,
         fixVersions: r.fix_versions ?? [],
+        // As before 0.18.0 for the answers that existed then.
+        fixAnswer: r.fix_answer === null || r.fix_answer === "scanner" || r.fix_answer === "description" ? null : FIX_ANSWER_LABELS[r.fix_answer],
+        fixElsewhere: describeFixDetails(r.fix_answer, r.fix_details),
         urls: r.urls ?? [],
         dataSource: r.data_source,
       });

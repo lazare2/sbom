@@ -2,6 +2,37 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Unreleased
+
+**Some recommended versions change after the upgrade, also with the new switch off.** Two reasons:
+
+- **Analytics, the management report, their PDFs, a CVE's page and the KEV email name the same version as the project's own table.**
+  Up to now Analytics listed every version some advisory named, and the management report looked only at the critical and high
+  findings. The version named now clears every finding that has a fix, so it is often higher. Where a smaller step already clears
+  the critical, high and KEV findings, Analytics and the management report name it too ("Smaller step: 2.17.0 clears 3 of 8").
+- **A version that belongs to another package is no longer offered**, see "Corrected" below.
+
+**Every place that names a version also says how many findings stay open**, because no version fixes them: "1.8.1, 7 stay open".
+
+**Fixes named for other packages of the same advisory** (Admin → Vulnerability Scanning → Fixes From Other Sources, off until switched
+on). Many findings say "no fix" although the advisory names a fixed version for a sister package. See
+[Fixes named for other packages](docs/scanning.md#fixes-named-for-other-packages).
+
+- Switching it on moves such findings from **Waiting** to **Needs a decision**, as "Possible fix" or "Fixed in another package".
+  Neither is ever recommended as an upgrade. Switching it off brings the earlier answers back at once.
+- The finding's details, the Excel and CycloneDX exports and the API say which package has the fix, and in which version.
+- Nothing is sent anywhere: the advisories come with OSV's database, which is needed for this.
+
+Corrected, also with the switch off:
+
+- **A version from the description is no longer offered when the advisory gives it to another package only.** `org.lz4:lz4-java` was
+  shown as fixed in 1.10.1, a version that exists only as `at.yawk.lz4:lz4-java`. The details say so now.
+- **Every recommended version clears every finding of the package that has a fix**, on every page, in emails, exports and PDFs.
+  Where no version is known to clear them all, none is named: "No common version".
+- A fixable critical finding without a CVSS vector was missing from the counts behind a project's status. It is counted now.
+
+After the upgrade OSV checks every application package once more in the background. Until then a package keeps today's answer.
+
 ## 0.17.0 - 2026-12-26
 
 **Repositories nobody checks** (Admin → Integrations → Repositories): which GitLab repositories no project checks, which only

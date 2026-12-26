@@ -1,4 +1,4 @@
-import { otherIds, shownId, stepInWords } from "@sbom/shared";
+import { describeFixDetails, FIX_ANSWER_LABELS, otherIds, shownId, stepInWords } from "@sbom/shared";
 import { useCallback, useContext, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { AdvisoryId } from "./AdvisoryId.tsx";
@@ -568,6 +568,8 @@ function FindingDetailModal({
   const ofRepository = useContext(LockFilesOnly);
   if (!finding) return null;
   const headline = advisoryHeadline(finding);
+  // What the step does not already say.
+  const elsewhere = describeFixDetails(finding.fixAnswer, finding.fixDetails).filter((line) => !finding.nextStep?.text.includes(line));
   const row = (label: string, value: React.ReactNode) => (
     <div className="grid grid-cols-[130px_minmax(0,1fr)] gap-3 py-1.5">
       <dt className="text-xs text-text-muted">{label}</dt>
@@ -650,6 +652,7 @@ function FindingDetailModal({
               installed={finding.componentVersion}
               sources={finding.sources}
               step={finding.nextStep}
+              answer={finding.fixAnswer}
             />,
           )}
           {finding.nextStep
@@ -660,6 +663,9 @@ function FindingDetailModal({
                   <span className="mt-0.5 block text-xs text-text-muted">{finding.nextStep.text}</span>
                 </>,
               )
+            : null}
+          {elsewhere.length > 0
+            ? row("In the advisory", <span className="block space-y-1 text-xs text-text-muted">{elsewhere.map((line) => <span key={line} className="block [overflow-wrap:anywhere]">{line}</span>)}</span>)
             : null}
           {finding.mentionedVersion
             ? row("Mentioned", <span className="text-xs text-text-muted">The description mentions {finding.mentionedVersion}. Not confirmed by a scanner.</span>)
@@ -1051,6 +1057,16 @@ export const FINDING_EXPORT_COLUMNS: ExportColumn<VulnerabilityFinding>[] = [
   // At the end: scripts read the columns above by position.
   { header: "Major upgrade", value: (f) => (f.nextStep?.majorUpgrade ? "yes" : "no"), width: 14 },
   { header: "What to do", value: (f) => (f.nextStep ? stepInWords(f.nextStep) : null), width: 60 },
+  // Only what 0.18.0 added: the answers known before are in the columns above.
+  {
+    header: "Fix From",
+    value: (f) =>
+      [f.fixAnswer && f.fixAnswer !== "scanner" && f.fixAnswer !== "description" ? FIX_ANSWER_LABELS[f.fixAnswer] : null, ...describeFixDetails(f.fixAnswer, f.fixDetails)]
+        .filter(Boolean)
+        .join(". ") || null,
+    width: 60,
+    onlyWhenUsed: true,
+  },
 ];
 
 /**
