@@ -1,6 +1,8 @@
 node_modules/
 dist/
 build/
+# Source code, not a result: what a project needs for building only.
+!packages/api/src/**/build/
 coverage/
 *.tsbuildinfo
 
