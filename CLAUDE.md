@@ -15,13 +15,13 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Version **0.16.2** (2026-12-25; see GitHub for whether it is published): the data on a PostgreSQL server of your own
-  (Admin > System > Database: `start.ts`, `db/database-move.ts`, three kinds of encryption in `db/connection-file.ts`), and rows of the
-  vulnerabilities table that name every covered package.
-- Not released, on branch `gitlab-repositories`: repositories nobody checks (`modules/repositories/look` in the API,
+- Version **0.17.0** (2026-12-26; see GitHub for whether it is published): repositories nobody checks (`modules/repositories/look` in the API,
   `pages/admin/AdminRepositoryListPage.tsx`, `RepositoryLookPart.tsx`, `components/BaseImages.tsx`), and the packages in their lock files
   (`modules/repositories/packages`, `pages/admin/AdminRepositoryPackagesPage.tsx`, `lib/repository-packages.ts`), and build packages, malicious or not (`modules/source/build`, `malicious/hits.ts`,
   `components/BuildPackages.tsx`).
+- 0.16.2 (2026-12-25): the data on a PostgreSQL server of your own
+  (Admin > System > Database: `start.ts`, `db/database-move.ts`, three kinds of encryption in `db/connection-file.ts`), and rows of the
+  vulnerabilities table that name every covered package.
 - 0.16.1 (2026-12-25): the vulnerabilities table with one line per package (`components/PackageRows.tsx`, scanner answers only in the
   finding popup), and updates through a registry of your own (`deploy/linux/registry.sh`, `update-windows -Registry`,
   `update.sh --registry`; both address forms, CA per host name, login).

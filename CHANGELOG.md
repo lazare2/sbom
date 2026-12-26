@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Not released yet
+## 0.17.0 - 2026-12-26
 
 **Repositories nobody checks** (Admin → Integrations → Repositories): which GitLab repositories no project checks, which only
 miss their link, and what their Dockerfiles start from, with images and PHP versions out of support. Off until switched on under
