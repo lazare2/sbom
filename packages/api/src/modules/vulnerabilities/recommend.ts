@@ -4,6 +4,7 @@ import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { planPackages, type FixAdvisorService, type Walked, type WalkStart } from "./fix-advisor.js";
 import type { PackageRowsService } from "./package-rows.service.js";
+import { goneIn } from "./fix-target.js";
 import { isMalwareFinding, scopePredicate } from "./scope.js";
 
 /**
@@ -33,7 +34,7 @@ export interface Recommendation {
   clears: number;
   /** Advisories with no fix anywhere: no version clears these. */
   withoutFix: number;
-  /** Those that stay open at `version`: what the scanners no longer report there is left out. */
+  /** Those that stay open at `version`: only what is known to be gone there is left out (`goneIn`). */
   staysOpen: number;
 }
 
@@ -79,6 +80,12 @@ export async function recommendedVersions(
        AND NOT ${isMalwareFinding(sql`c.id`, sql`v.id`)}
        AND lower(c.ecosystem) || ':' || lower(c.name) = ANY(${sql.param(keys)}::text[])
   `);
+  /** The same advisory on several installed versions: each has its own ranges. */
+  const reported = new Map<string, Parameters<typeof goneIn>[0][]>();
+  for (const r of rowsOf(rows)) {
+    const key = `${packageKey(r.ecosystem, r.name)}|${r.vulnerability_id}`;
+    reported.set(key, [...(reported.get(key) ?? []), { vulnerabilityId: r.vulnerability_id, fixState: r.fix_state, fixVersions: [], fixRanges: r.fix_ranges }]);
+  }
   const plans = planPackages(
     rowsOf(rows).map((r) => ({
       componentId: Number(r.component_id),
@@ -108,13 +115,14 @@ export async function recommendedVersions(
   for (const plan of plans) {
     const w = walked.get(plan.key);
     const unfixed = [...new Set(plan.advisories.filter((a) => a.fixedIn === null).map((a) => a.vulnerabilityId))];
+    const version = w?.version ?? plan.minimumVersion;
     out.set(plan.key, {
-      version: w?.version ?? plan.minimumVersion,
+      version,
       checked: w?.checked ?? false,
       clears: plan.minimumVersion === null ? 0 : new Set(plan.advisories.filter((a) => a.fixedIn !== null).map((a) => a.vulnerabilityId)).size,
       noCommon: plan.noCommon,
       withoutFix: unfixed.length,
-      staysOpen: plan.minimumVersion === null ? 0 : unfixed.filter((id) => !w?.left || w.left.has(id)).length,
+      staysOpen: version === null ? 0 : unfixed.filter((id) => !(reported.get(`${plan.key}|${id}`) ?? []).every((f) => goneIn(f, version, w?.left))).length,
     });
   }
   return out;

@@ -179,6 +179,8 @@ services:
       TRIVY_CACHE_DIR: /data/trivy-db
       TRIVY_DB_REPOSITORY: ${TRIVY_DB_REPOSITORY:-mirror.gcr.io/aquasec/trivy-db:2}
       OSV_DB_DIR: /data/osv-db
+      # The vendors' CVE records, loaded while their switch is on (Admin > Vulnerability Scanning).
+      CVE_RECORDS_URL: ${CVE_RECORDS_URL:-https://codeload.github.com/CVEProject/cvelistV5/tar.gz/refs/heads/main}
     volumes:
       # Raw SBOM blobs. The single most important thing to back up after the
       # database - scan rows reference blobs by key and cannot regenerate them.

@@ -15,7 +15,7 @@ export interface TargetFinding {
   fixVersions: readonly string[];
   /** Every version named as fixed, offered or not. Null or absent: the same. */
   fixBoundaries?: readonly string[] | null;
-  /** The affected ranges, where the advisory gives this package no fixed version. */
+  /** The affected ranges, where the advisory gives this package no fixed version, or the finding has no fix. */
   fixRanges?: FixRanges | null;
 }
 
@@ -46,6 +46,18 @@ export function clears(version: string, fixes: readonly string[]): boolean {
   return next === undefined || shared(reached, version) >= shared(next, version);
 }
 
+const rangesOf = ({ fixRanges: r }: TargetFinding) => (r ? [...r.own, ...r.owner, ...(r.record ?? [])] : []);
+
+/**
+ * Whether a finding without a fix is gone in `version`. The scanners not reporting it is not enough:
+ * they know nothing after a "last affected" version. It has to be outside every affected range too.
+ */
+export function goneIn(f: TargetFinding & { vulnerabilityId: string }, version: string, left: ReadonlySet<string> | null | undefined): boolean {
+  if (!left || left.has(f.vulnerabilityId)) return false;
+  const ranges = rangesOf(f);
+  return ranges.length > 0 && knownOutside(version, ranges, ranges.flatMap((r) => r.fixed ?? []));
+}
+
 /** What a version has to meet for one finding. */
 export interface FixRule {
   /** The versions that may be offered, lowest first. */
@@ -56,7 +68,7 @@ export interface FixRule {
 export function ruleOf(f: TargetFinding, installed: string | null): FixRule {
   const offered = newerFixes(f, installed);
   const named = f.fixBoundaries ? newerFixes({ ...f, fixVersions: f.fixBoundaries }, installed) : offered;
-  const ranges = f.fixRanges ? [...f.fixRanges.own, ...f.fixRanges.owner] : [];
+  const ranges = rangesOf(f);
   return {
     offered,
     clears: (version) =>

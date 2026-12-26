@@ -25,6 +25,8 @@ import type {
   AuthProviderName,
   BaseImage,
   AffectedPackage,
+  CveRecordOutcome,
+  CveRecordTrigger,
   FindingSourceDetail,
   FixAnswer,
   FixDetails,
@@ -53,6 +55,8 @@ import type {
   VulnProvider,
   VulnSeverity,
 } from "@sbom/shared";
+
+import type { CveProduct } from "../services/scanner/cve-records.js";
 
 /**
  * The complete relational schema, in one module.
@@ -2227,6 +2231,43 @@ export const advisoryAffected = pgTable("advisory_affected", {
    */
   osvBuiltAt: timestamp("osv_built_at", { withTimezone: true }).notNull(),
 }, (t) => [index("advisory_affected_name_idx").on(sql`upper(${t.id})`), index("advisory_affected_cves_idx").using("gin", t.cves)]);
+
+/** The vendors' own records of the CVE List: only published ones that name a version range. */
+const cveRecordColumns = () => ({
+  cveId: text("cve_id").primaryKey(),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }),
+  issuer: text("issuer"),
+  products: jsonb("products").$type<CveProduct[]>().notNull(),
+});
+export const cveRecordTable = pgTable("cve_record", cveRecordColumns());
+/** What a load has read so far. Nobody else reads it, and it is empty while none is running. */
+export const cveRecordNew = pgTable("cve_record_new", cveRecordColumns());
+/** Records a load changed or removed, until the findings about them were worked out again. */
+export const cveRecordChange = pgTable("cve_record_change", {
+  cveId: text("cve_id").primaryKey(),
+  loadId: bigint("load_id", { mode: "number" }).notNull(),
+});
+/** Every load of the records. The newest that worked says how old the records in use are. */
+export const cveRecordLoad = pgTable("cve_record_load", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  trigger: text("trigger").$type<CveRecordTrigger>().notNull(),
+  outcome: text("outcome").$type<CveRecordOutcome>(),
+  message: text("message"),
+  sourceUrl: text("source_url"),
+  /** `CVE_READER` when it was read: an older one is loaded again. */
+  reader: integer("reader").notNull(),
+  recordsPublished: integer("records_published"),
+  recordsKept: integer("records_kept"),
+  recordsChanged: integer("records_changed"),
+  filesUnreadable: integer("files_unreadable"),
+  filesTooLarge: integer("files_too_large"),
+  actorUserId: uuid("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+  actorEmail: text("actor_email"),
+  // One at a time, whoever starts it.
+}, (t) => [uniqueIndex("cve_record_load_running_uq").on(sql`(true)`).where(sql`${t.finishedAt} IS NULL`)]);
 
 /** One scanner's text for one advisory, as it last reported it; shared by its stored answers. */
 export const scannerAdvisoryText = pgTable(

@@ -177,6 +177,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     ...(options.db ? { db: options.db } : {}),
     ...(options.blobStore ? { blobStore: options.blobStore } : {}),
     ...(options.scanner ? { scanner: options.scanner } : {}),
+    ...(options.cveLimits ? { cveLimits: options.cveLimits } : {}),
     modules,
     config,
   });

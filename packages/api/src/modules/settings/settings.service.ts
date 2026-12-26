@@ -733,10 +733,10 @@ export class SettingsService {
   }
 
   /** Not cached: read again for every batch of findings that is stored. */
-  async fixSources(): Promise<FixSourceSettings> {
-    const rows = await this.deps.db.execute<Row<{ value: unknown }>>(sql`SELECT value FROM setting WHERE key = ${SETTING_KEYS.fixSources}`);
+  async fixSources(tx?: Pick<Database, "execute">): Promise<FixSourceSettings> {
+    const rows = await (tx ?? this.deps.db).execute<Row<{ value: unknown }>>(sql`SELECT value FROM setting WHERE key = ${SETTING_KEYS.fixSources} ${tx ? sql`FOR UPDATE` : sql``}`);
     const value = rowsOf(rows)[0]?.value as Partial<FixSourceSettings> | undefined;
-    return { otherPackages: value?.otherPackages === true };
+    return { otherPackages: value?.otherPackages === true, cveRecords: value?.cveRecords === true, cveRecordsEvery: value?.cveRecordsEvery === "week" ? "week" : "day" };
   }
 
   async setFixSources(value: FixSourceSettings, db: Pick<Database, "insert"> = this.deps.db): Promise<void> {

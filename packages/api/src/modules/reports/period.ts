@@ -67,6 +67,9 @@ function partsIn(instant: Date, timeZone: string): LocalParts {
   };
 }
 
+/** The hour of an instant in a zone, 0 to 23. */
+export const localHour = (instant: Date, timeZone: string): number => partsIn(instant, timeZone).hour;
+
 /** The local calendar date of an instant in a zone, as `YYYY-MM-DD`. */
 export function localDate(instant: Date, timeZone: string): string {
   const p = partsIn(instant, timeZone);

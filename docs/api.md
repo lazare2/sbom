@@ -492,6 +492,8 @@ Do not edit this part by hand.
 | `POST /admin/malicious/acknowledgements` | Acknowledge a malicious-package match, with a reason. | administrators |
 | `POST /admin/malicious/update` | Fetch the malicious-package feed now. | administrators |
 | `POST /admin/malicious/xray-check` | Run the JFrog Xray malicious-package check now. | administrators |
+| `POST /admin/vuln/cve-records/import` | Load the vendors' CVE records from an uploaded archive, for a server without internet. | administrators |
+| `POST /admin/vuln/cve-records/load` | Load the vendors' CVE records now. Answers at once; the state is in GET /admin/vuln/fix-sources. | administrators |
 | `POST /admin/vuln/import` | Install a vulnerability database from an uploaded archive, for an air-gapped host. | administrators |
 | `POST /admin/vuln/provider/xray/test` | Probe Xray, and measure which ecosystems it actually covers. | administrators |
 | `POST /admin/vuln/suppressions` | Accept a risk, estate-wide or for one project or package version. | administrators |

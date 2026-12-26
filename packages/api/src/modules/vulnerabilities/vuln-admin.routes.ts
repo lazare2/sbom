@@ -9,12 +9,12 @@ import { z } from "zod";
 import {
   classifySuppressionSchema,
   createSuppressionSchema,
-  fixSourceSettingsSchema,
   idParamSchema,
   setVulnProviderSchema,
   setXrayParallelSchema,
   setXrayRoundSchema,
   testXrayConnectionSchema,
+  updateFixSourcesSchema,
   updateVulnSettingsSchema,
   updateXrayConnectionSchema,
   type FixSourcesStatus,
@@ -22,12 +22,13 @@ import {
   type XrayCoverage,
   type XrayDiagnosis,
 } from "@sbom/shared";
-import { BadRequestError, NotFoundError } from "../../lib/errors.js";
+import { BadRequestError, ConflictError, NotFoundError } from "../../lib/errors.js";
 import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "../admin/audit.service.js";
 import type { AppContext } from "../../context.js";
-import { advisoriesProgress, askForFixes, fixesWaiting } from "./fix-answers.js";
+import { CVE_TEMP } from "../cve-records/cve-record.service.js";
+import { advisoriesProgress, askForFixes, changedRecords, fixesWaiting } from "./fix-answers.js";
 import { XrayScanner } from "../../services/scanner/xray.js";
 import { XrayClient, type XrayCredentials } from "../../services/scanner/xray-client.js";
 
@@ -86,7 +87,7 @@ export async function updateVulnSettings(
 }
 
 export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
-  const { db, vulnDb, vulnWorker, vulnerabilities, settings, sweep, audit, config, xrayLane } = fastify.ctx;
+  const { db, vulnDb, vulnWorker, vulnerabilities, settings, sweep, audit, config, xrayLane, cveRecords } = fastify.ctx;
 
   /**
    * Assembles the status payload, filling in the in-process sweep state the database
@@ -149,30 +150,85 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
 
   /** The sources of fixes besides the scanners. */
   const fixSources = async (): Promise<FixSourcesStatus> => {
-    const [chosen, scanners, packages, waiting] = await Promise.all([
+    const [chosen, scanners, packages, waiting, changed, cve] = await Promise.all([
       settings.fixSources(),
       settings.vulnScanners(),
       advisoriesProgress(db),
       fixesWaiting(db),
+      changedRecords(db),
+      cveRecords.status(),
     ]);
-    return { ...chosen, osvOn: scanners.osv, packages, working: waiting };
+    return { ...chosen, osvOn: scanners.osv, packages, working: waiting || (changed !== null && chosen.cveRecords), cve };
   };
 
   fastify.get("/fix-sources", async (_request, reply) => reply.send(await fixSources()));
 
   fastify.put("/fix-sources", async (request, reply) => {
-    const body = parseOrThrow(fixSourceSettingsSchema, request.body);
-    const before = await settings.fixSources();
-    if (before.otherPackages !== body.otherPackages) {
+    const body = parseOrThrow(updateFixSourcesSchema, request.body);
+    const actor = actorOf(request);
+    // The row is locked, so that two administrators changing one switch each do not undo the other's.
+    const { before, after } = await db.transaction(async (tx) => {
+      const before = await settings.fixSources(tx);
+      const after = {
+        otherPackages: body.otherPackages ?? before.otherPackages,
+        cveRecords: body.cveRecords ?? before.cveRecords,
+        cveRecordsEvery: body.cveRecordsEvery ?? before.cveRecordsEvery,
+      };
+      await settings.setFixSources(after, tx);
       // Together, so that a restart right after the switch still works the findings out again.
-      await db.transaction(async (tx) => {
-        await settings.setFixSources(body, tx);
-        await askForFixes(tx);
-      });
-      await audit.record({ actor: actorOf(request), action: "vuln.fix_sources", targetType: "setting", targetId: "vuln", metadata: { before, after: body } });
-      void sweep.workOutFixes().catch((err: unknown) => request.log.warn({ err }, "fixes not worked out again"));
+      if (before.otherPackages !== after.otherPackages || before.cveRecords !== after.cveRecords) await askForFixes(tx);
+      return { before, after };
+    });
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      await audit.record({ actor, action: "vuln.fix_sources", targetType: "setting", targetId: "vuln", metadata: { before, after } });
     }
+    if (before.cveRecords !== after.cveRecords) {
+      if (after.cveRecords) await cveRecords.switchedOn(actor);
+      else cveRecords.switchedOff();
+    }
+    void sweep.workOutFixes().catch((err: unknown) => request.log.warn({ err }, "fixes not worked out again"));
     return reply.send(await fixSources());
+  });
+
+  /** Loads the vendors' CVE records now. The answer comes at once, the load goes on in the background. */
+  fastify.post("/cve-records/load", async (request, reply) => {
+    if (!(await settings.fixSources()).cveRecords) throw new ConflictError('Switch on "Use the vendors\' CVE records" first.');
+    const actor = actorOf(request);
+    if (!(await cveRecords.begin("manual", actor))) throw new ConflictError("The CVE records are being loaded already.");
+    await audit.record({ actor, action: "vuln.cve_records_load", targetType: "setting", targetId: "vuln", metadata: { source: config.CVE_RECORDS_URL } });
+    return reply.status(202).send(await fixSources());
+  });
+
+  /** The same from an uploaded archive, for a server without internet. Also while the switch is off. */
+  fastify.post("/cve-records/import", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
+    if (!request.isMultipart()) throw new BadRequestError("Expected multipart/form-data with an `archive` file part: the .tar.gz of the CVE List.");
+    const actor = actorOf(request);
+    const dir = await mkdtemp(path.join(tmpdir(), CVE_TEMP));
+    const clean = () => rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    let loading = false;
+    try {
+      const file = path.join(dir, "records.tar.gz");
+      let filename: string | null = null;
+      for await (const part of request.parts({ limits: { fileSize: config.GRYPE_DB_MAX_UPLOAD_BYTES, files: 1 } })) {
+        if (part.type !== "file") continue;
+        if (part.fieldname !== "archive") {
+          part.file.resume();
+          continue;
+        }
+        filename = part.filename || "archive";
+        await pipeline(part.file, createWriteStream(file));
+        if (part.file.truncated) throw new BadRequestError(`The file is larger than ${Math.floor(config.GRYPE_DB_MAX_UPLOAD_BYTES / 1024 ** 2)} MB (GRYPE_DB_MAX_UPLOAD_BYTES).`);
+      }
+      if (filename === null || (await stat(file)).size === 0) throw new BadRequestError("Missing `archive` file part: the .tar.gz of the CVE List.");
+      const load = await cveRecords.begin("import", actor, file);
+      if (!load) throw new ConflictError("The CVE records are being loaded already. Import the file when that has ended.");
+      loading = true;
+      void cveRecords.idle().finally(clean);
+      await audit.record({ actor, action: "vuln.cve_records_import", targetType: "setting", targetId: "vuln", metadata: { filename: filename.slice(0, 200) } });
+      return reply.status(202).send(await fixSources());
+    } finally {
+      if (!loading) await clean();
+    }
   });
 
   /**

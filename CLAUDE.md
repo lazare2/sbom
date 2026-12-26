@@ -55,6 +55,7 @@ which files to touch for common changes. Other documents, when needed:
 - `packages/shared`: Zod schemas and types both sides use. **Build it after changing it.**
 - `packages/api/src/modules/<subject>`: routes, services and SQL. `context.ts` connects services.
 - `packages/api/src/services/scanner`: Grype, Trivy, OSV, Xray, and merging their answers.
+- `packages/api/src/modules/cve-records`: loading the vendors' CVE records (`archive.ts` reads in a thread). Web: `pages/admin/CveRecordsPart.tsx`.
 - `packages/api/src/modules/directory`: Active Directory (`ldap-connector.ts`, `sync.service.ts`,
   `links.service.ts`).
 - `packages/api/src/modules/repositories`: GitLab servers, project links, the nightly check
@@ -137,6 +138,9 @@ removals, deactivations and address changes for approval past the safety limits.
   `components/Severity.tsx`.
 - **Raise `LOOK_READER`** (`repositories/look/files.ts`) when the reader of Dockerfiles or file names finds more than before,
   and `PACKAGES_READER` (`repositories/packages/reader.ts`) when the reader of lock files does. `BUILD_READER` (`source/lockfiles.ts`) is only for packages used for building.
+- Raise `CVE_READER` (`services/scanner/cve-records.ts`) when the vendors' CVE records are read differently. A record alone is a possible fix, never more.
+- "Stays open": a finding without a fix is gone in a version only when it is known to be outside every affected range (`goneIn` in `fix-target.ts`).
+  That no scanner reports it there is not enough.
 - Malicious packages of projects are counted and listed through `maliciousHits` (`malicious/hits.ts`), never `component_malicious` alone.
 - A query over `component` or its findings that goes through no build uses `ofBuilds` (`repositories/packages/only.ts`).
 

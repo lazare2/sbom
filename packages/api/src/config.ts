@@ -157,6 +157,9 @@ const envSchema = z
      */
     GRYPE_DB_UPDATE_URL: z.string().url().default("https://grype.anchore.io/databases"),
 
+    /** The archive of the CVE List, or a copy of it in the own network. Loaded only while its switch is on. */
+    CVE_RECORDS_URL: z.string().url().default("https://codeload.github.com/CVEProject/cvelistV5/tar.gz/refs/heads/main"),
+
     /**
      * CA certificate for a mirror behind a TLS-inspecting proxy or a private CA.
      *

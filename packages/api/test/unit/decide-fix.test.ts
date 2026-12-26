@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { describeFixDetails, stepOf, stepGroup, type AffectedRange } from "@sbom/shared";
 import { advisoryRecord, packageNameKey, type AdvisoryRecord } from "../../src/services/scanner/advisories.js";
 import { decideFix, NO_SOURCES, type FixInput, type FixSources } from "../../src/services/scanner/decide-fix.js";
+import { cveRecord, type CveRecord } from "../../src/services/scanner/cve-records.js";
 import { osvFix } from "../../src/services/scanner/osv-output.js";
-import { describeTarget, nearestTarget } from "../../src/modules/vulnerabilities/fix-target.js";
+import { describeTarget, goneIn, nearestTarget } from "../../src/modules/vulnerabilities/fix-target.js";
 
 /** Small copies of public advisories: "1.0..<2.0" ends before 2.0, "1.0..2.0" with it, "1.0.." never. */
 function advisory(id: string, ecosystem: string, packages: Array<[name: string, ...ranges: string[]]>, more: object = {}) {
   return {
-    id, aliases: [], published: "2026-12-01T00:00:00Z",
+    id, aliases: ["CVE-2099-1"], published: "2026-12-01T00:00:00Z",
     affected: packages.flatMap(([name, ...ranges]) =>
       ranges.map((r) => {
         const [from, to] = r.split("..") as [string, string];
@@ -37,7 +38,18 @@ const SPRING = record(advisory("GHSA-qrf8-rpgm-gx6r", "Maven", [
   [`${G}:spring-boot-security`, "4.0.0..<4.0.10", "4.1.0..<4.1.3"],
 ], { aliases: ["CVE-2026-59414"] }));
 const auto = (version: string) => `pkg:maven/${G}/spring-boot-autoconfigure@${version}`;
-const VENDOR = ["2.7.36", "3.4.19", "3.5.18", "4.0.9.1", "4.0.10", "4.1.2.1", "4.1.3"];
+/** A record of one product: "3.5.0..<3.5.18". */
+const vendor = (cve: string, ranges: string[], more: object = {}): CveRecord => cveRecord({
+  id: cve, state: "PUBLISHED", published: "2026-12-02T07:12:07Z", updated: "2026-12-02T07:12:07Z", issuer: "example",
+  affected: [{ vendor: "Example", product: "Example Product", ...more, versions: ranges.map((r) => {
+    const [from, to] = r.split("..<") as [string, string];
+    return { version: from || "0", lessThan: to, status: "affected", versionType: "semver" };
+  }) }],
+})!;
+const records = (...list: CveRecord[]) => new Map(list.map((r) => [r.id, r]));
+/** As VMware published it, with a line for paying customers and one for the public. */
+const SPRING_RECORD = vendor("CVE-2026-59414", ["4.1.0..<4.1.2.1", "4.0.0..<4.0.9.1", "3.5.0..<3.5.18", "3.0.0..<3.4.19", "0..<2.7.36", "4.1.0..<4.1.3", "4.0.0..<4.0.10"], { vendor: "Spring", product: "Spring Boot" });
+const PART2: FixSources = { ...NO_SOURCES, records: records(SPRING_RECORD) };
 
 describe("the example: spring-boot-autoconfigure", () => {
   it("says nothing new with everything off", () => expect(say(input(auto("3.5.14"), [SPRING]), NO_SOURCES)).toEqual(NOTHING));
@@ -49,11 +61,57 @@ describe("the example: spring-boot-autoconfigure", () => {
   });
   it("is confirmed only when the vendor names it and this package is published in it", () => {
     const published = (v: string) => ["4.0.0", "4.0.10", "4.1.3"].includes(v);
-    const all = { ...ON, cveRecord: { fixed: VENDOR }, published };
+    const all = { ...ON, records: records(SPRING_RECORD), published };
     expect(decideFix(input(auto("3.5.14"), [SPRING]), all)).toMatchObject({ answer: "confirmed", state: "fixed", versions: ["4.0.10", "4.1.3"] });
-    for (const less of [{ ...all, cveRecord: "not-checked" }, { ...all, published: "not-checked" }, { ...all, published: () => false }, { ...all, cveRecord: { fixed: ["3.5.18"] } }] as FixSources[]) {
+    for (const less of [{ ...all, records: "not-checked" }, { ...all, published: "not-checked" }, { ...all, published: () => false }, { ...all, records: records(vendor("CVE-2026-59414", ["3.5.0..<3.5.18"])) }] as FixSources[]) {
       expect(decideFix(input(auto("3.5.14"), [SPRING]), less).answer).toBe("possible");
     }
+  });
+  it.each([["3.5.14", "3.5.18"], ["3.4.13", "3.4.19"], ["2.7.18", "2.7.36"]])("%s with the vendor's record alone: possible, %s", (v, named) => {
+    const line = `The vendor's CVE record names ${named} (record of December 2, 2026).`;
+    expect(say(input(auto(v), [SPRING]), PART2)).toEqual(["possible", [], [`${line} Not confirmed for this package.`]]);
+    expect(say(input(auto(v), [SPRING]), { ...PART2, otherPackages: true })).toEqual(["possible", [], [
+      `The same advisory is fixed in ${G}:spring-boot-security 4.0.10 and 4.1.3. Not confirmed for this package.`, line]]);
+  });
+  it("says nothing without an advisory, or when it is withdrawn or about two CVEs", () => {
+    expect(say(input(auto("3.5.14"), []), PART2)).toEqual(NOTHING);
+    expect(say(input(auto("3.5.14"), [{ ...SPRING, withdrawnAt: "2026-12-03T00:00:00Z" }]), PART2)).toEqual(NOTHING);
+    expect(say(input(auto("3.5.14"), [{ ...SPRING, cves: [...SPRING.cves, "CVE-2026-1"] }]), PART2)).toEqual(NOTHING);
+  });
+  it("stays possible even when the named version is published", () =>
+    expect(decideFix(input(auto("3.5.14"), [SPRING]), { ...PART2, published: () => true })).toMatchObject({ answer: "possible", versions: [], state: "not-fixed" }));
+  it("a scanner's fix keeps its version, and gets the record's ranges and versions as limits", () => {
+    const i = input(auto("3.4.10"), [SPRING], { base: { state: "fixed", versions: ["3.4.19"] } });
+    const off = decideFix(i, NO_SOURCES), on = decideFix(i, PART2);
+    expect([on.answer, on.versions, on.details]).toEqual(["scanner", ["3.4.19"], null]);
+    expect(on.boundaries).toEqual(["3.4.19", "3.5.18", "4.0.9.1", "4.0.10", "4.1.2.1", "4.1.3"]);
+    const target = (d: typeof on) => nearestTarget([{ fixState: "fixed", fixVersions: d.versions, fixBoundaries: d.boundaries, fixRanges: d.ranges }, { fixState: "fixed", fixVersions: ["3.5.17"] }], "3.4.10");
+    // 3.5.17 fixes the other one, and is still affected by this one.
+    expect([target(off), target(on)]).toEqual([null, null]);
+    expect(on.ranges!.record).toHaveLength(7);
+    expect(off.ranges!.record).toBeUndefined();
+  });
+});
+
+describe("what a new version leaves open", () => {
+  const second = { "3.5.17": 1, "4.0.5": 1, "4.0.10": 0 };
+  it.each(Object.entries(second))("%s leaves %i open, also when no scanner reports it there", (version, open) => {
+    for (const sources of [NO_SOURCES, ON, PART2]) {
+      const d = decideFix(input(auto("3.5.14"), [SPRING]), sources);
+      const f = { vulnerabilityId: "CVE-2026-59414", fixState: d.state, fixVersions: d.versions, fixRanges: d.ranges };
+      expect([f].filter((x) => !goneIn(x, version, new Set())).length).toBe(open);
+      // Not checked, or still reported: it stays.
+      expect(goneIn(f, version, null)).toBe(false);
+      expect(goneIn(f, version, new Set(["CVE-2026-59414"]))).toBe(false);
+    }
+  });
+  it("3.5.18 is known to hold it only with the vendor's record", () => {
+    const f = (s: FixSources) => ({ vulnerabilityId: "CVE-2026-59414", fixState: "not-fixed", fixVersions: [], fixRanges: decideFix(input(auto("3.5.14"), [SPRING]), s).ranges });
+    expect([goneIn(f(NO_SOURCES), "3.5.18", new Set()), goneIn(f(PART2), "3.5.18", new Set())]).toEqual([false, true]);
+  });
+  it("nothing is known to be gone without the ranges", () => {
+    expect(goneIn({ vulnerabilityId: "CVE-2099-1", fixState: "unknown", fixVersions: [], fixRanges: null }, "9.0", new Set())).toBe(false);
+    expect(decideFix(input(auto("3.5.14"), [{ ...SPRING, complete: false }]), NO_SOURCES).ranges).toBeNull();
   });
 });
 
@@ -67,6 +125,14 @@ describe("a description's version that belongs to another package", () => {
   it.each(cases)("%s: no fix with the switch off, and the details say why", (_n, i, line) => expect(say(i, NO_SOURCES)).toEqual([null, [], [line]]));
   it.each(cases)("%s: fixed in another package with it on", (_n, i, line, other) =>
     expect(say(i)).toEqual(["other-package", [], [`The advisory names ${other} as fixed. This is a different package. Check who publishes it before you switch.`, line]]));
+  it("lz4-java: the vendor's record does not give 1.10.1 to it either", () => {
+    const github = cveRecord({ id: "CVE-2099-1", state: "PUBLISHED", affected: [{ vendor: "yawkat", product: "lz4-java", versions: [{ version: "< 1.10.1", status: "affected" }] }] })!;
+    const only: FixSources = { ...NO_SOURCES, records: records(github) };
+    expect(say(cases[0][1], only)).toEqual([null, [], [cases[0][2]]]);
+    expect(say({ ...cases[0][1], described: null }, only)).toEqual(NOTHING);
+    // The package that does have it: named, had the scanners not known it.
+    expect(say(input("pkg:maven/at.yawk.lz4/lz4-java@1.8.1", [record(advisory("GHSA-o", "Maven", [["at.yawk.lz4:lz4-java", "..1.10.0"]]))]), only)[2][0]).toContain("names 1.10.1");
+  });
   it("keeps it when OSV's advisory is not known, or gives it to this package too", () => {
     expect(say({ ...cases[0][1], advisories: [] }, NO_SOURCES)).toEqual(["description", ["1.10.1"], []]);
     const both = record(advisory("GHSA-x", "Maven", [["org.lz4:lz4-java", "..<1.10.1"], ["at.yawk.lz4:lz4-java", "..<1.10.1"]]));
@@ -101,7 +167,7 @@ describe("what kind of other package it is", () => {
 });
 
 /** Everything a later part can say: named by the vendor. Only the publication stops these. */
-const VENDOR_AGREES = (fixed: string[], versions: string[]): FixSources => ({ ...ON, cveRecord: { fixed }, published: (v) => versions.includes(v) });
+const VENDOR_AGREES = (fixed: string[], versions: string[]): FixSources => ({ ...ON, records: records(vendor("CVE-2099-1", fixed.map((v) => `0..<${v}`))), published: (v) => versions.includes(v) });
 
 describe("same owner, not the same numbering: never confirmed", () => {
   it.each([
@@ -132,12 +198,12 @@ describe("same owner, not the same numbering: never confirmed", () => {
     expect(own).toMatchObject({ fixVersions: ["1.84"] });
     expect(decideFix(input(purl, [record(raw)], { base: { state: "fixed", versions: ["1.84"] } }), ON)).toMatchObject({ answer: "scanner", versions: ["1.84"] });
   });
-  it("and without that line it is never confirmed, whatever the vendor says", () => {
+  it("and without that line 1.84 only, never 1.80.2 or 1.81.1, which it was not published in", () => {
     const hidden = record(advisory("GHSA-574f-3g2m-x479", "Maven", [["org.bouncycastle:bcprov-jdk14", "1.59..1.80.1"], ...lines.slice(1)]));
     // jdk14 was published as 1.80, 1.81, 1.82, 1.83 and 1.84.
-    const d = decideFix(input(purl, [hidden]), VENDOR_AGREES(["1.80.2", "1.81.1", "1.84"], ["1.80", "1.81", "1.82", "1.83", "1.84"]));
-    expect([d.answer, d.versions]).not.toEqual(["confirmed", expect.arrayContaining(["1.80.2"])]);
-    expect([d.answer, d.versions]).not.toEqual(["confirmed", expect.arrayContaining(["1.81.1"])]);
+    const said = vendor("CVE-2099-1", ["1.59..<1.80.2", "1.81..<1.81.1", "1.82..<1.84"], { product: "BC-JAVA" });
+    const d = decideFix(input(purl, [hidden]), { ...ON, records: records(said), published: (v) => ["1.80", "1.81", "1.82", "1.83", "1.84"].includes(v) });
+    expect([d.answer, d.state, d.versions]).toEqual(["confirmed", "fixed", ["1.84"]]);
   });
 });
 

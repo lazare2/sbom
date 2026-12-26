@@ -628,7 +628,7 @@ export class FixAdvisorService {
             majorUpgrade: (g.place === "app" || g.place === "program") && isMajorUpgrade(g.version, recommendedVersion),
             status: g.nearest === null ? (known.get(g.key)?.noCommon ? "no_common" : "no_fix") : (walk?.status ?? "unverified"),
             checks: walk?.checks ?? [],
-            staysOpen: recommendedVersion === null ? 0 : walk ? stayingOpen(g, walked(walk).left).length : (known.get(g.key)?.staysOpen ?? 0),
+            staysOpen: recommendedVersion === null ? 0 : walk ? stayingOpen(g, recommendedVersion, walked(walk).left).length : (known.get(g.key)?.staysOpen ?? 0),
           };
         })
         .sort((x, y) => compareVersions(x.installedVersion ?? "", y.installedVersion ?? ""));

@@ -51,6 +51,7 @@ import { Mailer } from "./modules/reports/mailer.js";
 import { ReportService } from "./modules/reports/report.service.js";
 import { ScansService } from "./modules/scans/scans.service.js";
 import { SettingsService } from "./modules/settings/settings.service.js";
+import { CveRecordService, type CveLoadLimits } from "./modules/cve-records/cve-record.service.js";
 import { askForFixes } from "./modules/vulnerabilities/fix-answers.js";
 import { SweepService } from "./modules/vulnerabilities/sweep.service.js";
 import type { PackageRowsService } from "./modules/vulnerabilities/package-rows.service.js";
@@ -145,6 +146,8 @@ export interface AppContext {
   packageRows: PackageRowsService;
   vulnWorker: VulnWorker;
   xrayLane: XrayLane;
+  /** The vendors' CVE records: loading them, and how old they are. */
+  cveRecords: CveRecordService;
   /*
    * Malicious-package detection.
    *
@@ -192,6 +195,8 @@ export interface AppContext {
 }
 
 export interface BuildContextOverrides {
+  /** For tests: small archives, and less than the real list holds. */
+  cveLimits?: Partial<CveLoadLimits>;
   config?: Config;
   db?: Database;
   blobStore?: BlobStore;
@@ -361,6 +366,8 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     await sweep.workOutFixes();
   });
 
+  const cveRecords = new CveRecordService({ db, settings, logger, url: config.CVE_RECORDS_URL, changed: () => sweep.workOutFixes(), ...(overrides.cveLimits ? { limits: overrides.cveLimits } : {}) });
+
   // The organization's directory: its module (directory/module.ts) switches and configures it.
   const directory = new DirectoryService({ db, config, audit });
   const directorySync = new DirectorySyncService({ db, audit, directory, sessions, logger });
@@ -435,6 +442,7 @@ export function buildContext(logger: FastifyBaseLogger, overrides: BuildContextO
     packageRows,
     vulnWorker,
     xrayLane,
+    cveRecords,
     maliciousFeed,
     maliciousMatch,
     malicious,

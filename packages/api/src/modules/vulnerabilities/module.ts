@@ -100,6 +100,14 @@ export const vulnerabilitiesModule: PlatformModule = {
       // idempotent upserts, and killing a scanner mid-batch only means the next start redoes it.
       stop: (ctx) => ctx.vulnWorker.stop(),
     },
+    {
+      name: "loads of the CVE records",
+      // Its half-read rows go; the records in use were not touched. Changed ones are worked off by the worker above.
+      reconcile: (ctx) => ctx.cveRecords.recover(),
+      // Loads nothing while its switch is off.
+      start: (ctx) => ctx.cveRecords.start(),
+      stop: (ctx) => ctx.cveRecords.stop(),
+    },
   ],
 
   /** One line per package to upgrade, one for the base image, and what has no fix apart. */

@@ -912,7 +912,7 @@ export function useFixSources() {
     queryFn: () => api.get<FixSourcesStatus>("/admin/vuln/fix-sources"),
     refetchInterval: (query) => {
       const d = query.state.data;
-      return d?.working ? 2_000 : d && d.packages.done < d.packages.total ? 15_000 : false;
+      return d?.working || d?.cve.loading ? 2_000 : d && d.packages.done < d.packages.total ? 15_000 : false;
     },
   });
 }

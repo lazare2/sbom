@@ -54,6 +54,7 @@ import {
   useVulnSuppressions,
 } from "../../lib/queries.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../../lib/format.ts";
+import { CveRecordsPart } from "./CveRecordsPart.tsx";
 import {
   Badge,
   Button,
@@ -154,6 +155,7 @@ function FixSourcesCard() {
         )}
         <FormError error={save.error} />
       </div>
+      <CveRecordsPart status={s} />
     </Card>
   );
 }

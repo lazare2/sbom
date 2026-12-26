@@ -4,7 +4,7 @@ Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
 ## Unreleased
 
-**Some recommended versions change after the upgrade, also with the new switch off.** Two reasons:
+**Some recommended versions change after the upgrade, also with the new switches off.** Two reasons:
 
 - **Analytics, the management report, their PDFs, a CVE's page and the KEV email name the same version as the project's own table.**
   Up to now Analytics listed every version some advisory named, and the management report looked only at the critical and high
@@ -23,7 +23,16 @@ on). Many findings say "no fix" although the advisory names a fixed version for 
 - The finding's details, the Excel and CycloneDX exports and the API say which package has the fix, and in which version.
 - Nothing is sent anywhere: the advisories come with OSV's database, which is needed for this.
 
-Corrected, also with the switch off:
+**The vendors' CVE records** (same card, a switch of its own, off until switched on). The vendor's own record can name a fixed version that
+the advisory leaves out. See [The vendors' CVE records](docs/scanning.md#the-vendors-cve-records).
+
+- Switching it on moves some findings from **Waiting** to **Needs a decision** as "Possible fix". Nothing is confirmed by it.
+- A version that a vendor's record calls affected is not recommended, so a few recommendations can change.
+- The records are downloaded every night or once a week (about 230 MB, from `codeload.github.com`, which a firewall may have to allow
+  for the path `/CVEProject/cvelistV5/`), or imported from a file. They take about 80 MB in the database. Nothing about your packages is sent.
+- It needs the OSV scanner. Switching it off brings the earlier answers back at once.
+
+Corrected, also with the switches off:
 
 - **A version from the description is no longer offered when the advisory gives it to another package only.** `org.lz4:lz4-java` was
   shown as fixed in 1.10.1, a version that exists only as `at.yawk.lz4:lz4-java`. The details say so now.

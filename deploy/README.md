@@ -392,7 +392,10 @@ everything else:
 | `mirror.gcr.io` | Trivy vulnerability database | the Trivy scanner is on (`TRIVY_DB_REPOSITORY` can name an internal mirror instead) |
 | `osv-vulnerabilities.storage.googleapis.com` | OSV vulnerability database | the OSV scanner is on |
 | `github.com`, `codeload.github.com` | malicious-package list (OpenSSF) | malicious-package checks are on |
+| `codeload.github.com` | the vendors' CVE records, about 230 MB each time (`CVE_RECORDS_URL` can name a copy in your network instead) | "Use the vendors' CVE records" is on |
 | `ghcr.io`, `pkg-containers.githubusercontent.com` | new versions of the platform | you [update from the registry](#updating-from-the-registry) instead of a bundle |
+
+A firewall that allows only certain paths must let `codeload.github.com/CVEProject/cvelistV5/` through for the CVE records.
 
 Your own systems, if you connect them: single sign-on (for Microsoft Entra ID,
 `login.microsoftonline.com` and `graph.microsoft.com`), the mail relay, JFrog Xray, and your

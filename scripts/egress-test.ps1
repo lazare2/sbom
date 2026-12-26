@@ -9,7 +9,7 @@
     in deploy\README.md and records every attempt, allowed or refused.
 
     Then it does everything that reaches the internet: switches on all three scanners
-    (Grype, Trivy, OSV) and the malicious-package list, updates every database, sends an
+    (Grype, Trivy, OSV) and the malicious-package list and the vendors' CVE records, updates every database, sends an
     SBOM with a known vulnerability and waits for the finding. It checks:
 
       - every update succeeded through the allowed addresses alone;
@@ -256,6 +256,15 @@ do {
 } while ((Get-Date) -lt $deadline -and ($null -eq $attempt -or $null -eq $attempt.finishedAt))
 if ($okOutcomes -notcontains $attempt.outcome) { $attempt = (Invoke-Api POST "/api/v1/admin/malicious/update" -TimeoutSec 1800).Json }
 Add-Result "malicious-package list update" ($okOutcomes -contains $attempt.outcome) "$($attempt.outcome): $($attempt.message)"
+
+Write-Step "Loading the vendors' CVE records"
+$null = Assert-Status (Invoke-Api PUT "/api/v1/admin/vuln/fix-sources" @{ cveRecords = $true }) 200 "use the vendors' CVE records"
+$deadline = (Get-Date).AddMinutes(30)
+do {
+    Start-Sleep -Seconds 10
+    $load = (Invoke-Api GET "/api/v1/admin/vuln/fix-sources").Json.cve
+} while ((Get-Date) -lt $deadline -and ($null -eq $load.last -or $load.loading))
+Add-Result "CVE records load" ($okOutcomes -contains $load.last.outcome) "$($load.last.outcome): $($load.last.published) published records. $($load.last.message)"
 
 # --- 3. the databases work -------------------------------------------------------------
 Write-Step "Waiting for the Log4Shell finding"

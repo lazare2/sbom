@@ -31,7 +31,7 @@ import {
 } from "@sbom/shared";
 import { mavenGroup, parseDistro, parsePurl, sourcePackage } from "../../services/scanner/trivy-output.js";
 import { compareVersions } from "../../services/scanner/versions.js";
-import { describeTarget, hasFix, isMajorFix, nearestTarget, newerFixes } from "./fix-target.js";
+import { describeTarget, goneIn, hasFix, isMajorFix, nearestTarget, newerFixes } from "./fix-target.js";
 
 /**
  * A build's findings as rows of one package and one next step.
@@ -175,11 +175,11 @@ function nearestOf(g: PackageGroup): string | null {
 }
 
 /**
- * The open findings no version of the package is known to fix. They stay when the package is upgraded,
- * unless the scanners were asked about that version (`left`: what they still report) and no longer name them.
+ * The open findings no version of the package is known to fix. They stay when it is upgraded to `version`,
+ * unless that is known not to have them (`goneIn`; `left`: what the scanners still report there).
  */
-export function stayingOpen(g: PackageGroup, left: ReadonlySet<string> | null = null): RowFinding[] {
-  return g.findings.filter((f) => !f.accepted && !(g.place === "os" ? f.fixState === "fixed" : hasFix(f, g.version)) && (left === null || left.has(f.vulnerabilityId)));
+export function stayingOpen(g: PackageGroup, version: string, left: ReadonlySet<string> | null = null): RowFinding[] {
+  return g.findings.filter((f) => !f.accepted && !(g.place === "os" ? f.fixState === "fixed" : hasFix(f, g.version)) && !goneIn(f, version, left));
 }
 
 /**
@@ -224,7 +224,7 @@ export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<
     // What the image brings is not chosen line by line, so "major upgrade" says nothing there.
     const chosen = g.place === "app" || g.place === "program";
     const named: FixTarget = chosen ? describeTarget(openOf(g), g.version, version) : { ...NO_TARGET, version };
-    const open = named.version === null ? [] : stayingOpen(g, left.get(g.key));
+    const open = named.version === null ? [] : stayingOpen(g, named.version, left.get(g.key));
     for (const f of open) openBy.set(f.componentId, (openBy.get(f.componentId) ?? 0) + 1);
     const staysOpen = open.length;
     const target: FixTarget = staysOpen > 0 ? { ...named, staysOpen } : named;

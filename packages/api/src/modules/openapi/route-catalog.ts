@@ -52,7 +52,7 @@ import {
   verifySmtpSchema,
   xrayConnectionInputSchema,
   setXrayParallelSchema,
-  fixSourceSettingsSchema,
+  updateFixSourcesSchema,
   setXrayRoundSchema,
 } from "@sbom/shared";
 import type { ZodTypeAny } from "zod";
@@ -1344,7 +1344,19 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     summary: "Switch the sources of fixes on or off. The stored findings are worked out again in the background.",
     tag: "Admin: scanning",
     auth: "admin",
-    body: fixSourceSettingsSchema,
+    body: updateFixSourcesSchema,
+    notes: "Only what is sent changes.",
+  },
+  "POST /api/v1/admin/vuln/cve-records/load": {
+    summary: "Load the vendors' CVE records now. Answers at once; the state is in GET /admin/vuln/fix-sources.",
+    tag: "Admin: scanning",
+    auth: "admin",
+  },
+  "POST /api/v1/admin/vuln/cve-records/import": {
+    summary: "Load the vendors' CVE records from an uploaded archive, for a server without internet.",
+    tag: "Admin: scanning",
+    auth: "admin",
+    notes: "multipart/form-data with one file part, `archive`: the .tar.gz of the CVE List.",
   },
   "GET /api/v1/admin/vuln/provider": {
     summary: "Which scanner is active, and how to reach it. Never the token.",

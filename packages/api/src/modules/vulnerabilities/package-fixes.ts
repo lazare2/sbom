@@ -80,7 +80,7 @@ export async function fixesForAll<K>(
     const open = groups.map((g) => ({ ...g, nearest: walked.get(g.key)?.version ?? g.nearest }));
     const named = open.filter((g) => g.findings.some((f) => fixable.has(f.componentId)));
     const fix = fixOf(named, steps);
-    const left = open.flatMap((g) => (g.nearest === null ? g.findings : stayingOpen(g, walked.get(g.key)?.left)));
+    const left = open.flatMap((g) => (g.nearest === null ? g.findings : stayingOpen(g, g.nearest, walked.get(g.key)?.left)));
     return [key, {
       ...fix,
       staysOpen: fix.versions.length === 0 ? 0 : new Set(left.map((f) => f.vulnerabilityId)).size,

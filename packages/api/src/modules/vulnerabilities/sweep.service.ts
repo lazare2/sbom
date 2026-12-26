@@ -1,4 +1,4 @@
-import { decisionValues, fixColumns, FIXES_MARK, readFixSources, textArray, workOutPage } from "./fix-answers.js";
+import { changedRecords, decisionValues, fixColumns, FIXES_MARK, readFixSources, textArray, workOutPage } from "./fix-answers.js";
 import { sql } from "drizzle-orm";
 import { vulnScanners, type FindingSourceDetail } from "@sbom/shared";
 import type { Config } from "../../config.js";
@@ -1090,7 +1090,7 @@ export class SweepService {
 
   /**
    * Works the stored fixes out again after a switch or the list of malicious packages changed, when
-   * the settings ask for it (`askForFixes`). In small batches, each in the turn that scans store
+   * the settings ask for it (`askForFixes`), and those about CVE records that a load changed. In small batches, each in the turn that scans store
    * their answers in, so neither can put back what the other just replaced.
    */
   async workOutFixes(): Promise<number> {
@@ -1100,16 +1100,19 @@ export class SweepService {
     try {
       for (;;) {
         const asked = rowsOf(await this.deps.db.execute<Row<{ value: string }>>(sql`SELECT value::text AS value FROM setting WHERE key = ${FIXES_MARK}`))[0];
-        if (!asked) break;
+        // Read first: a load that ends meanwhile gives its records a higher number, and they stay.
+        const load = await changedRecords(this.deps.db);
+        if (!asked && load === null) break;
         let after: Parameters<typeof workOutPage>[2] = null;
         do {
           const from = after;
-          const page: Awaited<ReturnType<typeof workOutPage>> = await this.exclusively(() => workOutPage(this.deps.db, this.deps.settings, from));
+          const page: Awaited<ReturnType<typeof workOutPage>> = await this.exclusively(() => workOutPage(this.deps.db, this.deps.settings, from, !asked));
           changed += page.changed;
           after = page.next;
         } while (after !== null);
         // Asked again meanwhile: another round.
-        await this.deps.db.execute(sql`DELETE FROM setting WHERE key = ${FIXES_MARK} AND value = ${asked.value}::jsonb`);
+        if (asked) await this.deps.db.execute(sql`DELETE FROM setting WHERE key = ${FIXES_MARK} AND value = ${asked.value}::jsonb`);
+        if (load !== null) await this.deps.db.execute(sql`DELETE FROM cve_record_change WHERE load_id <= ${load}::bigint`);
       }
     } finally {
       this.workingOut = false;

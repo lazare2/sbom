@@ -193,8 +193,12 @@ describe("the version", () => {
     expect(row.step.text).toBe("To 1.8.1 or later. 7 more have no fix in this package and stay open.");
     // Asked about 1.8.1, the scanners still report five of them.
     const [group] = groupPackages(eight, null, TODAY);
-    const asked = buildRows([group!], new Map([[group!.key, "1.8.1"]]), "all", new Map([[group!.key, new Set([4, 5, 6, 7, 8].map((i) => `CVE-2099-${i}`))]]));
-    expect(upgrade(asked).target.staysOpen).toBe(5);
+    const ask = (g: typeof group) => upgrade(buildRows([g!], new Map([[g!.key, "1.8.1"]]), "all", new Map([[g!.key, new Set([4, 5, 6, 7, 8].map((i) => `CVE-2099-${i}`))]]))).target.staysOpen;
+    // Not reporting a finding is no proof: it is gone when 1.8.1 is known to be outside its ranges too.
+    expect(ask(group)).toBe(7);
+    const until = (fixed: string) => ({ own: [{ from: null, last: "1.8.0" }], owner: [{ from: null, fixed }] });
+    const known = (id: string) => (id === "CVE-2099-2" ? until("1.8.1") : id === "CVE-2099-3" ? until("1.8.2") : null);
+    expect(ask({ ...group!, findings: group!.findings.map((x) => ({ ...x, fixRanges: known(x.vulnerabilityId) })) })).toBe(6);
     // An accepted risk is not open, and nothing is said when nothing is left.
     expect(upgrade(rowsOf(eight.map((x, i) => ({ ...x, accepted: i > 1 })))).target.staysOpen).toBe(1);
     expect(upgrade(rowsOf(eight.slice(0, 1))).target).not.toHaveProperty("staysOpen");

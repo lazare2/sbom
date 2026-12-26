@@ -14,7 +14,7 @@ export const fixAnswers = [
   "description",
   /** Only a renamed or moved package has the fix. */
   "other-package",
-  /** Named for a sister package, not proven for this one. */
+  /** Named for a sister package or by the vendor's CVE record, not proven for this one. */
   "possible",
 ] as const;
 export type FixAnswer = (typeof fixAnswers)[number];
@@ -50,11 +50,15 @@ export interface FixDetails {
   more?: number;
   /** A version the description names that the advisory gives to other packages only: never offered. */
   described?: { version: string; packages: string[] };
+  /** What the vendor's own CVE record names for the installed release line. */
+  record?: { cve: string; versions: string[]; at: string | null };
 }
 
 /** One affected stretch: from (null: the first version) up to `fixed`, not included, or `last`, included. */
 export interface AffectedRange {
   from: string | null;
+  /** `from` itself is not affected, only what comes after it. */
+  above?: true;
   fixed?: string;
   last?: string;
 }
@@ -71,6 +75,8 @@ export interface FixRanges {
   own: AffectedRange[];
   /** Of the same owner's packages in the advisory. */
   owner: AffectedRange[];
+  /** Of the vendor's CVE record, when it is about this package. */
+  record?: AffectedRange[];
 }
 
 const listed = (items: readonly string[], word = "and") =>
@@ -78,6 +84,8 @@ const listed = (items: readonly string[], word = "and") =>
 
 /** "spring-boot-security 4.0.10 and 4.1.3" */
 const withVersions = (p: FixedElsewhere) => `${p.name} ${listed(p.versions)}`;
+
+const DAY = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 /** The answer in plain sentences. Empty when there is nothing to say beyond the version. */
 export function describeFixDetails(answer: FixAnswer | null | undefined, d: FixDetails | null | undefined): string[] {
@@ -99,6 +107,11 @@ export function describeFixDetails(answer: FixAnswer | null | undefined, d: FixD
   } else if (others.length > 0) {
     const more = d.more ? ` and ${d.more} more ${d.more === 1 ? "package" : "packages"}` : "";
     out.push(`The advisory gives a fix only to other packages: ${others.map(withVersions).join(", ")}${more}.`);
+  }
+  if (d.record) {
+    const at = d.record.at === null ? null : new Date(d.record.at);
+    const alone = answer === "possible" && owner.length === 0 ? " Not confirmed for this package." : "";
+    out.push(`The vendor's CVE record names ${listed(d.record.versions)}${at && !Number.isNaN(at.getTime()) ? ` (record of ${DAY.format(at)})` : ""}.${alone}`);
   }
   if (d.described) out.push(`The description names ${d.described.version}. The advisory gives it to ${listed(d.described.packages)}.`);
   return out;

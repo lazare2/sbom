@@ -82,7 +82,7 @@ const again = () => lab.db.execute(sql`UPDATE component SET vuln_db_built_at = N
 /** The pages, reports and exports that show findings, without the moment they were made. */
 async function everywhere(b: Build): Promise<Record<string, unknown>> {
   const timeless = (v: unknown): unknown => Array.isArray(v) ? v.map(timeless) : v && typeof v === "object"
-    ? Object.fromEntries(Object.entries(v).filter(([k]) => !/generatedAt|computedAt|timestamp|serialNumber|checkedAt|asOf|periodStart|previousVisitAt/i.test(k)).map(([k, x]) => [k, timeless(x)])) : v;
+    ? Object.fromEntries(Object.entries(v).filter(([k]) => !/generatedAt|computedAt|dbAgeHours|timestamp|serialNumber|checkedAt|asOf|periodStart|previousVisitAt/i.test(k)).map(([k, x]) => [k, timeless(x)])) : v;
   const addresses: Record<string, string> = {
     findings: `${at(b)}?scope=all`, table: `${at(b)}/by-package?scope=all`, recommendations: `${at(b)}/recommendations?scope=all&verify=false`,
     advisory: `/vulnerabilities/CVE-2099-1?environment=${b.environmentId}`, advisories: `/vulnerabilities?environment=${b.environmentId}`, dashboard: `/dashboard/vulnerabilities?environment=${b.environmentId}`,
@@ -324,7 +324,7 @@ describe.skipIf(!SERVER)("every place that recommends a version", () => {
     };
   }
   /** How many findings each place says the version leaves. */
-  async function open(b: Build, name: string) {
+  async function open(b: Build, name: string, installed = "1.8.0") {
     const env = b.environmentId;
     await night();
     const own = (items: any[]) => items.find((i) => i.name === name || i.name.endsWith(`:${name}`));
@@ -340,7 +340,7 @@ describe.skipIf(!SERVER)("every place that recommends a version", () => {
       recommendations: own((await lab.get(`${at(b)}/recommendations?scope=all&verify=false`)).recommendations).targets[0].staysOpen,
       checkedRecommendations: own((await lab.get(`${at(b)}/recommendations?scope=all&verify=true`)).recommendations).targets[0].staysOpen,
       page: pkg.staysOpen,
-      safeToAdd: (await lab.get(`/packages/check?${query}&version=1.8.0`)).recommendedLeavesOpen,
+      safeToAdd: (await lab.get(`/packages/check?${query}&version=${installed}`)).recommendedLeavesOpen,
       advisory: own((await lab.get(`/vulnerabilities/CVE-2099-1?environment=${env}`)).projects[0].packages).staysOpen,
       dashboard: own((await lab.get(`/dashboard/vulnerabilities?environment=${env}`)).vulnerabilities.topVulnerablePackages).staysOpen,
       analytics: own((await lab.get(`/analytics/report?environment=${env}`)).attention.packages).staysOpen,
@@ -350,14 +350,36 @@ describe.skipIf(!SERVER)("every place that recommends a version", () => {
   }
   const EIGHT: Said[] = [{ id: "CVE-2099-1", state: "fixed", versions: ["1.8.1"], severity: "critical", kev: true }, ...[2, 3, 4, 5, 6, 7, 8].map((i): Said => ({ id: `CVE-2099-${i}`, severity: "high" }))];
 
-  it.each([[7, "the scanners still report all"], [5, "the scanners no longer report two"]])("says that %i stay open, when %s in the new version", async (left) => {
-    lab.answers = (p) => (!p.name.endsWith(`lib${left}`) ? [] : (p.version === "1.8.0" ? EIGHT : EIGHT.slice(8 - left)).map((s) => answer(s, p.version, p.purl)));
-    // A name of its own: a finished check is not repeated for the same package at once.
-    const b = await lab.buildPackages("example-shop", [maven(`lib${left}`, "1.8.0")]);
-    // The check of 1.8.1 runs behind the first answer.
+  /** The check of a version runs behind the first answer. */
+  const checked = async (b: Build) => {
     for (let i = 0; i < 100 && (await lab.get(`${at(b)}/by-package?scope=all&pageSize=200`)).report.checking; i++) await new Promise((r) => setTimeout(r, 50));
-    const said = await open(b, `lib${left}`);
+  };
+  it.each([
+    [7, 7, false, "the scanners still report all"],
+    [7, 5, false, "the scanners no longer report two, and nothing says why"],
+    [5, 5, true, "the scanners no longer report two, and it is outside their ranges"],
+  ])("says that %i stay open, with %i reported and known ranges %s: %4$s", async (left, reported, known) => {
+    const name = `lib${left}${reported}`;
+    const outside = (id: string) => ({ advisories: [advisory(id, { [`org.acme:${name}`]: ["..1.8.0"], "org.acme:sister": ["..<1.8.1"] })] });
+    const said8 = EIGHT.map((s, i) => (known && (i === 1 || i === 2) ? { ...s, ...outside(s.id) } : s));
+    lab.answers = (p) => (!p.name.endsWith(name) ? [] : (p.version === "1.8.0" ? said8 : EIGHT.slice(8 - reported)).map((s) => answer(s, p.version, p.purl)));
+    // A name of its own: a finished check is not repeated for the same package at once.
+    const b = await lab.buildPackages("example-shop", [maven(name, "1.8.0")]);
+    await checked(b);
+    const said = await open(b, name);
     expect(said).toEqual(Object.fromEntries(Object.keys(said).map((k) => [k, k === "popup" || k === "plan" ? String(left) : left])));
+  });
+
+  it.each([["3.5.17", 1], ["4.0.5", 1], ["4.0.10", 0]])("%s leaves %i open: no scanner reports it there, and that proves nothing", async (version, left) => {
+    const name = `boot${version.replace(/\D/g, "")}`;
+    const example = advisory("CVE-2099-4", { [`org.acme:${name}`]: ["..2.7.18", "3.5.0..3.5.16"], "org.acme:boot-security": ["4.0.0..<4.0.10", "4.1.0..<4.1.3"] });
+    lab.answers = (p) => (!p.name.endsWith(name) || p.version !== "3.5.14" ? [] : [
+      { id: "CVE-2099-1", state: "fixed", versions: [version], severity: "critical", kev: true } satisfies Said, { id: "CVE-2099-4", severity: "critical", advisories: [example] } satisfies Said,
+    ].map((s) => answer(s, p.version, p.purl)));
+    const b = await lab.buildPackages("example-shop", [maven(name, "3.5.14")]);
+    await checked(b);
+    const said = await open(b, name, "3.5.14");
+    expect(Object.fromEntries(Object.entries(said).map(([k, v]) => [k, Number(v ?? 0)]))).toEqual(Object.fromEntries(Object.keys(said).map((k) => [k, left])));
   });
 
   it("names the version the scanner's check ended at everywhere, not one that is affected itself", async () => {

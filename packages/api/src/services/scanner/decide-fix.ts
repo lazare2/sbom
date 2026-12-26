@@ -1,11 +1,12 @@
 import type { AffectedRange, FixAnswer, FixDetails, FixedElsewhere, FixRanges, FixRelation, FixState } from "@sbom/shared";
 import { osvPackage, packageNameKey, type AdvisoryRecord, type PackageName } from "./advisories.js";
+import { rangesFor, type CveRecord } from "./cve-records.js";
 import { compareVersions, upgradeFixes } from "./versions.js";
 
 /**
  * Which fix a finding gets, and where it comes from.
  *
- * Pure: what the scanners said, the advisory, and later the vendor's CVE record and the published
+ * Pure: what the scanners said, the advisory, the vendor's CVE record, and later the published
  * versions go in; the answer comes out. A version that is too low is the worst mistake, because it
  * looks fixed and is not. In doubt this gives the weaker answer.
  *
@@ -30,13 +31,13 @@ export interface FixSources {
   otherPackages: boolean;
   /** Keys (`packageNameKey`) of packages on the malicious list: never suggested. */
   malicious: ReadonlySet<string>;
-  /** Fixed versions the vendor's CVE record names, when the record is about this package. */
-  cveRecord: NotChecked | { fixed: readonly string[] };
+  /** The vendors' CVE records by CVE, while their switch is on. One that is missing says nothing. */
+  records: NotChecked | ReadonlyMap<string, CveRecord>;
   /** Whether this package itself is published in a version. */
   published: NotChecked | ((version: string) => boolean);
 }
 
-export const NO_SOURCES: FixSources = { otherPackages: false, malicious: new Set(), cveRecord: "not-checked", published: "not-checked" };
+export const NO_SOURCES: FixSources = { otherPackages: false, malicious: new Set(), records: "not-checked", published: "not-checked" };
 
 export interface FixDecision {
   answer: FixAnswer | null;
@@ -63,7 +64,7 @@ const aboutSame = (a: string, b: string) => same(plainVersion(a), plainVersion(b
 export const releaseLine = (version: string): string => (version.replace(/^\d+:/, "").match(/\d+/g) ?? []).slice(0, 2).map(Number).concat(0).slice(0, 2).join(".");
 
 export function isInside(version: string, r: AffectedRange): boolean {
-  if (r.from !== null && compareVersions(version, r.from) < 0) return false;
+  if (r.from !== null && compareVersions(version, r.from) < (r.above ? 1 : 0)) return false;
   if (r.fixed !== undefined) return compareVersions(version, r.fixed) < 0;
   return r.last === undefined || compareVersions(version, r.last) <= 0;
 }
@@ -134,11 +135,25 @@ export function decideFix(input: FixInput, sources: FixSources): FixDecision {
     }
   }
   const sisters = [...others.values()].filter((o) => o.relation === "same-owner");
+  /** A version the advisory gives, but only to packages of other owners or under another name. */
+  const givenAway = (v: string) => {
+    const to = ownFixed.some((f) => aboutSame(f, v)) ? [] : [...others.values()].filter((o) => o.fixed.some((f) => aboutSame(f, v)));
+    return to.length > 0 && to.every((o) => o.relation !== "same-owner");
+  };
+
+  // ---- the vendor's record, when the advisory is about exactly one CVE and the record about this package
+  const cves = [...new Set(about.flatMap((a) => a.cves))];
+  const record = sources.records === "not-checked" || cves.length !== 1 ? undefined : sources.records.get(cves[0]!);
+  const recordRanges = record ? rangesFor(record, own, [...others.values()].flatMap((o) => o.fixed)) : null;
+  const recordFixed = (recordRanges ?? []).flatMap((r) => r.fixed ?? []).filter((v) => !givenAway(v));
+
+  /** What a version has to be outside of. Kept for findings without a fix too: a new version may not hold one. */
+  const allRanges = (): FixRanges => ({ own: ownRanges, owner: sisters.flatMap((o) => o.ranges), ...(recordRanges ? { record: recordRanges } : {}) });
 
   /** The final answer is a version: with every other version that is named, and what it must be outside of. */
   const fixed = (answer: FixAnswer, versions: readonly string[], details: FixDetails | null = null): FixDecision => {
-    const ranges = ownRanges.length > 0 && ownFixed.length === 0 ? { own: ownRanges, owner: sisters.flatMap((o) => o.ranges) } : null;
-    const all = upgradeFixes([...versions, ...ownFixed, ...(ranges ? sisters.flatMap((o) => o.fixed) : [])], installed);
+    const ranges = ownRanges.length > 0 && ownFixed.length === 0 ? allRanges() : null;
+    const all = upgradeFixes([...versions, ...ownFixed, ...(ranges ? [...sisters.flatMap((o) => o.fixed), ...recordFixed] : [])], installed);
     return { answer, state: "fixed", versions: [...versions], boundaries: all.length > versions.length ? all : null, ranges, details };
   };
 
@@ -147,6 +162,11 @@ export function decideFix(input: FixInput, sources: FixSources): FixDecision {
   // ---- a version for another package of the same advisory
   const newer = (v: string) => !isPreRelease(v) && compareVersions(v, installed!) > 0;
   const usable = (v: string) => newer(v) && !ownRanges.some((r) => isInside(v, r));
+  /** Alone, the record gives the version its own range of the installed one ends at, for this range only. */
+  const inRecord = (v: string) => (recordRanges ?? []).some((r) => isInside(v, r));
+  const byRecord = installed === null || !about.every((a) => a.complete) ? [] : upgradeFixes(
+    (recordRanges ?? []).filter((r) => isInside(installed, r)).flatMap((r) => r.fixed ?? []).filter((v) => !givenAway(v) && usable(v) && !inRecord(v)), installed,
+  ).slice(0, MAX_VERSIONS);
   /*
     "Every version of this package is affected" is how an advisory describes one that has moved. It says
     nothing about the versions of another package. For a package of the same owner, whose versions are
@@ -169,19 +189,21 @@ export function decideFix(input: FixInput, sources: FixSources): FixDecision {
   const relation = PREFERENCE.find((r) => elsewhere.some((o) => o.relation === r));
   const closest = elsewhere.filter((o) => o.relation === relation).sort((a, b) => a.name.localeCompare(b.name));
   const packages: FixDetails = {
-    packages: closest.slice(0, MAX_PACKAGES),
+    ...(closest.length > 0 ? { packages: closest.slice(0, MAX_PACKAGES) } : {}),
+    ...(byRecord.length > 0 ? { record: { cve: record!.id, versions: byRecord, at: record!.updatedAt ?? record!.publishedAt } } : {}),
     ...(closest.length > MAX_PACKAGES ? { more: closest.length - MAX_PACKAGES } : {}),
   };
 
   // ---- proven for this package: the only version of its release line, published, and named by the vendor
-  const { cveRecord, published } = sources;
-  if (relation === "same-owner" && cveRecord !== "not-checked" && published !== "not-checked") {
+  const { published } = sources;
+  if (relation === "same-owner" && recordFixed.length > 0 && published !== "not-checked") {
     const named = [...ownFixed, ...[...others.values()].flatMap((o) => o.fixed)];
     const proven = [...new Set(closest.flatMap((o) => o.versions))].filter(
       (v) =>
         !named.some((w) => !same(v, w) && releaseLine(v) === releaseLine(w)) &&
         published(v) &&
-        cveRecord.fixed.some((w) => same(v, w)),
+        recordFixed.some((w) => same(v, w)) &&
+        !inRecord(v),
     );
     if (proven.length > 0) return fixed("confirmed", upgradeFixes(proven, installed), packages);
   }
@@ -195,9 +217,9 @@ export function decideFix(input: FixInput, sources: FixSources): FixDecision {
   const described = input.described === null ? undefined : { version: input.described, packages: given.map((o) => o.name).slice(0, MAX_PACKAGES) };
   const none = (answer: FixAnswer | null, more: FixDetails = {}): FixDecision => {
     const details: FixDetails = { ...more, ...(described ? { described } : {}) };
-    return { ...plain(answer, []), details: Object.keys(details).length > 0 ? details : null };
+    const ranges = ownRanges.length > 0 && about.every((a) => a.complete) ? allRanges() : null;
+    return { ...plain(answer, []), ranges, details: Object.keys(details).length > 0 ? details : null };
   };
-  if (relation === undefined) return none(null);
   if (relation === "module-path" || relation === "renamed") return none("other-package", packages);
-  return none(relation === "same-owner" ? "possible" : null, packages);
+  return none(relation === "same-owner" || byRecord.length > 0 ? "possible" : null, packages);
 }

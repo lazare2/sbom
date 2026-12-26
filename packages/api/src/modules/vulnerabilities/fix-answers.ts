@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { osPackageEcosystems, type FixState } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { ADVISORY_RULE, byName, packageNameKey, type AdvisoryRecord, type AdvisoryStore } from "../../services/scanner/advisories.js";
+import type { CveProduct, CveRecord } from "../../services/scanner/cve-records.js";
 import { decideFix, NO_SOURCES, type FixDecision, type FixInput, type FixSources } from "../../services/scanner/decide-fix.js";
 import { normalizeEcosystem, normalizePackageName } from "../malicious/matching.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
@@ -80,10 +81,13 @@ export function advisoryStore(db: Database): AdvisoryStore {
 
 /** What the fixes are decided with now. Read in the same turn the answers are stored in. */
 export async function readFixSources(db: Database, settings: SettingsService, advisories: Iterable<AdvisoryRecord>): Promise<FixSources> {
-  const { otherPackages } = await settings.fixSources();
-  if (!otherPackages) return NO_SOURCES;
+  const { otherPackages, cveRecords } = await settings.fixSources();
+  if (!otherPackages && !cveRecords) return NO_SOURCES;
+  const known = [...advisories];
+  const records = cveRecords ? await readCveRecords(db, known.flatMap((a) => a.cves)) : NO_SOURCES.records;
+  if (!otherPackages) return { ...NO_SOURCES, records };
   const names = new Map<string, { key: string; ecosystem: string; name: string }>();
-  for (const a of advisories) {
+  for (const a of known) {
     for (const p of a.affected) {
       const ecosystem = normalizeEcosystem(p.ecosystem);
       if (ecosystem !== null) names.set(packageNameKey(p), { key: packageNameKey(p), ecosystem, name: normalizePackageName(ecosystem, p.name) });
@@ -99,7 +103,23 @@ export async function readFixSources(db: Database, settings: SettingsService, ad
     `);
     for (const r of rowsOf(rows)) malicious.add(r.key);
   }
-  return { ...NO_SOURCES, otherPackages, malicious };
+  return { ...NO_SOURCES, otherPackages, malicious, records };
+}
+
+/** The records in use. A load replaces them all in one transaction (`cve-records/cve-record.service.ts`). */
+async function readCveRecords(db: Database, cves: readonly string[]): Promise<Map<string, CveRecord>> {
+  const found = new Map<string, CveRecord>();
+  const wanted = [...new Set(cves)];
+  for (let i = 0; i < wanted.length; i += READ_CHUNK) {
+    const rows = await db.execute<Row<{ cve_id: string; published_at: Date | string | null; updated_at: Date | string | null; issuer: string | null; products: CveProduct[] | string }>>(sql`
+      SELECT cve_id, published_at, updated_at, issuer, products FROM cve_record WHERE cve_id = ANY(${sql.param(wanted.slice(i, i + READ_CHUNK))}::text[])
+    `);
+    for (const r of rowsOf(rows)) {
+      const products = typeof r.products === "string" ? (JSON.parse(r.products) as CveProduct[]) : r.products;
+      found.set(r.cve_id, { id: r.cve_id, publishedAt: iso(r.published_at), updatedAt: iso(r.updated_at), issuer: r.issuer, products });
+    }
+  }
+  return found;
 }
 
 /** The columns of a finding's fix, as they are stored. */
@@ -130,23 +150,29 @@ const json = (v: unknown) => sql`${v === null ? null : JSON.stringify(v)}::jsonb
 export const decisionValues = (d: FixColumns["decision"]) => [sql`${d.answer}`, json(d.details), list(d.boundaries), json(d.ranges)];
 export const textArray = list;
 
-/** One page of findings no scanner names a fix for, after `after`. The next `after`, or null at the end. */
+/**
+ * One page of findings, after `after`. The next `after`, or null at the end. Findings with a scanner's
+ * fix are among them: their version stays, but what it is measured against can change.
+ */
 export async function workOutPage(
   db: Database,
   settings: SettingsService,
   after: { component: number; advisory: string } | null,
+  /** Only findings about CVE records that a load changed. */
+  onlyChangedRecords = false,
 ): Promise<{ next: { component: number; advisory: string } | null; changed: number }> {
   const rows = rowsOf(
     await db.execute<Row<{
       component_id: number | string; vulnerability_id: string; version: string | null; purl: string | null;
-      base_fix_state: FixState; text_fix_version: string | null; advisory_ids: string[] | null;
+      base_fix_state: FixState; base_fix_versions: string[] | null; text_fix_version: string | null; advisory_ids: string[] | null;
       fix_state: FixState; fix_versions: string[]; fix_answer: string | null; fix_details: unknown; fix_boundaries: string[] | null; fix_ranges: unknown;
     }>>(sql`
-      SELECT cv.component_id, cv.vulnerability_id, c.version, c.purl, cv.base_fix_state, cv.text_fix_version, cv.advisory_ids,
+      SELECT cv.component_id, cv.vulnerability_id, c.version, c.purl, cv.base_fix_state, cv.base_fix_versions, cv.text_fix_version, cv.advisory_ids,
              cv.fix_state, cv.fix_versions, cv.fix_answer, cv.fix_details, cv.fix_boundaries, cv.fix_ranges
       FROM component_vulnerability cv JOIN component c ON c.id = cv.component_id
-      WHERE cv.base_fix_state IS NOT NULL AND cv.base_fix_state <> 'wont-fix' AND cardinality(cv.base_fix_versions) = 0
+      WHERE cv.base_fix_state IS NOT NULL AND cv.base_fix_state <> 'wont-fix'
         AND cardinality(cv.advisory_ids) > 0
+        ${onlyChangedRecords ? sql`AND EXISTS (SELECT 1 FROM advisory_affected a, unnest(a.cves) AS x(cve) JOIN cve_record_change ch ON ch.cve_id = x.cve WHERE a.id = ANY(cv.advisory_ids))` : sql``}
         ${after ? sql`AND (cv.component_id, cv.vulnerability_id) > (${after.component}::bigint, ${after.advisory}::text)` : sql``}
       ORDER BY cv.component_id, cv.vulnerability_id
       LIMIT ${PAGE}
@@ -174,7 +200,7 @@ export async function workOutPage(
     Array.isArray(v) ? v.map(canonical) : v && typeof v === "object" ? Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canonical(x)]) : v;
   const changed = rows.flatMap((r) => {
     const advisories = (r.advisory_ids ?? []).flatMap((id) => kept.get(id) ?? []);
-    const d = decideFix({ base: { state: r.base_fix_state, versions: [] }, described: r.text_fix_version, installed: r.version, purl: r.purl, advisories }, sources);
+    const d = decideFix({ base: { state: r.base_fix_state, versions: r.base_fix_versions ?? [] }, described: r.text_fix_version, installed: r.version, purl: r.purl, advisories }, sources);
     const before = [r.fix_state, r.fix_versions, r.fix_answer, parse(r.fix_details), r.fix_boundaries, parse(r.fix_ranges)];
     const now = [d.state, d.versions, d.answer, d.details, d.boundaries, d.ranges];
     return JSON.stringify(canonical(before)) === JSON.stringify(canonical(now)) ? [] : [{ r, d }];
@@ -203,6 +229,12 @@ export async function askForFixes(db: Pick<Database, "execute">): Promise<void> 
 
 export async function fixesWaiting(db: Database): Promise<boolean> {
   return rowsOf(await db.execute<Row<{ key: string }>>(sql`SELECT key FROM setting WHERE key = ${FIXES_MARK}`)).length > 0;
+}
+
+/** The newest load whose changed records were not worked off yet. */
+export async function changedRecords(db: Database): Promise<number | null> {
+  const load = rowsOf(await db.execute<Row<{ id: number | string | null }>>(sql`SELECT max(load_id) AS id FROM cve_record_change`))[0]?.id;
+  return load === null || load === undefined ? null : Number(load);
 }
 
 /** How many application packages OSV has answered for since its advisories are kept. */

@@ -173,6 +173,13 @@ versions that are not public. Grype's own use of NVD data stays as it is.
 - **Only malicious or not for build packages.** Their vulnerabilities do not reach the product, and there would be thousands.
 - **Nothing is cloned and only two kinds of files are downloaded**, so `read_api` is enough and no other secret passes through.
 
+## CVE records
+
+- **A table for the load, then one transaction**, instead of a load number on every row: readers need no rule, and no second copy
+  of the records stays behind.
+- **A record alone is never a confirmed fix.** `lessThan` is the first version outside the range, not a promise that it was released.
+- **A minimum for the first load.** Half an archive looks like a whole one when there is nothing to compare it with.
+
 ## Automatic emails
 
 **One message per recipient.** Each is built from what that recipient may see at the moment it is sent,

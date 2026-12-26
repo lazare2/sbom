@@ -343,7 +343,7 @@ export function describeStep(c: StepContext): NextStep {
       if (isUndecidedFix(c.fixAnswer)) {
         return say(
           "Limit access or replace it",
-          `KEV, and no fix is confirmed. ${elsewhere ?? "The advisory names a fix for another package: open the vulnerability."} Until that is clear, limit access, replace it${removeTool ? `, ${removeTool}` : ""}, or accept the risk.`,
+          `KEV, and no fix is confirmed. ${elsewhere ?? "What is known about a fix is not confirmed for this package: open the vulnerability."} Until that is clear, limit access, replace it${removeTool ? `, ${removeTool}` : ""}, or accept the risk.`,
           FIX_ANSWER_LABELS[c.fixAnswer],
         );
       }
@@ -377,7 +377,7 @@ export function describeStep(c: StepContext): NextStep {
     case "other-package":
       return say("Check the other package", `${elsewhere ?? "The advisories name other packages as fixed. Open a vulnerability to see them, and check who publishes them before you switch."}`, FIX_ANSWER_LABELS["other-package"]);
     case "possible-fix":
-      return say("Check the possible fix", elsewhere ?? "The advisories are fixed in other packages of the same owner. Not confirmed for this package. Open a vulnerability to see the versions.", FIX_ANSWER_LABELS.possible);
+      return say("Check the possible fix", elsewhere ?? "Fixed versions are named, but not confirmed for this package. Open a vulnerability to see them.", FIX_ANSWER_LABELS.possible);
     case "wait":
       if (c.place === "os") return say(`Wait for ${by}`, "Rebuild when a fix is released.", `No fix from ${by} yet`);
       return say(

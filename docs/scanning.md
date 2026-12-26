@@ -846,22 +846,27 @@ Version ordering is a cross-ecosystem heuristic (numeric runs, pre-release words
 `~` and epochs); the scanner check is what catches its mistakes. These are
 recommendations about vulnerabilities, not about compatibility.
 
+### Fixes from other sources
+
+**Admin → Vulnerability Scanning → Fixes From Other Sources** has two switches, both off after an upgrade: fixes the same
+advisory names for other packages, and the vendors' own CVE records.
+
 ### Fixes named for other packages
 
 One advisory often names several packages. The scanners read only the installed one, so "no fix" can stand beside a
-fixed version of a sister package. **Admin → Vulnerability Scanning → Fixes From Other Sources** switches on what
-the same advisory says about the others. It is off after an upgrade and sends nothing anywhere: OSV's local database has it all.
+fixed version of a sister package. This switch uses what the same advisory says about the others. It sends nothing anywhere: OSV's
+local database has it all.
 
 | Answer | When | Group |
 |---|---|---|
 | Named by a scanner | A scanner names a newer version for this package. Always wins | Can be fixed now |
 | From the description | As before | Can be fixed now |
 | Fixed in another package | The same Go module under another `/vN`, or a package of the same name from another owner, while this one only has "last affected" | Needs a decision |
-| Possible fix | A package of the same owner (Maven group, npm scope, first two parts of a NuGet name) has the fix | Needs a decision |
+| Possible fix | A package of the same owner (Maven group, npm scope, first two parts of a NuGet name) has the fix, or the vendor's CVE record names a version (next section) | Needs a decision |
 | No answer | Any other package: only a line in the finding's details | As before |
 
 - **A possible fix is never an upgrade target.** It has no version in `fix_versions`. "Confirmed from the advisory" exists in
-  the code, but needs the vendor's CVE record and the published versions, which are not read yet.
+  the code, but also needs to know which versions are published, which is not read yet. So nothing is confirmed today.
 - One function decides, `decideFix` in `services/scanner/decide-fix.ts`: no database, no network. In doubt it gives the weaker answer.
   When every version of this package is affected, a fix for the same owner's other package is only a line in the details.
 - Operating system packages, "won't fix", pre-releases, withdrawn advisories and packages on the malicious list are left out.
@@ -880,6 +885,47 @@ How it is kept:
   running scan cannot store answers for the old position.
 - After an upgrade the new columns are empty until OSV has checked a package again. Empty means today's answer is the base answer, and the
   switch does not change such a finding. The page shows how many packages are done.
+
+### The vendors' CVE records
+
+A vendor's own record in the [CVE List](https://github.com/CVEProject/cvelistV5) can name a fixed version that the advisory leaves out. Example:
+the advisory of CVE-2026-59414 gives `spring-boot-autoconfigure` no fix, and the vendor's record names 3.5.18. The switch **Use the
+vendors' CVE records** reads them.
+
+- **Alone a record gives a "Possible fix"**: the version its range around the installed one ends at, with the record's date. Compared with
+  3,619 cases where the right version is known, 1.9% would be too low. So it is never offered as an upgrade.
+- **Its ranges count for every recommendation**, also for findings a scanner names a fix for: a version the vendor calls affected is
+  not recommended.
+- **It needs OSV.** A record is read only for an advisory about this package with exactly one CVE. It is about the package only when it names
+  the package with its registry, or its product is called exactly like the package, or it has one product and names every version the
+  advisory gives to the others (`rangesFor` in `services/scanner/cve-records.ts`). A version the advisory gives only to packages of another owner
+  is never taken from it.
+- Only the vendor's part (`cna`) of published records is read. Pre-releases, commit ids and words such as "unspecified" are no versions.
+  GitHub's form (`>= 2.0, < 2.3.1`), `changes` and `defaultStatus` are understood.
+
+Loading (`modules/cve-records`): the whole archive (about 230 MB) from `CVE_RECORDS_URL`, every night or once a week, between 1 and 5 in the
+reports' time zone. The first load starts when it is switched on. **Load now** and **Import a file** do it at once; a file is
+the `.tar.gz` that the address in [Network access](../deploy/README.md#network-access) gives. Nothing is downloaded while the switch is off.
+
+- A thread of its own reads the archive as a stream (`archive.ts`). It is never unpacked to disk. About 80 MB stay in the database.
+- The records are read into `cve_record_new`. Then **one transaction** brings `cve_record` up to date and writes the changed ones into
+  `cve_record_change`: new, different, rejected or no longer in the archive. A scan sees all old or all new records.
+- `workOutFixes` then works out the findings about changed records, also after a restart.
+- An archive that ends early, or has less than 80% of the last one's records, is refused and the earlier records stay. The first
+  one needs 300,000 published records, also from a file. The page shows files that could not be read or were too large.
+- After a daily load, only the findings about changed records are worked out. Switching goes through all of them: 200,000 findings
+  take about 20 seconds, in batches of half a second at most.
+- A load that a stopped server left behind is ended at the next start, and its rows are removed.
+- **Switching off** brings the earlier answers back at once. The stored records stay, but are neither used nor refreshed.
+- Raise `CVE_READER` when records are read differently: they are then loaded again.
+
+CVE List. Copyright © 1999-2026, The MITRE Corporation. The [terms of use](https://www.cve.org/legal/termsofuse) ask for this notice and the license in every
+copy; the page shows both (`CVE_LICENSE` in `packages/shared`):
+
+> CVE Usage: MITRE hereby grants you a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to
+> reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Common Vulnerabilities and
+> Exposures (CVE™). Any copy you make for such purposes is authorized provided that you reproduce MITRE's copyright designation and this
+> license in any such copy.
 
 ### Disabled means "not assessed", never "zero"
 
@@ -917,6 +963,7 @@ statement that there are none"*. Nullable types are what enforce it: a consumer 
 | `GRYPE_REACHABILITY_TIMEOUT_MS` | `8000` | Listing probe. Short: it only answers "is there a route". |
 | `TRIVY_PATH` | unset | Explicit Trivy binary path; otherwise `var/bin`, then `PATH`. |
 | `TRIVY_CACHE_DIR` | `./var/trivy-db` | Trivy's ~1.7 GB database. **A volume in a container.** |
+| `CVE_RECORDS_URL` | the CVE List on `codeload.github.com` | The archive of the vendors' CVE records, or a copy of it in your network. |
 | `TRIVY_DB_REPOSITORY` | `mirror.gcr.io/aquasec/trivy-db:2` | Where Trivy pulls its database. Point at an internal registry mirror if needed. |
 | `OSV_SCANNER_PATH` | unset | Explicit osv-scanner binary path. |
 | `GITLEAKS_PATH` | unset | Explicit gitleaks binary path; otherwise `var/bin`, then `PATH`. |

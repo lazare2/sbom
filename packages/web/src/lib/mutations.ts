@@ -57,7 +57,7 @@ import type {
   UserProjectAccess,
   UserSummary,
   VulnScannerSettings,
-  FixSourceSettings,
+  UpdateFixSources,
   FixSourcesStatus,
   VulnProviderSettings,
   VulnScanStatus,
@@ -343,8 +343,23 @@ function invalidateVulnProvider(qc: QueryClient): Promise<unknown> {
 export function useSetFixSources() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: FixSourceSettings) => api.put<FixSourcesStatus>("/admin/vuln/fix-sources", body),
+    mutationFn: (body: UpdateFixSources) => api.put<FixSourcesStatus>("/admin/vuln/fix-sources", body),
     onSuccess: () => invalidateVulnProvider(qc),
+  });
+}
+
+/** Loads the vendors' CVE records: from the internet, or from a file. Goes on in the background. */
+export function useLoadCveRecords() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File | null) => {
+      if (file === null) return api.post<FixSourcesStatus>("/admin/vuln/cve-records/load");
+      const form = new FormData();
+      form.append("archive", file, file.name);
+      return api.upload<FixSourcesStatus>("/admin/vuln/cve-records/import", form);
+    },
+    onSuccess: (status) => qc.setQueryData(["admin", "fix-sources"], status),
+    onError: () => qc.invalidateQueries({ queryKey: ["admin", "fix-sources"] }),
   });
 }
 
