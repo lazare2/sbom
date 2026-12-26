@@ -1,6 +1,7 @@
 import { ScanDate } from "../components/ScanDate.tsx";
 import { projectApi } from "../lib/projectPaths.ts";
 import { SupportMarks } from "../components/SupportMarks.tsx";
+import { ProjectDockerfileField } from "../components/BaseImages.tsx";
 import { ActionPlanPanel } from "../components/ActionPlan.tsx";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { MaliciousTabLabel, ProjectMaliciousTab } from "../components/ProjectMaliciousTab.tsx";
@@ -30,6 +31,7 @@ import { useDebounced } from "../lib/useDebounced.ts";
 import { DiffView, PackageLink } from "../components/DiffView.tsx";
 import { LastSeen } from "../components/LastSeen.tsx";
 import { ComponentLocationCell } from "../components/ComponentLocationCell.tsx";
+import { ProjectBuildPackagesField } from "../components/BuildPackages.tsx";
 import { buildDetails, ProjectSourceField, SourceNotes, SourceText, SourceTextField } from "../components/SourcePackages.tsx";
 import { useProjectSource } from "../lib/source.ts";
 import { ExportMenu } from "../components/ExportMenu.tsx";
@@ -310,6 +312,8 @@ export function ProjectDetailPage() {
               </Field>
             </div>
             <ProjectSourceField projectId={app.id} isAdmin={isAdmin} onLink={() => setRepositoriesOpen(true)} />
+            <ProjectBuildPackagesField projectId={app.id} />
+            <ProjectDockerfileField projectId={app.id} isAdmin={isAdmin} />
           </dl>
         </Card>
       </div>

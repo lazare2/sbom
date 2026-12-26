@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import {
   coverageText,
   FROM_SOURCE_HELP,
@@ -13,8 +13,12 @@ import { formatNumber } from "../lib/format.ts";
 import { useCheckSource, useChooseSource, useProjectSource } from "../lib/source.ts";
 import { Badge, Button, Checkbox, Field, FormError, Modal, Mono } from "./ui.tsx";
 
+/** On a page where every package comes from a lock file, the badge would be on every line and is left out. */
+export const LockFilesOnly = createContext(false);
+
 /** On a package only the project's lock file lists. */
 export function FromSourceBadge() {
+  if (useContext(LockFilesOnly)) return null;
   return (
     <Badge tone="neutral" title={FROM_SOURCE_HELP}>
       From source

@@ -1,5 +1,5 @@
 import { otherIds, shownId, stepInWords } from "@sbom/shared";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { AdvisoryId } from "./AdvisoryId.tsx";
 import { Link } from "react-router";
@@ -25,7 +25,7 @@ import { useAcceptRisk, useCreateSuppression } from "../lib/mutations.ts";
 import { useRoleName } from "../lib/queries.ts";
 import { formatNumber } from "../lib/format.ts";
 import { ComponentLocationCell } from "./ComponentLocationCell.tsx";
-import { FromSourceBadge } from "./SourcePackages.tsx";
+import { FromSourceBadge, LockFilesOnly } from "./SourcePackages.tsx";
 import { advisoryHeadline } from "../lib/advisory.ts";
 import { describeSource, FixCell, FoundBy } from "./ScannerSources.tsx";
 import { PackageRowsTable, showOptions, SourceBadge } from "./PackageRows.tsx";
@@ -244,15 +244,17 @@ function FindingsFilterBar({
   filters,
   shows,
   onChange,
+  oneSide = false,
 }: {
   filters: FindingsFilters;
   shows: PackageRowsReport["shows"] | undefined;
   onChange: (patch: Partial<FindingsFilters>) => void;
+  oneSide?: boolean | undefined;
 }) {
   return (
     <>
       <Select value={filters.show} onChange={(show) => onChange({ show })} ariaLabel="What can be done" options={showOptions(shows, filters.scope, filters.show)} />
-      <FindingsFiltersButton filters={filters} onChange={onChange} />
+      <FindingsFiltersButton filters={filters} onChange={onChange} oneSide={oneSide} />
     </>
   );
 }
@@ -271,14 +273,16 @@ function activeFilterCount(f: FindingsFilters): number {
 function FindingsFiltersButton({
   filters,
   onChange,
+  oneSide = false,
 }: {
   filters: FindingsFilters;
   onChange: (patch: Partial<FindingsFilters>) => void;
+  oneSide?: boolean;
 }) {
   return (
     <FilterButton
       label="Vulnerability filters"
-      active={activeFilterCount(filters) + Number(filters.scope !== "all")}
+      active={activeFilterCount(filters) + Number(filters.scope !== "all" && !oneSide)}
       onClear={() =>
         onChange({
           scope: "all",
@@ -292,15 +296,17 @@ function FindingsFiltersButton({
         })
       }
     >
-      <label className="block space-y-1 text-xs text-text-muted">
-        <span>Packages of</span>
-        <Select
-          value={filters.scope}
-          onChange={(scope) => onChange({ scope: scope as FindingsFilters["scope"], page: 1 })}
-          ariaLabel="Package scope"
-          options={FINDINGS_SCOPE_OPTIONS}
-        />
-      </label>
+      {oneSide ? null : (
+        <label className="block space-y-1 text-xs text-text-muted">
+          <span>Packages of</span>
+          <Select
+            value={filters.scope}
+            onChange={(scope) => onChange({ scope: scope as FindingsFilters["scope"], page: 1 })}
+            ariaLabel="Package scope"
+            options={FINDINGS_SCOPE_OPTIONS}
+          />
+        </label>
+      )}
       <label className="block space-y-1 text-xs text-text-muted">
         <span>Severity</span>
         <Select
@@ -374,8 +380,9 @@ function advisoryPath(f: VulnerabilityFinding): string {
   return `/vulnerabilities/${encodeURIComponent(f.vulnerabilityId)}`;
 }
 
-/** The link to the advisory's own page, across every project. */
+/** The link to the advisory's own page, across every project. That page knows nothing of a repository without one. */
 function MoreInfoLink({ finding }: { finding: VulnerabilityFinding }) {
+  if (useContext(LockFilesOnly)) return null;
   return (
     <Link
       to={advisoryPath(finding)}
@@ -400,6 +407,7 @@ export function FindingsTable({
   onPageChange,
   sort,
   canAcceptRisk,
+  neverAccept = false,
 }: {
   data: Paginated<VulnerabilityFinding> | undefined;
   isLoading: boolean;
@@ -411,11 +419,13 @@ export function FindingsTable({
   sort?: SortControl<(typeof findingSort)["fields"][number]>;
   /** The caller leads a squad of this project: "Accept risk" for this project only. */
   canAcceptRisk?: boolean;
+  /** No "Accept risk" for anyone: an accepted risk belongs to projects, and this list to none. */
+  neverAccept?: boolean;
 }) {
   const { isAdmin } = useAuth();
   // Administrators keep their wider option; a team lead gets the project-only one.
   const leadOnly = !isAdmin && canAcceptRisk === true && projectId !== undefined;
-  const showAccept = isAdmin || leadOnly;
+  const showAccept = !neverAccept && (isAdmin || leadOnly);
   const [accepting, setAccepting] = useState<VulnerabilityFinding | null>(null);
   const [viewing, setViewing] = useState<VulnerabilityFinding | null>(null);
   const on = (field: (typeof findingSort)["fields"][number]) => (sort ? () => sort.toggle(field) : undefined);
@@ -555,6 +565,7 @@ function FindingDetailModal({
   onClose: () => void;
   onAccept: (f: VulnerabilityFinding) => void;
 }) {
+  const ofRepository = useContext(LockFilesOnly);
   if (!finding) return null;
   const headline = advisoryHeadline(finding);
   const row = (label: string, value: React.ReactNode) => (
@@ -571,12 +582,14 @@ function FindingDetailModal({
       title={`${shownId(finding)} in ${finding.componentName} ${finding.componentVersion ?? ""}`.trim()}
       footer={
         <>
-          <Link
-            to={advisoryPath(finding)}
-            className="mr-auto inline-flex items-center text-sm font-medium text-accent hover:underline"
-          >
-            More info: {shownId(finding)} across every project →
-          </Link>
+          {ofRepository ? null : (
+            <Link
+              to={advisoryPath(finding)}
+              className="mr-auto inline-flex items-center text-sm font-medium text-accent hover:underline"
+            >
+              More info: {shownId(finding)} across every project →
+            </Link>
+          )}
           {canAccept && !finding.suppressed ? <Button onClick={() => onAccept(finding)}>Accept risk</Button> : null}
           <Button variant="primary" onClick={onClose}>
             Close
@@ -1053,6 +1066,7 @@ export function BuildFindings({
   projectId,
   canAcceptRisk = false,
   source,
+  repository,
 }: {
   title: string;
   subtitle?: string;
@@ -1064,9 +1078,12 @@ export function BuildFindings({
   canAcceptRisk?: boolean;
   /** Whether the project's own packages were checked for this build. */
   source: SourceStatus | null | undefined;
+  /** The packages of a repository no project checks: one side only, and no totals of a build. */
+  repository?: { notChecked: number };
 }) {
   const { isAdmin } = useAuth();
-  const { filters, onChange, view, setView } = useFindingsFilters();
+  const { filters: chosen, onChange, view, setView } = useFindingsFilters();
+  const filters = useMemo((): FindingsFilters => (repository ? { ...chosen, scope: "app" } : chosen), [chosen, repository !== undefined]); // eslint-disable-line react-hooks/exhaustive-deps
   const [viewing, setViewing] = useState<{ finding: VulnerabilityFinding; all: VulnerabilityFinding[] } | null>(null);
   const flatParams = useMemo(() => findingsParams(filters), [filters]);
   const { sortBy: _by, sortDir: _dir, page: _page, pageSize: _size, ...shared } = flatParams;
@@ -1087,6 +1104,7 @@ export function BuildFindings({
       shows={shows}
       onChange={onChange}
       exportFrom={{ path, filename }}
+      oneSide={repository !== undefined}
       list={
         // On a phone a line of its own, above the other buttons.
         <div role="group" aria-label="List" className="flex shrink-0 gap-0.5 rounded-md bg-bg-subtle p-0.5 max-sm:w-full">
@@ -1109,8 +1127,13 @@ export function BuildFindings({
         </div>
       }
     >
-      {query.data ? <StillChecking breakdown={query.data.breakdown} /> : null}
-      {view === "findings" && query.data ? <BreakdownTiles breakdown={query.data.breakdown} source={source} /> : null}
+      {repository && repository.notChecked > 0 ? (
+        <p className="px-4 py-2 text-xs text-text-muted" role="status">
+          {formatNumber(repository.notChecked)} {repository.notChecked === 1 ? "package is" : "packages are"} still to be checked, so this list can grow. Packages of current builds go first.
+        </p>
+      ) : null}
+      {query.data && !repository ? <StillChecking breakdown={query.data.breakdown} /> : null}
+      {view === "findings" && query.data && !repository ? <BreakdownTiles breakdown={query.data.breakdown} source={source} /> : null}
       {view === "packages" ? (
         <PackageRowsTable
           report={rows.data?.report}
@@ -1124,6 +1147,7 @@ export function BuildFindings({
           source={source}
           projectId={projectId}
           canAccept={mayAccept}
+          appTitle={repository ? "Packages in the Repository" : undefined}
           onPage={(side, page) => onChange(side === "app" ? { page } : { imagePage: page })}
           onOpenFinding={(finding, all) => setViewing({ finding, all })}
         />
@@ -1137,6 +1161,7 @@ export function BuildFindings({
           isFetching={flat.isFetching}
           projectId={projectId}
           canAcceptRisk={canAcceptRisk}
+          neverAccept={repository !== undefined}
           onPageChange={(page) => onChange({ page })}
         />
       )}
@@ -1162,6 +1187,7 @@ export function FindingsCard({
   shows,
   onChange,
   exportFrom,
+  oneSide,
   list,
   children,
 }: {
@@ -1177,6 +1203,8 @@ export function FindingsCard({
   list?: React.ReactNode;
   /** The findings endpoint and a file name stem, for "Export table" under the current filters. */
   exportFrom?: { path: string; filename: string };
+  /** Only application packages can be in the list, so the side is no choice. */
+  oneSide?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -1188,7 +1216,7 @@ export function FindingsCard({
         actions={
           <>
             {list}
-            <FindingsFilterBar filters={filters} shows={shows} onChange={onChange} />
+            <FindingsFilterBar filters={filters} shows={shows} onChange={onChange} oneSide={oneSide} />
             {exportFrom ? (
               <ExportTableButton
                 title="Vulnerabilities"

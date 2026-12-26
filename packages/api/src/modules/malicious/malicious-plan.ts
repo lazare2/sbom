@@ -1,7 +1,8 @@
-import { sql } from "drizzle-orm";
-import { EMPTY_SEVERITY_COUNTS, foundByText, type ActionPlanItem, type ProjectUrgencyCounts } from "@sbom/shared";
+import { sql, type SQL } from "drizzle-orm";
+import { BUILD_ONLY_HELP, EMPTY_SEVERITY_COUNTS, foundByText, type ActionPlanItem, type ProjectUrgencyCounts } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
+import { maliciousHits } from "./hits.js";
 
 /**
  * Malicious packages in a project's action plan and status.
@@ -16,12 +17,10 @@ export async function maliciousCounts(db: Database, instanceIds: readonly string
   const out = new Map<string, ProjectUrgencyCounts>();
   if (instanceIds.length === 0) return out;
   const rows = await db.execute<Row<{ instance_id: string; n: number }>>(sql`
-    SELECT a.id AS instance_id, count(DISTINCT lower(c.ecosystem) || ':' || lower(c.name))::int AS n
+    SELECT a.id AS instance_id, count(DISTINCT lower(cm.ecosystem) || ':' || lower(cm.name))::int AS n
       FROM project_instance a
-      JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
-      JOIN component_malicious cm ON cm.component_id = sc.component_id
+      JOIN ${maliciousHits(currentOf(instanceIds))} cm ON cm.scan_id = a.latest_scan_id
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND mp.withdrawn_at IS NULL
-      JOIN component c ON c.id = cm.component_id
      WHERE a.id = ANY(${sql.param([...instanceIds])}::uuid[])
        AND NOT EXISTS (
          SELECT 1 FROM malicious_acknowledgement ack
@@ -44,13 +43,18 @@ interface PlanRow {
   versions: string[] | null;
   report_ids: string[] | null;
   found_by: string | null;
+  build_only: boolean;
 }
+
+/** Only the current builds of these projects. */
+const currentOf = (instanceIds: readonly string[]) => (scanId: SQL): SQL =>
+  sql`${scanId} IN (SELECT cur.latest_scan_id FROM project_instance cur WHERE cur.id = ANY(${sql.param([...instanceIds])}::uuid[]))`;
 
 /** One "remove it" line per malicious package in the current build, before every other line. */
 export async function maliciousPlanItems(db: Database, instanceId: string): Promise<ActionPlanItem[]> {
   const rows = await db.execute<Row<PlanRow>>(sql`
-    SELECT min(c.ecosystem) AS ecosystem, min(c.name) AS name,
-           array_remove(array_agg(DISTINCT c.version), NULL) AS versions,
+    SELECT min(cm.ecosystem) AS ecosystem, min(cm.name) AS name, bool_and(cm.build_only) AS build_only,
+           array_remove(array_agg(DISTINCT cm.version), NULL) AS versions,
            array_agg(DISTINCT mp.id ORDER BY mp.id) AS report_ids,
            string_agg(DISTINCT CASE cm.source
              WHEN 'ossf' THEN 'openssf'
@@ -59,16 +63,14 @@ export async function maliciousPlanItems(db: Database, instanceId: string): Prom
                              WHERE fcv.component_id = cm.component_id AND fcv.vulnerability_id = ANY(cm.vulnerability_ids)), 'scanner')
            END, ',') AS found_by
       FROM project_instance a
-      JOIN scan_component sc ON sc.scan_id = a.latest_scan_id
-      JOIN component_malicious cm ON cm.component_id = sc.component_id
+      JOIN ${maliciousHits(currentOf([instanceId]))} cm ON cm.scan_id = a.latest_scan_id
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND mp.withdrawn_at IS NULL
-      JOIN component c ON c.id = cm.component_id
      WHERE a.id = ${instanceId}::uuid
        AND NOT EXISTS (
          SELECT 1 FROM malicious_acknowledgement ack
           WHERE ack.malicious_package_id = mp.id AND (ack.project_id IS NULL OR ack.project_id = a.project_id)
        )
-     GROUP BY lower(c.ecosystem) || ':' || lower(c.name)
+     GROUP BY lower(cm.ecosystem) || ':' || lower(cm.name)
      ORDER BY 2
   `);
   return rowsOf(rows).map((r, i): ActionPlanItem => {
@@ -80,7 +82,7 @@ export async function maliciousPlanItems(db: Database, instanceId: string): Prom
       title: `Remove ${r.name}${versions.length > 0 ? ` ${versions.join(", ")}` : ""}: it is malware`,
       reason:
         `Reported by ${foundByText(found) || "a malware check"} (${(r.report_ids ?? []).join(", ")}). ` +
-        "It ran when it was installed, so removing it is not enough: rotate every credential the build machines could read (CI tokens, registry and cloud keys).",
+        (r.build_only ? `Build only. ${BUILD_ONLY_HELP}` : "It ran when it was installed, so removing it is not enough: rotate every credential the build machines could read (CI tokens, registry and cloud keys)."),
       urgency: "now",
       // Before every vulnerability line, in package order.
       priority: -1_000_000 + i,

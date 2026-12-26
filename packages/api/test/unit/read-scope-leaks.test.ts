@@ -4,6 +4,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { AnalyticsService } from "../../src/modules/analytics/analytics.service.js";
 import { ComponentsService } from "../../src/modules/components/components.service.js";
 import type { ReadScope } from "../../src/modules/environments/environment.service.js";
+import { MaliciousService } from "../../src/modules/malicious/malicious.service.js";
 import { InventoryService } from "../../src/modules/inventory/inventory.service.js";
 import { teamPredicate } from "../../src/modules/inventory/team-filter.js";
 
@@ -89,6 +90,18 @@ describe("read-scope leaks", () => {
       expect(query.params).toContainEqual([ENV_ID]);
       expect(query.params).toContainEqual([APP_ID]);
     }
+  });
+
+  it("shows build packages, and how many are not checked, for visible projects only", async () => {
+    const { db, queries } = capturingDb({ builds: 0, not_checked: 0, ids: [], found_by: null, total_count: 0 });
+    const malicious = new MaliciousService({ db: db as never } as never);
+    await malicious.buildPackages(RESTRICTED);
+    await (malicious as unknown as { siblingReports: (id: string, scope: ReadScope) => Promise<unknown> }).siblingReports("MAL-0000-0001", RESTRICTED);
+    for (const query of queries.filter((q) => q.sql.includes("scan_build"))) {
+      expect(query.params).toContain(ENV_ID);
+      expect(query.params).toContainEqual([APP_ID]);
+    }
+    expect(queries.filter((q) => q.sql.includes("scan_build")).length).toBeGreaterThanOrEqual(2);
   });
 
   it("drops versions no visible project has shipped, and counts only visible ones", async () => {

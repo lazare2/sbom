@@ -152,6 +152,21 @@ restart), rather than in a container of their own as first planned: git and gitl
 processes already, the limits (size, time, how many at once) keep the load bounded, and one fewer
 container keeps the offline install simple. Worth revisiting if scanning ever slows the pages.
 
+## Repositories nobody checks
+
+- **Never "fully checked".** A link and a build say that a project checks the repository, not that every folder in it is checked.
+- **"No sign of a check" needs a look for missing links first.** Otherwise a repository that only lacks its link would look forgotten.
+- **Read from the default branch, so shown apart from builds.** What an image really has is under "Runs on".
+- **The end of support is worked out when a page is opened**, from the list in the release. A new list needs no new round.
+- **Packages of repositories go into `component`, marked.** The scanners need them there. A table of their own would mean a second
+  copy of every scanner's work. The mark (`repository_component`) keeps them out of everything about projects.
+- **A package nobody has any more keeps its row, not its findings.** Deleting the row could make an upload fail that is using it.
+- **No "Accept risk" for a repository.** An accepted risk belongs to a project, and changes its figures.
+- **Build packages are read apart from the build.** A failed second read would otherwise take away packages that are known. They have
+  tables of their own, as in `component` every scanner and figure would find them.
+- **Only malicious or not for build packages.** Their vulnerabilities do not reach the product, and there would be thousands.
+- **Nothing is cloned and only two kinds of files are downloaded**, so `read_api` is enough and no other secret passes through.
+
 ## Automatic emails
 
 **One message per recipient.** Each is built from what that recipient may see at the moment it is sent,

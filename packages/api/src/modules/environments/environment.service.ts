@@ -738,7 +738,16 @@ export class EnvironmentService {
                    SELECT 1 FROM malicious_acknowledgement ack
                     WHERE ack.malicious_package_id = cm.malicious_package_id
                       AND (ack.project_id = p.id OR ack.project_id IS NULL)
-                 ))::int AS malicious_open
+                 ))::int
+             + (SELECT count(*) FROM scan_build_malicious sm JOIN build_package bp ON bp.id = sm.package_id
+                 WHERE sm.scan_id = a.latest_scan_id
+                   AND EXISTS (SELECT 1 FROM build_package_malicious bm WHERE bm.package_id = sm.package_id AND NOT EXISTS (
+                     SELECT 1 FROM malicious_acknowledgement ack
+                      WHERE ack.malicious_package_id = bm.malicious_package_id AND (ack.project_id = p.id OR ack.project_id IS NULL)))
+                   -- In the product too: counted above.
+                   AND NOT EXISTS (SELECT 1 FROM scan_component sc JOIN component c ON c.id = sc.component_id
+                      WHERE sc.scan_id = a.latest_scan_id AND c.ecosystem = bp.ecosystem AND c.name = bp.name AND c.version = bp.version)
+               )::int AS malicious_open
         FROM project p
         JOIN project_instance a ON a.project_id = p.id
         LEFT JOIN scan s ON s.id = a.latest_scan_id

@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import { osPackageEcosystems, type XrayFreshness, type XrayProgress } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
@@ -6,6 +6,7 @@ import { XRAY_RULES } from "../../services/scanner/composite.js";
 import type { ScannablePackage, VulnerabilityScanner } from "../../services/scanner/index.js";
 import { XrayError } from "../../services/scanner/xray-client.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
+import { inARepository, ofBuilds, onlyInRepositories } from "../repositories/packages/only.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import type { SweepService } from "./sweep.service.js";
 
@@ -30,6 +31,7 @@ const ASIDE_MS = 6 * 60 * 60_000;
  * local scanner wait for it. Instead:
  *
  *  - packages Xray has never been asked about go out at once, at full speed;
+ *  - packages only repositories have follow, a small request at a time;
  *  - every other package is asked about again once per round (24 hours unless changed), the
  *    longest unchecked first, in small requests spread evenly over the round.
  *
@@ -155,13 +157,19 @@ export class XrayLane {
     return [...this.aside.keys()];
   }
 
-  /** Packages of current builds first, the latest uploaded first among them. */
+  /** Packages of current builds first, the latest uploaded first among them; those only repositories have when nothing else is left. */
   private async neverAsked(limit: number): Promise<ScannablePackage[]> {
+    const id = sql`c.id`;
+    const found = await this.neverAskedOf(ofBuilds(id), limit);
+    return found.length > 0 ? found : this.neverAskedOf(sql`${onlyInRepositories(id)} AND ${inARepository(id)}`, ROUND_BATCH);
+  }
+
+  private async neverAskedOf(which: SQL, limit: number): Promise<ScannablePackage[]> {
     const rows = await this.deps.db.execute<Row<PackageRow>>(sql`
       SELECT c.id, c.name, c.version, c.purl, c.ecosystem, c.cpe
       FROM component c
       WHERE NOT EXISTS (SELECT 1 FROM component_scan_result r WHERE r.component_id = c.id AND r.scanner = 'xray')
-        AND c.id <> ALL(${sql.param(this.asideIds())}::bigint[])
+        AND c.id <> ALL(${sql.param(this.asideIds())}::bigint[]) AND ${which}
       ORDER BY ${IN_CURRENT_BUILD} DESC, c.id DESC
       LIMIT ${limit}
     `);
@@ -233,7 +241,7 @@ export class XrayLane {
           SELECT min(name) AS cve FROM unnest(ARRAY[v.id] || v.aliases) AS name
           WHERE name ~ '^CVE-[0-9]{4}-[0-9]{4,9}$'
         ) n
-        WHERE n.cve IS NOT NULL
+        WHERE n.cve IS NOT NULL AND ${ofBuilds(sql`c.id`)}
           AND split_part(n.cve, '-', 2)::int >= extract(year FROM now())::int - 1
           AND cardinality(array_remove(cv.found_by, 'xray')) >= 2
           AND c.ecosystem <> ALL(${sql.param([...osPackageEcosystems])}::text[])
@@ -270,6 +278,7 @@ export class XrayLane {
              min(r.checked_at) FILTER (WHERE NOT r.skipped) AS oldest
       FROM component c
       LEFT JOIN component_scan_result r ON r.component_id = c.id AND r.scanner = 'xray'
+      WHERE ${ofBuilds(sql`c.id`)}
     `);
     const row = rowsOf(rows)[0]!;
     return {

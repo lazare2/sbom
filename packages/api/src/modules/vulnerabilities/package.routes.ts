@@ -11,6 +11,7 @@ import { parseOrThrow } from "../../lib/validate.js";
 import { requireScope } from "../environments/scope.js";
 import { chooseFix, withVersion } from "./fix-advisor.js";
 import { packageKey, recommendedVersions } from "./recommend.js";
+import { ofBuilds } from "../repositories/packages/only.js";
 
 /**
  * A package URL for a package nobody here ships yet, so it can be put to the scanner.
@@ -117,6 +118,7 @@ export async function packageRoutes(fastify: FastifyInstance): Promise<void> {
       const known = await db.execute<Row<{ purl: string }>>(sql`
         SELECT purl FROM component
          WHERE lower(ecosystem) = lower(${ecosystem}) AND lower(name) = lower(${name}) AND purl LIKE 'pkg:%'
+           AND ${ofBuilds(sql`component.id`)}
          LIMIT 1
       `);
       const existing = rowsOf(known)[0]?.purl;

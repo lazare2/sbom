@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   AcceptSuggestionsResult,
+  BuildPackagesOverview,
   ProjectSource,
   SourceAccessTest,
   SourceAttentionRow,
@@ -25,7 +26,7 @@ export function useProjectSource(projectId: string) {
   const query = useQuery({
     queryKey: ["projects", "source", projectId, current?.id],
     queryFn: () => api.get<ProjectSource>(projectApi(projectId, "/source")),
-    refetchInterval: (q) => (q.state.data?.status.state === "checking" ? 3000 : false),
+    refetchInterval: (q) => (q.state.data?.status.state === "checking" ? 3000 : q.state.data?.buildPackages?.state === "waiting" ? 10_000 : false),
   });
   const state = query.data?.status.state;
   const before = useRef(state);
@@ -33,7 +34,22 @@ export function useProjectSource(projectId: string) {
     if (before.current === "checking" && state && state !== "checking") void qc.invalidateQueries({ queryKey: ["projects"] });
     before.current = state;
   }, [state, qc]);
+  // Build packages were checked meanwhile: the malicious ones are listed elsewhere on the page.
+  const building = query.data?.buildPackages?.state;
+  const builtBefore = useRef(building);
+  useEffect(() => {
+    if (builtBefore.current === "waiting" && building && building !== "waiting") void qc.invalidateQueries({ queryKey: ["malicious"] });
+    builtBefore.current = building;
+  }, [building, qc]);
   return query;
+}
+
+export function useCheckBuildPackages(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<ProjectSource>(projectApi(projectId, "/source/build-packages/check"), {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["projects"] }),
+  });
 }
 
 export function useChooseSource(projectId: string) {
@@ -95,6 +111,18 @@ export const useTestSourceAccess = () =>
 
 export const useRetrySource = () =>
   useAdminAction(async (_: void) => (await api.post<{ builds: number }>("/admin/repositories/source/retry", {})).builds);
+
+const BUILD = "/admin/repositories/source/build-packages";
+
+export function useBuildPackagesOverview() {
+  return useQuery({
+    queryKey: [...ADMIN_KEY, "build-packages"],
+    queryFn: () => api.get<BuildPackagesOverview>(BUILD),
+    refetchInterval: (q) => (q.state.data?.on && !q.state.data.blocked && q.state.data.environments.some((e) => e.states.waiting > 0) ? 5000 : false),
+  });
+}
+export const useSaveBuildPackages = () => useAdminAction((on: boolean) => api.put<BuildPackagesOverview>(`${BUILD}/settings`, { on }));
+export const useReadBuildPackagesAgain = () => useAdminAction((_: void) => api.post<{ builds: number }>(`${BUILD}/again`, {}));
 
 /** In groups, so each request stays short: every link is one question to GitLab. */
 export const useAcceptLinks = () =>

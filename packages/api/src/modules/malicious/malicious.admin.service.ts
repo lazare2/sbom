@@ -12,6 +12,7 @@ import type { Actor, AuditService } from "../admin/audit.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import type { MaliciousFeedService } from "./malicious-feed.service.js";
 import type { MaliciousWorker } from "./malicious-worker.js";
+import { ofBuilds } from "../repositories/packages/only.js";
 
 /**
  * Admin writes for malicious-package detection.
@@ -233,14 +234,14 @@ async function siblingReports(
     WITH pk AS (
       SELECT DISTINCT lower(c.ecosystem) || ':' || lower(c.name) AS pkg
       FROM component_malicious cm JOIN component c ON c.id = cm.component_id
-      WHERE cm.malicious_package_id = ${reportId}
+      WHERE cm.malicious_package_id = ${reportId} AND ${ofBuilds(sql`c.id`)}
     )
     SELECT DISTINCT mp.id
     FROM component_malicious cm
     JOIN component c ON c.id = cm.component_id
     JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND mp.withdrawn_at IS NULL
     WHERE lower(c.ecosystem) || ':' || lower(c.name) IN (SELECT pkg FROM pk)
-      AND mp.id <> ${reportId}
+      AND mp.id <> ${reportId} AND ${ofBuilds(sql`c.id`)}
   `);
   return rowsOf(rows).map((r) => r.id);
 }

@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { acceptSuggestionsSchema, idParamSchema, sourceChoiceSchema, sourceSettingsSchema } from "@sbom/shared";
+import { acceptSuggestionsSchema, buildPackagesSettingsSchema, idParamSchema, type ProjectSource, sourceChoiceSchema, sourceSettingsSchema } from "@sbom/shared";
 import { ForbiddenError } from "../../lib/errors.js";
 import { parseOrThrow } from "../../lib/validate.js";
 import { getUser } from "../../plugins/auth.plugin.js";
@@ -29,25 +29,36 @@ export async function sourceProjectRoutes(fastify: FastifyInstance): Promise<voi
     if (!role) throw new ForbiddenError("Only a lead of this project's squad or tribe, or an administrator, can do this.");
     return role;
   };
+  const answer = async (id: string, canChoose: boolean): Promise<ProjectSource> => ({
+    ...(await source().service.forInstance(id, canChoose)),
+    buildPackages: await source().build.service.forInstance(id, canChoose),
+  });
   const path = "/projects/:id/environments/:environment/source";
 
   projectRoute(fastify, { method: "GET", project: path }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
-    return reply.send(await source().service.forInstance(id, (await roleFor(request, id)) !== null));
+    return reply.send(await answer(id, (await roleFor(request, id)) !== null));
   });
 
   projectRoute(fastify, { method: "PUT", project: `${path}/choice` }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     const role = await requireRole(request, id);
     await source().service.choose(id, parseOrThrow(sourceChoiceSchema, request.body), actorOf(request), role);
-    return reply.send(await source().service.forInstance(id, true));
+    return reply.send(await answer(id, true));
   });
 
   projectRoute(fastify, { method: "POST", project: `${path}/check` }, async (request, reply) => {
     const { id } = parseOrThrow(idParamSchema, request.params, "Params");
     await requireRole(request, id);
     await source().service.checkNow(id);
-    return reply.code(202).send(await source().service.forInstance(id, true));
+    return reply.code(202).send(await answer(id, true));
+  });
+
+  projectRoute(fastify, { method: "POST", project: `${path}/build-packages/check` }, async (request, reply) => {
+    const { id } = parseOrThrow(idParamSchema, request.params, "Params");
+    await requireRole(request, id);
+    await source().build.service.checkNow(id);
+    return reply.code(202).send(await answer(id, true));
   });
 }
 
@@ -64,6 +75,12 @@ export async function sourceAdminRoutes(fastify: FastifyInstance): Promise<void>
   fastify.get("/not-linked", async (_request, reply) => reply.send({ projects: await source().admin.notLinked() }));
   fastify.post("/test", async (_request, reply) => reply.send({ servers: await source().admin.test() }));
   fastify.post("/retry", async (_request, reply) => reply.code(202).send({ builds: await source().service.retryFailed() }));
+  fastify.get("/build-packages", async (_request, reply) => reply.send(await source().build.service.overview()));
+  fastify.put("/build-packages/settings", async (request, reply) => {
+    await source().build.service.save(parseOrThrow(buildPackagesSettingsSchema, request.body).on, actorOf(request));
+    return reply.send(await source().build.service.overview());
+  });
+  fastify.post("/build-packages/again", async (request, reply) => reply.code(202).send({ builds: await source().build.service.readAllAgain(actorOf(request)) }));
   fastify.post("/accept-links", async (request, reply) => {
     const { ids } = parseOrThrow(acceptSuggestionsSchema, request.body);
     return reply.send(await source().admin.acceptMany(ids, actorOf(request)));
@@ -97,6 +114,30 @@ export const sourceRouteDocs: Readonly<Record<string, RouteMeta>> = {
     tag: "Projects",
     auth: "user",
     notes: "For a lead of the project's squad or tribe, and administrators. 409 while reading is switched off for the project.",
+  },
+  [`POST ${PROJECT}/build-packages/check`]: {
+    summary: "Reads the current build's packages for building only now, and checks them for malware. 202 with the state.",
+    tag: "Projects",
+    auth: "user",
+    notes: "For a lead of the project's squad or tribe, and administrators. Changes nothing else about the build, also when GitLab does not answer.",
+  },
+  [`GET ${ADMIN}/build-packages`]: {
+    summary: "Checking packages used for building only: the switch, how far it is, and current builds per state and environment.",
+    tag: "Repositories",
+    auth: "admin",
+  },
+  [`PUT ${ADMIN}/build-packages/settings`]: {
+    summary: "Switches checking build packages on or off.",
+    tag: "Repositories",
+    auth: "admin",
+    body: buildPackagesSettingsSchema,
+    notes: "Switched on, the current builds are read in the background. Switching off keeps what was stored. Audited as build_packages.settings.",
+  },
+  [`POST ${ADMIN}/build-packages/again`]: {
+    summary: "Reads the build packages of every current build again, slowly and behind new builds. 202 with how many.",
+    tag: "Repositories",
+    auth: "admin",
+    notes: "409 while it, source packages or the malicious check is off. Audited as build_packages.read_again.",
   },
   [`GET ${ADMIN}`]: {
     summary: "The source packages setting (off, chosen, all), the chosen projects, and current builds per state and environment.",

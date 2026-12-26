@@ -72,6 +72,8 @@ export class SourceService {
       settings: SourceSettings;
       /** Checks new packages (vulnerabilities, malicious packages) and recounts the builds waiting for it. */
       checkPackages: () => void;
+      /** A build's source was stored: its build packages are next. */
+      afterStored: (scanId: string) => void;
       logger: FastifyBaseLogger;
     },
   ) {}
@@ -374,6 +376,7 @@ export class SourceService {
       return packagesChanged;
     });
     if (changed) this.deps.checkPackages();
+    this.deps.afterStored(build.id);
   }
 
   // ---- asked for by a person -------------------------------------------------------------------
@@ -411,7 +414,7 @@ export class SourceService {
       AND EXISTS (SELECT 1 FROM scan_source src WHERE src.scan_id = s.id)`);
   }
 
-  private async choiceOf(projectId: string, serverId: string, repoId: number): Promise<{ paths: string[]; imageOnly: boolean } | null> {
+  async choiceOf(projectId: string, serverId: string, repoId: number): Promise<{ paths: string[]; imageOnly: boolean } | null> {
     const row = rowsOf(
       await this.deps.db.execute<Row<{ paths: string[]; image_only: boolean }>>(sql`
         SELECT paths, image_only FROM source_choice
@@ -471,7 +474,7 @@ export class SourceService {
   // ---- the project page ------------------------------------------------------------------------
 
   /** The caller has checked that the project may be read. */
-  async forInstance(instanceId: string, canChoose: boolean): Promise<ProjectSource> {
+  async forInstance(instanceId: string, canChoose: boolean): Promise<Omit<ProjectSource, "buildPackages">> {
     const row = rowsOf(
       await this.deps.db.execute<Row<SourceRow & { project_id: string; scan_id: string | null; src_server_id: string | null; src_repo_id: string | null }>>(sql`
         SELECT a.project_id, a.latest_scan_id AS scan_id, src.server_id AS src_server_id, src.repo_id AS src_repo_id, ${SOURCE_COLUMNS}

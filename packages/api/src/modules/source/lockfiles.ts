@@ -17,6 +17,8 @@ import { parseAllDocuments } from "yaml";
 
 /** Raise when a reader is corrected: files read by an older one are read again. */
 export const READER_VERSION = 1;
+/** The same for the packages used for building only: raising this one reads only those again. */
+export const BUILD_READER = 1;
 
 export const LOCK_FILES = {
   "package-lock.json": { kind: "npm", manager: "npm", ecosystem: "npm", manifest: "package.json", read: npm },
@@ -24,6 +26,16 @@ export const LOCK_FILES = {
   "pnpm-lock.yaml": { kind: "pnpm", manager: "pnpm", ecosystem: "npm", manifest: "package.json", read: pnpm },
 } as const satisfies Record<string, LockFileType>;
 export type LockFileName = keyof typeof LOCK_FILES;
+
+/**
+ * Also read in repositories no project checks (repositories/packages). Not for builds: there the image
+ * has the PHP packages already. A correction here raises PACKAGES_READER, not READER_VERSION.
+ */
+export const REPOSITORY_LOCK_FILES = {
+  ...LOCK_FILES,
+  "composer.lock": { kind: "composer", manager: "composer", ecosystem: "composer", manifest: "composer.json", read: composer },
+} as const satisfies Record<string, LockFileType>;
+export type RepositoryLockFileName = keyof typeof REPOSITORY_LOCK_FILES;
 
 interface LockFileType {
   kind: string;
@@ -60,6 +72,8 @@ export interface LeftOut {
 
 export interface LockFileContents {
   packages: LockedPackage[];
+  /** Used for developing and building only. Null: more than allowed. */
+  development: LockedPackage[] | null;
   leftOut: LeftOut;
   /** The lock file does not say which packages are for development only, so they are in the list. */
   mayIncludeDev: boolean;
@@ -69,9 +83,12 @@ export type LockFileProblem = "damaged" | "unknown_version" | "no_packages" | "o
 
 export class LockFileError extends Error {
   code: LockFileProblem;
-  constructor(code: LockFileProblem, message: string) {
+  /** With `only_development`: what it lists. */
+  development: LockedPackage[] | null = null;
+  constructor(code: LockFileProblem, message: string, development: LockedPackage[] | null = null) {
     super(message);
     this.code = code;
+    this.development = development;
   }
 }
 
@@ -91,7 +108,7 @@ interface Found {
 
 // ---- in a thread of its own ---------------------------------------------------------------------
 
-export function readLockFile(file: LockFileName, lock: string, manifest: string, limits: Partial<LockFileLimits> = {}): Promise<LockFileContents> {
+export function readLockFile(file: RepositoryLockFileName, lock: string, manifest: string, limits: Partial<LockFileLimits> = {}): Promise<LockFileContents> {
   const { timeoutMs, memoryMb, packages } = { ...LIMITS, ...limits };
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
@@ -109,8 +126,8 @@ export function readLockFile(file: LockFileName, lock: string, manifest: string,
       settle();
       void worker.terminate();
     };
-    worker.on("message", (m: { ok?: LockFileContents; code?: LockFileProblem; message?: string }) =>
-      end(() => (m.ok ? resolve(m.ok) : reject(new LockFileError(m.code!, m.message!)))),
+    worker.on("message", (m: { ok?: LockFileContents; code?: LockFileProblem; message?: string; development?: LockedPackage[] | null }) =>
+      end(() => (m.ok ? resolve(m.ok) : reject(new LockFileError(m.code!, m.message!, m.development ?? null)))),
     );
     worker.on("error", (error: NodeJS.ErrnoException) =>
       end(() =>
@@ -126,41 +143,49 @@ export function readLockFile(file: LockFileName, lock: string, manifest: string,
 const NAME = /^(@[a-z0-9~._-]+\/)?[a-z0-9~._-]+$/i;
 const VERSION = /^\d+\.\d+\.\d+(-[0-9a-z.-]+)?(\+[0-9a-z.-]+)?$/i;
 
+const PHP_NAME = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/i;
+/** "v2.4.0", "1.2.3.4", "3.0.0-beta1", "2023.10". A branch ("dev-main", "2.x-dev") is no version: it moves. */
+const PHP_VERSION = /^v?\d+(?:\.\d+){0,3}(?:[-+_.]?[a-z][0-9a-z.+-]*|[-+]\d[0-9a-z.+-]*)?$/i;
+const isPhpVersion = (v: string) => PHP_VERSION.test(v) && !/^dev-|[-.]?dev$/i.test(v);
+
 /** The same without a thread: for the thread itself, and tests. */
-export function parseLockFile(file: LockFileName, lock: string, manifest: string, most: number = LIMITS.packages): LockFileContents {
-  const type = LOCK_FILES[file];
+export function parseLockFile(file: RepositoryLockFileName, lock: string, manifest: string, most: number = LIMITS.packages): LockFileContents {
+  const type = REPOSITORY_LOCK_FILES[file];
+  const php = type.ecosystem === "composer";
   const { entries, unknownDev } = type.read(lock.replace(/^\uFEFF/, ""), object(json(manifest, type.manifest), type.manifest));
   const leftOut: LeftOut = { development: 0, own: 0, local: 0, noVersion: 0 };
   const kept = new Map<string, LockedPackage>();
-  const development = new Set<string>();
+  const development = new Map<string, LockedPackage>();
   const without = new Map<string, "own" | "local" | "noVersion">();
   for (const e of entries) {
     if (e.skip) {
       without.set(`${e.skip}:${e.name}`, e.skip);
       continue;
     }
-    if (!NAME.test(e.name) || e.name.length > 214) throw damaged(`"${e.name.slice(0, 60)}" is not a package name.`);
-    if (typeof e.version !== "string" || e.version.length > 256 || !VERSION.test(e.version)) {
+    if (!(php ? PHP_NAME : NAME).test(e.name) || e.name.length > 214) throw damaged(`"${e.name.slice(0, 60)}" is not a package name.`);
+    if (typeof e.version !== "string" || e.version.length > 256 || !(php ? isPhpVersion(e.version) : VERSION.test(e.version))) {
       without.set(`noVersion:${e.name}:${String(e.version)}`, "noVersion");
       continue;
     }
     const key = `${e.name}@${e.version}`;
-    if (e.dev === true) development.add(key);
+    if (e.dev === true) development.set(key, { name: e.name, version: e.version });
     else kept.set(key, { name: e.name, version: e.version });
   }
   for (const reason of without.values()) leftOut[reason]++;
-  for (const key of development) if (!kept.has(key)) leftOut.development++;
+  for (const key of kept.keys()) development.delete(key);
+  leftOut.development = development.size;
+  const building = development.size > most ? null : sorted(development);
   if (kept.size > most) {
     throw new LockFileError("too_many_packages", `It lists ${kept.size.toLocaleString("en-US")} packages, more than the ${most.toLocaleString("en-US")} allowed.`);
   }
   if (kept.size === 0) {
-    if (leftOut.development > 0) throw new LockFileError("only_development", "It lists only packages used for development.");
+    if (leftOut.development > 0) throw new LockFileError("only_development", "It lists only packages used for development.", building);
     throw new LockFileError("no_packages", "It lists no packages.");
   }
-  const packages = [...kept.values()].sort((a, b) => order(a.name, b.name) || order(a.version, b.version));
-  return { packages, leftOut, mayIncludeDev: unknownDev === true };
+  return { packages: sorted(kept), development: building, leftOut, mayIncludeDev: unknownDev === true };
 }
 
+const sorted = (list: Map<string, LockedPackage>) => [...list.values()].sort((a, b) => order(a.name, b.name) || order(a.version, b.version));
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const damaged = (message: string) => new LockFileError("damaged", message);
 const unknown = (version: unknown) =>
@@ -425,7 +450,24 @@ function pnpmUsed(doc: Record<string, unknown>): Set<string> | null {
 
 // ---- the thread's own work: last, once everything above exists --------------------------------
 
-const job = (workerData as { lockFileJob?: { file: LockFileName; lock: string; manifest: string; packages: number } } | null)?.lockFileJob;
+// ---- composer -----------------------------------------------------------------------------------
+
+/** Names and versions as written, "v" included: Syft keeps them too, so an image's package is the same one. */
+function composer(lock: string): Found {
+  const doc = object(json(lock, "The lock file"), "The lock file");
+  const list = (value: unknown, dev: boolean): Entry[] => {
+    if (!Array.isArray(value)) throw damaged("It has no list of packages.");
+    return value.map((entry) => {
+      const p = object(entry, "A package");
+      if (typeof p.name !== "string") throw damaged("A package has no name.");
+      const from = optional(p.dist, `${p.name.slice(0, 60)} dist`).type;
+      return { name: p.name, version: p.version, dev, ...(from === "path" ? { skip: "local" as const } : {}) };
+    });
+  };
+  return { entries: [...list(doc.packages, false), ...list(doc["packages-dev"] ?? [], true)] };
+}
+
+const job = (workerData as { lockFileJob?: { file: RepositoryLockFileName; lock: string; manifest: string; packages: number } } | null)?.lockFileJob;
 if (job && parentPort) {
   try {
     parentPort.postMessage({ ok: parseLockFile(job.file, job.lock, job.manifest, job.packages) });
@@ -434,6 +476,7 @@ if (job && parentPort) {
     parentPort.postMessage({
       code: known ? error.code : "damaged",
       message: known ? error.message : "The file could not be understood.",
+      development: known ? error.development : null,
     });
   }
 }

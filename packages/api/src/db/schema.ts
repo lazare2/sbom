@@ -7,6 +7,7 @@ import {
   boolean,
   date,
   doublePrecision,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -22,12 +23,17 @@ import type {
   Attributes,
   AttributeType,
   AuthProviderName,
+  BaseImage,
   FindingSourceDetail,
   FixState,
   MaliciousAckState,
   MaliciousFeedOutcome,
   MaliciousFeedTrigger,
   MaliciousMatchMode,
+  RepositoryGone,
+  RepositoryLookState,
+  RepositoryPackagesState,
+  RepositoryRoundProblem,
   ScanSource,
   SourceLeftOut,
   SourceLockFile,
@@ -1431,9 +1437,99 @@ export const repositoryList = pgTable(
     name: text("name").notNull(),
     webUrl: text("web_url").notNull(),
     listedAt: timestamp("listed_at", { withTimezone: true }).notNull().defaultNow(),
+    /** When it first was in the list: a look for links from before says nothing about it. */
+    firstListedAt: timestamp("first_listed_at", { withTimezone: true }).notNull().defaultNow(),
+    defaultBranch: text("default_branch"),
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
+    /** Belongs to a person, not to a group. */
+    personal: boolean("personal").notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.serverId, t.repoId] })],
 );
+
+/**
+ * What a look at a repository's default branch found (modules/repositories/look): facts only, never
+ * the text of a file. No row: not looked at yet. Kept when the look is switched off.
+ */
+export const repositoryLook = pgTable(
+  "repository_look",
+  {
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    path: text("path").notNull(),
+    webUrl: text("web_url").notNull(),
+    state: text("state").$type<RepositoryLookState>().notNull(),
+    /** Codes saying why it is incomplete or could not be read. */
+    reasons: text("reasons").array().notNull().default([]),
+    /** archived, deleting or missing: GitLab no longer lists it, and this is what it says. */
+    gone: text("gone").$type<Exclude<RepositoryGone, "outside">>(),
+    /** The reader that looked; a better one looks again. */
+    reader: integer("reader").notNull(),
+    branch: text("branch"),
+    commitSha: text("commit_sha"),
+    /** GitLab's last activity at the time of the look: unchanged means nothing to do. */
+    activityAt: timestamp("activity_at", { withTimezone: true }),
+    languages: text("languages").array().notNull().default([]),
+    gitlabLanguages: jsonb("gitlab_languages").$type<Array<{ name: string; percent: number }>>(),
+    dockerfileCount: integer("dockerfile_count").notNull().default(0),
+    /** What composer.json asks for, as written. */
+    phpAsked: text("php_asked").array().notNull().default([]),
+    skippedFolders: text("skipped_folders").array().notNull().default([]),
+    requests: integer("requests").notNull().default(0),
+    /** The last look that gave a result, and the last try. */
+    lookedAt: timestamp("looked_at", { withTimezone: true }),
+    triedAt: timestamp("tried_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Why the last try failed, when an older result is kept. */
+    lastError: text("last_error"),
+  },
+  (t) => [primaryKey({ name: "repository_look_pkey", columns: [t.serverId, t.repoId] })],
+);
+
+/** The images a repository's Dockerfiles start from, one row per FROM that names one. */
+export const repositoryBaseImage = pgTable(
+  "repository_base_image",
+  {
+    serverId: uuid("server_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    path: text("path").notNull(),
+    position: integer("position").notNull(),
+    /** As written, ARG defaults filled in; null when it is not a valid name or only the build knows. */
+    image: text("image"),
+    state: text("state").$type<BaseImage["state"]>().notNull(),
+    ships: boolean("ships").notNull(),
+    /** The support list's product and the version in the tag, when it is a well-known image. */
+    product: text("product"),
+    version: text("version"),
+  },
+  (t) => [
+    primaryKey({ name: "repository_base_image_pkey", columns: [t.serverId, t.repoId, t.path, t.position] }),
+    foreignKey({ name: "repository_base_image_look_fk", columns: [t.serverId, t.repoId], foreignColumns: [repositoryLook.serverId, repositoryLook.repoId] }).onDelete("cascade"),
+    index("repository_base_image_product_idx").on(t.product),
+  ],
+);
+
+/** How the round through a server's repositories stands. In the database, so a restart goes on where it was. */
+export const repositoryRound = pgTable("repository_round", {
+  serverId: uuid("server_id")
+    .primaryKey()
+    .references(() => repositoryServer.id, { onDelete: "cascade" }),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  /** The first round that ever finished. */
+  firstDoneAt: timestamp("first_done_at", { withTimezone: true }),
+  /** Asked for by a person: works outside the time window too. */
+  manual: boolean("manual").notNull().default(false),
+  requests: integer("requests").notNull().default(0),
+  problem: text("problem").$type<RepositoryRoundProblem>(),
+  problemText: text("problem_text"),
+  problemSince: timestamp("problem_since", { withTimezone: true }),
+  /** Left alone until then. */
+  pausedUntil: timestamp("paused_until", { withTimezone: true }),
+  archived: integer("archived"),
+  tokenExpiresOn: date("token_expires_on"),
+});
 
 /**
  * A project's repositories. Belongs to the project, so it is the same in every environment. A
@@ -3224,3 +3320,258 @@ export type ApiTokenRow = typeof apiToken.$inferSelect;
 export type SquadRow = typeof squad.$inferSelect;
 export type TribeRow = typeof tribe.$inferSelect;
 export type FixCandidateCheckRow = typeof fixCandidateCheck.$inferSelect;
+
+// ---- packages of repositories no project checks (modules/repositories/packages) ------------------
+
+/**
+ * Packages that came into `component` through a repository's lock file and that no build has had yet.
+ * They count in no figure about projects (`onlyInRepositories` in repositories/packages/only.ts). When
+ * a build brings one, the row goes and the package is checked like a new one.
+ */
+export const repositoryComponent = pgTable("repository_component", {
+  componentId: bigint("component_id", { mode: "number" })
+    .primaryKey()
+    .references(() => component.id, { onDelete: "cascade" }),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * One repository whose packages are, were, or must not be read. Kept while reading is switched off.
+ */
+export const repositoryPackages = pgTable(
+  "repository_packages",
+  {
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    /** What a person said: read it, or do not. Null: nobody said anything. */
+    choice: text("choice").$type<"read" | "stopped">(),
+    /** Taken by "every repository with no sign of a check". */
+    auto: boolean("auto").notNull().default(false),
+    /** Null: not read yet. */
+    state: text("state").$type<RepositoryPackagesState>(),
+    /** Codes saying why it is incomplete. */
+    reasons: text("reasons").array().notNull().default([]),
+    reader: integer("reader"),
+    branch: text("branch"),
+    commitSha: text("commit_sha"),
+    packageCount: integer("package_count").notNull().default(0),
+    /** The last reading that gave a result. */
+    readAt: timestamp("read_at", { withTimezone: true }),
+    /** Reading was asked for by a person: also when nothing changed. */
+    again: boolean("again").notNull().default(false),
+    /** No longer read since then: linked to a project, or stopped. The result goes 30 days later. */
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    /** The reader that kept its build packages; null: those were not read. */
+    buildReader: integer("build_reader"),
+  },
+  (t) => [primaryKey({ name: "repository_packages_pkey", columns: [t.serverId, t.repoId] })],
+);
+
+/** A lock file of such a repository, and what reading it gave. Never its text. */
+export const repositoryLockFile = pgTable(
+  "repository_lock_file",
+  {
+    serverId: uuid("server_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    path: text("path").notNull(),
+    manager: text("manager").notNull(),
+    /** Null: it was read. */
+    problem: text("problem"),
+    packageCount: integer("package_count").notNull().default(0),
+    mayIncludeDev: boolean("may_include_dev").notNull().default(false),
+    leftOut: jsonb("left_out").$type<SourceLeftOut>(),
+    /** Its packages for building only; null: not read, or the file does not say which they are. */
+    buildListId: bigint("build_list_id", { mode: "number" }).references((): AnyPgColumn => buildList.id, { onDelete: "restrict" }),
+  },
+  (t) => [
+    index("repository_lock_file_build_list_idx").on(t.buildListId),
+    primaryKey({ name: "repository_lock_file_pkey", columns: [t.serverId, t.repoId, t.path] }),
+    foreignKey({ name: "repository_lock_file_packages_fk", columns: [t.serverId, t.repoId], foreignColumns: [repositoryPackages.serverId, repositoryPackages.repoId] }).onDelete("cascade"),
+  ],
+);
+
+/** The packages those lock files name. */
+export const repositoryPackage = pgTable(
+  "repository_package",
+  {
+    serverId: uuid("server_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    componentId: bigint("component_id", { mode: "number" })
+      .notNull()
+      .references(() => component.id, { onDelete: "restrict" }),
+    /** The lock files that name it. */
+    paths: text("paths").array().notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "repository_package_pkey", columns: [t.serverId, t.repoId, t.componentId] }),
+    foreignKey({ name: "repository_package_packages_fk", columns: [t.serverId, t.repoId], foreignColumns: [repositoryPackages.serverId, repositoryPackages.repoId] }).onDelete("cascade"),
+    index("repository_package_component_idx").on(t.componentId),
+  ],
+);
+
+/** A malicious package of a repository that an administrator has seen: it leaves "Needs You" and stays on the page. */
+export const repositoryMaliciousSeen = pgTable(
+  "repository_malicious_seen",
+  {
+    serverId: uuid("server_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    componentId: bigint("component_id", { mode: "number" }).notNull(),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+    seenBy: text("seen_by").notNull(),
+    note: text("note"),
+  },
+  (t) => [
+    primaryKey({ name: "repository_malicious_seen_pkey", columns: [t.serverId, t.repoId, t.componentId] }),
+    foreignKey({ name: "repository_malicious_seen_package_fk", columns: [t.serverId, t.repoId, t.componentId], foreignColumns: [repositoryPackage.serverId, repositoryPackage.repoId, repositoryPackage.componentId] }).onDelete("cascade"),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Build packages: used while developing and building, not in the product
+// ---------------------------------------------------------------------------
+
+/**
+ * One package only lock files list for development. Not in `component`: everything there is checked for
+ * vulnerabilities and counted. These are checked for one thing, whether they are malicious.
+ */
+export const buildPackage = pgTable(
+  "build_package",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    ecosystem: text("ecosystem").notNull(),
+    name: text("name").notNull(),
+    version: text("version").notNull(),
+    /** The feed it was last matched against; null: not checked yet. */
+    malFeedBuiltAt: timestamp("mal_feed_built_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("build_package_name_idx").on(t.ecosystem, t.name, t.version),
+    index("build_package_waiting_idx").on(t.id).where(sql`${t.malFeedBuiltAt} IS NULL`),
+  ],
+);
+
+/** The live reports that name a build package. */
+export const buildPackageMalicious = pgTable(
+  "build_package_malicious",
+  {
+    packageId: bigint("package_id", { mode: "number" })
+      .notNull()
+      .references(() => buildPackage.id, { onDelete: "cascade" }),
+    maliciousPackageId: text("malicious_package_id")
+      .notNull()
+      .references(() => maliciousPackage.id, { onDelete: "cascade" }),
+    matchMode: text("match_mode").$type<MaliciousMatchMode>().notNull(),
+    matchedAt: timestamp("matched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "build_package_malicious_pkey", columns: [t.packageId, t.maliciousPackageId] }), index("build_package_malicious_report_idx").on(t.maliciousPackageId)],
+);
+
+/** The build packages of a lock file. Lock files that list the same ones share one list. */
+export const buildList = pgTable("build_list", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  hash: text("hash").notNull().unique(),
+  packageCount: integer("package_count").notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const buildListPackage = pgTable(
+  "build_list_package",
+  {
+    listId: bigint("list_id", { mode: "number" })
+      .notNull()
+      .references(() => buildList.id, { onDelete: "cascade" }),
+    packageId: bigint("package_id", { mode: "number" })
+      .notNull()
+      .references(() => buildPackage.id, { onDelete: "restrict" }),
+  },
+  (t) => [primaryKey({ name: "build_list_package_pkey", columns: [t.listId, t.packageId] }), index("build_list_package_package_idx").on(t.packageId)],
+);
+
+/** Lock files already read for their build packages: a file at a commit never changes. */
+export const buildLockFile = pgTable(
+  "build_lock_file",
+  {
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => repositoryServer.id, { onDelete: "cascade" }),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    commitSha: text("commit_sha").notNull(),
+    path: text("path").notNull(),
+    reader: integer("reader").notNull(),
+    /** Null: the file does not say which packages are for building only. */
+    listId: bigint("list_id", { mode: "number" }).references(() => buildList.id, { onDelete: "restrict" }),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "build_lock_file_pkey", columns: [t.serverId, t.repoId, t.commitSha, t.path] }), index("build_lock_file_list_idx").on(t.listId)],
+);
+
+/** The build packages of a current build: the queue (`nextAttemptAt`) and the result (`state`). Apart from `scan_source`, so reading them never touches the build. */
+export const scanBuildPackages = pgTable(
+  "scan_build_packages",
+  {
+    scanId: uuid("scan_id")
+      .primaryKey()
+      .references(() => scan.id, { onDelete: "cascade" }),
+    /** Null: not read yet. */
+    state: text("state").$type<"read" | "failed">(),
+    reason: text("reason").$type<SourceReason>(),
+    detail: text("detail"),
+    reader: integer("reader"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    /** Somebody asked to read it again: what was read before then does not count. */
+    againAt: timestamp("again_at", { withTimezone: true }),
+    readAt: timestamp("read_at", { withTimezone: true }),
+  },
+  (t) => [index("scan_build_packages_due_idx").on(t.nextAttemptAt).where(sql`${t.nextAttemptAt} IS NOT NULL`)],
+);
+
+export const scanBuildList = pgTable(
+  "scan_build_list",
+  {
+    scanId: uuid("scan_id")
+      .notNull()
+      .references(() => scanBuildPackages.scanId, { onDelete: "cascade" }),
+    path: text("path").notNull(),
+    listId: bigint("list_id", { mode: "number" }).references(() => buildList.id, { onDelete: "restrict" }),
+  },
+  (t) => [primaryKey({ name: "scan_build_list_pkey", columns: [t.scanId, t.path] }), index("scan_build_list_list_idx").on(t.listId)],
+);
+
+/** A malicious build package a build had. Stays when the build is no longer the current one, as long as the build itself. */
+export const scanBuildMalicious = pgTable(
+  "scan_build_malicious",
+  {
+    scanId: uuid("scan_id")
+      .notNull()
+      .references(() => scan.id, { onDelete: "cascade" }),
+    packageId: bigint("package_id", { mode: "number" })
+      .notNull()
+      .references(() => buildPackage.id, { onDelete: "restrict" }),
+    /** The lock files that list it. */
+    paths: text("paths").array().notNull(),
+    foundAt: timestamp("found_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "scan_build_malicious_pkey", columns: [t.scanId, t.packageId] }), index("scan_build_malicious_package_idx").on(t.packageId)],
+);
+
+/** A malicious build package of a repository that an administrator has seen. */
+export const repositoryBuildMaliciousSeen = pgTable(
+  "repository_build_malicious_seen",
+  {
+    serverId: uuid("server_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    packageId: bigint("package_id", { mode: "number" })
+      .notNull()
+      .references(() => buildPackage.id, { onDelete: "cascade" }),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+    seenBy: text("seen_by").notNull(),
+    note: text("note"),
+  },
+  (t) => [
+    primaryKey({ name: "repository_build_malicious_seen_pkey", columns: [t.serverId, t.repoId, t.packageId] }),
+    foreignKey({ name: "repository_build_malicious_seen_packages_fk", columns: [t.serverId, t.repoId], foreignColumns: [repositoryPackages.serverId, repositoryPackages.repoId] }).onDelete("cascade"),
+  ],
+);

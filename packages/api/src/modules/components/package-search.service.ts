@@ -18,6 +18,7 @@ import { seenIn } from "../ingestion/location-row.js";
 import { instanceInAnyScope, type ReadScope } from "../environments/environment.service.js";
 import { highestSeverity, NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
 import type { PackageAdvisoryRef, PackageSeenIn } from "@sbom/shared";
+import { ofBuilds } from "../repositories/packages/only.js";
 
 /**
  * Upper bound on distinct package versions one search considers.
@@ -78,7 +79,7 @@ export class PackageSearchService {
         matched: sql`
           SELECT 0 AS grp, c.id, c.name, c.version, c.ecosystem, c.kind, c.vuln_scanned_at
           FROM component c
-          WHERE ${sql.join(conditions, sql` AND `)}
+          WHERE ${sql.join(conditions, sql` AND `)} AND ${ofBuilds(sql`c.id`)}
           ORDER BY lower(c.name) ASC, c.version ASC NULLS LAST
           LIMIT ${MATCH_CAP + 1}`,
         scopes,
@@ -116,7 +117,7 @@ export class PackageSearchService {
       matched AS (
         SELECT id, name, version, vuln_scanned_at
         FROM component
-        WHERE lower(name) = lower(${query.name}) AND ecosystem = ${query.ecosystem}
+        WHERE lower(name) = lower(${query.name}) AND ecosystem = ${query.ecosystem} AND ${ofBuilds(sql`component.id`)}
       ),
       usage AS (
         SELECT DISTINCT ON (sc.component_id, sc.instance_id)

@@ -1,5 +1,6 @@
 import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
 import { sql, type SQL } from "drizzle-orm";
+import { ofBuilds } from "../repositories/packages/only.js";
 import {
   endedReleasePattern,
   osPackageEcosystems,
@@ -239,5 +240,5 @@ export function instanceScopePredicate(
  * for whoever reaches it through a link or a search.
  */
 export const MALWARE_ADVISORY = sql`EXISTS (
-  SELECT 1 FROM component_malicious mwa WHERE v.id = ANY(mwa.vulnerability_ids)
+  SELECT 1 FROM component_malicious mwa WHERE v.id = ANY(mwa.vulnerability_ids) AND ${ofBuilds(sql`mwa.component_id`)}
 )`;

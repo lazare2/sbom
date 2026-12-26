@@ -276,6 +276,15 @@ demo and uploads one project per state: `web-shop` (read), `partner-site` (needs
 (could not be read), `members-portal` (old, new, old), `news-feed` (different repository), `price-list` (not
 linked), `mail-worker` (nothing to read), `stock-count` (no lock file), `admin-console` (old builds only).
 
+**Repositories nobody checks** need no `make-repos.sh` either: `look-repos.mjs` holds a PHP site without an image, a mobile app,
+several Dockerfiles, one repository that is too large and one that may not be read, and lock files with old packages (npm and
+Composer), without a lock file, and one that is broken. Switch it on under Admin → Integrations →
+GitLab → Repositories; a round over all 180 takes about ten minutes. `http://127.0.0.1:18929/_mood?answer=429` (or 401, 500)
+makes the fake GitLab refuse everything, `/_mood` alone ends it.
+
+**Build packages**: `web-shop`, `news-feed` and `sites/museum` list the made-up `demo-evil-bundler` for building only. It is malicious once the
+demo database has a report for it: insert a row into `malicious_package` (ecosystem `npm`, match mode `all_versions`).
+
 What the repositories hold, all made up: an AWS key only in history, a key silenced with
 `gitleaks:allow` by a later commit, the same GitLab token in two repositories, a private key, a test
 JWT, a Slack webhook, an npm token, and in `identity/orders-db` a token listed in the repository's own

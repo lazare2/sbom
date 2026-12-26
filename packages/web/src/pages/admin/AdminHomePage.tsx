@@ -9,8 +9,10 @@ import {
 } from "../../lib/queries.ts";
 import { useCandidates } from "../../lib/directory.ts";
 import { useRepositoryCheck } from "../../lib/repositories.ts";
+import { useTokenNotices } from "../../lib/repository-look.ts";
+import { useRepositoryPackagesNotices } from "../../lib/repository-packages.ts";
 import { Card, CardHeader } from "../../components/ui.tsx";
-import { formatNumber, formatRelative } from "../../lib/format.ts";
+import { formatDayMonthYear, formatNumber, formatRelative } from "../../lib/format.ts";
 
 type Tone = "act" | "warn" | "ok";
 
@@ -40,6 +42,8 @@ export function AdminHomePage() {
   const adWaiting = useCandidates(false);
   const gitlab = useRepositoryCheck();
   const risks = useVulnSuppressions();
+  const tokens = useTokenNotices();
+  const inRepositories = useRepositoryPackagesNotices();
 
   const items: Item[] = [];
   const apps = stats.data?.projects;
@@ -113,6 +117,41 @@ export function AdminHomePage() {
       detail: "Linked GitLab repositories that are archived, being deleted or gone.",
       tone: "warn",
       to: "/admin/repositories?part=check",
+    });
+  }
+  for (const m of inRepositories.data?.malicious ?? []) {
+    items.push({
+      key: `malicious:${m.buildOnly}:${m.serverId}:${m.repoId}:${m.name}:${m.version}`,
+      label: `Malicious ${m.buildOnly ? "build " : ""}package in ${m.path}: ${m.name} ${m.version ?? ""}`.trim(),
+      value: "now",
+      detail: `In a lock file of a repository no project checks, found ${formatRelative(m.foundAt)}. The line goes when someone presses “Seen”, or when the package is gone.`,
+      tone: "act",
+      to: `/admin/repository-list/${m.serverId}/${m.repoId}`,
+    });
+  }
+  if (inRepositories.data && inRepositories.data.unreadable > 0) {
+    const n = inRepositories.data.unreadable;
+    items.push({
+      key: "lock-files",
+      label: "Repositories with a lock file that could not be read",
+      value: formatNumber(n),
+      detail: "Their packages are not known, or not all of them.",
+      tone: "warn",
+      to: "/admin/repository-list?packages=not_read",
+    });
+  }
+  for (const t of tokens.data ?? []) {
+    const days = t.at ? Math.max(0, Math.ceil((new Date(t.at).getTime() - Date.now()) / 86_400_000)) : 0;
+    items.push({
+      key: `token:${t.serverId}`,
+      label:
+        t.kind === "refused"
+          ? `GitLab refused the token of “${t.serverName}”`
+          : `The token of “${t.serverName}” ${t.kind === "expired" ? "expired" : "expires"} on ${formatDayMonthYear(t.at)}`,
+      value: t.kind === "expires" ? `${days} ${days === 1 ? "day" : "days"}` : "now",
+      detail: t.kind === "expires" ? "Enter a new token before that day: nothing is read from GitLab after it." : `Nothing is read from GitLab until a new token is entered.`,
+      tone: t.kind === "expires" ? "warn" : "act",
+      to: `/admin/repositories?part=server:${t.serverId}`,
     });
   }
   if (errors.data) {

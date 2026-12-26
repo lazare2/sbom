@@ -246,7 +246,7 @@ export class AutomaticEmailEngine {
     // Asked once for the environment, then narrowed to the projects each recipient can see.
     const scope = await this.deps.environments.resolve(email.environmentId, UNRESTRICTED_READ);
     const problems = await data.problems(email.type, scope);
-    const held = email.type === "exploited_vulnerability" ? await data.heldAlerts(scope, now) : new Set<string>();
+    const held = email.type === "exploited_vulnerability" ? await data.heldAlerts(scope, now) : await data.heldBuildAlerts(scope, now);
 
     for (const r of await this.resolve(email)) {
       // Not claimed: once the address is filled in or the projects are visible, the alert still goes out.

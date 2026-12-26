@@ -1541,6 +1541,15 @@ export function useMaliciousFindings(params: Record<string, unknown>, enabled: b
   });
 }
 
+/** For how many current builds with a lock file build packages are not checked yet. Null: they are not checked at all. */
+export function useMaliciousBuildPackages(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.maliciousList({ of: "build-packages" }),
+    queryFn: async () => (await api.get<{ buildPackages: { builds: number; notChecked: number } | null }>("/malicious/build-packages")).buildPackages,
+    enabled,
+  });
+}
+
 export function useMaliciousFinding(id: string | undefined, enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.maliciousFinding(id ?? ""),

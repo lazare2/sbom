@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
+  BUILD_ONLY_HELP,
   MALICIOUS_ACK_LABELS,
   foundByText,
   maliciousCorroborations,
@@ -10,7 +11,8 @@ import {
   type SortDirection,
 } from "@sbom/shared";
 import { useAuth } from "../auth/AuthProvider.tsx";
-import { useMaliciousFindings, useMaliciousStatus } from "../lib/queries.ts";
+import { BuildOnlyBadge } from "../components/BuildPackages.tsx";
+import { useMaliciousBuildPackages, useMaliciousFindings, useMaliciousStatus } from "../lib/queries.ts";
 
 import { ExportTableButton, exportDate, exportList, fetchAllPages } from "../components/ExportTable.tsx";
 import { useServerSort } from "../lib/useSort.ts";
@@ -61,6 +63,7 @@ import {
 const PRESENCE = ["all", "current", "historical"] as const;
 /** "" means every tier. Kept out of `maliciousCorroborations` so the URL default is empty. */
 const CORROBORATION = ["", ...maliciousCorroborations] as const;
+const USED_IN = ["", "product", "build"] as const;
 const DIRECTIONS = ["asc", "desc"] as const;
 
 const spec = {
@@ -69,6 +72,7 @@ const spec = {
     presence: "all" as (typeof PRESENCE)[number],
     corroboration: "" as (typeof CORROBORATION)[number],
     unacknowledged: "",
+    usedIn: "" as (typeof USED_IN)[number],
     sortBy: maliciousFindingSort.defaultField,
     sortDir: maliciousFindingSort.defaultDirection as SortDirection,
     page: 1,
@@ -78,6 +82,7 @@ const spec = {
     presence: readEnum(params, "presence", PRESENCE, "all"),
     corroboration: readEnum(params, "corroboration", CORROBORATION, ""),
     unacknowledged: readString(params, "unacknowledged", ""),
+    usedIn: readEnum(params, "usedIn", USED_IN, ""),
     sortBy: readEnum(params, "sortBy", maliciousFindingSort.fields, maliciousFindingSort.defaultField),
     sortDir: readEnum(params, "sortDir", DIRECTIONS, maliciousFindingSort.defaultDirection),
     page: readNumber(params, "page", 1),
@@ -101,6 +106,7 @@ export function MaliciousPage() {
       presence: state.presence === "all" ? undefined : state.presence,
       corroboration: state.corroboration || undefined,
       unacknowledged: state.unacknowledged === "true" ? "true" : undefined,
+      usedIn: state.usedIn || undefined,
       sortBy: state.sortBy,
       sortDir: state.sortDir,
       page: state.page,
@@ -110,6 +116,9 @@ export function MaliciousPage() {
   );
 
   const findings = useMaliciousFindings(params, enabled);
+  const building = useMaliciousBuildPackages(enabled).data;
+  // With the check of build packages off, only what it found before shows.
+  const showBuildOnly = !!building || state.usedIn !== "" || (findings.data?.items.some((f) => f.buildOnly) ?? false);
   const sort = useServerSort(maliciousFindingSort, state, setState);
 
   if (status.isLoading) return <LoadingBlock label="Loading malicious package detection" />;
@@ -196,6 +205,15 @@ export function MaliciousPage() {
                 {formatNumber(status.data.coverage.pending)} packages still to check.
               </strong>
             ) : null}
+            {building ? (
+              <>
+                {" "}
+                Build packages are checked against the OpenSSF feed only.
+                {building.notChecked > 0
+                  ? ` For ${formatNumber(building.notChecked)} of ${formatNumber(building.builds)} current ${building.builds === 1 ? "build" : "builds"} with a lock file they are not checked yet.`
+                  : ""}
+              </>
+            ) : null}
           </>
         }
         actions={
@@ -221,6 +239,7 @@ export function MaliciousPage() {
               { header: "Acknowledgement Note", value: (f) => f.acknowledgement?.note ?? null, width: 40 },
               { header: "Published", value: (f) => exportDate(f.publishedAt), width: 18 },
               { header: "Reference", value: (f) => f.referenceUrl, width: 40 },
+              ...(showBuildOnly ? [{ header: "Build Only", value: (f: MaliciousFinding) => (f.buildOnly ? "yes" : "no"), width: 11 }] : []),
             ]}
           />
         }
@@ -275,6 +294,17 @@ export function MaliciousPage() {
                   { value: "true", label: "Not yet acknowledged" },
                 ]}
               />
+              {showBuildOnly ? (
+                <Select
+                  value={state.usedIn}
+                  onChange={(usedIn) => setState({ usedIn: usedIn as (typeof USED_IN)[number], page: 1 })}
+                  options={[
+                    { value: "", label: "In the product or build only" },
+                    { value: "product", label: "In the product" },
+                    { value: "build", label: "Build only" },
+                  ]}
+                />
+              ) : null}
             </div>
           }
         />
@@ -340,13 +370,20 @@ export function MaliciousPage() {
                   {findings.data?.items.map((finding) => (
                     <Tr key={finding.id}>
                       <Td stacked>
-                        <button
-                          type="button"
-                          onClick={() => setOpenFinding(finding.id)}
-                          className="text-left font-medium text-accent hover:underline"
-                        >
-                          {finding.packageName}
-                        </button>
+                        <span>
+                          <button
+                            type="button"
+                            onClick={() => setOpenFinding(finding.id)}
+                            className="text-left font-medium text-accent hover:underline"
+                          >
+                            {finding.packageName}
+                          </button>
+                          {finding.buildOnly ? (
+                            <span className="ml-1.5">
+                              <BuildOnlyBadge />
+                            </span>
+                          ) : null}
+                        </span>
                         <div
                           className="mt-0.5 text-[11px] text-text-faint"
                           title={finding.reports.map((r) => r.id).join(", ")}
@@ -388,7 +425,7 @@ export function MaliciousPage() {
                           <span className="nums text-text-faint">0</span>
                         )}
                       </Td>
-                      <Td align="right" className="nums text-text-base">
+                      <Td align="right" className="nums text-text-base" title={finding.buildOnly ? `Projects whose builds used it. ${BUILD_ONLY_HELP}` : undefined}>
                         {formatNumber(finding.affectedProjects)}
                       </Td>
                       <Td

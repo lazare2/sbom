@@ -2,6 +2,27 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
+## Not released yet
+
+**Repositories nobody checks** (Admin → Integrations → Repositories): which GitLab repositories no project checks, which only
+miss their link, and what their Dockerfiles start from, with images and PHP versions out of support. Off until switched on under
+GitLab → Repositories. See [Repositories nobody checks](docs/scanning.md#repositories-nobody-checks).
+
+- Choose GitLab groups or everything the token can read, and a time window. Linked repositories are always included.
+- A project's page has a new line **Dockerfile**: what its linked repositories start from.
+- **Needs You** has a line from 30 days before a GitLab token expires, and when GitLab refuses it.
+- No figure of any project, report or email changes, and uploads never wait for it.
+- **Packages of repositories without a project**: a second switch reads the npm and PHP lock files (`composer.lock`) of the
+  repositories you choose, or of every one with no sign of a check. Each has a page with its packages, vulnerabilities, malicious packages and
+  lock files, for administrators only. A malicious package has a line in **Needs You**. See
+  [Packages of these repositories](docs/scanning.md#packages-of-these-repositories).
+- **Build packages: malicious or not** (GitLab → Source Packages → Build Packages, off until switched on): packages that a lock file
+  lists for developing and building only are checked against the OpenSSF feed. A malicious one is marked **Build only**, counts as a malicious
+  package and is in the malicious package alert, never as a vulnerability and not in the package count. Builds from before are read once more,
+  slowly and behind new builds. See [Build packages](docs/scanning.md#build-packages).
+- An access check was added to the details of a malicious package.
+- After the upgrade the list of repositories behind link suggestions is fetched from GitLab once more.
+
 ## 0.16.2 - 2026-12-25
 
 **The platform's data can be kept on another server**: a PostgreSQL 16 to 19 of your organization, instead of the one

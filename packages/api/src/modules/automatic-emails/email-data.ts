@@ -40,7 +40,9 @@ export interface EmailMaliciousLine {
   version: string | null;
   summary: string | null;
   referenceUrl: string | null;
-  projects: Array<{ name: string; inCurrentBuild: boolean }>;
+  /** In every project used for building only. */
+  buildOnly: boolean;
+  projects: Array<{ name: string; inCurrentBuild: boolean; buildOnly: boolean }>;
 }
 
 export interface EmailExploitedLine {

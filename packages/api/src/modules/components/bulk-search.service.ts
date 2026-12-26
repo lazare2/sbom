@@ -22,6 +22,7 @@ import { notCheckedSince } from "../source/compare.js";
 import { seenIn } from "../ingestion/location-row.js";
 import { matchKeyOf, parseBulkInput } from "./bulk-parse.js";
 import { NotFoundError } from "../../lib/errors.js";
+import { ofBuilds } from "../repositories/packages/only.js";
 
 /**
  * Sort clause for the flat matches table.
@@ -447,7 +448,7 @@ export class BulkSearchService {
         LEFT JOIN component c
           ON ${nameCondition(sql`q.name_key`)}
          AND (q.want_ecosystem IS NULL OR c.ecosystem = q.want_ecosystem)
-         AND c.kind = 'library'
+         AND c.kind = 'library' AND ${ofBuilds(sql`c.id`)}
       ),
       /*
        * One row past the cap, so matched_names_truncated can be told apart from a line

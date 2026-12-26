@@ -17,6 +17,8 @@ const BUNDLED = {
   "react-router": "6.22.0", "react-router-dom": "6.22.0", redux: "5.0.1", reselect: "5.1.0", scheduler: "0.23.0",
   "tiny-invariant": "1.3.1", "use-sync-external-store": "1.2.0", uuid: "9.0.1", zustand: "4.5.0",
 };
+/** A malicious package used for building only: found once "Build Packages" is on (made up, as is its report). */
+const EVIL_TOOLS = { "demo-evil-bundler": "2.0.1" };
 const TOOLS = { eslint: "8.56.0", prettier: "3.2.5", vite: "5.1.0", vitest: "1.2.2" };
 
 const npm = (packages, folder = "", dev = TOOLS) => {
@@ -36,16 +38,16 @@ const yarn = (packages, folder) => ({
   [`${folder}/yarn.lock`]: `# yarn lockfile v1\n\n${Object.entries(packages).map(([n, v]) => `"${n}@^${v}":\n  version "${v}"\n`).join("\n")}`,
 });
 const WEB = { ...IMAGE, ...BUNDLED };
-const other = { "README.md": "Example\n", "src/index.js": "export {};\n" };
+const other = { "README.md": "Example\n", "src/index.js": "export {};\n", Dockerfile: "FROM node:22-alpine AS build\nRUN npm ci\nFROM nginx:1.29-alpine\nCOPY --from=build /app /app\n" };
 
 /** id, path, and the files at each commit. */
 export const SOURCE_REPOS = [
-  { id: 5001, path: "storefront/web-shop", commits: [{ ...other, ...npm(WEB) }, { ...other, ...npm({ ...WEB, axios: "1.8.4", lodash: "4.17.21" }) }] },
+  { id: 5001, path: "storefront/web-shop", commits: [{ ...other, ...npm(WEB) }, { ...other, ...npm({ ...WEB, axios: "1.8.4", lodash: "4.17.21" }, "", { ...TOOLS, ...EVIL_TOOLS }) }] },
   { id: 5002, path: "storefront/partner-site", commits: [{ ...other, ...npm({ ...IMAGE, lodash: "4.17.20" }, "frontend"), ...yarn({ commander: "12.0.0" }, "tools") }] },
   { id: 5003, path: "mobile/field-app", commits: [{ ...other, "package.json": "{}", "package-lock.json": JSON.stringify({ name: "field-app", lockfileVersion: 9, packages: {} }) }] },
   { id: 5004, path: "identity/members-portal", commits: [{ ...other, ...npm(WEB) }, { ...other, ...npm({ ...WEB, minimist: "1.2.8" }) }] },
   { id: 5005, path: "data/mail-worker", commits: [other] },
-  { id: 5006, path: "data/news-feed", commits: [{ ...other, ...npm(WEB) }] },
+  { id: 5006, path: "data/news-feed", commits: [{ ...other, ...npm(WEB, "", { ...TOOLS, ...EVIL_TOOLS }) }] },
   { id: 5007, path: "data/news-feed-next", commits: [{ ...other, ...npm(WEB) }] },
   { id: 5008, path: "platform/price-list", commits: [{ ...other, ...npm(WEB) }] },
   { id: 5009, path: "platform/stock-count", commits: [{ ...other, "package.json": "{}" }] },

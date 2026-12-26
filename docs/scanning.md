@@ -257,9 +257,91 @@ manager's own listing, and with Syft:
 | Yarn classic, workspaces | Same 2,285 apart from one link; development packages included | 944 |
 | Yarn 4, one package | Same 190 as Yarn's own pruning | 254: 67 too many, 3 missing |
 | Yarn 4, workspaces | 1,504, plus 178 own and 3 local left out | 432 |
+| Composer (only for repositories without a project) | Same 69, one public project | Same 69 in its image; from the file alone it adds the development packages |
 
 Yarn formats 4, 6, 8, 9 and 10 were tried; 5 and 7 were not, and format 10 was not compared for its newest Yarn (4.19).
 Adding a type of file: one entry in `LOCK_FILES` (`modules/source/lockfiles.ts`) and a test.
+
+## Repositories nobody checks
+
+The platform can look at the repositories in GitLab and say which ones no project checks, and what their Dockerfiles
+start from. **Off by default**: Admin → Integrations → GitLab → **Repositories** (none; linked repositories and chosen
+groups; every one the token can read). The list is under Admin → Integrations → **Repositories**. It changes no figure of
+any project, report or email.
+
+**What is read.** Once a day, one request at a time per server with a pause of half a second, behind every other use of
+GitLab. A new build's lock file always goes first. A repository whose last activity did not change is not asked about, but
+each one is looked at every 30 days. When the newest commit is the one already read, nothing more is asked.
+
+- The names of the files on the default branch. They say which languages it uses. GitLab's own languages are shown beside them.
+- The text of Dockerfiles (10 at most) and `composer.json` (5 at most), up to 200 KB each. **No other file is downloaded.**
+- Only facts are stored: image names, versions, file paths. Never the text of a file. A name that is not a valid image name
+  or version is dropped and shown as "could not be read", so a password in an `ARG` cannot end up in the database.
+- Folders `vendor`, `node_modules` and `bower_components` are not looked into. Links and submodules are not followed.
+- At most 60 requests per repository. Past that it says **Incomplete**, never "none".
+
+**Who checks it**
+
+| State | Meaning |
+|---|---|
+| Checked | Linked to a project with a current build. "No recent build": the newest one is older than the limit for stale projects |
+| Linked, no build | Linked, but the project has no build |
+| Probably checked | A build names it, or its name matches a project. Link it, or say "Not this project" |
+| No sign of a check | No link, and the look for missing links found none |
+| Not known yet | No link, and that look is switched off, failed or did not run since the repository appeared |
+
+**Base images.** The last stage of a Dockerfile ships; the others are build stages. `ARG` defaults are filled in; without one
+it is "set by the build". The end of support comes from the list shipped with the release. "Version unknown" is a tag without
+a version (`latest`); "end of support not known" is an image that is not on the list. Neither means it is fine.
+
+**PHP version.** From the Dockerfile. Without one, what `composer.json` asks for, as written ("asks for PHP ^8.1"). That is a
+wish, not the version that runs, so it is never called supported or not.
+
+**When something goes wrong.** After "too many requests" (429) that server is left alone until the pause GitLab names is over.
+A refused token stops the round and shows in **Needs You**. A repository that disappears is asked about once: archived, marked
+for deletion, or "deleted or not visible" (GitLab gives the same answer for both). When half or more vanish at once, none is
+marked. The last result stays. A round goes on after a restart where it was.
+
+**How long a first round takes.** An ordinary repository takes 4 to 7 requests, each about 0.7 seconds with the pause: roughly
+1 to 1.5 hours for 1,000 repositories and 5 to 7 hours for 5,000. This is worked out, not measured on a large GitLab. Later
+rounds ask only about repositories that changed.
+
+### Packages of these repositories
+
+For repositories without an image: which npm and PHP packages they use, and which are vulnerable or malicious. **A switch of
+its own, off by default**, under the same page: **Packages of Repositories**. It needs the look above, because both are read
+in one round. Administrators only.
+
+**Whose packages.** Only repositories with "no sign of a check". Choose them in the list (**Choose repositories**), or let the
+setting take every one of them. "Probably checked" is left out until someone says the suggestion is wrong. **Stop reading** on
+a repository's page also keeps the setting from taking it again.
+
+**What is read.** `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` and `composer.lock` with the manifest
+beside them, on the newest commit of the default branch: 20 lock files and 40 more requests at most. Every lock file is kept apart. The text is
+never stored. Development packages are left out (`packages-dev` in `composer.lock`), and so are versions that are only a branch,
+such as `dev-main`. For builds, `composer.lock` is still not read: there the packages come from the image.
+
+| State | Meaning |
+|---|---|
+| Read | Every lock file was read |
+| Incomplete | A lock file could not be read, or a limit was reached. More may be missing |
+| No lock file | Only `package.json` or `composer.json`: exact versions are not known, so nothing is checked |
+| Could not be read | Nothing is known. This is never shown as "none" |
+
+**No project's figure changes.** The packages are checked by the same scanners, but every page, report, email and search of
+projects leaves out packages that only repositories have. When a build later brings such a package, what was found out about it
+is dropped and it is checked like any new package.
+
+**Scanners.** Packages of builds always go first, for Xray too. The settings say how many packages came only from repositories.
+
+**Malicious packages** show on the repository's page and in **Needs You**, not in emails, until someone presses **Seen** or the
+package is gone from the lock file. **Lock files that could not be read** have a line there too.
+
+**Packages used for building only** are checked for malware when [Build packages](#build-packages) is on. The page marks them
+**Build only**, and they are not in its package count.
+
+**When a result goes.** Once the repository is linked to a project, stopped, or gone, it is not read any more, and its last
+result is removed after 30 days. Switching reading off keeps the results, and they are still checked for new vulnerabilities.
 
 ## Secret scanning
 
@@ -923,6 +1005,44 @@ Sent by a *Malicious Package* [automatic email](features.md#automatic-emails), o
 project and recipient: a package reaching a *second* project is news, the same pair found again is
 not. *KEV Alert* does the same for vulnerabilities on the KEV list (used in real attacks).
 Alerts wait for a running check to finish (at most half an hour), so what it finds is one email.
+
+### Build packages
+
+Packages that a lock file lists for developing and building only (`devDependencies`, `packages-dev`). They are not in the
+product, so their vulnerabilities, licenses and versions are not looked at: thousands of findings would hide the real ones.
+But a malicious one may have run in the pipeline. **They are checked for that one thing.**
+
+**Off by default**: Admin → Integrations → GitLab → Source Packages → **Build Packages**. It needs source packages and the
+malicious check to be on; for repositories nobody checks also **Packages of Repositories**. Switched off, nothing new is read, and
+what was found stays.
+
+**Reading.** From the lock files the platform reads anyway, so a new build costs no request more. For builds from before, the
+lock file and its package.json are downloaded once more: one at a time with half a second between, behind new builds, in the time
+window of Repositories. Two requests per lock file: about 25 minutes for 1,000 of them, 2 hours for 5,000. After "too many requests"
+the server is left alone until its pause is over. **When it fails, nothing else about the build changes**: its packages, counts and
+vulnerabilities stay, and the build packages say "not checked" or "could not be read". A former answer stays too.
+
+| State | Meaning |
+|---|---|
+| Checked | Read, and every one compared with the installed feed |
+| Checked as normal packages | The lock file does not say which are for building only, so all of them are in the build already |
+| Nothing to read | No package.json |
+| Not checked | Not read yet, or its source was not read. Never shown as zero |
+| Could not be read | GitLab or the file gave no answer; **Try again** reads it now |
+
+**Matching** follows the same rules as for other packages, again after every update of the feed. **Only the OpenSSF feed**:
+Grype, Trivy, OSV and JFrog Xray do not check these packages, and the pages say so.
+
+**Showing.** Marked **Build only** on the project's page, in Malicious Packages, in reports and in emails. It counts as a malicious
+package wherever these are counted, never as a vulnerability, and it is not in the package count, the package search or the SBOM
+export. A package that is in the product too is shown once, as a normal one. **Acknowledge** works the same.
+
+**Emails.** The *Malicious Package* alert covers them. What the first round finds is held until the round is over, a day at
+most, and sent as one email per person. A repository without a project sends none: it has a line in **Needs You**.
+
+**Storing.** Tables of their own, for current builds only. The same list of packages is kept once, however many lock files have it:
+expect 0.4 to 1 million rows for 1,000 lock files, 2 to 5 million for 5,000. When a newer build comes, the old list goes, but a malicious
+package stays noted with the build that had it.
 
 ### What this is not
 

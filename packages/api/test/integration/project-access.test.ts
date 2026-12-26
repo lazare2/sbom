@@ -86,6 +86,41 @@ describe.skipIf(!SERVER)("a project somebody may not open", () => {
     expect((await compare(`toScanId=${hidden.scanId}`)).statusCode).toBe(404);
   });
 
+  it("is not counted, dated or named in a malicious package's details", async () => {
+    await lab.app.ctx.settings.updateMaliciousSettings({ enabled: true }, null);
+    lab.app.ctx.maliciousWorker.requestSweepAfterIngest = () => undefined;
+    const open = await lab.build("example-open", { "bad-tool": "1.0.0" });
+    const closed = await lab.build("example-closed", { "bad-tool": "2.0.0" });
+    await lab.build("example-only", { "worse-tool": "1.0.0" });
+    await lab.db.execute(sql`UPDATE scan SET created_at = now() - interval '90 days' WHERE id = ${closed.scanId}::uuid`);
+    await lab.db.execute(sql`INSERT INTO user_project (user_id, project_id) SELECT id, ${open.projectId}::uuid FROM "user" WHERE email = 'person@example.com'`);
+    for (const [id, name] of [["MAL-0000-0011", "bad-tool"], ["MAL-0000-0012", "worse-tool"]] as const) {
+      await lab.db.execute(sql`INSERT INTO malicious_package (id, ecosystem, package_name, normalized_name, match_mode) VALUES (${id}, 'npm', ${name}, ${name}, 'all_versions')`);
+      await lab.db.execute(sql`INSERT INTO component_malicious (component_id, malicious_package_id, match_mode) SELECT id, ${id}, 'all_versions' FROM component WHERE name = ${name}`);
+    }
+    for (const [project, note] of [[null, "for all"], [open.projectId, "about the open one"], [closed.projectId, "about the closed one"]] as const) {
+      await lab.db.execute(sql`INSERT INTO malicious_acknowledgement (malicious_package_id, project_id, state, note) VALUES ('MAL-0000-0011', ${project}::uuid, 'investigating', ${note})`);
+    }
+    const details = async (id: string, cookies?: Record<string, string>) => lab.send("GET", `/malicious/${id}?environment=${open.environmentId}`, undefined, cookies);
+
+    const seen = await details("MAL-0000-0011", person);
+    expect(seen.json().finding).toMatchObject({ currentProjects: 1, affectedProjects: 1, observedVersions: ["1.0.0"] });
+    expect(seen.json().finding.firstShippedAt).toBe(seen.json().finding.lastShippedAt);
+    expect(seen.json().finding.acknowledgements.map((a: { note: string }) => a.note)).toEqual(["for all", "about the open one"]);
+    expect(seen.body).not.toMatch(/closed/);
+    expect((await details("MAL-0000-0012", person)).statusCode).toBe(404);
+
+    await lab.db.execute(sql`DELETE FROM malicious_acknowledgement WHERE project_id IS DISTINCT FROM ${closed.projectId}::uuid`);
+    const list = await lab.send("GET", `/malicious?environment=${open.environmentId}`, undefined, person);
+    expect(list.json().items).toHaveLength(1);
+    expect(list.body).not.toMatch(/closed/);
+
+    const all = (await details("MAL-0000-0011")).json().finding;
+    expect(all).toMatchObject({ currentProjects: 2, affectedProjects: 2, observedVersions: ["1.0.0", "2.0.0"] });
+    expect(all.acknowledgements).toHaveLength(1);
+    expect((await details("MAL-0000-0012")).json().finding).toMatchObject({ currentProjects: 1 });
+  });
+
   it("answers an unknown build in the same words", async () => {
     const at = (id: string) => lab.send("GET", `/scans/${id}/vulnerabilities`, undefined, person);
     const unknown = await at("00000000-0000-4000-8000-000000000000");

@@ -91,7 +91,10 @@ const GROUPS: AdminGroup[] = [
   },
   {
     title: "Integrations",
-    links: [{ to: "/admin/repositories", label: "GitLab", count: "gitlabProblems" }],
+    links: [
+      { to: "/admin/repositories", label: "GitLab", count: "gitlabProblems" },
+      { to: "/admin/repository-list", label: "Repositories" },
+    ],
   },
   {
     title: "System",
@@ -151,6 +154,10 @@ const SETTINGS: Array<[label: string, to: string]> = [
   ["GitLab servers and token", "/admin/repositories?part=add"],
   ["Repository link suggestions", "/admin/repositories?part=suggestions"],
   ["Repository check schedule", "/admin/repositories?part=check"],
+  ["Which repositories are looked at, and when", "/admin/repositories?part=repositories"],
+  ["Repositories nobody checks", "/admin/repository-list"],
+  ["Packages of repositories without a project", "/admin/repositories?part=repositories"],
+  ["Dockerfiles and PHP versions out of support", "/admin/repository-list?ended=true"],
   ["Monthly report recipients, send time and message", "/admin/automatic-emails"],
   ["Generate a report", "/admin/reports"],
   ["Switch modules on or off", "/admin/modules"],

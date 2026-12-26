@@ -58,7 +58,14 @@ function diagnosis(code: RepositoryDiagnosis["code"], summary: string, detail: s
 export class RepositoryServersService {
   private readonly found = new Map<string, { at: number; result: Promise<RepositorySearchPage> }>();
 
+  private afterConnection: ((serverId: string) => void) | null = null;
+
   constructor(private readonly deps: { db: Database; config: Config; audit: AuditService }) {}
+
+  /** Called after a server's address, token or certificate changed, or its connection was tested well. */
+  setAfterConnection(hook: (serverId: string) => void): void {
+    this.afterConnection = hook;
+  }
 
   // ---- servers ---------------------------------------------------------------------------------
 
@@ -119,7 +126,10 @@ export class RepositoryServersService {
         .where(eq(repositoryServer.id, id))
         .returning(),
     );
-    if (connectionChanged) this.forgetSearches(id);
+    if (connectionChanged) {
+      this.forgetSearches(id);
+      this.afterConnection?.(id);
+    }
     await this.deps.audit.record({
       actor,
       action: "repository_server.update",
@@ -179,6 +189,7 @@ export class RepositoryServersService {
     const result = await this.runTest(target);
     if (saved && !request.connection) {
       await this.deps.db.update(repositoryServer).set({ lastTest: result }).where(eq(repositoryServer.id, saved.id));
+      if (result.ok) this.afterConnection?.(saved.id);
     }
     return result;
   }

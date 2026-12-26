@@ -716,6 +716,7 @@ Do not edit this part by hand.
 | `GET /malicious` | Known-malicious packages matched against the estate. | signed in |
 | `GET /malicious-status` | Whether malicious-package matching is on, and how fresh the feed is. | signed in |
 | `GET /malicious/:id` | One malicious package, its corroboration and where it was found. | signed in |
+| `GET /malicious/build-packages` | Over the current builds you may see: how many have a lock file, and for how many of those the build packages are not checked yet. Null while they are not checked at all. | signed in |
 
 ### Modules
 
@@ -738,6 +739,7 @@ Do not edit this part by hand.
 | `GET /projects/:id/environments/:environment/removed-components` | Packages the current build dropped relative to the previous one. | signed in |
 | `GET /projects/:id/environments/:environment/scans` | Build history, newest first, badged by source. | signed in |
 | `GET /projects/:id/environments/:environment/source` | What is known about the current build's source: its state, the lock files, and what an unchecked build leaves out. | signed in |
+| `POST /projects/:id/environments/:environment/source/build-packages/check` | Reads the current build's packages for building only now, and checks them for malware. 202 with the state. | signed in |
 | `POST /projects/:id/environments/:environment/source/check` | Reads the current build's source now, or tries again. 202 with the state. | signed in |
 | `PUT /projects/:id/environments/:environment/source/choice` | Chooses the project's lock files (paths), or none of them (imageOnly). | signed in |
 
@@ -756,26 +758,51 @@ Do not edit this part by hand.
 | `DELETE /admin/repositories/servers/:id` | Removes a server and its stored token. | administrators |
 | `GET /admin/repositories/check` | The scheduled check of linked repositories: its settings, last run, next run, and the links with a problem. | administrators |
 | `GET /admin/repositories/links/:projectId` | A project's repositories in full: server, GitLab id, path, state, who linked it and when. | administrators |
+| `GET /admin/repositories/look` | How the look at repositories stands: settings, each server's round, the counts, and whether links were looked for. | administrators |
+| `GET /admin/repositories/look/groups` | GitLab groups by a part of their name, to choose which repositories are looked at. | administrators |
+| `GET /admin/repositories/look/list` | Repositories with who checks them, their languages, base images and PHP version, a page at a time. | administrators |
+| `GET /admin/repositories/look/list/:server/:repo` | One repository in full: branch, commit, why it is incomplete or could not be read. | administrators |
+| `GET /admin/repositories/look/tokens` | GitLab tokens that were refused or expire within 30 days. Never a token. | administrators |
+| `GET /admin/repositories/packages` | How reading the packages of repositories stands: the setting, how many are read, and how many packages only repositories have. | administrators |
+| `GET /admin/repositories/packages/:server/:repo` | One repository's packages in short: counts, lock files, malicious packages, and why something is missing. | administrators |
+| `GET /admin/repositories/packages/:server/:repo/list` | Its packages with the lock files that name them, a page at a time. | administrators |
+| `GET /admin/repositories/packages/:server/:repo/vulnerabilities` | Its vulnerabilities one by one, with the same filters as a project's. | administrators |
+| `GET /admin/repositories/packages/:server/:repo/vulnerabilities/by-package` | The same as one row per package and next step. | administrators |
+| `GET /admin/repositories/packages/notices` | What needs somebody: malicious packages nobody has seen, and repositories with an unreadable lock file. | administrators |
 | `GET /admin/repositories/projects` | Projects whose names contain q, platform-wide, to choose one to link (20 at most). | administrators |
 | `GET /admin/repositories/search` | One page (20) of a server's repositories whose names contain q, as GitLab ranks them. | administrators |
 | `GET /admin/repositories/servers` | The connected repository servers (GitLab). Never a token, only whether one is stored. | administrators |
 | `GET /admin/repositories/source` | The source packages setting (off, chosen, all), the chosen projects, and current builds per state and environment. | administrators |
 | `GET /admin/repositories/source/attention` | Current builds that need somebody: choose a lock file, different repository, could not be read. | administrators |
+| `GET /admin/repositories/source/build-packages` | Checking packages used for building only: the switch, how far it is, and current builds per state and environment. | administrators |
 | `GET /admin/repositories/source/not-linked` | Projects not checked because no repository is linked, each with its best proposed link. | administrators |
 | `GET /admin/repositories/suggestions` | Links the platform proposes, strongest first, and the state of the look for them. ?project= for one project. | administrators |
 | `GET /admin/repositories/two-repositories` | Projects whose builds named more than one repository (repository_id or repository_url) in the last 90 days. | administrators |
+| `GET /projects/:id/environments/:environment/dockerfiles` | What the Dockerfiles in the project's own repositories start from. | signed in |
 | `PATCH /admin/repositories/servers/:id` | Changes a server's name, address, token or CA certificate. An omitted token keeps the stored one. | administrators |
 | `POST /admin/repositories/check/run` | Starts a check now, in the background. 202; nothing happens while one runs. | administrators |
 | `POST /admin/repositories/links` | Links a project to a repository: { projectId, serverId, repoId }. Platform-wide, not per environment. | administrators |
+| `POST /admin/repositories/look/link` | Links repositories to the projects that probably use them, 200 at most. | administrators |
+| `POST /admin/repositories/look/not-this` | Says a repository is not this project's: the pair is not proposed again. | administrators |
+| `POST /admin/repositories/look/run` | Starts a round now, outside the time window too. 202; 409 while it is switched off. | administrators |
+| `POST /admin/repositories/look/stop` | Ends the running round. What was read stays; the next round reads the rest. | administrators |
+| `POST /admin/repositories/packages/:server/:repo/again` | Reads its lock files again in the running or next round. 409 when its packages are not read. | administrators |
+| `POST /admin/repositories/packages/:server/:repo/seen` | Notes that somebody saw a malicious package: it leaves the notices. | administrators |
+| `POST /admin/repositories/packages/choose` | Reads the packages of these repositories (read), or stops reading them (stop). 500 at most. | administrators |
+| `POST /admin/repositories/packages/choose-all` | Reads the packages of every repository that has no sign of a check now. | administrators |
 | `POST /admin/repositories/servers` | Adds a GitLab server: a name, its address and a token (read_api is enough). | administrators |
 | `POST /admin/repositories/servers/test` | Tests a server: reaches it, checks the token and reads one repository. | administrators |
 | `POST /admin/repositories/source/accept-links` | Accepts up to 200 proposed links at once (ids of suggestions). | administrators |
+| `POST /admin/repositories/source/build-packages/again` | Reads the build packages of every current build again, slowly and behind new builds. 202 with how many. | administrators |
 | `POST /admin/repositories/source/retry` | Tries every current build again that could not be read. 202 with how many. | administrators |
 | `POST /admin/repositories/source/test` | Tries, per server, whether the token may list and download files of a linked repository. | administrators |
 | `POST /admin/repositories/suggestions/:id/accept` | Accepts a suggestion: the link is made as with POST /links. | administrators |
 | `POST /admin/repositories/suggestions/:id/dismiss` | Dismisses a suggestion. It is kept, so the same repository is not proposed for the project again. | administrators |
 | `POST /admin/repositories/suggestions/scan` | Starts looking for suggestions in the background, one GitLab request at a time. | administrators |
 | `PUT /admin/repositories/check/settings` | Switches the scheduled check, sets how often (6, 12, 24, 48 or 168 hours) and whether it also looks for suggestions. | administrators |
+| `PUT /admin/repositories/look/settings` | Which repositories are looked at (off, chosen groups, all), personal ones, and the time window. | administrators |
+| `PUT /admin/repositories/packages/settings` | Whose packages are read: off, chosen repositories, or every one with no sign of a check. | administrators |
+| `PUT /admin/repositories/source/build-packages/settings` | Switches checking build packages on or off. | administrators |
 | `PUT /admin/repositories/source/settings` | Switches reading source packages: off, for chosen projects (projectIds) or for all. | administrators |
 
 ### Scans

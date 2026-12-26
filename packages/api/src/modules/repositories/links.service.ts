@@ -12,7 +12,7 @@ import type {
 } from "@sbom/shared";
 import { REPOSITORY_SEARCH_MIN_CHARS } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
-import { project, projectRepository, repositoryLinkSuggestion, repositoryServer } from "../../db/schema.js";
+import { project, projectRepository, repositoryLinkSuggestion, repositoryServer, setting } from "../../db/schema.js";
 import { ConflictError, NotFoundError, isPgError, PG_UNIQUE_VIOLATION } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import type { Actor, AuditService } from "../admin/audit.service.js";
@@ -25,6 +25,8 @@ const DEFAULT_PAUSE_MS = 500;
 const NAME_CANDIDATES = 3;
 /** Commit checks for one project at most, when a build sent a commit. */
 const COMMIT_CHECKS = 6;
+/** Setting: how the last look for suggestions ended. */
+const LOOK_KEY = "repositories.suggestions";
 /** The full repository list is fetched again only when older than this. */
 const LIST_MAX_AGE_MS = 20 * 3600_000;
 /** Pages of 100 listed per server at most (50,000 repositories). */
@@ -373,8 +375,23 @@ export class RepositoryLinksService {
     } finally {
       this.scanState.running = false;
       this.scanState.finishedAt = new Date().toISOString();
+      await this.remember().catch(() => undefined);
     }
     return this.scanStatus();
+  }
+
+  /** Kept in the database: whether links were looked for decides what can be said about a repository without one. */
+  private async remember(): Promise<void> {
+    const { startedAt, finishedAt, error } = this.scanState;
+    const value = { startedAt, finishedAt, error };
+    await this.deps.db.insert(setting).values({ key: LOOK_KEY, value }).onConflictDoUpdate({ target: setting.key, set: { value, updatedAt: new Date() } });
+  }
+
+  /** The last finished look for suggestions, also from before a restart. */
+  async lastLook(): Promise<{ startedAt: string; error: string | null } | null> {
+    const rows = await this.deps.db.execute<Row<{ value: { startedAt?: string; error?: string | null } }>>(sql`SELECT value FROM setting WHERE key = ${LOOK_KEY}`);
+    const value = rowsOf(rows)[0]?.value;
+    return value?.startedAt ? { startedAt: value.startedAt, error: value.error ?? null } : null;
   }
 
   async byIds(ids: string[]): Promise<ProjectRepositoryLink[]> {
@@ -466,31 +483,37 @@ export class RepositoryLinksService {
    * Fills `repository_list` with every repository the server lists (not archived), unless that was
    * done in the last day. All or nothing: a list cut short leaves the one before it.
    */
-  async refreshList(serverId: string, force = false): Promise<boolean> {
+  async refreshList(serverId: string, force = false, asked?: () => void): Promise<boolean> {
     const [row] = await this.deps.db.select({ listedAt: repositoryServer.listedAt }).from(repositoryServer).where(eq(repositoryServer.id, serverId));
     if (!row) return false;
     if (!force && row.listedAt && Date.now() - row.listedAt.getTime() < LIST_MAX_AGE_MS) return false;
     const target = await this.deps.servers.connection(serverId);
-    const all: Array<{ repo_id: number; path: string; name: string; web_url: string }> = [];
+    const all: Array<{ repo_id: number; path: string; name: string; web_url: string; branch: string | null; activity: string | null; personal: boolean }> = [];
     for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+      asked?.();
       const answer = await this.ask(() =>
         gitlabGet(target, "/projects", { simple: true, archived: false, per_page: 100, page, order_by: "id", sort: "asc" }),
       );
       const refused = refusal(answer);
       if (refused) throw refused;
       const list = Array.isArray(answer.body) ? answer.body.filter(isProject) : [];
-      all.push(...list.map((p) => ({ repo_id: p.id, path: p.path_with_namespace, name: p.name, web_url: p.web_url })));
+      all.push(...list.map((p) => ({ repo_id: p.id, path: p.path_with_namespace, name: p.name, web_url: p.web_url, branch: p.default_branch ?? null, activity: when(p.last_activity_at), personal: p.namespace?.kind === "user" })));
       const next = headerNumber(answer, "x-next-page");
       if (list.length === 0 || (next !== null ? next <= page : list.length < 100)) break;
     }
     await this.deps.db.transaction(async (tx) => {
-      await tx.execute(sql`DELETE FROM repository_list WHERE server_id = ${serverId}::uuid`);
+      const ids = JSON.stringify(all.map((r) => r.repo_id));
+      await tx.execute(sql`
+        DELETE FROM repository_list WHERE server_id = ${serverId}::uuid
+           AND repo_id NOT IN (SELECT x::bigint FROM json_array_elements_text(${ids}::json) AS x)`);
       for (let i = 0; i < all.length; i += 1000) {
         await tx.execute(sql`
-          INSERT INTO repository_list (server_id, repo_id, path, name, web_url)
-          SELECT ${serverId}::uuid, x.repo_id, x.path, x.name, x.web_url
-            FROM json_to_recordset(${JSON.stringify(all.slice(i, i + 1000))}::json) AS x(repo_id bigint, path text, name text, web_url text)
-          ON CONFLICT (server_id, repo_id) DO NOTHING`);
+          INSERT INTO repository_list (server_id, repo_id, path, name, web_url, default_branch, last_activity_at, personal)
+          SELECT DISTINCT ON (x.repo_id) ${serverId}::uuid, x.repo_id, x.path, x.name, x.web_url, x.branch, x.activity, x.personal
+            FROM json_to_recordset(${JSON.stringify(all.slice(i, i + 1000))}::json)
+              AS x(repo_id bigint, path text, name text, web_url text, branch text, activity timestamptz, personal boolean)
+          ON CONFLICT (server_id, repo_id) DO UPDATE SET path = excluded.path, name = excluded.name, web_url = excluded.web_url,
+            default_branch = excluded.default_branch, last_activity_at = excluded.last_activity_at, personal = excluded.personal, listed_at = now()`);
       }
       await tx.update(repositoryServer).set({ listedAt: new Date() }).where(eq(repositoryServer.id, serverId));
     });
@@ -661,6 +684,12 @@ export class RepositoryLinksService {
       .returning({ id: repositoryLinkSuggestion.id });
     return inserted.length > 0;
   }
+}
+
+/** A date GitLab sent, or null when it is none. */
+function when(raw: string | null | undefined): string | null {
+  const at = raw ? new Date(raw) : null;
+  return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
 }
 
 function hitOf(r: ListedRepository): RepositoryHit {

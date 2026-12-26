@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
   distributionOf,
   EMPTY_SEVERITY_COUNTS,
@@ -43,6 +43,20 @@ export interface BuildSteps {
   checking: boolean;
 }
 
+/** Whose packages: a build's, or those of a repository no project checks. */
+export type PackagesOf = { scanId: string; instanceId: string } | { serverId: string; repoId: number };
+
+/** `sc`, the packages: a build's rows, or a repository's in the same shape. */
+export function packagesOf(of: PackagesOf): SQL {
+  if ("scanId" in of) return sql`(SELECT * FROM scan_component WHERE scan_id = ${of.scanId}::uuid) sc`;
+  return sql`(
+    SELECT component_id, false AS in_image, paths AS source_paths, NULL::text[] AS paths, NULL::int AS path_count, NULL::text AS layer_id,
+           NULL::text[] AS pulled_in_by, NULL::int AS pulled_in_by_count
+      FROM repository_package WHERE server_id = ${of.serverId}::uuid AND repo_id = ${of.repoId}) sc`;
+}
+/** The project whose accepted risks count. A repository has none, only those for everything. */
+export const instanceOf = (of: PackagesOf): SQL | null => ("scanId" in of ? sql`${of.instanceId}::uuid` : null);
+
 const EVERYTHING: Filters = { ...findingsQuerySchema.parse({ scope: "all" }), show: "all" };
 
 /**
@@ -52,10 +66,10 @@ const EVERYTHING: Filters = { ...findingsQuerySchema.parse({ scope: "all" }), sh
  * clear what a filter hides too. Access is checked by the caller, which resolves the build.
  */
 export class PackageRowsService {
-  constructor(private readonly deps: { db: Database; fixAdvisor: () => Pick<FixAdvisorService, "walkForProject"> }) {}
+  constructor(private readonly deps: { db: Database; fixAdvisor: () => Pick<FixAdvisorService, "walkForProject" | "walkSoon"> }) {}
 
-  async report(scanId: string, instanceId: string, query: PackageRowsQuery): Promise<PackageRowsReport> {
-    const { built, distribution, checking } = await this.build(scanId, instanceId, query);
+  async report(of: PackagesOf, query: PackageRowsQuery): Promise<PackageRowsReport> {
+    const { built, distribution, checking } = await this.build(of, query);
     const sides = query.scope === "all" ? (["app", "os"] as const) : ([query.scope] as const);
     return {
       distribution,
@@ -74,8 +88,8 @@ export class PackageRowsService {
     };
   }
 
-  async select(scanId: string, instanceId: string, query: FindingsQuery): Promise<FindingSelection> {
-    const { built } = await this.build(scanId, instanceId, query);
+  async select(of: PackagesOf, query: FindingsQuery): Promise<FindingSelection> {
+    const { built } = await this.build(of, query);
     const filtered = query.show !== "all" || query.row !== undefined;
     const rows = query.row === undefined ? built.rows : built.rows.filter((r) => r.key === query.row);
     return {
@@ -87,28 +101,28 @@ export class PackageRowsService {
 
   /** The same steps and versions as the table, whatever it is filtered by. */
   async stepsOf(scanId: string, instanceId: string, cachedOnly = false): Promise<BuildSteps> {
-    const { built, groups, checking } = await this.build(scanId, instanceId, EVERYTHING, cachedOnly);
+    const { built, groups, checking } = await this.build({ scanId, instanceId }, EVERYTHING, cachedOnly);
     return { groups, steps: built.steps, targets: built.targets, checking };
   }
 
   /** The versions a build's packages would go to, to be put to the scanner ahead of time. */
   async startsOf(scanId: string, instanceId: string): Promise<WalkStart[]> {
-    const { findings, distribution } = await this.read(scanId, instanceId, EVERYTHING);
+    const { findings, distribution } = await this.read({ scanId, instanceId }, EVERYTHING);
     return startsOf(groupPackages(findings, distribution));
   }
 
-  private async build(scanId: string, instanceId: string, query: Filters, cachedOnly = false): Promise<{ built: BuiltRows; groups: PackageGroup[]; distribution: Distribution | null; checking: boolean }> {
-    const { findings, distribution } = await this.read(scanId, instanceId, query);
+  private async build(of: PackagesOf, query: Filters, cachedOnly = false): Promise<{ built: BuiltRows; groups: PackageGroup[]; distribution: Distribution | null; checking: boolean }> {
+    const { findings, distribution } = await this.read(of, query);
     const groups = groupPackages(findings, distribution);
-    const { versions, checking } = await this.deps.fixAdvisor().walkForProject(instanceId, startsOf(groups), cachedOnly);
+    const advisor = this.deps.fixAdvisor();
+    const { versions, checking } = await ("scanId" in of ? advisor.walkForProject(of.instanceId, startsOf(groups), cachedOnly) : advisor.walkSoon(startsOf(groups)));
     const checked = new Map([...versions].map(([key, v]) => [key, v.version]));
     return { built: buildRows(groups, checked, query.show), groups, distribution, checking };
   }
 
-  private async read(scanId: string, instanceId: string, query: Filters): Promise<{ findings: RowFinding[]; distribution: Distribution | null }> {
-    const instance = sql`${instanceId}::uuid`;
+  private async read(of: PackagesOf, query: Filters): Promise<{ findings: RowFinding[]; distribution: Distribution | null }> {
     const [scans, rows] = await Promise.all([
-      this.deps.db.execute<Row<{ os_name: string | null; os_version: string | null }>>(sql`SELECT os_name, os_version FROM scan WHERE id = ${scanId}::uuid`),
+      this.deps.db.execute<Row<{ os_name: string | null; os_version: string | null }>>(sql`SELECT os_name, os_version FROM scan WHERE id = ${"scanId" in of ? of.scanId : null}::uuid`),
       this.deps.db.execute<
         Row<{
           component_id: number | string; name: string; version: string | null; ecosystem: string; purl: string | null; side: "app" | "os";
@@ -125,13 +139,13 @@ export class PackageRowsService {
                  OR cv.source_details->1->'fixVersions' <> cv.source_details->2->'fixVersions'
                  OR cv.source_details->2->'fixVersions' <> cv.source_details->3->'fixVersions'))
                  THEN cv.source_details END AS sources,
-               NOT ${notAccepted(sql`c.id`, sql`v.id`, instance)} AS accepted,
+               NOT ${notAccepted(sql`c.id`, sql`v.id`, instanceOf(of))} AS accepted,
                coalesce(${sql.join(findingConditions(query), sql` AND `)}, false) AS matches
-          FROM scan_component sc
+          FROM ${packagesOf(of)}
           JOIN component c ON c.id = sc.component_id
           JOIN component_vulnerability cv ON cv.component_id = c.id
           JOIN vulnerability v ON v.id = cv.vulnerability_id
-         WHERE sc.scan_id = ${scanId}::uuid AND NOT ${isMalwareFinding(sql`c.id`, sql`v.id`)}
+         WHERE NOT ${isMalwareFinding(sql`c.id`, sql`v.id`)}
       `),
     ]);
     const scan = rowsOf(scans)[0];

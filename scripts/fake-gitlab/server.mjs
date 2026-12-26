@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { SOURCE_REPOS } from "./source-repos.mjs";
+import { headOf, LOOK_REPOS, lookOf, treeOf } from "./look-repos.mjs";
 const REPOS = path.join(path.dirname(fileURLToPath(import.meta.url)), "repos");
 const GIT_CORE = "C:/Program Files/Git/ucrt64/libexec/git-core";
 const GIT_BIN = "C:/Program Files/Git/ucrt64/bin";
@@ -59,25 +60,39 @@ for (const r of SOURCE_REPOS) {
   projects.push({ id: r.id, name: r.path.split("/").pop(), path_with_namespace: r.path, web_url: `https://gitlab.corp.example/${r.path}`,
     description: "Lock files for source packages", default_branch: "main", last_activity_at: "2026-12-20T09:00:00Z", archived: false });
 }
+for (const r of LOOK_REPOS) {
+  projects.push({ id: r.id, name: r.path.split("/").pop(), path_with_namespace: r.path, web_url: `https://gitlab.corp.example/${r.path}`, description: null,
+    default_branch: r.files ? "main" : null, empty_repo: r.files === null, last_activity_at: `${r.at}T09:00:00Z`, archived: false, namespace: { kind: r.personal ? "user" : "group" } });
+}
 /** The files of a made-up repository at a commit; a branch name means the newest one. */
 const filesOf = (id, ref) => {
   const r = SOURCE_REPOS.find((x) => x.id === id);
   return r && (r.commits.get(ref) ?? (/^[0-9a-f]{40}$/.test(ref) ? undefined : [...r.commits.values()].at(-1)));
 };
+/** The newest commit of a repository's branch. */
+const newestOf = (id) => [...(SOURCE_REPOS.find((x) => x.id === id)?.commits.keys() ?? [])].at(-1) ?? headOf(id);
+/** For trying things out: /_mood?answer=429 (or 401, 500), /_mood?wait=300 (ms per answer); /_mood ends it. */
+let mood = { answer: 0, wait: 0 };
 let count = 0;
-http.createServer((req, res) => {
+http.createServer(async (req, res) => {
   count++;
   const url = new URL(req.url, "http://x");
+  if (url.pathname === "/_mood") {
+    mood = { answer: Number(url.searchParams.get("answer") ?? 0), wait: Number(url.searchParams.get("wait") ?? 0) };
+    return res.end(JSON.stringify(mood));
+  }
+  if (mood.wait) await new Promise((done) => setTimeout(done, mood.wait));
   console.log(`#${count} ${req.method} ${url.pathname}${url.search}`);
   if (/\.git\/(info\/refs|git-upload-pack)$/.test(url.pathname)) return gitHttp(req, res, url.pathname, url.search);
   const json = (s, b, h = {}) => { res.writeHead(s, { "content-type": "application/json", ...h }); res.end(JSON.stringify(b)); };
   if (req.headers["private-token"] !== "glpat-demo-readonly") return json(401, { message: "401 Unauthorized" });
+  if (mood.answer) return json(mood.answer, { message: String(mood.answer) }, mood.answer === 429 ? { "retry-after": "90" } : {});
   const p = url.pathname.replace(/^\/api\/v4/, "");
   if (p === "/version") return json(200, { version: "17.6.1-ee" });
   if (p === "/personal_access_tokens/self") return json(200, { scopes: ["read_api", "read_repository"], expires_at: "2027-12-31" });
   if (p === "/user") return json(200, { username: "svc-sbom-reader" });
   // Groups: the team groups, "sandbox", and one subgroup (platform/tools holds platform's tool-*).
-  const groupList = [...groups, "sandbox", "platform/tools"].map((g, i) => ({ id: 70 + i, full_path: g, full_name: g.replace("/", " / ") }));
+  const groupList = [...groups, "sandbox", "platform/tools", "sites"].map((g, i) => ({ id: 70 + i, full_path: g, full_name: g.replace("/", " / ") }));
   if (p === "/groups") return json(200, groupList.filter((g) => g.full_path.includes((url.searchParams.get("search") ?? "").toLowerCase())), { "x-next-page": "" });
   const inGroup = p.match(/^\/groups\/(\d+)\/projects$/);
   if (inGroup) {
@@ -87,13 +102,23 @@ http.createServer((req, res) => {
     const hits = projects.filter((x) => !x.archived && (g.full_path === "platform/tools" ? /^platform\/tool-/.test(x.path_with_namespace) : x.path_with_namespace.startsWith(`${g.full_path}/`)));
     return json(200, hits.slice((page - 1) * per, page * per), { "x-total": String(hits.length), "x-next-page": page * per < hits.length ? String(page + 1) : "" });
   }
+  const oneGroup = p.match(/^\/groups\/(\d+)$/);
+  if (oneGroup) {
+    const g = groupList.find((x) => x.id === Number(oneGroup[1]));
+    return g ? json(200, g) : json(404, { message: "404 Group Not Found" });
+  }
   if (p === "/projects") {
     const q = (url.searchParams.get("search") ?? "").toLowerCase();
     const per = Number(url.searchParams.get("per_page") ?? 20), page = Number(url.searchParams.get("page") ?? 1);
-    const hits = projects.filter((x) => x.name.includes(q));
+    const archived = url.searchParams.get("archived");
+    const hits = projects.filter((x) => x.name.includes(q) && (archived === null || String(x.archived) === archived));
     const slice = hits.slice((page - 1) * per, page * per);
     return json(200, slice, { "x-total": String(hits.length), "x-next-page": page * per < hits.length ? String(page + 1) : "" });
   }
+  const look = p.match(/^\/projects\/(\d+)\/(languages|repository\/.+)$/);
+  if (look && lookOf(Number(look[1])).closed) return json(403, { message: "403 Forbidden" });
+  if (look?.[2] === "languages") return json(200, lookOf(Number(look[1]), filesOf(Number(look[1]), "main")).languages);
+  if (look?.[2] === "repository/commits") return json(200, lookOf(Number(look[1])).files === null ? [] : [{ id: newestOf(Number(look[1])) }]);
   const commit = p.match(/^\/projects\/(\d+)\/repository\/commits\/([0-9a-f]+)$/);
   if (commit) {
     const repo = projects.find((x) => x.id === Number(commit[1]));
@@ -104,14 +129,19 @@ http.createServer((req, res) => {
   }
   const tree = p.match(/^\/projects\/(\d+)\/repository\/tree$/);
   if (tree) {
-    const files = filesOf(Number(tree[1]), url.searchParams.get("ref") ?? "main");
+    const id = Number(tree[1]);
+    const ref = url.searchParams.get("ref") ?? "main";
+    const files = filesOf(id, ref) ?? (SOURCE_REPOS.some((x) => x.id === id) ? undefined : lookOf(id).files);
     if (!files) return json(404, { message: "404 Tree Not Found" });
-    const all = Object.keys(files).filter((f) => url.searchParams.get("recursive") === "true" || !f.includes("/"));
-    return json(200, all.map((f) => ({ path: f, name: f.split("/").pop(), type: "blob", mode: "100644" })), { "x-next-page": "" });
+    const all = treeOf(files, url.searchParams.get("path") ?? "", url.searchParams.get("recursive") === "true");
+    const per = Number(url.searchParams.get("per_page") ?? 20), page = Number(url.searchParams.get("page") ?? 1);
+    return json(200, all.slice((page - 1) * per, page * per), { "x-next-page": page * per < all.length ? String(page + 1) : "" });
   }
   const raw = p.match(/^\/projects\/(\d+)\/repository\/files\/([^/]+)\/raw$/);
   if (raw) {
-    const text = filesOf(Number(raw[1]), url.searchParams.get("ref") ?? "main")?.[decodeURIComponent(raw[2])];
+    const id = Number(raw[1]);
+    const files = filesOf(id, url.searchParams.get("ref") ?? "main") ?? (SOURCE_REPOS.some((x) => x.id === id) ? undefined : lookOf(id).files);
+    const text = files?.[decodeURIComponent(raw[2])];
     if (text === undefined) return json(404, { message: "404 File Not Found" });
     res.writeHead(200, { "content-type": "text/plain" });
     return res.end(text);

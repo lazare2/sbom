@@ -1,3 +1,4 @@
+import { BUILD_ONLY_HELP, BUILD_ONLY_LABEL } from "@sbom/shared";
 import type { MailAttachment } from "../reports/mailer.js";
 import type { EmailData, EmailExploitedLine, EmailMaliciousLine, EmailProjectLine, ShownSeverity } from "./email-data.js";
 import { button, esc, figures, heading, link, notice, paragraph, plainText, table, type Column } from "./html.js";
@@ -111,7 +112,10 @@ const packageLabel = (p: { name: string; version: string | null }): string => (p
 
 const reportWords = (m: EmailMaliciousLine): string => `Report ${m.reports.join(", ")}`;
 
-const whereWords = (current: boolean): string => (current ? "In the current build" : "In an earlier build only");
+const whereWords = (p: { inCurrentBuild: boolean; buildOnly: boolean }): string => `${p.inCurrentBuild ? "In the current build" : "In an earlier build only"}${p.buildOnly ? ", used while building only" : ""}`;
+
+/** What is special about packages that are not in the product. */
+const buildOnlyText = `${BUILD_ONLY_LABEL}: ${BUILD_ONLY_HELP}`;
 
 /** Most urgent first: malicious, then by severity, then by what is new. */
 export function byUrgency(a: EmailProjectLine, b: EmailProjectLine): number {
@@ -141,7 +145,7 @@ function exploitedProjects(line: EmailExploitedLine): Rendered {
 
 function maliciousProjects(line: EmailMaliciousLine): Rendered {
   const shown = line.projects.slice(0, MAX_PROJECTS);
-  const cells = shown.map((p) => [p.name, whereWords(p.inCurrentBuild)]);
+  const cells = shown.map((p) => [p.name, whereWords(p)]);
   const more = andMore(line.projects.length, shown.length);
   const columns = ["Project", "Where"];
   return {
@@ -189,11 +193,11 @@ export const BLOCKS: readonly BlockDefinition[] = [
         const names = m.projects.slice(0, 5).map((p) => p.name).join(", ");
         const more = andMore(m.projects.length, 5);
         const current = m.projects.some((p) => p.inCurrentBuild);
-        return `${packageLabel(m)} (${m.ecosystem}) in ${names}${more ? ` ${more}` : ""}, ${current ? "in the current build" : "in an earlier build only"}.`;
+        return `${packageLabel(m)} (${m.ecosystem}) in ${names}${more ? ` ${more}` : ""}, ${current ? "in the current build" : "in an earlier build only"}${m.buildOnly ? ", used while building only" : ""}.`;
       };
       const todo = "Remove it and change the credentials its build could read.";
       const more = andMore(found.length, shown.length);
-      const lines = [...shown.map(line), ...(more ? [more] : []), todo];
+      const lines = [...shown.map(line), ...(more ? [more] : []), ...(found.some((m) => m.buildOnly) ? [buildOnlyText] : []), todo];
       return {
         html: notice(`<b>${esc(title)}</b><br>${lines.map(esc).join("<br>")}`, "danger"),
         text: `${title.toUpperCase()}\n${lines.map((l) => `  ${l}`).join("\n")}`,
@@ -334,13 +338,14 @@ export const BLOCKS: readonly BlockDefinition[] = [
       const found = await data.malicious();
       return join([
         ...found.slice(0, MAX_PROBLEMS).map((m) => {
-          const name = `${packageLabel(m)} (${m.ecosystem})`;
+          const name = `${packageLabel(m)} (${m.ecosystem})${m.buildOnly ? ", build only" : ""}`;
           const own: Rendered = {
             html:
               heading(name) +
               (m.summary ? paragraph(esc(m.summary)) : "") +
+              (m.buildOnly ? paragraph(esc(BUILD_ONLY_HELP)) : "") +
               paragraph(m.referenceUrl ? link(reportWords(m), m.referenceUrl) : esc(reportWords(m))),
-            text: `${name}${m.summary ? `\n  ${m.summary}` : ""}\n  ${reportWords(m)}${m.referenceUrl ? `: ${m.referenceUrl}` : ""}`,
+            text: `${name}${m.summary ? `\n  ${m.summary}` : ""}${m.buildOnly ? `\n  ${BUILD_ONLY_HELP}` : ""}\n  ${reportWords(m)}${m.referenceUrl ? `: ${m.referenceUrl}` : ""}`,
           };
           return next === "affected_projects" ? join([own, maliciousProjects(m)]) : own;
         }),

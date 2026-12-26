@@ -77,6 +77,7 @@ import {
 import { SeverityBadge, SEVERITY_ORDER } from "../../components/Severity.tsx";
 import { useClientSort } from "../../lib/useSort.ts";
 import { VulnIntervalCard } from "./AdminSettingsPages.tsx";
+import { useRepositoryPackagesStatus } from "../../lib/repository-packages.ts";
 
 /**
  * Admin control panel for vulnerability scanning.
@@ -300,6 +301,8 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
           </ul>
         </div>
 
+        <RepositoryPackagesProgress />
+
         <FormError error={setProvider.error} />
 
         {/*
@@ -472,6 +475,28 @@ function ProviderCard({ status }: { status: VulnScanStatus }) {
         </div>
       </div>
     </Card>
+  );
+}
+
+/** Packages only repositories have, counted apart. Nothing while there are none. */
+function RepositoryPackagesProgress() {
+  const s = useRepositoryPackagesStatus().data;
+  if (!s || s.onlyInRepositories === 0) return null;
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded-md border border-border-base p-3 text-xs">
+      <dt className="text-text-muted">Packages only in repositories</dt>
+      <dd>
+        {formatNumber(s.checked)} of {formatNumber(s.onlyInRepositories)} checked, after the packages of builds
+      </dd>
+      {s.askedXray !== null ? (
+        <>
+          <dt className="text-text-muted">The same, by Xray</dt>
+          <dd>
+            {formatNumber(s.askedXray)} of {formatNumber(s.onlyInRepositories)} asked
+          </dd>
+        </>
+      ) : null}
+    </dl>
   );
 }
 

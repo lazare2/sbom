@@ -2,6 +2,8 @@ import { projectHref } from "../lib/projectPaths.ts";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
+  BUILD_ONLY_HELP,
+  BUILD_ONLY_LABEL,
   MALICIOUS_ACK_LABELS,
   foundByText,
   maliciousAckStates,
@@ -16,6 +18,7 @@ import {
 } from "../lib/mutations.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../lib/format.ts";
 import { ComponentLocationCell } from "./ComponentLocationCell.tsx";
+import { BuildOnlyBadge } from "./BuildPackages.tsx";
 import { SourceSinceNote } from "./SourcePackages.tsx";
 import { CorroborationBadge } from "./CorroborationBadge.tsx";
 import {
@@ -90,6 +93,13 @@ export function MaliciousDetailModal({
               tokens, registry credentials, cloud keys.
             </p>
           </div>
+
+          {finding.buildOnly ? (
+            <div className="rounded-md border border-info bg-info-subtle px-3 py-2 text-xs text-text-base">
+              <p className="font-semibold">{BUILD_ONLY_LABEL}</p>
+              <p className="mt-1">{BUILD_ONLY_HELP}</p>
+            </div>
+          ) : null}
 
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Field label={finding.reports.length > 1 ? "Reports" : "Report"}>
@@ -289,14 +299,27 @@ function ImpactTable({
                     <Badge tone="neutral">{MALICIOUS_ACK_LABELS[impact.acknowledgement.state]}</Badge>
                   ) : null}
                 </Td>
-                <Td>
+                <Td stacked={impact.buildOnly}>
                   {/*
                     The question this whole column answers is "is this in our code or in the
                     image underneath it", which decides who has to fix it. The origin badge is
                     the short answer and the paths under it are the evidence - shown together
                     so a misclassification is visible rather than authoritative.
                   */}
-                  <ComponentLocationCell location={impact.location} />
+                  {impact.buildOnly ? (
+                    <>
+                      <div>
+                        <BuildOnlyBadge />
+                      </div>
+                      {impact.location.lockFiles?.map((f) => (
+                        <p key={f} className="mt-0.5 font-mono text-[11px] leading-snug text-text-muted" title={f}>
+                          {f}
+                        </p>
+                      ))}
+                    </>
+                  ) : (
+                    <ComponentLocationCell location={impact.location} />
+                  )}
                 </Td>
                 <Td className="text-text-muted">{impact.versions.join(", ") || " - "}</Td>
                 <Td align="right" className="nums text-text-muted">

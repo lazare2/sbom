@@ -4,9 +4,11 @@ import type { Database } from "../../db/client.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import type { ManagementReportService } from "../analytics/management-report.service.js";
 import { instanceInScope, type ReadScope } from "../environments/environment.service.js";
+import { maliciousHits, onlyForBuilding } from "../malicious/hits.js";
 import { addDays } from "../reports/period.js";
 import type { ReportService } from "../reports/report.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
+import { BUILD_STATE, hasLockFile } from "../source/build/lists.js";
 import { chooseFix } from "../vulnerabilities/fix-advisor.js";
 import { findingKey, type BuildSteps, type PackageRowsService } from "../vulnerabilities/package-rows.service.js";
 import { NOT_SUPPRESSED, shownAdvisoryId } from "../vulnerabilities/scope.js";
@@ -30,6 +32,7 @@ interface MaliciousRow {
   summary: string | null;
   reference_url: string | null;
   is_current: boolean;
+  build_only: boolean;
 }
 
 interface ExploitedRow {
@@ -215,23 +218,38 @@ export class EmailDataService {
     return new Set(rowsOf(rows).map((r) => pairKey({ finding: r.finding, projectId: r.project_id })));
   }
 
+  /**
+   * The same for malicious packages used for building only: held while the first round of reading them
+   * goes on, for a day at most. One in the product never waits, nor does a round GitLab does not answer.
+   */
+  async heldBuildAlerts(scope: ReadScope, now: Date): Promise<Set<string>> {
+    const rows = await this.deps.db.execute<Row<{ since: string | null }>>(sql`SELECT value->>'since' AS since FROM setting WHERE key = 'repositories.build_packages'`);
+    const since = rowsOf(rows)[0]?.since;
+    if (!since || now.getTime() - new Date(since).getTime() > 86_400_000) return new Set();
+    const waiting = await this.deps.db.execute(sql`
+      SELECT 1 FROM project_instance a JOIN scan_source src ON src.scan_id = a.latest_scan_id
+        JOIN scan_build_packages sb ON sb.scan_id = a.latest_scan_id
+       WHERE a.status <> 'inactive' AND ${hasLockFile()} AND sb.reason IS NULL AND ${BUILD_STATE} = 'waiting' LIMIT 1`);
+    if (rowsOf(waiting).length === 0) return new Set();
+    return new Set((await this.maliciousRows(scope)).filter((r) => r.build_only).map((r) => pairKey({ finding: r.finding, projectId: r.project_id })));
+  }
+
   private async maliciousRows(scope: ReadScope): Promise<MaliciousRow[]> {
     if (!(await this.deps.settings.getMaliciousSettings()).enabled) return [];
     const rows = await this.deps.db.execute<Row<MaliciousRow>>(sql`
-      SELECT mp.id AS finding, a.project_id, a.name AS project_name, mp.ecosystem, c.name, c.version,
-             mp.summary, mp.reference_url, bool_or(sc.scan_id = a.latest_scan_id) AS is_current
-      FROM component_malicious cm
+      SELECT mp.id AS finding, a.project_id, a.name AS project_name, mp.ecosystem, cm.name, cm.version,
+             mp.summary, mp.reference_url, bool_or(cm.scan_id = a.latest_scan_id) AS is_current,
+             ${onlyForBuilding(sql`cm.build_only`, sql`cm.scan_id = a.latest_scan_id`)} AS build_only
+      FROM ${maliciousHits()} cm
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND mp.withdrawn_at IS NULL
-      JOIN component c ON c.id = cm.component_id
-      JOIN scan_component sc ON sc.component_id = cm.component_id
-      JOIN project_instance a ON a.id = sc.instance_id
+      JOIN project_instance a ON a.id = cm.instance_id
       WHERE ${instanceInScope("a", scope)} AND a.status <> 'inactive'
         AND NOT EXISTS (
           SELECT 1 FROM malicious_acknowledgement ack
           WHERE ack.malicious_package_id = mp.id AND (ack.project_id IS NULL OR ack.project_id = a.project_id)
         )
-      GROUP BY mp.id, a.project_id, a.name, c.name, c.version
-      ORDER BY lower(c.name), c.version, lower(a.name)
+      GROUP BY mp.id, a.project_id, a.name, cm.name, cm.version
+      ORDER BY lower(cm.name), cm.version, lower(a.name)
     `);
     return rowsOf(rows);
   }
@@ -269,15 +287,18 @@ function groupMalicious(rows: MaliciousRow[]): EmailMaliciousLine[] {
   for (const r of rows) {
     const key = `${r.ecosystem}|${r.name.toLowerCase()}|${r.version ?? ""}`;
     const line = found.get(key) ?? {
-      reports: [], ecosystem: r.ecosystem, name: r.name, version: r.version, summary: null, referenceUrl: null, projects: [],
+      reports: [], ecosystem: r.ecosystem, name: r.name, version: r.version, summary: null, referenceUrl: null, buildOnly: true, projects: [],
     };
     found.set(key, line);
+    line.buildOnly &&= r.build_only;
     if (!line.reports.includes(r.finding)) line.reports.push(r.finding);
     line.summary ??= shorten(r.summary);
     line.referenceUrl ??= r.reference_url;
     const project = line.projects.find((p) => p.name === r.project_name);
-    if (project) project.inCurrentBuild ||= r.is_current;
-    else line.projects.push({ name: r.project_name, inCurrentBuild: r.is_current });
+    if (project) {
+      project.inCurrentBuild ||= r.is_current;
+      project.buildOnly &&= r.build_only;
+    } else line.projects.push({ name: r.project_name, inCurrentBuild: r.is_current, buildOnly: r.build_only });
   }
   const current = (l: EmailMaliciousLine) => Number(l.projects.some((p) => p.inCurrentBuild));
   for (const l of found.values()) l.projects.sort((a, b) => Number(b.inCurrentBuild) - Number(a.inCurrentBuild));

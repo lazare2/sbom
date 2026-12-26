@@ -2,6 +2,7 @@ import { requireScope } from "../environments/scope.js";
 import type { FastifyInstance } from "fastify";
 import { listMaliciousQuerySchema } from "@sbom/shared";
 import { parseOrThrow } from "../../lib/validate.js";
+import { source } from "../source/index.js";
 
 /**
  * Malicious-package reads.
@@ -42,6 +43,12 @@ export async function maliciousRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.get("/", async (request, reply) => {
     const query = parseOrThrow(listMaliciousQuerySchema, request.query, "Query");
     return reply.send(await malicious.list(query, await requireScope(request)));
+  });
+
+  // Before "/:id": a report is never called this.
+  fastify.get("/build-packages", async (request, reply) => {
+    const { on } = await source().build.settings.get();
+    return reply.send({ buildPackages: on ? await malicious.buildPackages(await requireScope(request)) : null });
   });
 
   fastify.get("/:id", async (request, reply) => {

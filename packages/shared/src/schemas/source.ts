@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BuildPackagesStatus } from "./build-packages.js";
 
 // ---------------------------------------------------------------------------------------------
 // Source packages: what a project's lock file lists, read from GitLab at the build's commit
@@ -177,6 +178,8 @@ export interface ProjectSource {
   canChoose: boolean;
   /** Reading is switched on for this project. */
   enabled: boolean;
+  /** Its packages for building only. Null: checking them was never switched on. */
+  buildPackages: BuildPackagesStatus | null;
 }
 
 export const sourceChoiceSchema = z

@@ -34,6 +34,12 @@ const GroupsPage = lazy(() => import("../pages/GroupsPage.tsx").then((m) => ({ d
 const AdminDirectoryPage = lazy(() =>
   import("../pages/admin/AdminDirectoryPage.tsx").then((m) => ({ default: m.AdminDirectoryPage })),
 );
+const AdminRepositoryListPage = lazy(() =>
+  import("../pages/admin/AdminRepositoryListPage.tsx").then((m) => ({ default: m.AdminRepositoryListPage })),
+);
+const AdminRepositoryPackagesPage = lazy(() =>
+  import("../pages/admin/AdminRepositoryPackagesPage.tsx").then((m) => ({ default: m.AdminRepositoryPackagesPage })),
+);
 const AdminRepositoriesPage = lazy(() =>
   import("../pages/admin/AdminRepositoriesPage.tsx").then((m) => ({ default: m.AdminRepositoriesPage })),
 );
@@ -127,7 +133,11 @@ export const WEB_MODULES: readonly WebModule[] = [
   },
   {
     id: "repositories",
-    adminPages: [{ path: "repositories", label: "GitLab", element: <AdminRepositoriesPage /> }],
+    adminPages: [
+      { path: "repositories", label: "GitLab", element: <AdminRepositoriesPage /> },
+      { path: "repository-list", label: "Repositories", element: <AdminRepositoryListPage /> },
+      { path: "repository-list/:server/:repo", label: "Packages of a repository", element: <AdminRepositoryPackagesPage /> },
+    ],
   },
   {
     id: "secrets",

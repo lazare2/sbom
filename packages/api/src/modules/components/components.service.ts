@@ -14,6 +14,7 @@ import { direction, directionNullsLast, orderBy } from "../../lib/sorting.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import { notCheckedSince } from "../source/compare.js";
 import { seenIn } from "../ingestion/location-row.js";
+import { ofBuilds } from "../repositories/packages/only.js";
 
 /**
  * Upper bound on how many distinct `component` rows a single search will consider.
@@ -104,7 +105,7 @@ export class ComponentsService {
       WITH matched AS (
         SELECT c.id, c.name, c.version, c.ecosystem, c.purl
         FROM component c
-        WHERE ${matchWhere}
+        WHERE ${matchWhere} AND ${ofBuilds(sql`c.id`)}
         ORDER BY lower(c.name) ASC, c.version ASC NULLS LAST
         LIMIT ${matchLimit}
       ),

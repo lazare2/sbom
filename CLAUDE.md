@@ -18,6 +18,10 @@ which files to touch for common changes. Other documents, when needed:
 - Version **0.16.2** (2026-12-25; see GitHub for whether it is published): the data on a PostgreSQL server of your own
   (Admin > System > Database: `start.ts`, `db/database-move.ts`, three kinds of encryption in `db/connection-file.ts`), and rows of the
   vulnerabilities table that name every covered package.
+- Not released, on branch `gitlab-repositories`: repositories nobody checks (`modules/repositories/look` in the API,
+  `pages/admin/AdminRepositoryListPage.tsx`, `RepositoryLookPart.tsx`, `components/BaseImages.tsx`), and the packages in their lock files
+  (`modules/repositories/packages`, `pages/admin/AdminRepositoryPackagesPage.tsx`, `lib/repository-packages.ts`), and build packages, malicious or not (`modules/source/build`, `malicious/hits.ts`,
+  `components/BuildPackages.tsx`).
 - 0.16.1 (2026-12-25): the vulnerabilities table with one line per package (`components/PackageRows.tsx`, scanner answers only in the
   finding popup), and updates through a registry of your own (`deploy/linux/registry.sh`, `update-windows -Registry`,
   `update.sh --registry`; both address forms, CA per host name, login).
@@ -127,6 +131,10 @@ removals, deactivations and address changes for approval past the safety limits.
   the last seen build and number tiles have one component each: `TeamCell`, `LastSeen`, `StatTile`.
 - Say **KEV**, not "exploited" or "used in real attacks" (`KevBadge`, `KEV_TITLE`). Severity colors come from
   `components/Severity.tsx`.
+- **Raise `LOOK_READER`** (`repositories/look/files.ts`) when the reader of Dockerfiles or file names finds more than before,
+  and `PACKAGES_READER` (`repositories/packages/reader.ts`) when the reader of lock files does. `BUILD_READER` (`source/lockfiles.ts`) is only for packages used for building.
+- Malicious packages of projects are counted and listed through `maliciousHits` (`malicious/hits.ts`), never `component_malicious` alone.
+- A query over `component` or its findings that goes through no build uses `ofBuilds` (`repositories/packages/only.ts`).
 
 ## Commands
 

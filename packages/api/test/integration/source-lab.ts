@@ -49,8 +49,30 @@ export function npmProject(packages: Record<string, string>, dev: Record<string,
   };
 }
 
+export interface FakeRepository {
+  path: string;
+  commits: Map<string, Files>;
+  archived?: boolean;
+  personal?: boolean;
+  /** Default "main"; null: none, undefined left out as for a token that may not see the code. */
+  branch?: string | null;
+  activity?: string;
+  /** Refuses the code with 403. */
+  closed?: boolean;
+  about?: object;
+  languages?: Record<string, number>;
+}
+
 export class FakeGitlab {
-  readonly repositories = new Map<number, { path: string; commits: Map<string, Files> }>();
+  readonly repositories = new Map<number, FakeRepository>();
+  /** Also lists folders, as GitLab does, and takes `path`. */
+  folders = false;
+  tokenExpires: string | null = "2030-01-01";
+  groups = new Map<number, string>();
+  /** The full address of every request, with its query. */
+  asked: string[] = [];
+  /** Called before each answer; what it returns is the answer instead. */
+  before: ((path: string) => Mood | void) | null = null;
   mood: Mood = "well";
   requests: string[] = [];
   /** A commit asked for by this id is answered with another one, as for a branch of that name. */
@@ -78,21 +100,42 @@ export class FakeGitlab {
     const url = new URL(req.url!, "http://x");
     const asked = decodeURIComponent(url.pathname.replace("/api/v4", ""));
     this.requests.push(asked);
+    this.asked.push(`${asked}${decodeURIComponent(url.search)}`);
+    const mood = this.before?.(asked) ?? this.mood;
     const json = (status: number, body: unknown, headers: Record<string, string> = {}) => {
       res.writeHead(status, { "content-type": "application/json", ...headers });
       res.end(JSON.stringify(body));
     };
-    if (this.mood === "down") return void req.socket.destroy();
-    if (this.mood === "slow") return;
-    if (this.mood === 429) return json(429, { message: "Retry later" }, { "retry-after": "1" });
-    if (typeof this.mood === "number") return json(this.mood, { message: `${this.mood}` });
+    if (mood === "down") return void req.socket.destroy();
+    if (mood === "slow") return;
+    if (mood === 429) return json(429, { message: "Retry later" }, { "retry-after": "1" });
+    if (typeof mood === "number") return json(mood, { message: `${mood}` });
     if (req.headers["private-token"] !== this.token) return json(401, { message: "401 Unauthorized" });
+    if (asked === "/personal_access_tokens/self") return json(200, { scopes: ["read_api"], expires_at: this.tokenExpires });
+    const group = /^\/groups\/(\d+)$/.exec(asked);
+    if (group) return this.groups.has(Number(group[1])) ? json(200, { id: Number(group[1]), full_path: this.groups.get(Number(group[1])) }) : json(404, { message: "404 Group Not Found" });
+    const about = (id: number, r: FakeRepository) => ({
+      id, name: r.path.split("/").pop(), path_with_namespace: r.path, web_url: `${this.url}/${r.path}`,
+      ...("branch" in r && r.branch === undefined ? {} : { default_branch: r.branch === undefined ? "main" : r.branch }),
+      last_activity_at: r.activity ?? "2026-11-01T00:00:00Z", namespace: { kind: r.personal ? "user" : "group" }, ...r.about,
+    });
+    if (asked === "/projects") {
+      const all = [...this.repositories].filter(([, r]) => String(r.archived === true) === (url.searchParams.get("archived") ?? "false"));
+      const page = Number(url.searchParams.get("page") ?? 1), per = Number(url.searchParams.get("per_page") ?? 20);
+      return json(200, all.slice((page - 1) * per, page * per).map(([id, r]) => about(id, r)), { "x-total": String(all.length), "x-next-page": page * per < all.length ? String(page + 1) : "" });
+    }
     const parts = url.pathname.replace("/api/v4/projects/", "").split("/").map(decodeURIComponent);
     const found = [...this.repositories].find(([id, r]) => String(id) === parts[0] || r.path === parts[0]);
     if (!found) return json(404, { message: "404 Project Not Found" });
     const [id, repo] = found;
     if (parts.length === 1) {
-      return json(200, { id, name: repo.path.split("/").pop(), path_with_namespace: repo.path, web_url: `${this.url}/${repo.path}`, default_branch: "main" });
+      return json(200, { ...about(id, repo), archived: repo.archived === true });
+    }
+    if (parts[1] === "languages") return repo.closed ? json(403, { message: "403 Forbidden" }) : json(200, repo.languages ?? {});
+    if (repo.closed) return json(403, { message: "403 Forbidden" });
+    if (parts[2] === "commits" && parts.length === 3) {
+      if (repo.branch === null) return json(404, { message: "404 Reference Not Found" });
+      return json(200, [...repo.commits.keys()].slice(-1).map((sha) => ({ id: sha })));
     }
     if (parts[2] === "commits") {
       return repo.commits.has(parts[3]!) ? json(200, { id: this.otherCommit ?? parts[3] }) : json(404, { message: "404 Commit Not Found" });
@@ -104,6 +147,18 @@ export class FakeGitlab {
       const all = Object.entries(files)
         .filter(([p]) => url.searchParams.get("recursive") === "true" || !p.includes("/"))
         .map(([p, c]) => ({ path: p, name: p.split("/").pop(), type: "blob", mode: typeof c === "string" ? "100644" : "120000" }));
+      if (this.folders) {
+        const folder = url.searchParams.get("path") ?? "";
+        const at = folder ? `${folder}/` : "";
+        const trees = new Set(Object.keys(files).flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))));
+        const deep = url.searchParams.get("recursive") === "true";
+        const inside = (p: string) => p.startsWith(at) && (deep || !p.slice(at.length).includes("/"));
+        const list = [
+          ...[...trees].filter(inside).map((p) => ({ path: p, type: "tree", mode: "040000" })),
+          ...Object.entries(files).filter(([p]) => inside(p)).map(([p, c]) => ({ path: p, type: "blob", mode: typeof c === "string" ? "100644" : "120000" })),
+        ].sort((a, b) => (a.path < b.path ? -1 : 1));
+        return json(200, list.slice((page - 1) * 100, page * 100), { "x-next-page": page * 100 < list.length ? String(page + 1) : "" });
+      }
       return json(200, all.slice((page - 1) * 100, page * 100), { "x-next-page": page * 100 < all.length ? String(page + 1) : "" });
     }
     const file = files[parts[3]!];
@@ -214,12 +269,18 @@ export class Lab {
     this.gitlab.otherCommit = null;
     this.gitlab.repositories.clear();
     this.gitlab.requests = [];
+    this.gitlab.asked = [];
+    this.gitlab.before = null;
+    this.gitlab.folders = false;
+    this.gitlab.tokenExpires = "2030-01-01";
+    this.gitlab.groups.clear();
     this.known = {};
     this.answers = null;
     resetGitlabPoliteness();
     await this.db.execute(sql`TRUNCATE project, project_instance, scan, component, vulnerability, vuln_finding_span, vuln_snapshot_day,
-      source_lock_file, source_project, source_choice, repository_link_suggestion CASCADE`);
-    await this.db.execute(sql`DELETE FROM setting WHERE key = 'repositories.source'`);
+      source_lock_file, source_project, source_choice, repository_link_suggestion, repository_list, repository_look, repository_round, repository_packages, malicious_package, build_package, build_list CASCADE`);
+    await this.db.execute(sql`UPDATE repository_server SET listed_at = NULL, last_test = NULL`);
+    await this.db.execute(sql`DELETE FROM setting WHERE key IN ('repositories.source', 'repositories.look', 'repositories.packages', 'repositories.build_packages', 'repositories.suggestions', 'repositories.check')`);
   }
 
   async one(query: ReturnType<typeof sql>): Promise<any> {
@@ -294,7 +355,8 @@ export class Lab {
   async settled(): Promise<void> {
     for (let i = 0; i < 400; i++) {
       await source().service.idle();
-      await this.app.ctx.sweep.sweepNew("test");
+      // Asking while one runs makes it go round once more: on a busy computer it would never end.
+      if (!this.app.ctx.sweep.isRunning) await this.app.ctx.sweep.sweepNew("test");
       const waiting = await this.one(sql`
         SELECT (SELECT count(*) FROM scan WHERE vuln_status <> 'scanned') + (SELECT count(*) FROM scan_source WHERE state = 'checking' AND next_attempt_at <= now()) AS n`);
       if (Number(waiting.n) === 0 && !this.app.ctx.sweep.isRunning) return;

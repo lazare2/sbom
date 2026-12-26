@@ -33,7 +33,7 @@ export const manifestOf = (path: string): string => {
   return `${folder ? `${folder}/` : ""}${LOCK_FILES[lockFileName(path)!].manifest}`;
 };
 
-function looked(path: string): boolean {
+export function looked(path: string): boolean {
   const folders = path.split("/").slice(0, -1);
   return folders.length <= MAX_DEPTH && !folders.some((f) => SKIPPED.has(f.toLowerCase()) || f.startsWith("."));
 }

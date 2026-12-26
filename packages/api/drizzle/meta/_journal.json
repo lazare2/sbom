@@ -435,6 +435,27 @@
       "when": 1798116498255,
       "tag": "0061_source_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798203049955,
+      "tag": "0062_repository_look",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798206069168,
+      "tag": "0063_repository_packages",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798210451894,
+      "tag": "0064_build_packages",
+      "breakpoints": true
     }
   ]
 }

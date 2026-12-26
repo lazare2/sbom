@@ -3,6 +3,7 @@ import { coverageText, sourceNotCheckedText } from "@sbom/shared";
 import { imageDigest, isFullCommit, pathOnServer, plainRepositoryAddress, plainWebAddress, repositoryAddress } from "../../src/modules/source/address.js";
 import { comparableMethods, movement, sourceMethod } from "../../src/modules/source/compare.js";
 import { contested, findLockFiles, managerIn, pick } from "../../src/modules/source/find.js";
+import { findRepositoryLockFiles, purlOf } from "../../src/modules/repositories/packages/reader.js";
 import { LockFileError, parseLockFile, readLockFile } from "../../src/modules/source/lockfiles.js";
 
 const names = (c: { packages: { name: string; version: string }[] }) => c.packages.map((p) => `${p.name}@${p.version}`).sort();
@@ -138,5 +139,57 @@ describe("comparing", () => {
     expect(coverageText({ checked: 3, notChecked: 0, checkedBefore: 0 })).toBeNull();
     expect(coverageText({ checked: 3, notChecked: 2, checkedBefore: 1 })).toContain("3 of 5 projects");
     expect(sourceNotCheckedText([], () => "")).toBeNull();
+  });
+});
+
+describe("composer.lock, for repositories without an image", () => {
+  const lock = (packages: object[], dev: object[] | null = []) => JSON.stringify({ "content-hash": "x", packages, "packages-dev": dev });
+  const read = (packages: object[], dev?: object[] | null) => parseLockFile("composer.lock", lock(packages, dev), '{"require":{"php":"^8.1"}}');
+
+  it("keeps names and versions as written, and leaves out what is for development", () => {
+    const found = read(
+      [{ name: "guzzlehttp/guzzle", version: "6.5.0" }, { name: "twig/twig", version: "v2.12.0" }, { name: "example/four", version: "1.2.3.4" }, { name: "example/beta", version: "3.0.0-beta1" }, { name: "example/year", version: "2023.10" }],
+      [{ name: "phpunit/phpunit", version: "9.6.0" }],
+    );
+    expect(names(found)).toEqual(["example/beta@3.0.0-beta1", "example/four@1.2.3.4", "example/year@2023.10", "guzzlehttp/guzzle@6.5.0", "twig/twig@v2.12.0"]);
+    expect(found).toMatchObject({ leftOut: { development: 1, noVersion: 0 }, mayIncludeDev: false });
+    expect(names(read([{ name: "a/b", version: "1.0.0" }], null))).toEqual(["a/b@1.0.0"]);
+  });
+
+  it("a branch is no version, and a folder of the repository is not a package of others", () => {
+    const found = read([
+      { name: "a/b", version: "1.0.0" }, { name: "a/main", version: "dev-main" }, { name: "a/line", version: "2.x-dev" }, { name: "a/nine", version: "9999999-dev" },
+      { name: "a/none" }, { name: "a/own", version: "1.0.0", dist: { type: "path", url: "../own" } },
+    ]);
+    expect(names(found)).toEqual(["a/b@1.0.0"]);
+    expect(found.leftOut).toEqual({ development: 0, own: 0, local: 1, noVersion: 4 });
+  });
+
+  it("refuses hostile and damaged files", () => {
+    const say = (text: string) => problem(() => parseLockFile("composer.lock", text, "{}"));
+    expect(say("{}")).toBe("damaged");
+    expect(say('{"packages": {"a/b": "1.0"}}')).toBe("damaged");
+    expect(say(lock([{ version: "1.0.0" }]))).toBe("damaged");
+    expect(say(lock([{ name: "../../etc/passwd", version: "1.0.0" }]))).toBe("damaged");
+    expect(say(lock([]))).toBe("no_packages");
+    expect(say(lock([], [{ name: "a/b", version: "1.0.0" }]))).toBe("only_development");
+    const started = Date.now();
+    expect(read([{ name: "a/b", version: "1.0.0" }, { name: "a/c", version: `1.0-${"1-".repeat(120)}!` }]).leftOut.noVersion).toBe(1);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("is not read for builds: their image has the PHP packages, and what they say stays the same", () => {
+    const files = (...paths: string[]) => paths.map((path) => ({ path, type: "blob", mode: "100644" }));
+    expect(findLockFiles(files("composer.json", "composer.lock"))).toEqual({ lockFiles: [], hasManifest: false });
+    expect(pick(findLockFiles(files("composer.json", "composer.lock")), new Map())).toEqual({ state: "no_front_end" });
+    expect(findRepositoryLockFiles(files("composer.json", "composer.lock", "web/package.json", "web/package-lock.json", "vendor/a/composer.json", "vendor/a/composer.lock", "x/yarn.lock")))
+      .toEqual({ lockFiles: ["composer.lock", "web/package-lock.json"], withoutLock: [] });
+    expect(findRepositoryLockFiles(files("composer.json", "web/package.json", "web/yarn.lock"))).toEqual({ lockFiles: ["web/yarn.lock"], withoutLock: ["composer"] });
+  });
+
+  it("spells addresses as Syft does", () => {
+    expect(purlOf("composer", { name: "twig/twig", version: "v2.12.0" })).toBe("pkg:composer/twig/twig@v2.12.0");
+    expect(purlOf("composer", { name: "a/b", version: "1.0.0+7" })).toBe("pkg:composer/a/b@1.0.0%2B7");
+    expect(purlOf("npm", { name: "@a/b", version: "1.0.0" })).toBe("pkg:npm/%40a/b@1.0.0");
   });
 });

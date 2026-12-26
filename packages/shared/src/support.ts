@@ -184,6 +184,17 @@ export function findCycle(product: string, version: string | null | undefined): 
   return matches.sort((a, b) => b.cycle.length - a.cycle.length)[0] ?? null;
 }
 
+/** One release line's support on a day. */
+export function supportOf(cycle: SupportCycle, today: Date = new Date()): Omit<SupportStatus, "kind"> {
+  const ends = new Date(`${cycle.endsOn}T23:59:59Z`).getTime();
+  return {
+    label: cycle.label,
+    endsOn: cycle.endsOn,
+    ended: ends < today.getTime(),
+    endsSoon: ends >= today.getTime() && ends - today.getTime() <= ENDS_SOON_DAYS * 86_400_000,
+  };
+}
+
 /**
  * Support status of a build's base image and runtimes. Only what is listed: anything else is
  * left out rather than reported as supported.
@@ -195,15 +206,7 @@ export function supportStatus(
   if (!platform) return [];
   const out: SupportStatus[] = [];
   const add = (kind: SupportStatus["kind"], cycle: SupportCycle | null) => {
-    if (!cycle) return;
-    const ends = new Date(`${cycle.endsOn}T23:59:59Z`).getTime();
-    out.push({
-      kind,
-      label: cycle.label,
-      endsOn: cycle.endsOn,
-      ended: ends < today.getTime(),
-      endsSoon: ends >= today.getTime() && ends - today.getTime() <= ENDS_SOON_DAYS * 86_400_000,
-    });
+    if (cycle) out.push({ kind, ...supportOf(cycle, today) });
   };
   if (platform.osName) add("os", findCycle(platform.osName, platform.osVersion));
   for (const r of platform.runtimes ?? []) add("runtime", findCycle(r.name, r.version));

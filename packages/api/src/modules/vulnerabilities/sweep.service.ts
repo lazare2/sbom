@@ -8,6 +8,7 @@ import type {
   ScannerAvailability,
   VulnerabilityScanner,
 } from "../../services/scanner/index.js";
+import { inARepository, ofBuilds, onlyInRepositories, takenOverByBuilds } from "../repositories/packages/only.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
@@ -167,6 +168,9 @@ export interface SweepOutcome extends SweepProgress {
   remaining: number;
 }
 
+/** new: never checked. recheck: checked against something older. repository: packages no build has, last of all. */
+type Pass = "new" | "recheck" | "repository";
+
 /** What one batch matches against. */
 interface Ready {
   watermark: Date;
@@ -298,6 +302,7 @@ export class SweepService {
     }
     this.newRunning = true;
     try {
+      await takenOverByBuilds(this.deps.db);
       let outcome: SweepOutcome;
       do {
         this.newAgain = false;
@@ -316,7 +321,7 @@ export class SweepService {
 
   /**
    * Brings the component set up to date: new packages first, then everything checked against
-   * something older, in batches, until nothing is pending.
+   * something older, then packages only repositories have, in batches, until nothing is pending.
    *
    * `maxBatches` bounds the re-check of one invocation; the scheduler picks up whatever is left.
    * Returning a status rather than throwing is deliberate: every caller is a background trigger
@@ -329,6 +334,7 @@ export class SweepService {
       const fresh = await this.sweepNew(options.reason);
       if (fresh.status !== "completed" && fresh.status !== "already-running") return fresh;
       const outcome = await this.pass("recheck", options.reason, options.maxBatches ?? Number.POSITIVE_INFINITY);
+      if (outcome.status === "completed" && outcome.remaining === 0) await this.pass("repository", options.reason, options.maxBatches ?? Number.POSITIVE_INFINITY);
       return {
         ...outcome,
         batches: outcome.batches + fresh.batches,
@@ -345,12 +351,12 @@ export class SweepService {
     return { batches: 0, componentsScanned: 0, findingsStored: 0, unmapped: 0, status: "already-running", message: "A sweep is already running.", remaining: 0 };
   }
 
-  private async pass(kind: "new" | "recheck", reason: string, maxBatches: number): Promise<SweepOutcome> {
+  private async pass(kind: Pass, reason: string, maxBatches: number): Promise<SweepOutcome> {
     const progress: SweepProgress = { batches: 0, componentsScanned: 0, findingsStored: 0, unmapped: 0 };
     let state: Ready | SweepOutcome;
     let last: Ready | null = null;
     const largest = this.deps.config.GRYPE_BATCH_SIZE;
-    let size = Math.min(FIRST_BATCH, largest);
+    let size = Math.min(kind === "repository" ? SMALLEST_BATCH : FIRST_BATCH, largest);
     try {
       for (;;) {
         state = await this.ready();
@@ -371,7 +377,8 @@ export class SweepService {
 
         const target = this.deps.batchTargetMs ?? BATCH_TARGET_MS;
         const fits = (packages.length * target) / Math.max(1, Date.now() - started);
-        size = Math.round(Math.min(largest, Math.max(Math.min(SMALLEST_BATCH, largest), Math.min(size * 2, fits))));
+        // An upload waits for the run already going: the runs nobody waits for stay small.
+        if (kind !== "repository") size = Math.round(Math.min(largest, Math.max(Math.min(SMALLEST_BATCH, largest), Math.min(size * 2, fits))));
       }
 
       /*
@@ -381,7 +388,7 @@ export class SweepService {
       if (kind === "new") {
         await this.refreshScanSummaries(last.version, { waiting: true });
         await this.recountKevChanges(last.version);
-      } else if (progress.batches > 0) await this.refreshScanSummaries(last.version);
+      } else if (kind === "recheck" && progress.batches > 0) await this.refreshScanSummaries(last.version);
 
       const remaining = await this.pendingCount(last.watermark, last.provider);
       if (kind === "recheck") this.lastFinishedAt = new Date();
@@ -415,11 +422,11 @@ export class SweepService {
   private async checkAndStore(
     packages: ScannablePackage[],
     state: Ready,
-    kind: "new" | "recheck",
+    kind: Pass,
   ): Promise<{ submitted: number; findings: number; unmapped: number }> {
     const { scanner } = this.deps;
     // The slow part, outside the lock: the answers go into the store as they arrive.
-    const result = scanner.ask ? await scanner.ask(packages, kind) : await scanner.match(packages);
+    const result = scanner.ask ? await scanner.ask(packages, kind === "new" ? "new" : "recheck") : await scanner.match(packages);
     if (result.unmappedFindings > 0) {
       // Loud, because this is the failure that would quietly understate every count.
       this.deps.logger.warn(
@@ -534,7 +541,7 @@ export class SweepService {
 
   private async pendingCount(watermark: Date | null, provider: string | null): Promise<number> {
     const rows = await this.deps.db.execute<Row<{ pending: number | string }>>(sql`
-      SELECT count(*)::int AS pending FROM component c WHERE ${this.pendingPredicate(watermark, provider)}
+      SELECT count(*)::int AS pending FROM component c WHERE ${this.pendingPredicate(watermark, provider)} AND ${ofBuilds(sql`c.id`)}
     `);
     return Number(rowsOf(rows)[0]?.pending ?? 0);
   }
@@ -552,13 +559,15 @@ export class SweepService {
    * builds still hold). After a database update re-queues the estate, what people look at is
    * up to date long before the sweep reaches 100%.
    *
+   * Packages only repositories have are a pass of their own, after all of these.
+   *
    * Only `kind`-agnostic: OS and runtime packages are matched too. They are reported
    * separately from application dependencies everywhere, but they are genuinely
    * vulnerable and excluding them from matching would make the base-image figure
    * impossible to produce at all.
    */
   private async claimBatch(
-    kind: "new" | "recheck",
+    kind: Pass,
     { watermark, provider, xrayAlone }: Ready,
     limit: number,
   ): Promise<ScannablePackage[]> {
@@ -578,8 +587,10 @@ export class SweepService {
     )`;
     const wanted =
       kind === "new"
-        ? sql`c.vuln_scanned_at IS NULL`
-        : sql`c.vuln_scanned_at IS NOT NULL AND ${this.pendingPredicate(watermark, provider)}`;
+        ? sql`c.vuln_scanned_at IS NULL AND ${ofBuilds(sql`c.id`)}`
+        : kind === "recheck"
+          ? sql`c.vuln_scanned_at IS NOT NULL AND ${this.pendingPredicate(watermark, provider)} AND ${ofBuilds(sql`c.id`)}`
+          : sql`${this.pendingPredicate(watermark, provider)} AND ${onlyInRepositories(sql`c.id`)} AND ${inARepository(sql`c.id`)}`;
     const answered = xrayAlone
       ? sql`AND EXISTS (SELECT 1 FROM component_scan_result r WHERE r.component_id = c.id AND r.scanner = 'xray')`
       : sql``;
@@ -596,7 +607,7 @@ export class SweepService {
         `),
       );
 
-    const rows = await claim(true, limit);
+    const rows = kind === "repository" ? [] : await claim(true, limit);
     if (rows.length < limit) rows.push(...(await claim(false, limit - rows.length)));
 
     return rows.map((row) => ({
@@ -766,6 +777,9 @@ export class SweepService {
    * reports it, and an answer from another scanner says nothing about it. The description is the
    * longest any scanner has, the title the first in scanner order. An advisory nobody reports any
    * more keeps what was known, except KEV.
+   *
+   * Findings of packages only repositories have count only when no build has the advisory: a
+   * repository never changes what projects show.
    */
   private async refreshAdvisories(ids: readonly string[]): Promise<void> {
     for (const batch of chunk(ids, ADVISORY_REFRESH_CHUNK)) {
@@ -773,6 +787,12 @@ export class SweepService {
       const rows = await this.deps.db.execute<Row<{ id: string; kev_changed: boolean }>>(sql`
         WITH before AS (
           SELECT id, known_exploited FROM vulnerability WHERE id = ANY(${wanted})
+        ),
+        finding AS (
+          SELECT f.* FROM component_vulnerability f
+           WHERE f.vulnerability_id = ANY(${wanted})
+             AND (${ofBuilds(sql`f.component_id`)} OR NOT EXISTS (
+               SELECT 1 FROM component_vulnerability o WHERE o.vulnerability_id = f.vulnerability_id AND ${ofBuilds(sql`o.component_id`)}))
         ),
         facts AS (
           SELECT cv.vulnerability_id AS id,
@@ -782,19 +802,17 @@ export class SweepService {
                  max(cv.epss_score) AS epss_score,
                  (array_agg(cv.epss_percentile ORDER BY cv.epss_score DESC NULLS LAST, cv.epss_percentile DESC NULLS LAST))[1] AS epss_percentile,
                  bool_or(cv.known_exploited) AS known_exploited
-          FROM component_vulnerability cv WHERE cv.vulnerability_id = ANY(${wanted})
+          FROM finding cv
           GROUP BY cv.vulnerability_id
         ),
         weaknesses AS (
           SELECT cv.vulnerability_id AS id, array_agg(DISTINCT w ORDER BY w) AS cwes
-          FROM component_vulnerability cv CROSS JOIN LATERAL unnest(cv.cwes) AS w
-          WHERE cv.vulnerability_id = ANY(${wanted})
+          FROM finding cv CROSS JOIN LATERAL unnest(cv.cwes) AS w
           GROUP BY cv.vulnerability_id
         ),
         said AS (
           SELECT DISTINCT cv.vulnerability_id AS id, s->>'scanner' AS scanner, s->>'advisoryId' AS advisory_id
-          FROM component_vulnerability cv CROSS JOIN LATERAL jsonb_array_elements(cv.source_details) AS s
-          WHERE cv.vulnerability_id = ANY(${wanted})
+          FROM finding cv CROSS JOIN LATERAL jsonb_array_elements(cv.source_details) AS s
         ),
         texts AS (
           SELECT said.id,

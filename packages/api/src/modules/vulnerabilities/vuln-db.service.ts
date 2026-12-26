@@ -12,6 +12,7 @@ import { vulnDbUpdate } from "../../db/schema.js";
 import type { ScannerAvailability, ScannerDbStatus, VulnerabilityScanner } from "../../services/scanner/index.js";
 import { rowsOf, toIso, type Row } from "../projects/project-instances.service.js";
 import type { Actor } from "../admin/audit.service.js";
+import { ofBuilds } from "../repositories/packages/only.js";
 import type { SettingsService } from "../settings/settings.service.js";
 
 /**
@@ -334,7 +335,7 @@ export class VulnDbService {
              OR (${watermark} IS NOT NULL AND c.vuln_db_built_at < ${watermark})
         )::int AS pending,
         count(*) FILTER (WHERE c.vuln_scanned_at IS NULL)::int AS never
-      FROM component c
+      FROM component c WHERE ${ofBuilds(sql`c.id`)}
     `);
 
     const row = rowsOf(rows)[0];

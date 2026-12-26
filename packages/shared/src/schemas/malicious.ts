@@ -241,6 +241,8 @@ export const listMaliciousQuerySchema = paginationQuerySchema
     presence: maliciousPresenceSchema.default("all"),
     project: uuidSchema.optional(),
     group: uuidSchema.optional(),
+    /** product: also in the product. build: used while building only. */
+    usedIn: z.enum(["product", "build"]).optional(),
     /** Narrow to one evidence tier. Absent means every tier, which is the honest default. */
     corroboration: maliciousCorroborationSchema.optional(),
     /** `true` hides findings someone has already acknowledged. Default shows everything. */
@@ -295,6 +297,8 @@ export interface MaliciousFinding {
   reports: MaliciousReportRef[];
   /** Which checks found it: `openssf`, `grype`, `trivy`, `osv`, `xray`. */
   foundBy: string[];
+  /** Used while building only, not found in the product (in the current builds, else in the older ones). */
+  buildOnly: boolean;
 }
 
 /** One report of a malicious package, as listed beside another. */
@@ -351,6 +355,8 @@ export interface MaliciousProjectImpact {
   projectName: string;
   projectStatus: string;
   inCurrentBuild: boolean;
+  /** Used while building only: the lock files are in `location`. */
+  buildOnly: boolean;
   /** Not in the current build, whose source was not checked: the lock file may still list it. */
   sourceNotChecked: boolean;
   versions: string[];

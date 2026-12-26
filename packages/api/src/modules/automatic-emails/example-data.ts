@@ -35,7 +35,8 @@ export function exampleData(type: TemplateTypeId, input: { publicUrl: string; se
               reports: ["MAL-0000-0001"], ecosystem: "npm", name: "example-colors", version: "9.9.9",
               summary: "Runs a script during installation that sends environment variables to an outside server.",
               referenceUrl: "https://example.com/reports/MAL-0000-0001",
-              projects: [{ name: "checkout-web", inCurrentBuild: true }, ...(type === "malicious_package" ? [{ name: "catalog-web", inCurrentBuild: false }] : [])],
+              buildOnly: false,
+              projects: [{ name: "checkout-web", inCurrentBuild: true, buildOnly: false }, ...(type === "malicious_package" ? [{ name: "catalog-web", inCurrentBuild: false, buildOnly: false }] : [])],
             },
           ],
     exploited: async () =>

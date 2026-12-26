@@ -5,6 +5,9 @@ import { repositoryAdminRoutes } from "./repositories.routes.js";
 import { RepositoryCheckService } from "./check.service.js";
 import { RepositoryLinksService } from "./links.service.js";
 import { RepositoryServersService } from "./repositories.service.js";
+import { buildLook, look } from "./look/index.js";
+import { lookAdminRoutes, lookProjectRoutes, lookRouteDocs } from "./look/look.routes.js";
+import { packagesAdminRoutes, packagesRouteDocs } from "./packages/packages.routes.js";
 import { buildSource, source } from "../source/index.js";
 import { sourceAdminRoutes, sourceProjectRoutes, sourceRouteDocs } from "../source/source.routes.js";
 
@@ -26,6 +29,7 @@ export const repositoriesModule: PlatformModule = {
     linksBuilt = new RepositoryLinksService({ db: ctx.db, audit: ctx.audit, servers: built });
     checkBuilt = new RepositoryCheckService({ db: ctx.db, audit: ctx.audit, servers: built, links: linksBuilt, logger: ctx.logger });
     buildSource(ctx, built, linksBuilt);
+    buildLook(ctx, built, linksBuilt, checkBuilt);
     return built;
   },
 
@@ -50,6 +54,9 @@ export const repositoriesModule: PlatformModule = {
     },
     { prefix: "/admin/repositories/source", access: "admin", plugin: sourceAdminRoutes },
     { prefix: "", access: "user", plugin: sourceProjectRoutes },
+    { prefix: "/admin/repositories/look", access: "admin", plugin: lookAdminRoutes },
+    { prefix: "/admin/repositories/packages", access: "admin", plugin: packagesAdminRoutes },
+    { prefix: "", access: "user", plugin: lookProjectRoutes },
   ],
 
   jobs: [
@@ -58,6 +65,18 @@ export const repositoriesModule: PlatformModule = {
       // Reads what is waiting, also what a restart interrupted; idle while switched off.
       start: () => source().service.start(),
       stop: () => source().service.stop(),
+    },
+    {
+      name: "build packages",
+      // Off after an upgrade. One lock file at a time, behind new builds.
+      start: () => source().build.service.start(),
+      stop: () => source().build.service.stop(),
+    },
+    {
+      name: "look at repositories",
+      // Off after an upgrade: then it asks GitLab nothing. One request at a time per server.
+      start: () => look().rounds.start(),
+      stop: () => look().rounds.stop(),
     },
     {
       name: "repository check",
@@ -69,6 +88,8 @@ export const repositoriesModule: PlatformModule = {
 
   routeDocs: {
     ...sourceRouteDocs,
+    ...lookRouteDocs,
+    ...packagesRouteDocs,
     "GET /api/v1/admin/repositories/servers": {
       summary: "The connected repository servers (GitLab). Never a token, only whether one is stored.",
       tag: "Repositories",

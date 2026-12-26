@@ -6,6 +6,7 @@ import type { SettingsService } from "../settings/settings.service.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import { XrayClient, XrayError, type XrayCredentials, type XrayIssueRecord } from "../../services/scanner/xray-client.js";
 import { normalizePackageName } from "./matching.js";
+import { ofBuilds } from "../repositories/packages/only.js";
 
 /**
  * Packages JFrog Xray identifies as malicious, as a second source next to the OpenSSF feed.
@@ -428,7 +429,7 @@ export class XrayMaliciousService {
       SELECT
         (SELECT count(*)::int FROM xray_issue) AS known,
         (SELECT count(*)::int FROM xray_issue WHERE malicious AND status = 'ok') AS flagged,
-        (SELECT count(*)::int FROM component_malicious WHERE source = 'xray') AS findings
+        (SELECT count(*)::int FROM component_malicious xf WHERE xf.source = 'xray' AND ${ofBuilds(sql`xf.component_id`)}) AS findings
     `);
     const row = rowsOf(rows)[0];
     return {

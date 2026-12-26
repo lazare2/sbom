@@ -6,7 +6,7 @@ import { rowsOf, type Row } from "../../lib/rows.js";
 import { sbomBlobKey, type BlobStore } from "../../services/blob-store/index.js";
 import { gitlabFile, gitlabGet, GitlabError, headerNumber, refusal, TooLargeError, type GitlabTarget } from "../repositories/gitlab-client.js";
 import { contested, findLockFiles, folderOf, lockFileName, managerIn, manifestOf, type FoundFiles, type TreeEntry } from "./find.js";
-import { LOCK_FILES, LockFileError, READER_VERSION, readLockFile, type LockedPackage, type LockFileLimits } from "./lockfiles.js";
+import { LOCK_FILES, LockFileError, READER_VERSION, readLockFile, type LockedPackage, type LockFileContents, type LockFileLimits } from "./lockfiles.js";
 
 export interface ReaderLimits extends Partial<LockFileLimits> {
   /** Pages of 100 files listed per commit. */
@@ -47,6 +47,8 @@ export interface ReadFile {
   leftOut: SourceLeftOut;
 }
 
+export type BuildFound = Pick<LockFileContents, "development" | "mayIncludeDev">;
+
 /** GitLab problems that pass by themselves. Everything else needs somebody to do something. */
 export function passes(error: unknown): boolean {
   return error instanceof GitlabError && !(error instanceof TooLargeError) && ["unreachable", "timeout", "rate_limited", "server_error"].includes(error.code)
@@ -67,6 +69,8 @@ export class SourceReader {
       blobStore: BlobStore;
       connection: (serverId: string) => Promise<GitlabTarget>;
       limits?: Partial<ReaderLimits>;
+      /** A lock file was just read: its packages for building only (null: more than allowed), or that it does not say which they are. */
+      buildPackages?: (place: Place, path: string, found: BuildFound) => Promise<void>;
     },
   ) {
     this.limits = { ...LIMITS, ...deps.limits };
@@ -134,17 +138,18 @@ export class SourceReader {
     const before = await this.readBefore(place, path);
     if (before) return before;
     const target = await this.deps.connection(place.serverId);
-    const lock = await this.download(target, place, path, this.limits.lockFileBytes);
-    if (lock === null) return null;
-    const manifest = await this.download(target, place, manifestOf(path), MANIFEST_BYTES);
-    if (manifest === null) return null;
-    let contents;
+    const text = await this.texts(target, place, path);
+    if (!text) return null;
+    let found: LockFileContents;
     try {
-      contents = await readLockFile(name, lock, manifest, this.limits);
+      found = await readLockFile(name, text.lock, text.manifest, this.limits);
     } catch (error) {
-      if (error instanceof LockFileError) throw new SourceProblem(error.code, error.message);
-      throw error;
+      if (!(error instanceof LockFileError)) throw error;
+      if (error.code === "only_development") await this.deps.buildPackages?.(place, path, { development: error.development, mayIncludeDev: false });
+      throw new SourceProblem(error.code, error.message);
     }
+    const { development, ...contents } = found;
+    await this.deps.buildPackages?.(place, path, { development, mayIncludeDev: contents.mayIncludeDev });
     const type = LOCK_FILES[name];
     // Only the list, without the addresses the packages were downloaded from: those may name internal servers or hold a token.
     const list = Buffer.from(JSON.stringify({
@@ -167,6 +172,30 @@ export class SourceReader {
     return { path, ...contents };
   }
 
+  /** Only the packages for building, of a lock file whose others are known already. Waits behind every other request. */
+  async readBuildPackages(place: Place, path: string, pause: () => Promise<void>): Promise<BuildFound | null> {
+    const name = lockFileName(path);
+    if (!name) return null;
+    const text = await this.texts(await this.deps.connection(place.serverId), place, path, pause);
+    if (!text) return null;
+    try {
+      return await readLockFile(name, text.lock, text.manifest, this.limits);
+    } catch (error) {
+      if (!(error instanceof LockFileError)) throw error;
+      if (error.code === "only_development") return { development: error.development, mayIncludeDev: false };
+      throw new SourceProblem(error.code, error.message);
+    }
+  }
+
+  private async texts(target: GitlabTarget, place: Place, path: string, pause?: () => Promise<void>): Promise<{ lock: string; manifest: string } | null> {
+    const lock = await this.download(target, place, path, this.limits.lockFileBytes, pause !== undefined);
+    await pause?.();
+    if (lock === null) return null;
+    const manifest = await this.download(target, place, manifestOf(path), MANIFEST_BYTES, pause !== undefined);
+    await pause?.();
+    return manifest === null ? null : { lock, manifest };
+  }
+
   private async readBefore(place: Place, path: string): Promise<ReadFile | null> {
     const row = rowsOf(
       await this.deps.db.execute<Row<{ blob_key: string; may_include_dev: boolean; left_out: SourceLeftOut }>>(sql`
@@ -181,9 +210,9 @@ export class SourceReader {
     return { path, packages: doc.components, mayIncludeDev: row.may_include_dev, leftOut: row.left_out };
   }
 
-  private async download(target: GitlabTarget, place: Place, path: string, limit: number): Promise<string | null> {
+  private async download(target: GitlabTarget, place: Place, path: string, limit: number, background = false): Promise<string | null> {
     try {
-      return await gitlabFile(target, place.repoId, place.commit, path, limit);
+      return await gitlabFile(target, place.repoId, place.commit, path, limit, background);
     } catch (error) {
       if (error instanceof TooLargeError) throw new SourceProblem("too_large", `${Math.round(limit / 1_000_000)} MB`);
       if (error instanceof GitlabError && error.status === 403) throw new SourceProblem("not_allowed");

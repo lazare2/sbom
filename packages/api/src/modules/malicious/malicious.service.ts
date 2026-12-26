@@ -28,6 +28,9 @@ import { instanceScopePredicate } from "../vulnerabilities/scope.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import type { MaliciousFeedService } from "./malicious-feed.service.js";
 import type { MaliciousMatchService } from "./malicious-match.service.js";
+import { ofBuilds } from "../repositories/packages/only.js";
+import { BUILD_STATE, hasLockFile } from "../source/build/lists.js";
+import { maliciousHits, onlyForBuilding } from "./hits.js";
 
 /**
  * Reading malicious-package findings.
@@ -70,8 +73,8 @@ const FOUND_BY_EXPR = sql`CASE cm.source
   ), 'scanner')
 END`;
 
-/** Over `c`: one package, as the builds recorded it; reports of it from every source count once. */
-const PACKAGE_KEY = sql`lower(c.ecosystem) || ':' || lower(c.name)`;
+/** Over `cm`: one package, as the builds recorded it; reports of it from every source count once. */
+const PACKAGE_KEY = sql`lower(cm.ecosystem) || ':' || lower(cm.name)`;
 
 /** Which report a package's row shows first: OpenSSF's, then a scanner's, then Xray's. */
 const ORIGIN_RANK = sql`CASE h.origin WHEN 'ossf' THEN 0 WHEN 'scanner' THEN 1 ELSE 2 END`;
@@ -93,7 +96,11 @@ function orderFoundBy(list: string | null): string[] {
   return names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
+/** Over the hits `h`: the package is used for building only. */
+const ONLY_BUILDING = onlyForBuilding(sql`h.build_only`, sql`h.current`);
+
 interface GroupRow {
+  build_only?: boolean;
   report_ids: string[] | null;
   found_by: string | null;
 }
@@ -267,9 +274,9 @@ export class MaliciousService {
      */
     const rows = await this.deps.db.execute<Row<Record<string, number | string | null>>>(sql`
       SELECT
-        count(DISTINCT ${PACKAGE_KEY}) FILTER (WHERE ack.id IS NULL AND sc.scan_id = a.latest_scan_id)::int
+        count(DISTINCT ${PACKAGE_KEY}) FILTER (WHERE ack.id IS NULL AND cm.scan_id = a.latest_scan_id)::int
           AS current_packages,
-        count(DISTINCT a.id)  FILTER (WHERE ack.id IS NULL AND sc.scan_id = a.latest_scan_id)::int
+        count(DISTINCT a.id)  FILTER (WHERE ack.id IS NULL AND cm.scan_id = a.latest_scan_id)::int
           AS current_projects,
         count(DISTINCT ${PACKAGE_KEY}) FILTER (WHERE ack.id IS NULL)::int AS ever_packages,
         count(DISTINCT a.id)  FILTER (WHERE ack.id IS NULL)::int AS ever_projects,
@@ -283,11 +290,9 @@ export class MaliciousService {
           AS acknowledged_packages,
         md5(string_agg(DISTINCT mp.id, ',' ORDER BY mp.id) FILTER (WHERE ack.id IS NULL))
           AS signature
-      FROM component_malicious cm
+      FROM ${maliciousHits()} cm
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND ${LIVE_REPORT}
-      JOIN component c ON c.id = cm.component_id
-      JOIN scan_component sc ON sc.component_id = cm.component_id
-      JOIN project_instance a ON a.id = sc.instance_id
+      JOIN project_instance a ON a.id = cm.instance_id
       LEFT JOIN malicious_acknowledgement ack
         ON ack.malicious_package_id = mp.id
        AND (ack.project_id IS NULL OR ack.project_id = a.project_id)
@@ -347,12 +352,12 @@ export class MaliciousService {
      * historical figure equal the current one, and the page would then claim a package that
      * spread through eight projects only ever touched one.
      */
-    const presence =
-      query.presence === "current"
-        ? sql`HAVING count(DISTINCT h.instance_id) FILTER (WHERE h.current) > 0`
-        : query.presence === "historical"
-          ? sql`HAVING count(DISTINCT h.instance_id) FILTER (WHERE h.current) = 0`
-          : sql``;
+    const having = [
+      ...(query.presence === "current" ? [sql`count(DISTINCT h.instance_id) FILTER (WHERE h.current) > 0`] : []),
+      ...(query.presence === "historical" ? [sql`count(DISTINCT h.instance_id) FILTER (WHERE h.current) = 0`] : []),
+      ...(query.usedIn ? [sql`${ONLY_BUILDING} = ${query.usedIn === "build"}`] : []),
+    ];
+    const presence = having.length > 0 ? sql`HAVING ${sql.join(having, sql` AND `)}` : sql``;
 
     const unacknowledged = query.unacknowledged
       ? sql`AND NOT EXISTS (
@@ -373,15 +378,13 @@ export class MaliciousService {
      */
     const rows = await this.deps.db.execute<Row<FindingRow & GroupRow>>(sql`
       WITH h AS (
-        SELECT lower(c.ecosystem) || ':' || lower(c.name) AS pkg, c.name AS component_name, c.version,
-               mp.id, mp.origin, a.id AS instance_id, (sc.scan_id = a.latest_scan_id) AS current,
+        SELECT ${PACKAGE_KEY} AS pkg, cm.name AS component_name, cm.version, cm.build_only,
+               mp.id, mp.origin, a.id AS instance_id, (cm.scan_id = a.latest_scan_id) AS current,
                s.created_at, ${FOUND_BY_EXPR} AS found
-        FROM component_malicious cm
+        FROM ${maliciousHits()} cm
         JOIN malicious_package mp ON mp.id = cm.malicious_package_id
-        JOIN component c ON c.id = cm.component_id
-        JOIN scan_component sc ON sc.component_id = cm.component_id
-        JOIN project_instance a ON a.id = sc.instance_id
-        JOIN scan s ON s.id = sc.scan_id
+        JOIN project_instance a ON a.id = cm.instance_id
+        JOIN scan s ON s.id = cm.scan_id
         ${where} ${unacknowledged}
       ),
       g AS (
@@ -394,7 +397,8 @@ export class MaliciousService {
                max(h.created_at) AS last_shipped_at,
                array_remove(array_agg(DISTINCT h.version), NULL) AS observed_versions,
                array_agg(DISTINCT h.id) AS report_ids,
-               string_agg(DISTINCT h.found, ',') AS found_by
+               string_agg(DISTINCT h.found, ',') AS found_by,
+               ${ONLY_BUILDING} AS build_only
         FROM h
         GROUP BY h.pkg
         ${presence}
@@ -403,7 +407,7 @@ export class MaliciousService {
         mp.id, mp.ecosystem, g.component_name AS package_name, mp.summary, mp.match_mode,
         mp.aliases, mp.sources, mp.reference_url, mp.published_at,
         g.current_projects, g.affected_projects, g.first_shipped_at, g.last_shipped_at,
-        g.observed_versions, g.report_ids, g.found_by,
+        g.observed_versions, g.report_ids, g.found_by, g.build_only,
         count(*) OVER () AS total
       FROM g
       JOIN malicious_package mp ON mp.id = g.primary_id
@@ -413,7 +417,7 @@ export class MaliciousService {
 
     const items = rowsOf(rows);
     const total = totalFromRows(items);
-    const acks = await this.acknowledgementsFor(items.map((r) => r.id));
+    const acks = await this.acknowledgementsFor(items.map((r) => r.id), scope);
     const reports = await this.reportRefs(items.flatMap((r) => r.report_ids ?? []));
 
     return paginate(
@@ -421,10 +425,22 @@ export class MaliciousService {
         ...toFinding(row, acks.get(row.id) ?? null),
         reports: orderReports(row.id, row.report_ids ?? [], reports),
         foundBy: orderFoundBy(row.found_by),
+        buildOnly: row.build_only === true,
       })),
       total,
       query,
     );
+  }
+
+  /** Over the current builds this person may see: how many have a lock file, and how many of those have build packages nobody checked. */
+  async buildPackages(scope: ReadScope): Promise<{ builds: number; notChecked: number }> {
+    const rows = await this.deps.db.execute<Row<{ builds: string; not_checked: string }>>(sql`
+      SELECT count(*) AS builds, count(*) FILTER (WHERE x.state IN ('waiting', 'failed')) AS not_checked
+        FROM (SELECT ${BUILD_STATE} AS state FROM project_instance a JOIN scan_source src ON src.scan_id = a.latest_scan_id
+                LEFT JOIN scan_build_packages sb ON sb.scan_id = a.latest_scan_id
+               WHERE a.status <> 'inactive' AND ${hasLockFile()} AND ${instanceInScope("a", scope)}) x`);
+    const row = rowsOf(rows)[0]!;
+    return { builds: Number(row.builds), notChecked: Number(row.not_checked) };
   }
 
   /** Id, origin and summary of each report, for the list of reports on a row or a detail page. */
@@ -439,18 +455,27 @@ export class MaliciousService {
   }
 
   /** Every live report on the packages this report was found on, this one first. */
-  private async siblingReports(id: string): Promise<{ reports: MaliciousReportRef[]; foundBy: string[] }> {
+  private async siblingReports(id: string, scope: ReadScope): Promise<{ reports: MaliciousReportRef[]; foundBy: string[] }> {
+    // Build packages of builds this person may see.
+    const building = sql`(SELECT h.* FROM ${maliciousHits()} h JOIN project_instance a ON a.id = h.instance_id WHERE h.build_only AND ${instanceInScope("a", scope)})`;
     const rows = await this.deps.db.execute<Row<{ ids: string[] | null; found_by: string | null }>>(sql`
       WITH pk AS (
         SELECT DISTINCT lower(c.ecosystem) || ':' || lower(c.name) AS pkg
         FROM component_malicious cm JOIN component c ON c.id = cm.component_id
-        WHERE cm.malicious_package_id = ${id}
-      )
-      SELECT array_agg(DISTINCT mp.id) AS ids, string_agg(DISTINCT ${FOUND_BY_EXPR}, ',') AS found_by
+        WHERE cm.malicious_package_id = ${id} AND ${ofBuilds(sql`c.id`)}
+        UNION
+        SELECT lower(bh.ecosystem) || ':' || lower(bh.name) FROM ${building} bh WHERE bh.malicious_package_id = ${id}
+      ), reported AS (
+        SELECT mp.id, ${FOUND_BY_EXPR} AS found
       FROM component_malicious cm
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id AND ${LIVE_REPORT}
       JOIN component c ON c.id = cm.component_id
-      WHERE lower(c.ecosystem) || ':' || lower(c.name) IN (SELECT pkg FROM pk)
+      WHERE lower(c.ecosystem) || ':' || lower(c.name) IN (SELECT pkg FROM pk) AND ${ofBuilds(sql`c.id`)}
+        UNION ALL
+        SELECT mp.id, 'openssf' FROM ${building} bh JOIN malicious_package mp ON mp.id = bh.malicious_package_id AND ${LIVE_REPORT}
+         WHERE lower(bh.ecosystem) || ':' || lower(bh.name) IN (SELECT pkg FROM pk)
+      )
+      SELECT array_agg(DISTINCT id) AS ids, string_agg(DISTINCT found, ',') AS found_by FROM reported
     `);
     const row = rowsOf(rows)[0];
     const ids = row?.ids ?? [];
@@ -458,42 +483,42 @@ export class MaliciousService {
   }
 
   /**
-   * One report in full, with every project it ever reached.
+   * One report in full, with every project it ever reached that this person may see.
    *
    * 404 rather than an empty detail when the report exists in the feed but matches nothing
    * here: the page is about a finding, and rendering a report nobody is affected by as though
    * it were one would be alarming for no reason.
    */
   async getById(id: string, scope: ReadScope): Promise<MaliciousFindingDetail> {
-    const rows = await this.deps.db.execute<Row<FindingRow & DetailRow>>(sql`
+    const rows = await this.deps.db.execute<Row<FindingRow & DetailRow & { build_only: boolean }>>(sql`
       SELECT
         mp.id, mp.ecosystem, mp.package_name, mp.summary, mp.details, mp.match_mode,
         mp.affected_versions, mp.aliases, mp.sources, mp.reference_url,
         mp.published_at, mp.modified_at, mp.withdrawn_at,
-        count(DISTINCT a.id) FILTER (WHERE sc.scan_id = a.latest_scan_id)::int AS current_projects,
+        ${onlyForBuilding(sql`cm.build_only`, sql`cm.scan_id = a.latest_scan_id`)} AS build_only,
+        count(DISTINCT a.id) FILTER (WHERE cm.scan_id = a.latest_scan_id)::int AS current_projects,
         count(DISTINCT a.id)::int AS affected_projects,
         min(s.created_at) AS first_shipped_at,
         max(s.created_at) AS last_shipped_at,
-        array_remove(array_agg(DISTINCT c.version), NULL) AS observed_versions
-      FROM component_malicious cm
+        array_remove(array_agg(DISTINCT cm.version), NULL) AS observed_versions
+      FROM ${maliciousHits()} cm
       JOIN malicious_package mp ON mp.id = cm.malicious_package_id
-      JOIN component c ON c.id = cm.component_id
-      JOIN scan_component sc ON sc.component_id = cm.component_id
-      JOIN project_instance a ON a.id = sc.instance_id
-      JOIN scan s ON s.id = sc.scan_id
-      WHERE mp.id = ${id}
+      JOIN project_instance a ON a.id = cm.instance_id
+      JOIN scan s ON s.id = cm.scan_id
+      WHERE mp.id = ${id} AND ${instanceInScope("a", scope)}
       GROUP BY mp.id
     `);
 
     const row = rowsOf(rows)[0];
     if (!row) throw new NotFoundError("Malicious package finding");
 
-    const acks = await this.acknowledgementsFor([id]);
-    const all = await this.allAcknowledgements(id);
+    const acks = await this.acknowledgementsFor([id], scope);
+    const all = await this.allAcknowledgements(id, scope);
 
     return {
       ...toFinding(row, acks.get(id) ?? null),
-      ...(await this.siblingReports(id)),
+      ...(await this.siblingReports(id, scope)),
+      buildOnly: row.build_only === true,
       details: row.details,
       affectedVersions: row.affected_versions ?? [],
       modifiedAt: toIso(row.modified_at),
@@ -521,13 +546,11 @@ export class MaliciousService {
      */
     const rows = await this.deps.db.execute<Row<ImpactRow>>(sql`
       WITH hit AS (
-        SELECT sc.scan_id, sc.instance_id, sc.paths, sc.layer_id, sc.pulled_in_by, sc.in_image, sc.source_paths,
-               c.version, c.ecosystem, c.kind, s.created_at, a.latest_scan_id
-        FROM component_malicious cm
-        JOIN component c ON c.id = cm.component_id
-        JOIN scan_component sc ON sc.component_id = cm.component_id
-        JOIN project_instance a ON a.id = sc.instance_id
-        JOIN scan s ON s.id = sc.scan_id
+        SELECT cm.scan_id, cm.instance_id, cm.paths, cm.layer_id, cm.pulled_in_by, cm.in_image, cm.source_paths, cm.build_only,
+               cm.version, cm.ecosystem, cm.kind, s.created_at, a.latest_scan_id
+        FROM ${maliciousHits()} cm
+        JOIN project_instance a ON a.id = cm.instance_id
+        JOIN scan s ON s.id = cm.scan_id
         WHERE cm.malicious_package_id = ${id} AND ${instanceInScope("a", scope)}
       ),
       located AS (
@@ -571,10 +594,15 @@ export class MaliciousService {
         max(d.pulled_in_by) AS pulled_in_by,
         max(d.pulled_in_by_count)::int AS pulled_in_by_count,
         bool_or(h.in_image) AS in_image,
+        ${onlyForBuilding(sql`h.build_only`, sql`h.scan_id = a.latest_scan_id`)} AS build_only,
         (SELECT array_agg(DISTINCT p ORDER BY p) FROM hit x, unnest(x.source_paths) AS p WHERE x.instance_id = a.id) AS source_paths,
         (NOT bool_or(h.scan_id = a.latest_scan_id) AND EXISTS (
-          SELECT 1 FROM hit x WHERE x.instance_id = a.id
-             AND ${notCheckedSince({ paths: sql`x.source_paths`, instanceId: sql`a.id`, scanId: sql`x.scan_id`, createdAt: sql`x.created_at` })})) AS source_not_checked
+          SELECT 1 FROM hit x WHERE x.instance_id = a.id AND NOT x.build_only
+             AND ${notCheckedSince({ paths: sql`x.source_paths`, instanceId: sql`a.id`, scanId: sql`x.scan_id`, createdAt: sql`x.created_at` })})
+          -- Gone from the product; whether the lock file still lists it for building is not known either.
+          OR NOT bool_or(h.scan_id = a.latest_scan_id) AND bool_and(h.build_only) AND NOT EXISTS (
+            SELECT 1 FROM scan_build_packages sb WHERE sb.scan_id = a.latest_scan_id AND sb.state = 'read')
+            AND NOT EXISTS (SELECT 1 FROM scan_source ns WHERE ns.scan_id = a.latest_scan_id AND ns.state = 'no_front_end')) AS source_not_checked
       FROM hit h
       JOIN project_instance a ON a.id = h.instance_id
       LEFT JOIN located l ON l.instance_id = h.instance_id
@@ -584,13 +612,14 @@ export class MaliciousService {
       ORDER BY bool_or(h.scan_id = a.latest_scan_id) DESC, lower(a.name)
     `);
 
-    const perApp = await this.acknowledgementsByProject(id);
+    const perApp = await this.acknowledgementsByProject(id, scope);
 
     return rowsOf(rows).map((row) => ({
       instanceId: row.instance_id,
       projectName: row.project_name,
       projectStatus: row.project_status,
       inCurrentBuild: row.in_current_build === true,
+      buildOnly: row.build_only === true,
       sourceNotChecked: row.source_not_checked === true,
       versions: row.versions ?? [],
       builds: Number(row.builds),
@@ -608,7 +637,7 @@ export class MaliciousService {
    * An estate-wide acknowledgement wins over a per-project one, because in a list the row
    * describes the whole report rather than any one project.
    */
-  private async acknowledgementsFor(ids: string[]): Promise<Map<string, MaliciousAckSummary>> {
+  private async acknowledgementsFor(ids: string[], scope: ReadScope): Promise<Map<string, MaliciousAckSummary>> {
     if (ids.length === 0) return new Map();
     const rows = await this.deps.db.execute<Row<AckRow>>(sql`
       SELECT DISTINCT ON (ack.malicious_package_id)
@@ -616,32 +645,36 @@ export class MaliciousService {
         ack.acknowledged_by_email, ack.created_at, p.name AS project_name
       FROM malicious_acknowledgement ack
       LEFT JOIN project p ON p.id = ack.project_id
-      WHERE ack.malicious_package_id = ANY(${sql.param(ids)}::text[])
+      WHERE ack.malicious_package_id = ANY(${sql.param(ids)}::text[]) AND ${noteInScope(scope)}
       ORDER BY ack.malicious_package_id, (ack.project_id IS NULL) DESC, ack.created_at DESC
     `);
     return new Map(rowsOf(rows).map((row) => [row.malicious_package_id, toAck(row)]));
   }
 
-  private async allAcknowledgements(id: string): Promise<MaliciousAckSummary[]> {
+  private async allAcknowledgements(id: string, scope: ReadScope): Promise<MaliciousAckSummary[]> {
     const rows = await this.deps.db.execute<Row<AckRow>>(sql`
       SELECT ack.id, ack.malicious_package_id, ack.project_id, ack.state, ack.note,
              ack.acknowledged_by_email, ack.created_at, p.name AS project_name
       FROM malicious_acknowledgement ack
       LEFT JOIN project p ON p.id = ack.project_id
-      WHERE ack.malicious_package_id = ${id}
+      WHERE ack.malicious_package_id = ${id} AND ${noteInScope(scope)}
       ORDER BY (ack.project_id IS NULL) DESC, lower(p.name) NULLS FIRST
     `);
     return rowsOf(rows).map(toAck);
   }
 
-  private async acknowledgementsByProject(id: string): Promise<Map<string, MaliciousAckSummary>> {
+  private async acknowledgementsByProject(id: string, scope: ReadScope): Promise<Map<string, MaliciousAckSummary>> {
     const map = new Map<string, MaliciousAckSummary>();
-    for (const ack of await this.allAcknowledgements(id)) {
+    for (const ack of await this.allAcknowledgements(id, scope)) {
       map.set(ack.projectId ?? GLOBAL_ACK, ack);
     }
     return map;
   }
 }
+
+/** A note for every project, or for one this person may see: it carries the project's name. */
+const noteInScope = (scope: ReadScope): SQL => sql`(ack.project_id IS NULL OR EXISTS (
+  SELECT 1 FROM project_instance na WHERE na.project_id = ack.project_id AND ${instanceInScope("na", scope)}))`;
 
 /** Sentinel key for the acknowledgement covering every project, which has no project id. */
 const GLOBAL_ACK = "\u0000global";
@@ -692,6 +725,7 @@ interface ImpactRow {
   in_image: boolean;
   source_paths: string[] | null;
   source_not_checked: boolean;
+  build_only: boolean;
 }
 
 interface AckRow {
@@ -717,7 +751,7 @@ function toAck(row: AckRow): MaliciousAckSummary {
   };
 }
 
-function toFinding(row: FindingRow, ack: MaliciousAckSummary | null): Omit<MaliciousFinding, "reports" | "foundBy"> {
+function toFinding(row: FindingRow, ack: MaliciousAckSummary | null): Omit<MaliciousFinding, "reports" | "foundBy" | "buildOnly"> {
   return {
     id: row.id,
     ecosystem: row.ecosystem,

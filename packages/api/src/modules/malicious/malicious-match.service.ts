@@ -4,7 +4,9 @@ import type { Database } from "../../db/client.js";
 import type { MaliciousVersionRange } from "../../db/schema.js";
 import type { Logger } from "../ingestion/ingestion.service.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
+import { noteMaliciousBuildPackages } from "./hits.js";
 import { normalizePackageName, reportCoversVersion, type MatchableReport } from "./matching.js";
+import { inARepository, ofBuilds, takenOverByBuilds } from "../repositories/packages/only.js";
 
 /**
  * Matching the estate's packages against the malicious-package feed.
@@ -47,6 +49,8 @@ function groupKey(ecosystem: string, normalizedName: string): string {
   return `${ecosystem.length}:${ecosystem}:${normalizedName}`;
 }
 
+const buildPackagePending = (feedBuiltAt: Date) => sql`(mal_feed_built_at IS NULL OR mal_feed_built_at < ${feedBuiltAt.toISOString()}::timestamptz)`;
+
 interface ComponentRow {
   id: number;
   name: string;
@@ -85,7 +89,7 @@ export class MaliciousMatchService {
       SELECT
         count(*) FILTER (WHERE NOT (${this.pendingPredicate(feedBuiltAt)}))::int AS matched,
         count(*) FILTER (WHERE ${this.pendingPredicate(feedBuiltAt)})::int AS pending
-      FROM component
+      FROM component WHERE ${ofBuilds(sql`component.id`)}
     `);
     const row = rowsOf(rows)[0];
     return { matched: Number(row?.matched ?? 0), pending: Number(row?.pending ?? 0) };
@@ -115,6 +119,7 @@ export class MaliciousMatchService {
     const result: SweepResult = { componentsExamined: 0, matchesAdded: 0, matchesRemoved: 0 };
 
     try {
+      await takenOverByBuilds(this.deps.db);
       for (;;) {
         const batch = await this.nextBatch(feedBuiltAt);
         if (batch.length === 0) break;
@@ -129,6 +134,9 @@ export class MaliciousMatchService {
           feedBuiltAt,
         );
       }
+      const building = await this.sweepBuildPackages(feedBuiltAt);
+      result.matchesAdded += building.added;
+      result.matchesRemoved += building.removed;
     } catch (err) {
       // Swallowed for the same reason the vulnerability sweep swallows its own: this runs on
       // a timer with nothing to catch it, and a failure here must not surface anywhere else
@@ -150,6 +158,8 @@ export class MaliciousMatchService {
       SELECT id, name, version, ecosystem
       FROM component
       WHERE ${this.pendingPredicate(feedBuiltAt)}
+        -- What only a repository had, and none has any more, is not checked again.
+        AND (${ofBuilds(sql`component.id`)} OR ${inARepository(sql`component.id`)})
       ORDER BY id
       LIMIT ${BATCH}
     `);
@@ -170,6 +180,14 @@ export class MaliciousMatchService {
    * forever, which the platform has no way to explain and no way for a user to clear.
    */
   private async matchBatch(batch: ComponentRow[]): Promise<{ added: number; removed: number }> {
+    const matches = await this.matchesOf(batch);
+    const removed = await this.pruneStale(batch, matches);
+    const added = await this.insertMatches(matches);
+    return { added, removed };
+  }
+
+  /** Which reports cover which of these packages. `componentId` is the id the row came with. */
+  private async matchesOf(batch: ComponentRow[]): Promise<Array<{ componentId: number; reportId: string; mode: MaliciousMatchMode }>> {
     /*
      * Grouped by the pair the lookup keys on, carrying that pair alongside the components
      * rather than encoding it into the map key and splitting it back out.
@@ -237,9 +255,42 @@ export class MaliciousMatchService {
       }
     }
 
-    const removed = await this.pruneStale(batch, matches);
-    const added = await this.insertMatches(matches);
-    return { added, removed };
+    return matches;
+  }
+
+  // ---- build packages: the same rules, in tables of their own ------------------------------------
+
+  /** Some build package was not checked against this feed. */
+  async buildPackagesPending(feedBuiltAt: Date): Promise<boolean> {
+    const rows = await this.deps.db.execute(sql`SELECT 1 FROM build_package WHERE ${buildPackagePending(feedBuiltAt)} LIMIT 1`);
+    return rowsOf(rows).length > 0;
+  }
+
+  private async sweepBuildPackages(feedBuiltAt: Date): Promise<{ added: number; removed: number }> {
+    const { db } = this.deps;
+    const total = { added: 0, removed: 0 };
+    for (;;) {
+      const batch = rowsOf(
+        await db.execute<Row<ComponentRow>>(sql`SELECT id, name, version, ecosystem FROM build_package WHERE ${buildPackagePending(feedBuiltAt)} ORDER BY id LIMIT ${BATCH}`),
+      ).map((r) => ({ ...r, id: Number(r.id) }));
+      if (batch.length === 0) break;
+      const found = JSON.stringify((await this.matchesOf(batch)).map((m) => ({ id: m.componentId, report: m.reportId, mode: m.mode })));
+      const ids = sql`${sql.param(batch.map((b) => b.id))}::bigint[]`;
+      await db.transaction(async (tx) => {
+        const gone = await tx.execute(sql`
+          DELETE FROM build_package_malicious bm WHERE bm.package_id = ANY(${ids})
+             AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(${found}::jsonb) AS x(id bigint, report text) WHERE x.id = bm.package_id AND x.report = bm.malicious_package_id)`);
+        const added = await tx.execute(sql`
+          INSERT INTO build_package_malicious (package_id, malicious_package_id, match_mode)
+          SELECT x.id, x.report, x.mode FROM jsonb_to_recordset(${found}::jsonb) AS x(id bigint, report text, mode text)
+          ON CONFLICT (package_id, malicious_package_id) DO UPDATE SET match_mode = excluded.match_mode WHERE build_package_malicious.match_mode <> excluded.match_mode`);
+        await tx.execute(sql`UPDATE build_package SET mal_feed_built_at = ${feedBuiltAt.toISOString()}::timestamptz WHERE id = ANY(${ids})`);
+        total.removed += Number((gone as { rowCount?: number | null }).rowCount ?? 0);
+        total.added += Number((added as { rowCount?: number | null }).rowCount ?? 0);
+      });
+    }
+    await noteMaliciousBuildPackages(db);
+    return total;
   }
 
   /** The reports covering one version of a package, whether or not any build has it. */

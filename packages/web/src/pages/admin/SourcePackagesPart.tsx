@@ -14,6 +14,7 @@ import {
   useTestSourceAccess,
 } from "../../lib/source.ts";
 import { useDebounced } from "../../lib/useDebounced.ts";
+import { BuildPackagesSettings } from "./BuildPackagesSettings.tsx";
 import { SourceTextField } from "../../components/SourcePackages.tsx";
 import { Part } from "../../components/PartsLayout.tsx";
 import { Badge, Button, Checkbox, ErrorBanner, FormError, LoadingBlock, Select, Table, TableWrap, Td, TextInput, Th, Tr } from "../../components/ui.tsx";
@@ -70,6 +71,7 @@ export function SourcePackagesPart() {
             <States overview={data} />
             <Attention />
             {data.mode === "off" ? null : <NotLinked />}
+            <BuildPackagesSettings />
           </>
         )}
       </div>

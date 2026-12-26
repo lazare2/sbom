@@ -10,6 +10,8 @@ import type { RepositoryDiagnosisCode, RepositoryHit } from "@sbom/shared";
  * - Each request gives up after `TIMEOUT_MS`, and an answer larger than `MAX_BODY_BYTES` is cut off.
  * - Searches ask for one page (20 rows) in GitLab's light "simple" form, never everything.
  * - A server that answers 429 (too many requests) is left alone until its Retry-After has passed.
+ * - Background work (the look at repositories) waits behind everybody else: its requests start only
+ *   when no other request is waiting for a place.
  * - `gitlabFile` alone may download more, up to the limit its caller gives, and has longer for it.
  *
  * It goes through the proxy set with HTTPS_PROXY like every other outbound call, unless the
@@ -53,27 +55,40 @@ interface Answer {
 
 const inFlight = new Map<string, number>();
 const waiting = new Map<string, Array<() => void>>();
+/** Requests of background work: served only when `waiting` is empty. */
+const behind = new Map<string, Array<() => void>>();
 const pausedUntil = new Map<string, number>();
 
-async function turn(server: string): Promise<() => void> {
+async function turn(server: string, background: boolean): Promise<() => void> {
   if ((inFlight.get(server) ?? 0) >= MAX_IN_FLIGHT) {
+    // The place is handed over by the request that ends, so nobody else can take it in between.
     await new Promise<void>((resolve) => {
-      const queue = waiting.get(server) ?? [];
+      const queues = background ? behind : waiting;
+      const queue = queues.get(server) ?? [];
       queue.push(resolve);
-      waiting.set(server, queue);
+      queues.set(server, queue);
     });
+  } else {
+    inFlight.set(server, (inFlight.get(server) ?? 0) + 1);
   }
-  inFlight.set(server, (inFlight.get(server) ?? 0) + 1);
   return () => {
-    inFlight.set(server, (inFlight.get(server) ?? 1) - 1);
-    waiting.get(server)?.shift()?.();
+    const next = waiting.get(server)?.shift() ?? behind.get(server)?.shift();
+    if (next) next();
+    else inFlight.set(server, (inFlight.get(server) ?? 1) - 1);
   };
+}
+
+/** Until when a server asked to be left alone, or null. */
+export function gitlabPausedUntil(url: string): Date | null {
+  const until = pausedUntil.get(url.toLowerCase());
+  return until && until > Date.now() ? new Date(until) : null;
 }
 
 /** For tests: forget every queue and pause. */
 export function resetGitlabPoliteness(): void {
   inFlight.clear();
   waiting.clear();
+  behind.clear();
   pausedUntil.clear();
 }
 
@@ -115,19 +130,21 @@ interface Allowed {
   bytes: number;
   ms: number;
   file: boolean;
+  /** Waits behind every other request. */
+  background?: boolean;
 }
 
-export async function gitlabGet(target: GitlabTarget, path: string, query: Record<string, string | number | boolean> = {}): Promise<Answer> {
-  return get(target, path, query, { bytes: MAX_BODY_BYTES, ms: TIMEOUT_MS, file: false });
+export async function gitlabGet(target: GitlabTarget, path: string, query: Record<string, string | number | boolean> = {}, background = false): Promise<Answer> {
+  return get(target, path, query, { bytes: MAX_BODY_BYTES, ms: TIMEOUT_MS, file: false, background });
 }
 
 /** The answer was larger than its limit. */
 export class TooLargeError extends GitlabError {}
 
 /** One file at one commit, as text. Null when the commit does not have it. */
-export async function gitlabFile(target: GitlabTarget, repoId: number, commit: string, path: string, maxBytes: number): Promise<string | null> {
+export async function gitlabFile(target: GitlabTarget, repoId: number, commit: string, path: string, maxBytes: number, background = false): Promise<string | null> {
   const answer = await get(target, `/projects/${repoId}/repository/files/${encodeURIComponent(path)}/raw`, { ref: commit }, {
-    bytes: maxBytes, ms: 60_000, file: true,
+    bytes: maxBytes, ms: 60_000, file: true, background,
   });
   if (answer.status === 404) return null;
   const refused = refusal(answer);
@@ -147,7 +164,7 @@ async function get(target: GitlabTarget, path: string, query: Record<string, str
   }
   const url = new URL(`${target.url}/api/v4${path}`);
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, String(v));
-  const done = await turn(server);
+  const done = await turn(server, allowed.background === true);
   try {
     const answer = await send(url, target, allowed);
     if (answer.status === 429) {
@@ -244,6 +261,8 @@ interface GitlabProject {
   description?: string | null;
   default_branch?: string | null;
   last_activity_at?: string | null;
+  /** kind "user": a person's own. */
+  namespace?: { kind?: string } | null;
 }
 
 export function toHit(p: GitlabProject): RepositoryHit {

@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { foundByText, type MaliciousFinding } from "@sbom/shared";
+import { BUILD_ONLY_HELP, BUILD_ONLY_LABEL, foundByText, type MaliciousFinding } from "@sbom/shared";
 import { useMaliciousFindings, useMaliciousStatus } from "../lib/queries.ts";
 import { formatRelative } from "../lib/format.ts";
+import { useProjectSource } from "../lib/source.ts";
+import { BuildOnlyBadge, BuildPackagesUnknownNote, buildPackagesUnknown } from "./BuildPackages.tsx";
 import { AckBadge } from "../pages/MaliciousPage.tsx";
 import { MaliciousDetailModal } from "./MaliciousDetail.tsx";
 import { Badge, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock, Mono, Table, TableWrap, Td, Th, Tr } from "./ui.tsx";
@@ -30,6 +32,7 @@ export function useProjectMalicious(projectId: string) {
 /** The tab's label: a red count when the current build holds malware, green zero, grey when not checked. */
 export function MaliciousTabLabel({ projectId }: { projectId: string }) {
   const { checked, loading, open } = useProjectMalicious(projectId);
+  const build = useProjectSource(projectId).data?.buildPackages;
   return (
     <span className="inline-flex items-center gap-1.5">
       Malicious packages
@@ -43,12 +46,14 @@ export function MaliciousTabLabel({ projectId }: { projectId: string }) {
           {open}
         </span>
       )}
+      {checked && !loading && buildPackagesUnknown(build) ? <span className="text-xs text-text-faint">build packages {build!.state === "failed" ? "could not be read" : "not checked"}</span> : null}
     </span>
   );
 }
 
 export function ProjectMaliciousTab({ projectId, isAdmin }: { projectId: string; isAdmin: boolean }) {
   const { checked, loading, list, current, older } = useProjectMalicious(projectId);
+  const build = useProjectSource(projectId).data?.buildPackages;
   const [openId, setOpenId] = useState<string | null>(null);
 
   if (!checked && !loading) {
@@ -66,6 +71,7 @@ export function ProjectMaliciousTab({ projectId, isAdmin }: { projectId: string;
 
   return (
     <div className="space-y-4">
+      {build && buildPackagesUnknown(build) ? <BuildPackagesUnknownNote projectId={projectId} status={build} /> : null}
       <Card>
         <CardHeader
           title="In The Current Build"
@@ -85,6 +91,11 @@ export function ProjectMaliciousTab({ projectId, isAdmin }: { projectId: string;
           />
           <FindingTable items={older} onOpen={setOpenId} current={false} />
         </Card>
+      ) : null}
+      {[...current, ...older].some((f) => f.buildOnly) ? (
+        <p className="text-xs text-text-muted">
+          <strong>{BUILD_ONLY_LABEL}:</strong> {BUILD_ONLY_HELP}
+        </p>
       ) : null}
       <p className="text-xs text-text-faint">
         All projects:{" "}
@@ -117,6 +128,7 @@ function FindingTable({ items, onOpen, current }: { items: MaliciousFinding[]; o
                 <span className="font-medium text-text-base">
                   {f.packageName}
                   {f.observedVersions.length > 0 ? <span className="ml-1 text-text-muted">{f.observedVersions.join(", ")}</span> : null}
+                  {f.buildOnly ? <span className="ml-1.5"><BuildOnlyBadge /></span> : null}
                 </span>
                 <span className="text-[11px] text-text-faint">
                   <Mono>{f.reports.map((r) => r.id).join(", ")}</Mono>

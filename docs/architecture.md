@@ -56,6 +56,12 @@ project ──< project_instance >── environment
 | `automatic_email_message`, `automatic_email_alert_sent` | Every message with its result (kept 180 days), and which problem was already reported to whom. |
 | `setting` | Everything an administrator can change at runtime. |
 | `repository_server`, `project_repository`, `repository_link_suggestion` | GitLab servers (token sealed), project-to-repository links by GitLab's numeric id, suggested links. |
+| `repository_list`, `repository_look`, `repository_base_image`, `repository_round` | Every repository a server lists (refreshed once a day), what the look at each one found, one row per `FROM`, and how far each server's round is. |
+| `repository_packages`, `repository_lock_file`, `repository_package`, `repository_malicious_seen` | Packages of repositories no project checks: what was chosen and read, its lock files, their packages. |
+| `repository_component` | Packages of `component` that a repository brought. While no build has one, everything about projects leaves it out. |
+| `build_package`, `build_list`, `build_list_package`, `build_lock_file` | Packages used for building only: each once, the lists they form, and which lock file has which list. Never in `component`. |
+| `scan_build_packages`, `scan_build_list` | Per current build: the queue and result of reading them, and its lists. |
+| `build_package_malicious`, `scan_build_malicious`, `repository_build_malicious_seen` | Which are malicious, which builds had one (kept for older builds), and what somebody marked as seen. |
 | `secret_repository`, `secret_scan_run`, `secret_finding` | Secret scanning: repositories in scope and their last scan, the scan queue, and findings (a hash and a masked hint, never the secret). Not tied to an environment. |
 
 The full schema is `packages/api/src/db/schema.ts`; migrations are in `packages/api/drizzle`.
@@ -180,6 +186,17 @@ following member lists, never with AD's in-chain rule over all accounts); `sync.
 applies a sync; `links.service.ts` links squads to groups. Test against a real domain controller with
 `scripts/test-directory-ad.ps1`.
 
+**Repositories nobody checks**: `modules/repositories/look`. `files.ts` reads Dockerfiles and `composer.json` in a thread and knows
+the images; `kinds.ts` is the table of file names; `reader.ts` looks at one repository; `round.service.ts` decides which one is
+next and stops when GitLab refuses; `list.service.ts` is what the pages read. **Raise `LOOK_READER` when `files.ts` or `kinds.ts`
+finds more than before**, so that every repository is read again. Its GitLab calls pass `background: true` and wait behind all others.
+
+**Packages of these repositories**: `modules/repositories/packages`, read in the same round. `reader.ts` finds and reads lock files
+(**raise `PACKAGES_READER` when it or `source/lockfiles.ts` finds more than before**), `packages.service.ts` chooses, stores and shows.
+**A query that reads `component`, `component_vulnerability` or `component_malicious` without a build must use `ofBuilds`** from `only.ts`, or a
+repository changes what projects show. `component-readers.test.ts` fails on a new query like that;
+`repository-packages-figures.test.ts` compares every readable address before and after.
+
 **Repositories (GitLab)**: `modules/repositories`. `gitlab-client.ts` is every call to GitLab and keeps
 the load low (one page at a time, at most 4 requests per server at once, a pause after 429);
 `repositories.service.ts` stores servers (tokens sealed with SECRETS_KEY), tests them and searches.
@@ -198,6 +215,12 @@ The admin page is `AdminRepositoriesPage.tsx`; it and Directory share `component
 thread of its own; `compare.ts` is the one place that decides whether a package was removed, added, newly
 visible or not checked, once in TypeScript and once as SQL. Anything that compares two builds must use it.
 `coverage.ts` counts for how many projects the source was checked. Web: `components/SourcePackages.tsx`, `pages/admin/SourcePackagesPart.tsx`.
+
+**Build packages**: `modules/source/build`. `build.service.ts` is the queue for builds from before and all answers; `lists.ts` stores a
+list once and has the state as SQL (`BUILD_STATE`). New builds are kept by a hook in `reader.service.ts`, repositories in their own round.
+**Raise `BUILD_READER`** (`source/lockfiles.ts`) when more build packages are found than before: only those are read again.
+**Whoever counts or lists malicious packages of projects reads `maliciousHits`** (`malicious/hits.ts`), which has those in the product and
+those for building only. Web: `components/BuildPackages.tsx`, `pages/admin/BuildPackagesSettings.tsx`.
 
 **Automatic emails**: `modules/automatic-emails`.
 - `registry.ts`: every template type, block and placeholder. A new one is added here.

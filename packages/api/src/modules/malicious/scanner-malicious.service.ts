@@ -4,6 +4,7 @@ import type { Logger } from "../ingestion/ingestion.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { rowsOf, type Row } from "../../lib/rows.js";
 import { normalizePackageName } from "./matching.js";
+import { onlyInRepositories } from "../repositories/packages/only.js";
 
 /**
  * Malware the vulnerability scanners report, moved to Malicious Packages.
@@ -65,6 +66,8 @@ interface MarkedFinding {
   data_source: string | null;
   aliases: string[] | null;
   own: boolean;
+  /** Only a repository has the package. */
+  repository: boolean;
 }
 
 export interface ScannerMalwareResult {
@@ -122,7 +125,7 @@ export class ScannerMaliciousService {
         )
         SELECT cv.component_id, m.id AS vulnerability_id, coalesce(m.ossf_id, m.id) AS report_id,
                c.name, c.version, c.ecosystem, m.summary, m.description, m.data_source, m.aliases,
-               (m.ossf_id IS NULL) AS own
+               (m.ossf_id IS NULL) AS own, ${onlyInRepositories(sql`c.id`)} AS repository
         FROM marked m
         JOIN component_vulnerability cv ON cv.vulnerability_id = m.id
         JOIN component c ON c.id = cv.component_id
@@ -140,6 +143,8 @@ export class ScannerMaliciousService {
         if (list) list.push(f);
         else own.set(f.report_id, [f]);
       }
+      // A report projects see names only what projects have.
+      for (const [id, list] of own) if (list.some((f) => !f.repository)) own.set(id, list.filter((f) => !f.repository));
       for (const [id, list] of own) {
         const first = list[0]!;
         const ecosystem = first.ecosystem.toLowerCase();

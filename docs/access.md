@@ -22,6 +22,17 @@ for administrators only. Administrators and the leads of a project's squads (or 
 tribe) can mark its findings Revoked, False positive or Test data. **One-Off Scan** and its
 results are for administrators only.
 
+## Repositories
+
+The list of repositories is for administrators only, and so are its search and export, the packages of a repository and their
+vulnerabilities. A vulnerability that only a repository has answers "not found" to everyone on the project pages. Everyone who can open a project sees, on
+its page, what the Dockerfiles of the repositories **linked to that project** start from. When one could not be read, only
+administrators see why.
+
+The details of a malicious package count and date only the projects a person may see, and show notes about those and about all projects.
+Malicious build packages follow the project: whoever may open the project sees them. The settings are for administrators; **Check now** on a
+project's page is also for leads of its squad or tribe.
+
 ## Automatic emails
 
 Only administrators open or change them. A user, squad or tribe on the list gets only the projects it

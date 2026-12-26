@@ -182,7 +182,7 @@ export class MaliciousWorker {
       this.sweepRequested = false;
 
       const coverage = await this.deps.match.coverage(snapshot.builtAt);
-      if (wantSweep || coverage.pending > 0) {
+      if (wantSweep || coverage.pending > 0 || (await this.deps.match.buildPackagesPending(snapshot.builtAt))) {
         const swept = await this.deps.match.sweep(snapshot.builtAt);
         if (swept.matchesAdded > 0 || swept.matchesRemoved > 0) {
           this.deps.logger.info(swept, "malicious package sweep completed");

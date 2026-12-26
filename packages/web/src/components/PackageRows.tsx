@@ -93,6 +93,7 @@ export function PackageRowsTable({
   source,
   projectId,
   canAccept,
+  appTitle = "Application",
   onPage,
   onOpenFinding,
 }: {
@@ -109,6 +110,8 @@ export function PackageRowsTable({
   source: SourceStatus | null | undefined;
   projectId: string | undefined;
   canAccept: boolean;
+  /** The heading over the application's packages. */
+  appTitle?: string | undefined;
   onPage: (side: "app" | "os", page: number) => void;
   onOpenFinding: OpenFinding;
 }) {
@@ -130,7 +133,7 @@ export function PackageRowsTable({
         <Section
           key={section.side}
           section={section}
-          title={section.side === "app" ? "Application" : `Runtime image${report.distribution ? `: ${report.distribution.release}` : ""}`}
+          title={section.side === "app" ? appTitle : `Runtime image${report.distribution ? `: ${report.distribution.release}` : ""}`}
           empty={
             filtered
               ? "Nothing here matches the filters."

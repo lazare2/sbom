@@ -701,6 +701,11 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     tag: "Malicious packages",
     auth: "user",
   },
+  "GET /api/v1/malicious/build-packages": {
+    summary: "Over the current builds you may see: how many have a lock file, and for how many of those the build packages are not checked yet. Null while they are not checked at all.",
+    tag: "Malicious packages",
+    auth: "user",
+  },
   "GET /api/v1/malicious/:id": {
     summary: "One malicious package, its corroboration and where it was found.",
     tag: "Malicious packages",
