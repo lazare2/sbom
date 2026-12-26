@@ -213,12 +213,24 @@ function instructions(text: string): string[] {
     out.push(whole);
     if (/^(run|copy|add)\s/i.test(whole) && whole.includes("<<")) {
       for (const end of heredocs(whole)) {
-        const next = places.get(end)?.find((n) => n >= i);
+        const next = firstFrom(places.get(end) ?? [], i);
         if (next !== undefined) i = next + 1;
       }
     }
   }
   return out;
+}
+
+/** The first of these rising numbers that is `from` or more. Halving, as a file can repeat one line very often. */
+function firstFrom(rising: readonly number[], from: number): number | undefined {
+  let low = 0;
+  let high = rising.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (rising[middle]! < from) low = middle + 1;
+    else high = middle;
+  }
+  return rising[low];
 }
 
 function heredocs(line: string): string[] {
