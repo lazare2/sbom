@@ -27,7 +27,9 @@ on). Many findings say "no fix" although the advisory names a fixed version for 
 the advisory leaves out. See [The vendors' CVE records](docs/scanning.md#the-vendors-cve-records).
 
 - Switching it on moves some findings from **Waiting** to **Needs a decision** as "Possible fix". Nothing is confirmed by it.
-- A version that a vendor's record calls affected is not recommended, so a few recommendations can change.
+- Where the advisory names no fix for this package, a version that the record calls affected is not recommended, unless a scanner names
+  it. So a few recommendations can change.
+- The page shows how old the records are. An archive older than the records in use is refused.
 - The records are downloaded every night or once a week (about 230 MB, from `codeload.github.com`, which a firewall may have to allow
   for the path `/CVEProject/cvelistV5/`), or imported from a file. They take about 80 MB in the database. Nothing about your packages is sent.
 - It needs the OSV scanner. Switching it off brings the earlier answers back at once.

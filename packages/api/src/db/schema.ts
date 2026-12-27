@@ -2264,6 +2264,8 @@ export const cveRecordLoad = pgTable("cve_record_load", {
   recordsChanged: integer("records_changed"),
   filesUnreadable: integer("files_unreadable"),
   filesTooLarge: integer("files_too_large"),
+  /** The newest change of any record in the archive. An older archive never replaces a newer one. */
+  newestRecordAt: timestamp("newest_record_at", { withTimezone: true }),
   actorUserId: uuid("actor_user_id").references(() => user.id, { onDelete: "set null" }),
   actorEmail: text("actor_email"),
   // One at a time, whoever starts it.

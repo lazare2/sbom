@@ -470,6 +470,13 @@
       "when": 1798311862487,
       "tag": "0066_cve_records",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798386851568,
+      "tag": "0067_cve_record_age",
+      "breakpoints": true
     }
   ]
 }

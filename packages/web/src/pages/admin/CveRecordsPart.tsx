@@ -6,6 +6,8 @@ import { useLoadCveRecords, useSetFixSources } from "../../lib/mutations.ts";
 import { Switch } from "./automatic-emails/parts.tsx";
 
 const LABEL = "Use the vendors' CVE records";
+/** Older than two weekly loads. The list changes every few minutes. */
+const isOld = (iso: string) => Date.now() - new Date(iso).getTime() > 15 * 86_400_000;
 
 /** The second source of the card Fixes From Other Sources: its switch, how old the records are, and loading them. */
 export function CveRecordsPart({ status }: { status: FixSourcesStatus }) {
@@ -27,7 +29,8 @@ export function CveRecordsPart({ status }: { status: FixSourcesStatus }) {
           <p className="text-sm font-medium text-text-base">{LABEL}</p>
           <p className="text-xs text-text-muted">
             The vendor's own record in the CVE List can name a fixed version that the advisory leaves out. Alone it gives a "Possible fix", and the finding moves
-            from Waiting to Needs a decision. A version that a record calls affected is not recommended.
+            from Waiting to Needs a decision. Where the advisory names no fix for this package, a version that the record calls affected is not recommended, unless a
+            scanner names it.
           </p>
           <p className="text-xs text-text-muted">
             The records are downloaded from GitHub, about 230 MB each time. Nothing about your packages is sent. Switching this off brings the earlier answers back
@@ -49,6 +52,11 @@ export function CveRecordsPart({ status }: { status: FixSourcesStatus }) {
         ) : (
           <p>No records are loaded yet.</p>
         )}
+        {inUse?.newest ? (
+          <p className={isOld(inUse.newest) ? "text-warn" : undefined}>
+            Newest record: {formatDateTime(inUse.newest)}, {formatRelative(inUse.newest)}.{isOld(inUse.newest) ? " Fixes that vendors named since then are missing." : ""}
+          </p>
+        ) : null}
         {failed && !loading ? (
           <p className="break-words text-warn">
             The last load, <span title={formatDateTime(failed.startedAt)}>{formatRelative(failed.startedAt)}</span>, did not work. {failed.message}

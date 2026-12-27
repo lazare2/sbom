@@ -1,0 +1,1 @@
+ALTER TABLE "cve_record_load" ADD COLUMN "newest_record_at" timestamp with time zone;

@@ -894,14 +894,16 @@ vendors' CVE records** reads them.
 
 - **Alone a record gives a "Possible fix"**: the version its range around the installed one ends at, with the record's date. Compared with
   3,619 cases where the right version is known, 1.9% would be too low. So it is never offered as an upgrade.
-- **Its ranges count for every recommendation**, also for findings a scanner names a fix for: a version the vendor calls affected is
-  not recommended.
+- **Its ranges are a safety check.** Where the advisory names no fix for this package, a version that the record calls affected is not
+  recommended, unless a scanner names it. Where the advisory does name one, the record's ranges are not used. Records are wrong too: in
+  187 of 8,256 public cases the record names a later end than the advisory.
 - **It needs OSV.** A record is read only for an advisory about this package with exactly one CVE. It is about the package only when it names
   the package with its registry, or its product is called exactly like the package, or it has one product and names every version the
   advisory gives to the others (`rangesFor` in `services/scanner/cve-records.ts`). A version the advisory gives only to packages of another owner
   is never taken from it.
 - Only the vendor's part (`cna`) of published records is read. Pre-releases, commit ids and words such as "unspecified" are no versions.
-  GitHub's form (`>= 2.0, < 2.3.1`), `changes` and `defaultStatus` are understood.
+  GitHub's form (`>= 2.0, < 2.3.1`), `changes` and `defaultStatus` are understood. `2.*` as an end means the rest of the 2.X versions,
+  with `lessThan` as with `lessThanOrEqual`. An end that cannot be read is no end for affected versions; of unaffected ones only the first is taken.
 
 Loading (`modules/cve-records`): the whole archive (about 230 MB) from `CVE_RECORDS_URL`, every night or once a week, between 1 and 5 in the
 reports' time zone. The first load starts when it is switched on. **Load now** and **Import a file** do it at once; a file is
@@ -913,6 +915,8 @@ the `.tar.gz` that the address in [Network access](../deploy/README.md#network-a
 - `workOutFixes` then works out the findings about changed records, also after a restart.
 - An archive that ends early, or has less than 80% of the last one's records, is refused and the earlier records stay. The first
   one needs 300,000 published records, also from a file. The page shows files that could not be read or were too large.
+- **An archive older than the records in use is refused**, also from a file or a copy behind `CVE_RECORDS_URL`. Its age is the date of its
+  newest record (dates in the future are ignored). The page shows that date, in orange when it is more than 15 days ago.
 - After a daily load, only the findings about changed records are worked out. Switching goes through all of them: 200,000 findings
   take about 20 seconds, in batches of half a second at most.
 - A load that a stopped server left behind is ended at the next start, and its rows are removed.
