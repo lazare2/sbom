@@ -15,7 +15,9 @@ which files to touch for common changes. Other documents, when needed:
 
 ## Where things stand
 
-- Version **0.17.0** (2026-12-26; see GitHub for whether it is published): repositories nobody checks (`modules/repositories/look` in the API,
+- Version **0.18.0** (2026-12-28; see GitHub for whether it is published): fixes from other sources (`services/scanner/decide-fix.ts`,
+  `modules/cve-records`, `modules/package-versions`, `modules/vulnerabilities/fix-target.ts`), four switches, all off after an upgrade.
+- 0.17.0 (2026-12-26): repositories nobody checks (`modules/repositories/look` in the API,
   `pages/admin/AdminRepositoryListPage.tsx`, `RepositoryLookPart.tsx`, `components/BaseImages.tsx`), and the packages in their lock files
   (`modules/repositories/packages`, `pages/admin/AdminRepositoryPackagesPage.tsx`, `lib/repository-packages.ts`), and build packages, malicious or not (`modules/source/build`, `malicious/hits.ts`,
   `components/BuildPackages.tsx`).

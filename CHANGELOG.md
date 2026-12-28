@@ -2,7 +2,7 @@
 
 Newest first. Releases up to 0.7.6 are described in the GitHub release notes.
 
-## Unreleased
+## 0.18.0 - 2026-12-28
 
 **Some recommended versions change after the upgrade, also with the new switches off.** Two reasons:
 
@@ -61,7 +61,18 @@ Corrected, also with the switches off:
 - **Build packages of a GitLab server that was removed** no longer wait without a word: the project says that the server was removed. Once the
   repository is linked again, they are read.
 
-After the upgrade OSV checks every application package once more in the background. Until then a package keeps today's answer.
+**For a while after the upgrade a recommended version can be too low.** The scanners check every recommended version again, in the
+background: a version that they still report is replaced by the next one. Until then the lowest version named as a fix is shown, for example
+4.18.0 of a package where 4.18.1 is needed.
+
+- Everything that names a version can show the lower one during this time: projects, Analytics, reports and their PDFs, emails and exports.
+  The findings themselves and all counts are right. If you can, send reports only after this.
+- It takes minutes, longer with many packages: about 18 minutes for 2,800 packages on a busy PC.
+- **Where to see it.** A project's page says "The versions to upgrade to are still being checked by the scanners and can still change" until its own
+  versions are checked. There is no page for all projects together. The check starts after **Match Coverage** (Admin → Vulnerability Scanning)
+  says "Everything is up to date".
+- OSV also checks every application package once more. Until then a finding keeps today's answer about whether a fix exists. Admin →
+  Vulnerability Scanning → Fixes From Other Sources shows how many packages are done.
 
 ## 0.17.0 - 2026-12-26
 

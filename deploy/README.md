@@ -405,8 +405,8 @@ LDAP; Admin → Sign-in & Directory → Active Directory), and GitLab (its HTTPS
 Integrations → GitLab), and your own package repository (its HTTPS port; Admin → Vulnerability Scanning → Fixes From Other Sources). LDAP is not web traffic: it does not go through
 `HTTPS_PROXY`, so the firewall must let the platform reach the domain controllers directly. On Windows Server that is the platform's virtual machine.
 
-Nothing else. No package registries, no Docker Hub, no telemetry. With none of these
-addresses open the platform still works fully; the databases are then installed by
+Nothing else: no Docker Hub, no telemetry, and no package registry unless "Check versions in the
+public registries" is on. With none of these addresses open the platform still works fully; the databases are then installed by
 uploading them under **Admin → Security** (see [Vulnerability scanning](#vulnerability-scanning)).
 
 Inbound, people need only the web port (`SBOM_PORT`, 8080 by default) and CI servers the
