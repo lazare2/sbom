@@ -1183,7 +1183,9 @@ vulnerabilities stay, and the build packages say "not checked" or "could not be 
 | Checked as normal packages | The lock file does not say which are for building only, so all of them are in the build already |
 | Nothing to read | No package.json |
 | Not checked | Not read yet, or its source was not read. Never shown as zero |
-| Could not be read | GitLab or the file gave no answer; **Try again** reads it now |
+| Could not be read | GitLab or the file gave no answer; **Try again** reads it now. When the GitLab server was removed: connect it and link the repository again |
+
+The **first round** counts the current builds that can be read: with a lock file, and of a project that is chosen in Source Packages.
 
 **Matching** follows the same rules as for other packages, again after every update of the feed. **Only the OpenSSF feed**:
 Grype, Trivy, OSV and JFrog Xray do not check these packages, and the pages say so.

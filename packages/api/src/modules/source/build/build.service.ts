@@ -165,12 +165,17 @@ export class BuildPackagesService {
 
   // ---- the queue ---------------------------------------------------------------------------------
 
+  /** Over `a` and `src`: a build whose build packages can be read. The first round is over when all of these were. */
+  private async queueable(): Promise<SQL> {
+    return sql`(${hasLockFile()} AND ${await this.deps.source.projectsOn(sql`a.project_id`)})`;
+  }
+
   /** Queues the current builds `where` (over `a`), with what they had until they are read. */
   private async queue(where: SQL, at: SQL, fresh = false): Promise<number> {
     const rows = await this.deps.db.execute(sql`
       INSERT INTO scan_build_packages (scan_id, next_attempt_at, again_at)
       SELECT DISTINCT a.latest_scan_id, ${at}, ${fresh ? sql`now()` : sql`NULL::timestamptz`} FROM ${CURRENT_WITH_LOCK_FILE}
-       WHERE a.status <> 'inactive' AND ${hasLockFile()} AND ${await this.deps.source.projectsOn(sql`a.project_id`)} AND ${where}
+       WHERE a.status <> 'inactive' AND ${await this.queueable()} AND ${where}
       ON CONFLICT (scan_id) DO UPDATE SET next_attempt_at = excluded.next_attempt_at, attempts = 0, reason = NULL, detail = NULL,
         again_at = coalesce(excluded.again_at, scan_build_packages.again_at) RETURNING 1`);
     return rowsOf(rows).length;
@@ -219,6 +224,11 @@ export class BuildPackagesService {
 
   private async one(row: QueuedRow): Promise<void> {
     const { db } = this.deps;
+    if (row.current && row.readable && !row.server_id) {
+      // Linking the repository again reads the source again, with the new server, and queues this build anew.
+      await this.end(row.scan_id, "server_removed", null);
+      return;
+    }
     if (!row.current || !row.readable || !row.server_id || !row.repo_id || !row.commit_sha) {
       // No longer the current build, or its source is being read again, which queues it anew.
       await db.execute(row.current ? sql`UPDATE scan_build_packages SET next_attempt_at = NULL WHERE scan_id = ${row.scan_id}::uuid` : sql`DELETE FROM scan_build_packages WHERE scan_id = ${row.scan_id}::uuid`);
@@ -411,9 +421,9 @@ export class BuildPackagesService {
     const { db } = this.deps;
     const { on } = await this.deps.settings.get();
     const rows = rowsOf(
-      await db.execute<Row<{ id: string; name: string; state: BuildPackagesState | null; lock_file: boolean; done: boolean; n: string }>>(sql`
-        SELECT x.id, x.name, x.state, x.lock_file, x.done, count(x.instance) AS n
-          FROM (SELECT e.id, e.name, e.stage_order, a.id AS instance, CASE WHEN a.id IS NOT NULL THEN ${BUILD_STATE} END AS state, ${hasLockFile()} AS lock_file, sb.state IS NOT NULL AS done
+      await db.execute<Row<{ id: string; name: string; state: BuildPackagesState | null; queueable: boolean; done: boolean; n: string }>>(sql`
+        SELECT x.id, x.name, x.state, x.queueable, x.done, count(x.instance) AS n
+          FROM (SELECT e.id, e.name, e.stage_order, a.id AS instance, CASE WHEN a.id IS NOT NULL THEN ${BUILD_STATE} END AS state, ${await this.queueable()} AS queueable, sb.state IS NOT NULL AS done
                   FROM environment e
                   LEFT JOIN project_instance a ON a.environment_id = e.id AND a.status <> 'inactive' AND a.latest_scan_id IS NOT NULL
                   LEFT JOIN scan_source src ON src.scan_id = a.latest_scan_id LEFT JOIN scan_build_packages sb ON sb.scan_id = a.latest_scan_id) x
@@ -426,8 +436,8 @@ export class BuildPackagesService {
       environments.set(r.id, env);
       if (!r.state) continue;
       env.states[r.state] += Number(r.n);
-      if (r.lock_file) builds.all += Number(r.n);
-      if (r.lock_file && r.done) builds.done += Number(r.n);
+      if (r.queueable) builds.all += Number(r.n);
+      if (r.queueable && r.done) builds.done += Number(r.n);
     }
     const more = rowsOf(
       await db.execute<Row<{ all: string; done: string; packages: string }>>(sql`

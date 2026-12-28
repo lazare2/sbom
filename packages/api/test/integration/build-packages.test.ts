@@ -137,6 +137,53 @@ describe.skipIf(!SERVER)("build packages", () => {
     expect(await lab.get(`/malicious/build-packages?environment=${lab.environmentId}`)).toEqual({ buildPackages: { builds: 1, notChecked: 1 } });
   });
 
+  it("the first round counts only builds that can be queued, and ends", async () => {
+    const [chosen, other] = [await project("chosen"), await project("other")];
+    push(chosen, 1, { tester: "2.0.0" });
+    push(other, 1, { tester: "2.0.0" });
+    await upload("chosen", 1);
+    const b = await upload("other", 1);
+    await lab.settled();
+    await lab.switchTo("chosen", [chosen.id]);
+    await on();
+    await done();
+    const overview = await lab.get(ADMIN);
+    expect(overview.builds).toEqual({ all: 1, done: 1 });
+    // The other one is still there, and says why.
+    expect(overview.environments.find((e: any) => e.id === lab.environmentId).states).toMatchObject({ checked: 1, waiting: 1 });
+    expect(await statusOf(b)).toMatchObject({ state: "waiting", why: "Reading source packages is switched off for this project." });
+    expect(await lab.call("POST", `${ADMIN}/again`)).toEqual({ builds: 1 });
+    await done();
+    await lab.switchTo("all");
+    expect((await lab.get(ADMIN)).builds).toEqual({ all: 2, done: 1 });
+    await done();
+    expect((await lab.get(ADMIN)).builds).toEqual({ all: 2, done: 2 });
+  });
+
+  it("says when the GitLab server was removed, and goes on once the repository is linked to the new one", async () => {
+    const p = await project("web");
+    push(p, 1, { tester: "2.0.0" });
+    const b = await upload("web", 1);
+    await lab.settled();
+    await lab.call("DELETE", `/admin/repositories/servers/${lab.serverId}`);
+    lab.serverId = (await lab.call("POST", "/admin/repositories/servers", { name: "GitLab", url: lab.gitlab.url, token: lab.gitlab.token })).server.id;
+    lab.gitlab.requests = [];
+    await on();
+    await done();
+    expect(await statusOf(b)).toMatchObject({ state: "failed", packages: null, canCheck: true, why: expect.stringContaining("The GitLab server it was read from was removed.") });
+    expect((await lab.get(ADMIN)).builds).toEqual({ all: 1, done: 1 });
+    expect(files()).toEqual([]);
+    // Not tried again every minute.
+    await done();
+    expect((await lab.one(sql`SELECT next_attempt_at AS at FROM scan_build_packages`)).at).toBeNull();
+    // What the build has stays.
+    expect(Object.keys(await lab.packagesOf(b))).toEqual(["left@1.0.0"]);
+    await lab.link(p.id, p.repo);
+    await done();
+    await done();
+    expect(await statusOf(b)).toMatchObject({ state: "checked", packages: 1 });
+  });
+
   it("a server that asks for a pause gets one, and it does not count as a failure", async () => {
     const [one, two] = [await project("one"), await project("two")];
     push(one, 1, { a: "1.0.0" });

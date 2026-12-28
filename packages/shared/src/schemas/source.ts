@@ -25,6 +25,7 @@ export const SOURCE_NEEDS_ATTENTION: readonly SourceState[] = ["choose", "differ
 const REASONS = {
   off: "Reading source packages is switched off for this project.",
   no_server: "No GitLab server is connected.",
+  server_removed: "The GitLab server it was read from was removed. Connect it, link the repository to the project again, and it is read.",
   no_commit: "The build did not say which commit it was made from.",
   short_commit: "The build sent a shortened commit id. The full id is needed.",
   not_linked: "No repository is linked to this project.",

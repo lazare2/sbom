@@ -56,6 +56,11 @@ Corrected, also with the switches off:
   Where no version is known to clear them all, none is named: "No common version".
 - A fixable critical finding without a CVSS vector was missing from the counts behind a project's status. It is counted now.
 
+- **Build packages: the first round ends.** "First round: x of y current builds" also counted builds of projects that are not chosen in
+  Source Packages, which are never read.
+- **Build packages of a GitLab server that was removed** no longer wait without a word: the project says that the server was removed. Once the
+  repository is linked again, they are read.
+
 After the upgrade OSV checks every application package once more in the background. Until then a package keeps today's answer.
 
 ## 0.17.0 - 2026-12-26
