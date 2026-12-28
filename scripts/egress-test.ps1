@@ -10,10 +10,12 @@
 
     Then it does everything that reaches the internet: switches on all three scanners
     (Grype, Trivy, OSV) and the malicious-package list and the vendors' CVE records, updates every database, sends an
-    SBOM with a known vulnerability and waits for the finding. It checks:
+    SBOM with known vulnerabilities and waits for a finding. Last, it switches on "Check versions in
+    the public registries". It checks:
 
       - every update succeeded through the allowed addresses alone;
       - the finding appeared, so the downloaded databases work;
+      - no package registry is asked before that switch is on, and afterwards all four are, and answer;
       - nothing tried any other address (the proxy log is the evidence);
       - a direct connection, bypassing the proxy, cannot leave the network at all.
 
@@ -48,8 +50,14 @@ $allowList = @(
     "mirror.gcr.io",
     "osv-vulnerabilities.storage.googleapis.com",
     "github.com",
-    "codeload.github.com"
+    "codeload.github.com",
+    "api.deps.dev",
+    "pypi.org",
+    "repo.packagist.org",
+    "proxy.golang.org"
 )
+# Asked only with "Check versions in the public registries" on.
+$registries = @("api.deps.dev", "pypi.org", "repo.packagist.org", "proxy.golang.org")
 
 if ($project -notmatch '^sbom-egress-\d{8}-\d{6}$') { throw "Refusing to run: '$project' is not an egress-test project." }
 
@@ -205,20 +213,30 @@ Add-Result "an address outside the list is refused by the proxy" ([string]$proxy
 
 # Sent before scanning is switched on: OSV downloads only the ecosystems the data contains,
 # so with no data its update has nothing to fetch and proves nothing.
-Write-Step "Sending an SBOM with log4j-core 2.14.1 (Log4Shell)"
+# Public packages with known, fixed vulnerabilities, so that each of the four registries has one to answer for.
+Write-Step "Sending an SBOM with log4j-core 2.14.1 (Log4Shell) and packages of four other kinds"
 $sbom = Join-Path $work "sbom.json"
 $doc = @{
     bomFormat = "CycloneDX"; specVersion = "1.5"; version = 1; serialNumber = "urn:uuid:$([guid]::NewGuid())"
     metadata = @{ component = @{ type = "application"; name = "egress-test-app"; version = "1.0.0" } }
     components = @(
         @{ type = "library"; name = "log4j-core"; version = "2.14.1"; purl = "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1" },
-        @{ type = "library"; name = "lodash"; version = "4.17.15"; purl = "pkg:npm/lodash@4.17.15" }
+        @{ type = "library"; name = "lodash"; version = "4.17.15"; purl = "pkg:npm/lodash@4.17.15" },
+        @{ type = "library"; name = "jinja2"; version = "2.10"; purl = "pkg:pypi/jinja2@2.10" },
+        @{ type = "library"; group = "guzzlehttp"; name = "guzzle"; version = "6.5.0"; purl = "pkg:composer/guzzlehttp/guzzle@6.5.0" },
+        @{ type = "library"; name = "golang.org/x/text"; version = "v0.3.0"; purl = "pkg:golang/golang.org/x/text@v0.3.0" }
     )
 }
 [IO.File]::WriteAllText($sbom, ($doc | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
 $raw = (& curl.exe -s --noproxy "*" -m 120 -X POST "$baseUrl/api/v1/scans" -H "Authorization: Bearer $ciToken" `
-        -F "sbom=@$sbom" -F "app_name=egress-test-app" -F "commit_sha=egress1" -F "build_number=1" -F "branch=main") -join "`n"
-$scanId = ($raw | ConvertFrom-Json).scanId
+        -F "sbom=@$sbom" -F "app_name=egress-test-app" -F "commit_sha=egress1" -F "build_number=1" -F "branch=main" -F "environment=Production" -w "$STATUS%{http_code}") -join "`n"
+$idx = $raw.LastIndexOf($STATUS)
+$sent = $null; if ($idx -ge 0) { try { $sent = $raw.Substring(0, $idx) | ConvertFrom-Json } catch { } }
+if ($idx -lt 0 -or $raw.Substring($idx + $STATUS.Length) -ne "201" -or -not $sent.scanId) {
+    $why = $raw; if ($sent.error.message) { $why = $sent.error.message }
+    throw "The platform refused the test SBOM: $why"
+}
+$scanId = $sent.scanId
 
 # --- 2. every update, through the allowed addresses only ------------------------------------
 Write-Step "Switching on Grype, Trivy, OSV and vulnerability scanning"
@@ -241,7 +259,15 @@ if ($okOutcomes -notcontains $last.outcome) {
     $last = $u.Json
 }
 Add-Result "vulnerability database update" ($okOutcomes -contains $last.outcome) "$($last.outcome): $($last.message)"
-$vulnStatus = (Invoke-Api GET "/api/v1/admin/vuln/status").Json
+# The scanners' part of the status is the last known answer: only one read after the update ended counts.
+$deadline = (Get-Date).AddMinutes(2)
+do {
+    $vulnStatus = (Invoke-Api GET "/api/v1/admin/vuln/status").Json
+    $fresh = $vulnStatus.updates.last.finishedAt -and -not $vulnStatus.scannersRefreshing -and `
+        ([datetime]$vulnStatus.scannersCheckedAt -gt [datetime]$vulnStatus.updates.last.finishedAt)
+    if (-not $fresh) { Start-Sleep -Seconds 3 }
+} while ((Get-Date) -lt $deadline -and -not $fresh)
+Add-Result "scanner status read after the update" ([bool]$fresh) "update ended $($vulnStatus.updates.last.finishedAt), read $($vulnStatus.scannersCheckedAt)"
 foreach ($sc in @($vulnStatus.scanners | Where-Object { $_.enabled })) {
     Add-Result "$($sc.name) database installed" ([bool]$sc.database.present) "$($sc.problem)"
 }
@@ -276,25 +302,40 @@ while ((Get-Date) -lt $deadline -and -not $found) {
 }
 Add-Result "Log4Shell found in the test SBOM" $found
 
-# --- 4. the evidence -------------------------------------------------------------------
-Write-Step "Reading the proxy log"
+# --- 4. the package registries -----------------------------------------------------------
 $log = Join-Path $work "egress\egress.jsonl"
-$entries = @(); if (Test-Path $log) { $entries = @(Get-Content $log | ForEach-Object { $_ | ConvertFrom-Json }) }
+function Read-ProxyLog { if (Test-Path $log) { Get-Content $log | ForEach-Object { $_ | ConvertFrom-Json } } }
+# "Check versions in the public registries" was off until here: nobody may have been asked.
+$asked = @(Read-ProxyLog | Where-Object { $registries -contains $_.host } | ForEach-Object { $_.host } | Sort-Object -Unique)
+Add-Result "no package registry is asked while the switch is off" ($asked.Count -eq 0) ($asked -join ", ")
+
+Write-Step "Switching on 'Check versions in the public registries' and waiting for its first round"
+$null = Assert-Status (Invoke-Api PUT "/api/v1/admin/vuln/fix-sources" @{ publicVersions = $true }) 200 "check versions in the public registries"
+$deadline = (Get-Date).AddMinutes(10)
+do {
+    Start-Sleep -Seconds 5
+    $public = (Invoke-Api GET "/api/v1/admin/vuln/fix-sources").Json.versions.public
+} while ((Get-Date) -lt $deadline -and ($public.asking -or $public.waiting -gt 0 -or $public.read -lt $doc.components.Count))
+Add-Result "every test package has its list of versions" ($public.read -eq $doc.components.Count -and $public.packages -eq $public.read) `
+    "$($public.read) of $($doc.components.Count) read, $($public.failed) failed, $($public.unknown) unknown. $($public.lastError.message)"
+
+# --- 5. the evidence -------------------------------------------------------------------
+Write-Step "Reading the proxy log"
+$entries = @(Read-ProxyLog)
 $hosts = $entries | Group-Object host | Sort-Object Name
 foreach ($h in $hosts) {
     $denied = @($h.Group | Where-Object { -not $_.allowed }).Count
     Write-Note ("{0,-48} {1,4} allowed {2,4} refused" -f $h.Name, ($h.Count - $denied), $denied)
 }
-# The npm registry is the fence check's own deliberate attempt.
 $upstreamErrors = @($entries | Where-Object { $_.upstreamError } | ForEach-Object { "$($_.host): $($_.upstreamError)" } | Sort-Object -Unique)
 if ($upstreamErrors.Count -gt 0) { Write-Note "Allowed but unreachable (a network problem, not the platform): $($upstreamErrors -join '; ')" }
+# A connection that failed has two lines: the attempt and its error.
+$missing = @($registries | Where-Object { $r = $_; $mine = @($entries | Where-Object { $_.host -eq $r -and $_.allowed })
+    $errors = @($mine | Where-Object { $_.upstreamError }).Count; $mine.Count - 2 * $errors -lt 1 })
+Add-Result "all four package registries were reached" ($missing.Count -eq 0) $(if ($missing.Count) { "not: " + ($missing -join ", ") } else { $registries -join ", " })
+# The npm registry is the fence check's own deliberate attempt.
 $unexpected = @($entries | Where-Object { -not $_.allowed -and $_.host -ne "registry.npmjs.org" } | ForEach-Object { $_.host } | Sort-Object -Unique)
 Add-Result "nothing tried an address outside the list" ($unexpected.Count -eq 0) ($unexpected -join ", ")
-
-# "Check versions in the public registries" stays off in this run: nobody may be asked.
-$registries = @("api.deps.dev", "pypi.org", "repo.packagist.org", "proxy.golang.org")
-$asked = @($entries | Where-Object { $registries -contains $_.host } | ForEach-Object { $_.host } | Sort-Object -Unique)
-Add-Result "no package registry is asked while the switch is off" ($asked.Count -eq 0) ($asked -join ", ")
 
 # --- report ----------------------------------------------------------------------------
 $null = Invoke-Compose -ComposeArgs @("logs", "--no-color", "api") -AllowFail | Out-File (Join-Path $work "api.log") -Encoding utf8
