@@ -1,5 +1,5 @@
 import { isMajorUpgrade, NO_TARGET, type FixRanges, type FixTarget, type SmallerStep } from "@sbom/shared";
-import { knownOutside } from "../../services/scanner/decide-fix.js";
+import { knownOutside } from "../../services/scanner/ranges.js";
 import { compareVersions, normalizeVersion } from "./fix-advisor.js";
 
 /**

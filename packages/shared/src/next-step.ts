@@ -1,6 +1,6 @@
 import { findCycle, SUPPORT_CYCLES } from "./support.js";
 import { normalizeLocationPath } from "./schemas/location.js";
-import { FIX_ANSWER_LABELS, isUndecidedFix, type FixAnswer } from "./fix-answer.js";
+import { FIX_ANSWER_LABELS, hasFixWords, isUndecidedFix, isUnavailableFix, type FixAnswer } from "./fix-answer.js";
 import type { FindingSourceDetail, FixState } from "./schemas/vulnerability.js";
 
 /**
@@ -39,6 +39,11 @@ export const nextStepKinds = [
   "other-package",
   /** The advisory gives the fix to a sister package; not proven for this one. */
   "possible-fix",
+  /** The version named as fixed was never published, and no later one is known to have the fix. */
+  "no-release",
+  "not-public",
+  /** It is newer than everything published, and was named lately. */
+  "not-released",
   "wait",
   "check-advisory",
 ] as const;
@@ -59,6 +64,9 @@ const GROUP_OF: Record<NextStepKind, StepGroup> = {
   replace: "decision",
   "other-package": "decision",
   "possible-fix": "decision",
+  "no-release": "decision",
+  "not-public": "decision",
+  "not-released": "waiting",
   wait: "waiting",
   "check-advisory": "waiting",
 };
@@ -78,8 +86,8 @@ export const FINDING_SHOW_HELP: Record<FindingShow, string> = {
   all: "Every vulnerability",
   fixable: "A fixed version exists, major upgrades included",
   major: "The nearest fix is in another major version",
-  decision: "It will not be fixed here, support has ended, a fix is named only for another package, or it is a KEV without a known fix",
-  waiting: "No fix yet, or the scanners do not say whether one exists",
+  decision: "It will not be fixed here, support has ended, a fix is named only for another package or cannot be downloaded, or it is a KEV without a known fix",
+  waiting: "No fix yet, the fixed version is not released yet, or the scanners do not say whether one exists",
 };
 export type ShowCounts = Record<FindingShow, number>;
 
@@ -189,6 +197,7 @@ export function stepOf(f: StepFinding): NextStepKind {
   if (f.place === "os" && f.distribution?.endedOn) return "support-ended";
   if (f.fixState === "wont-fix") return f.place === "os" ? wontFixKind(f) : "replace";
   if (f.knownExploited) return "limit-access";
+  if (isUnavailableFix(f.fixAnswer)) return f.fixAnswer;
   if (isUndecidedFix(f.fixAnswer)) return f.fixAnswer === "possible" ? "possible-fix" : "other-package";
   return f.fixState === "not-fixed" ? "wait" : "check-advisory";
 }
@@ -340,6 +349,13 @@ export function describeStep(c: StepContext): NextStep {
         ? say("Use a newer image", `One that contains ${c.name} ${t.version} or later.${t.major ? " Another major version: check for breaking changes and test." : ""}${open ? ` ${open}` : ""}`, null, `${c.name} was found as a file in the image, not as a package of the distribution.`)
         : say("Check the advisory", "A fix exists, but no version newer than the installed one is named.", "Version not named");
     case "limit-access":
+      if (isUnavailableFix(c.fixAnswer)) {
+        return say(
+          "Limit access or replace it",
+          `KEV, and no fix can be installed. ${elsewhere ?? "The named versions are not published: open the vulnerability."} Until that changes, limit access, replace it${removeTool ? `, ${removeTool}` : ""}, or accept the risk.`,
+          FIX_ANSWER_LABELS[c.fixAnswer],
+        );
+      }
       if (isUndecidedFix(c.fixAnswer)) {
         return say(
           "Limit access or replace it",
@@ -378,6 +394,12 @@ export function describeStep(c: StepContext): NextStep {
       return say("Check the other package", `${elsewhere ?? "The advisories name other packages as fixed. Open a vulnerability to see them, and check who publishes them before you switch."}`, FIX_ANSWER_LABELS["other-package"]);
     case "possible-fix":
       return say("Check the possible fix", elsewhere ?? "Fixed versions are named, but not confirmed for this package. Open a vulnerability to see them.", FIX_ANSWER_LABELS.possible);
+    case "not-released":
+      return say("Wait for the release", elsewhere ?? "The fixed versions do not seem to be released yet. Open a vulnerability to see them.", FIX_ANSWER_LABELS["not-released"]);
+    case "no-release":
+      return say("Replace the package", elsewhere ?? "No release of this package has the fixes. Open a vulnerability to see what is named.", FIX_ANSWER_LABELS["no-release"], "Or limit how it can be reached, or accept the risk.");
+    case "not-public":
+      return say("Check where the fix is published", elsewhere ?? "The fixed versions are not in the public repository. Open a vulnerability to see them.", FIX_ANSWER_LABELS["not-public"], "They may not be released yet, or only for paying customers.");
     case "wait":
       if (c.place === "os") return say(`Wait for ${by}`, "Rebuild when a fix is released.", `No fix from ${by} yet`);
       return say(

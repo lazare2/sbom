@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { osPackageEcosystems, type FixState } from "@sbom/shared";
+import { osPackageEcosystems, type FixSourceSettings, type FixState } from "@sbom/shared";
 import type { Database } from "../../db/client.js";
 import { ADVISORY_RULE, byName, packageNameKey, type AdvisoryRecord, type AdvisoryStore } from "../../services/scanner/advisories.js";
 import type { CveProduct, CveRecord } from "../../services/scanner/cve-records.js";
@@ -8,6 +8,7 @@ import { decideFix, NO_SOURCES, type FixDecision, type FixInput, type FixSources
 import { normalizeEcosystem, normalizePackageName } from "../malicious/matching.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { ofBuilds } from "../repositories/packages/only.js";
+import { storedLists } from "../package-versions/stored-lists.js";
 import type { SettingsService } from "../settings/settings.service.js";
 
 /** OSV's advisories in the database, and the findings' fixes worked out again from them. */
@@ -80,8 +81,14 @@ export function advisoryStore(db: Database): AdvisoryStore {
 }
 
 /** What the fixes are decided with now. Read in the same turn the answers are stored in. */
-export async function readFixSources(db: Database, settings: SettingsService, advisories: Iterable<AdvisoryRecord>): Promise<FixSources> {
-  const { otherPackages, cveRecords } = await settings.fixSources();
+export async function readFixSources(db: Database, settings: SettingsService, advisories: Iterable<AdvisoryRecord>, purls: Iterable<string | null>): Promise<FixSources> {
+  const chosen = await settings.fixSources();
+  const lists = (await storedLists(db, settings, purls, chosen)) ?? "not-checked";
+  return { ...(await readOtherSources(db, chosen, advisories)), lists, today: new Date() };
+}
+
+/** The same without the lists of published versions. */
+export async function readOtherSources(db: Database, { otherPackages, cveRecords }: FixSourceSettings, advisories: Iterable<AdvisoryRecord>): Promise<FixSources> {
   if (!otherPackages && !cveRecords) return NO_SOURCES;
   const known = [...advisories];
   const records = cveRecords ? await readCveRecords(db, known.flatMap((a) => a.cves)) : NO_SOURCES.records;
@@ -150,6 +157,18 @@ const json = (v: unknown) => sql`${v === null ? null : JSON.stringify(v)}::jsonb
 export const decisionValues = (d: FixColumns["decision"]) => [sql`${d.answer}`, json(d.details), list(d.boundaries), json(d.ranges)];
 export const textArray = list;
 
+/** Findings with an advisory, or with an answer that a list of published versions can change. `cv` and `c` are the rows. */
+export const WORKED_OUT = sql`(cardinality(cv.advisory_ids) > 0 OR (cv.fix_answer IS NOT NULL AND lower(c.ecosystem) <> ALL(${sql.param([...osPackageEcosystems])}::text[])))`;
+
+export async function keptAdvisories(db: Database, settings: SettingsService, ids: readonly string[]): Promise<Map<string, StoredAdvisory>> {
+  // Without OSV nothing may come from its advisories; its findings are checked again without it anyway.
+  if (!(await settings.vulnScanners()).osv) return new Map();
+  const rows = await db.execute<Row<AdvisoryRow>>(sql`
+    SELECT id, cves, published_at, withdrawn_at, affected, complete, osv_built_at FROM advisory_affected WHERE id = ANY(${sql.param([...new Set(ids)])}::text[])
+  `);
+  return new Map(rowsOf(rows).map((r) => [r.id, fromRow(r)] as const));
+}
+
 /**
  * One page of findings, after `after`. The next `after`, or null at the end. Findings with a scanner's
  * fix are among them: their version stays, but what it is measured against can change.
@@ -158,8 +177,8 @@ export async function workOutPage(
   db: Database,
   settings: SettingsService,
   after: { component: number; advisory: string } | null,
-  /** Only findings about CVE records that a load changed. */
-  onlyChangedRecords = false,
+  /** Only findings about CVE records or lists of published versions that changed. */
+  onlyChanged = false,
 ): Promise<{ next: { component: number; advisory: string } | null; changed: number }> {
   const rows = rowsOf(
     await db.execute<Row<{
@@ -171,8 +190,9 @@ export async function workOutPage(
              cv.fix_state, cv.fix_versions, cv.fix_answer, cv.fix_details, cv.fix_boundaries, cv.fix_ranges
       FROM component_vulnerability cv JOIN component c ON c.id = cv.component_id
       WHERE cv.base_fix_state IS NOT NULL AND cv.base_fix_state <> 'wont-fix'
-        AND cardinality(cv.advisory_ids) > 0
-        ${onlyChangedRecords ? sql`AND EXISTS (SELECT 1 FROM advisory_affected a, unnest(a.cves) AS x(cve) JOIN cve_record_change ch ON ch.cve_id = x.cve WHERE a.id = ANY(cv.advisory_ids))` : sql``}
+        AND ${WORKED_OUT}
+        ${onlyChanged ? sql`AND (cv.component_id IN (SELECT unnest(p.component_ids) FROM package_versions p WHERE p.changed_at IS NOT NULL)
+          OR EXISTS (SELECT 1 FROM advisory_affected a, unnest(a.cves) AS x(cve) JOIN cve_record_change ch ON ch.cve_id = x.cve WHERE a.id = ANY(cv.advisory_ids)))` : sql``}
         ${after ? sql`AND (cv.component_id, cv.vulnerability_id) > (${after.component}::bigint, ${after.advisory}::text)` : sql``}
       ORDER BY cv.component_id, cv.vulnerability_id
       LIMIT ${PAGE}
@@ -181,30 +201,23 @@ export async function workOutPage(
   const last = rows.at(-1);
   if (!last) return { next: null, changed: 0 };
 
-  const ids = [...new Set(rows.flatMap((r) => r.advisory_ids ?? []))];
-  const kept = new Map(
-    // Without OSV nothing may come from its advisories; its findings are checked again without it anyway.
-    !(await settings.vulnScanners()).osv
-      ? []
-      : rowsOf(
-          await db.execute<Row<AdvisoryRow>>(sql`
-            SELECT id, cves, published_at, withdrawn_at, affected, complete, osv_built_at FROM advisory_affected WHERE id = ANY(${sql.param(ids)}::text[])
-          `),
-        ).map((r) => [r.id, fromRow(r)] as const),
-  );
-  const sources = await readFixSources(db, settings, kept.values());
+  const kept = await keptAdvisories(db, settings, rows.flatMap((r) => r.advisory_ids ?? []));
+  const sources = await readFixSources(db, settings, kept.values(), rows.map((r) => r.purl));
 
   const parse = (v: unknown) => (typeof v === "string" ? (JSON.parse(v) as unknown) : v);
   /** jsonb does not keep the order of keys. */
   const canonical = (v: unknown): unknown =>
     Array.isArray(v) ? v.map(canonical) : v && typeof v === "object" ? Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canonical(x)]) : v;
-  const changed = rows.flatMap((r) => {
+  const changed: Array<{ r: (typeof rows)[number]; d: ReturnType<typeof decideFix> }> = [];
+  for (const [i, r] of rows.entries()) {
+    // Requests are answered in between: with long lists of versions a batch takes a second.
+    if (i % 200 === 199) await new Promise((resolve) => setImmediate(resolve));
     const advisories = (r.advisory_ids ?? []).flatMap((id) => kept.get(id) ?? []);
     const d = decideFix({ base: { state: r.base_fix_state, versions: r.base_fix_versions ?? [] }, described: r.text_fix_version, installed: r.version, purl: r.purl, advisories }, sources);
     const before = [r.fix_state, r.fix_versions, r.fix_answer, parse(r.fix_details), r.fix_boundaries, parse(r.fix_ranges)];
     const now = [d.state, d.versions, d.answer, d.details, d.boundaries, d.ranges];
-    return JSON.stringify(canonical(before)) === JSON.stringify(canonical(now)) ? [] : [{ r, d }];
-  });
+    if (JSON.stringify(canonical(before)) !== JSON.stringify(canonical(now))) changed.push({ r, d });
+  }
   for (let i = 0; i < changed.length; i += CHUNK) {
     const values = changed.slice(i, i + CHUNK).map(
       ({ r, d }) => sql`(${Number(r.component_id)}::bigint, ${r.vulnerability_id}::text, ${d.state}::text, ${list(d.versions)}, ${d.answer}::text, ${json(d.details)}, ${list(d.boundaries)}, ${json(d.ranges)})`,
@@ -235,6 +248,20 @@ export async function fixesWaiting(db: Database): Promise<boolean> {
 export async function changedRecords(db: Database): Promise<number | null> {
   const load = rowsOf(await db.execute<Row<{ id: number | string | null }>>(sql`SELECT max(load_id) AS id FROM cve_record_change`))[0]?.id;
   return load === null || load === undefined ? null : Number(load);
+}
+
+/** Lists that changed, as they are now: one that changes again meanwhile keeps its mark. */
+export async function changedLists(db: Database): Promise<Array<{ source: string; key: string; at: string }>> {
+  return rowsOf(await db.execute<Row<{ source: string; key: string; at: string }>>(sql`SELECT source, key, changed_at::text AS at FROM package_versions WHERE changed_at IS NOT NULL`));
+}
+export async function forgetChangedLists(db: Database, lists: Awaited<ReturnType<typeof changedLists>>): Promise<void> {
+  if (lists.length === 0) return;
+  const column = (k: "source" | "key" | "at") => sql.param(lists.map((l) => l[k]));
+  await db.execute(sql`
+    UPDATE package_versions p SET changed_at = NULL
+    FROM unnest(${column("source")}::text[], ${column("key")}::text[], ${column("at")}::timestamptz[]) AS d(source, key, at)
+    WHERE p.source = d.source AND p.key = d.key AND p.changed_at = d.at
+  `);
 }
 
 /** How many application packages OSV has answered for since its advisories are kept. */

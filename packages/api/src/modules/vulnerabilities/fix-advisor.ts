@@ -1,3 +1,4 @@
+import { publishedOf, type ListsOf } from "../package-versions/stored-lists.js";
 import { packageIdentity } from "../../services/scanner/trivy-output.js";
 import { sql } from "drizzle-orm";
 import {
@@ -526,6 +527,8 @@ export class FixAdvisorService {
       logger: { warn(obj: unknown, msg?: string): void };
       /** The table's packages of a build, so the recommendations name the same versions. */
       packageRows: () => PackageRowsService;
+      /** The published versions that are known. Null while their sources are switched off. */
+      lists: (purls: ReadonlyArray<string | null>) => Promise<ListsOf | null>;
     },
   ) {}
 
@@ -702,6 +705,7 @@ export class FixAdvisorService {
     walks: Map<string, ReturnType<typeof walkCandidate>>;
   }> {
     const walks = new Map<string, ReturnType<typeof walkCandidate>>();
+    candidates = await this.available(candidates);
     const watermark = await this.currentWatermark();
     if (watermark === null) {
       return {
@@ -789,6 +793,7 @@ export class FixAdvisorService {
   ): Promise<Map<string, Walked>> {
     const out = new Map<string, Walked>();
     for (const p of packages) out.set(p.key, { version: p.start, checked: false, left: null });
+    packages = await this.available(packages);
     const watermark = await this.currentWatermark();
     if (watermark === null || packages.length === 0) return out;
 
@@ -888,6 +893,7 @@ export class FixAdvisorService {
     const out = new Map<string, Walked>();
     for (const p of packages) out.set(p.key, { version: p.start, checked: false, left: null });
     if (packages.length === 0) return { versions: out, current: true };
+    packages = await this.available(packages);
     let sameDatabase = this.lastWatermark !== null;
     const provider = await this.deps.provider();
     const answers = new Map<string, CandidateFinding[]>();
@@ -1087,6 +1093,22 @@ export class FixAdvisorService {
              answered_by = EXCLUDED.answered_by,
              checked_at = EXCLUDED.checked_at
     `);
+  }
+
+  /** The packages with a `lift` that never leads to a version that cannot be downloaded. */
+  private async available<T extends WalkStart>(packages: readonly T[]): Promise<readonly T[]> {
+    const lists = await this.deps.lists(packages.map((p) => p.purl));
+    if (lists === null) return packages;
+    return packages.map((p) => {
+      const known = publishedOf(p.purl, lists);
+      if (known === null) return p;
+      const lift = p.lift ?? ((v: string) => v);
+      return { ...p, lift: (v: string) => {
+        const to = lift(v);
+        const looked = to === null ? null : known.look(to);
+        return looked === null || looked.missing ? null : looked.spelling;
+      } };
+    });
   }
 
   private async currentWatermark(): Promise<Date | null> {

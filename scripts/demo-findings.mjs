@@ -74,6 +74,17 @@ const PROJECTS = {
       { name: "github.com/argoproj/argo-cd", version: "v1.8.7", purl: "pkg:golang/github.com/argoproj/argo-cd@v1.8.7", properties: at("/app/server") },
     ],
   },
+  // Whether a fixed version can be downloaded: one finding of each kind, once both lists of versions are on.
+  "returns-desk": {
+    os: ["ubuntu", "24.04", "Ubuntu 24.04.1 LTS"],
+    packages: [
+      maven("org.springframework.boot", "spring-boot-actuator-autoconfigure", "3.5.16"), maven("org.springframework", "spring-webflux", "5.2.2.RELEASE"),
+      maven("org.jenkins-ci.plugins", "plain-credentials", "1.8"), maven("org.apache.tomcat", "tomcat-coyote", "8.0.3"),
+      maven("org.apache.kafka", "kafka_2.11", "2.3.0"), npm("enclave-vm", "2.7.0"), npm("@sd-jwt/decode", "0.19.0"), npm("xmldom", "0.6.0"), npm("ip", "2.0.1"), npm("@example/labels", "4.1.0"),
+      { name: "dolibarr/dolibarr", version: "15.0.3", purl: "pkg:composer/dolibarr/dolibarr@15.0.3", properties: at("/app/composer.lock") },
+      { name: "github.com/argoproj/argo-cd", version: "v1.8.7", purl: "pkg:golang/github.com/argoproj/argo-cd@v1.8.7", properties: at("/app/server") },
+    ],
+  },
   // "No common version": fixes are named, but none is known to clear every vulnerability that has one.
   "config-center": {
     os: ["ubuntu", "24.04", "Ubuntu 24.04.1 LTS"],

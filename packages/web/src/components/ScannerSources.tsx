@@ -1,5 +1,5 @@
 import type { FindingSourceDetail, FindingStep, FixAnswer, FixState, VulnScanner } from "@sbom/shared";
-import { isMajorUpgrade, osPackageEcosystems, VULN_SCANNER_LABELS } from "@sbom/shared";
+import { FIX_ANSWER_LABELS, hasFixWords, isMajorUpgrade, isUndecidedFix, osPackageEcosystems, VULN_SCANNER_LABELS } from "@sbom/shared";
 import { Badge, Mono } from "./ui.tsx";
 
 /**
@@ -92,7 +92,7 @@ export function FixCell({
     const first = fixVersions[0]!;
     const major = step ? step.majorUpgrade : !(osPackageEcosystems as readonly string[]).includes(ecosystem ?? "") && isMajorUpgrade(installed, first);
     return (
-      <span className="flex flex-col gap-0.5" title={detail ?? fixVersions.join(", ")}>
+      <span className="flex flex-col items-start gap-0.5" title={detail ?? fixVersions.join(", ")}>
         {step?.fixedIn ? <span className="text-[11px] text-text-muted">{step.fixedIn}</span> : null}
         <Mono>{first}</Mono>
         {major ? <MajorUpgradeBadge /> : null}
@@ -113,6 +113,9 @@ export function FixCell({
         {step.fixedIn}
       </span>
     );
+  }
+  if (hasFixWords(answer)) {
+    return <span className={`text-xs ${isUndecidedFix(answer) ? "text-warn" : "text-text-faint"}`} title={detail}>{FIX_ANSWER_LABELS[answer!]}</span>;
   }
   if (fixState === "wont-fix") {
     return (

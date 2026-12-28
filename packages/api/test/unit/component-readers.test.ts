@@ -20,6 +20,7 @@ const LOOKED_AT: Record<string, [count: number, why: string]> = {
   "malicious/malicious.service.ts": [1, "a part of a query over builds"],
   "malicious/scanner-malicious.service.ts": [3, "stores matches"],
   "malicious/xray-malicious.service.ts": [5, "stores matches; Xray names the report itself"],
+  "package-versions/package-versions.service.ts": [1, "which packages have a fix to check, the same findings as fix-answers.ts"],
   "repositories/packages/only.ts": [4, "this feature"],
   "repositories/packages/packages.service.ts": [11, "this feature"],
   "source/source.service.ts": [1, "adds a build's packages"],

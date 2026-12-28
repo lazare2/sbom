@@ -56,6 +56,8 @@ which files to touch for common changes. Other documents, when needed:
 - `packages/api/src/modules/<subject>`: routes, services and SQL. `context.ts` connects services.
 - `packages/api/src/services/scanner`: Grype, Trivy, OSV, Xray, and merging their answers.
 - `packages/api/src/modules/cve-records`: loading the vendors' CVE records (`archive.ts` reads in a thread). Web: `pages/admin/CveRecordsPart.tsx`.
+- `packages/api/src/modules/package-versions`: lists of published versions, from the public registries and an own repository
+  (`registry-client.ts` is every request, `formats.ts` reads the answers). Rules: `services/scanner/published.ts`. Web: `pages/admin/PackageVersionsPart.tsx`.
 - `packages/api/src/modules/directory`: Active Directory (`ldap-connector.ts`, `sync.service.ts`,
   `links.service.ts`).
 - `packages/api/src/modules/repositories`: GitLab servers, project links, the nightly check
@@ -139,6 +141,10 @@ removals, deactivations and address changes for approval past the safety limits.
 - **Raise `LOOK_READER`** (`repositories/look/files.ts`) when the reader of Dockerfiles or file names finds more than before,
   and `PACKAGES_READER` (`repositories/packages/reader.ts`) when the reader of lock files does. `BUILD_READER` (`source/lockfiles.ts`) is only for packages used for building.
 - Raise `CVE_READER` (`services/scanner/cve-records.ts`) when the vendors' CVE records are read differently. A record alone is a possible fix, never more.
+- A version is "missing" only when `published.ts` says so. An error, an old list or an unknown package is "not checked" and changes nothing.
+  Compare versions of the lists with `compareIn` and `isReleaseIn` (`ecosystem-versions.ts`), never with `compareVersions`.
+- **The name of a package reaches a public registry only through `isPubliclyNamed`** (`package-versions.service.ts`), and never with a version.
+- `scripts/measure-fixes.ts` measures how often confirmed fixes are right. Run it after changing `decideFix`; at most 1% may be too low.
 - "Stays open": a finding without a fix is gone in a version only when it is known to be outside every affected range (`goneIn` in `fix-target.ts`).
   That no scanner reports it there is not enough.
 - Malicious packages of projects are counted and listed through `maliciousHits` (`malicious/hits.ts`), never `component_malicious` alone.

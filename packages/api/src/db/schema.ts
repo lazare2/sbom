@@ -2271,6 +2271,38 @@ export const cveRecordLoad = pgTable("cve_record_load", {
   // One at a time, whoever starts it.
 }, (t) => [uniqueIndex("cve_record_load_running_uq").on(sql`(true)`).where(sql`${t.finishedAt} IS NULL`)]);
 
+/**
+ * The published versions of the packages with a fix to check, by the source that was asked: `public`
+ * or `own` (the organization's package repository). Read and written by `modules/package-versions`.
+ */
+export const packageVersions = pgTable("package_versions", {
+  source: text("source").$type<"public" | "own">().notNull(),
+  /** `packageNameKey`: with the ecosystem in front. */
+  key: text("key").notNull(),
+  ecosystem: text("ecosystem").notNull(),
+  name: text("name").notNull(),
+  /** The components with this name that have such a finding: worked out again when the list changes. */
+  componentIds: bigint("component_ids", { mode: "number" }).array().notNull().default([]),
+  /** The versions named as fixed now, and those named when the list was last read. */
+  wanted: text("wanted").array().notNull().default([]),
+  askedFor: text("asked_for").array(),
+  /** `[version, day published or null, "withdrawn" or "unlisted"]`. The last list that was read, also after an error. */
+  versions: jsonb("versions").$type<Array<[string, (string | null)?, string?]>>(),
+  readAt: timestamp("read_at", { withTimezone: true }),
+  outcome: text("outcome"),
+  message: text("message"),
+  triedAt: timestamp("tried_at", { withTimezone: true }),
+  /** Failed tries since the last list. */
+  tries: integer("tries").notNull().default(0),
+  nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),
+  gatheredAt: timestamp("gathered_at", { withTimezone: true }).notNull().defaultNow(),
+  /** The list changed, and the findings were not worked out again yet. */
+  changedAt: timestamp("changed_at", { withTimezone: true }),
+}, (t) => [
+  primaryKey({ name: "package_versions_pkey", columns: [t.source, t.key] }),
+  index("package_versions_next_idx").on(t.source, t.nextAt),
+]);
+
 /** One scanner's text for one advisory, as it last reported it; shared by its stored answers. */
 export const scannerAdvisoryText = pgTable(
   "scanner_advisory_text",

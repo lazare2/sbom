@@ -6,6 +6,7 @@ import {
   osPackageEcosystems,
   programFileEcosystems,
   severitiesForBuckets,
+  undecidedFixAnswers,
   type DashboardSeverityBucket,
   type VulnScope,
 } from "@sbom/shared";
@@ -135,6 +136,9 @@ export const NOT_SUPPRESSED: SQL = sql`(NOT EXISTS (
     AND (sup.project_id IS NULL OR sup.project_id = a.project_id)
 ) AND ${NOT_MALWARE})`;
 
+/** A version is named somewhere, but not one to install: `isUndecidedFix` in SQL. `cv` is the finding's row. */
+export const undecidedFix = (cv: SQL): SQL => sql`coalesce(${cv}.fix_answer = ANY(${sql.param([...undecidedFixAnswers])}::text[]), false)`;
+
 /**
  * No fix, and waiting is not the answer: the SQL twin of `stepGroup(stepOf(...)) === "decision"` in
  * @sbom/shared, for lists and counts over many projects. `scan` is the build the package was found in.
@@ -142,7 +146,7 @@ export const NOT_SUPPRESSED: SQL = sql`(NOT EXISTS (
 export function needsDecision(of: { component: SQL; finding: SQL; knownExploited: SQL; scan: SQL | null }): SQL {
   const { component: c, finding: cv } = of;
   const build = of.scan ? sql`(SELECT s2.os_name || '-' || s2.os_version FROM scan s2 WHERE s2.id = ${of.scan})` : sql`NULL`;
-  return sql`(${cv}.fix_state <> 'fixed' AND (${of.knownExploited} OR ${cv}.fix_state = 'wont-fix' OR coalesce(${cv}.fix_answer IN ('other-package', 'possible'), false) OR (
+  return sql`(${cv}.fix_state <> 'fixed' AND (${of.knownExploited} OR ${cv}.fix_state = 'wont-fix' OR ${undecidedFix(cv)} OR (
     lower(${c}.ecosystem) = ANY(${sql.param([...osPackageEcosystems])}::text[])
     AND coalesce(lower(coalesce(substring(${c}.purl from '[?&]distro=([^&#]+-[0-9][^&#-]*)'), ${build})) ~ ${endedReleasePattern()}::text, false)
   )))`;

@@ -291,6 +291,11 @@ if ($upstreamErrors.Count -gt 0) { Write-Note "Allowed but unreachable (a networ
 $unexpected = @($entries | Where-Object { -not $_.allowed -and $_.host -ne "registry.npmjs.org" } | ForEach-Object { $_.host } | Sort-Object -Unique)
 Add-Result "nothing tried an address outside the list" ($unexpected.Count -eq 0) ($unexpected -join ", ")
 
+# "Check versions in the public registries" stays off in this run: nobody may be asked.
+$registries = @("api.deps.dev", "pypi.org", "repo.packagist.org", "proxy.golang.org")
+$asked = @($entries | Where-Object { $registries -contains $_.host } | ForEach-Object { $_.host } | Sort-Object -Unique)
+Add-Result "no package registry is asked while the switch is off" ($asked.Count -eq 0) ($asked -join ", ")
+
 # --- report ----------------------------------------------------------------------------
 $null = Invoke-Compose -ComposeArgs @("logs", "--no-color", "api") -AllowFail | Out-File (Join-Path $work "api.log") -Encoding utf8
 Write-Step "Stopping the test installation (its volumes are kept)"

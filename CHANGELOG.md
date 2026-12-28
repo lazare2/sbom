@@ -34,6 +34,18 @@ the advisory leaves out. See [The vendors' CVE records](docs/scanning.md#the-ven
   for the path `/CVEProject/cvelistV5/`), or imported from a file. They take about 80 MB in the database. Nothing about your packages is sent.
 - It needs the OSV scanner. Switching it off brings the earlier answers back at once.
 
+**Whether a fixed version can be downloaded** (same card, two more switches, off until switched on): your own package repository, and the
+public registries. See [Published versions](docs/scanning.md#published-versions).
+
+- A version known to be missing is no longer recommended. The next published version with the fix is named instead, or the finding becomes
+  **Not released yet** (Waiting), **No release with the fix** or **Not publicly available** (Needs a decision). An error or an unknown
+  package changes nothing.
+- With all sources on, some fixes named for a sister package become **Confirmed from the advisory** and count as "Can be fixed now".
+- **The public registries learn which packages you use**: names only, one by one, and only of packages a public advisory is about. In-house
+  packages are never sent. New addresses for the firewall: `api.deps.dev`, `pypi.org`, `repo.packagist.org`, `proxy.golang.org`.
+- Your own repository needs an address for each kind of package. Its token is stored encrypted and sent to that server only.
+- The details of a finding, the exports and the API say for each version whether it is public, in your repository, or not checked.
+
 Corrected, also with the switches off:
 
 - **A version from the description is no longer offered when the advisory gives it to another package only.** `org.lz4:lz4-java` was

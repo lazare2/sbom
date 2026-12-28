@@ -108,6 +108,12 @@ export const vulnerabilitiesModule: PlatformModule = {
       start: (ctx) => ctx.cveRecords.start(),
       stop: (ctx) => ctx.cveRecords.stop(),
     },
+    {
+      name: "lists of published versions",
+      // Asks nobody while both its switches are off.
+      start: (ctx) => ctx.packageVersions.start(),
+      stop: (ctx) => ctx.packageVersions.stop(),
+    },
   ],
 
   /** One line per package to upgrade, one for the base image, and what has no fix apart. */

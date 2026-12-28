@@ -13,8 +13,10 @@ import {
   setVulnProviderSchema,
   setXrayParallelSchema,
   setXrayRoundSchema,
+  testPackageSourceSchema,
   testXrayConnectionSchema,
   updateFixSourcesSchema,
+  updatePackageRepositorySchema,
   updateVulnSettingsSchema,
   updateXrayConnectionSchema,
   type FixSourcesStatus,
@@ -28,7 +30,7 @@ import { getUser } from "../../plugins/auth.plugin.js";
 import type { Actor } from "../admin/audit.service.js";
 import type { AppContext } from "../../context.js";
 import { CVE_TEMP } from "../cve-records/cve-record.service.js";
-import { advisoriesProgress, askForFixes, changedRecords, fixesWaiting } from "./fix-answers.js";
+import { advisoriesProgress, askForFixes, changedLists, changedRecords, fixesWaiting } from "./fix-answers.js";
 import { XrayScanner } from "../../services/scanner/xray.js";
 import { XrayClient, type XrayCredentials } from "../../services/scanner/xray-client.js";
 
@@ -87,7 +89,7 @@ export async function updateVulnSettings(
 }
 
 export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
-  const { db, vulnDb, vulnWorker, vulnerabilities, settings, sweep, audit, config, xrayLane, cveRecords } = fastify.ctx;
+  const { db, vulnDb, vulnWorker, vulnerabilities, settings, sweep, audit, config, xrayLane, cveRecords, packageVersions } = fastify.ctx;
 
   /**
    * Assembles the status payload, filling in the in-process sweep state the database
@@ -150,15 +152,17 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
 
   /** The sources of fixes besides the scanners. */
   const fixSources = async (): Promise<FixSourcesStatus> => {
-    const [chosen, scanners, packages, waiting, changed, cve] = await Promise.all([
+    const [chosen, scanners, packages, waiting, changed, lists, cve, versions] = await Promise.all([
       settings.fixSources(),
       settings.vulnScanners(),
       advisoriesProgress(db),
       fixesWaiting(db),
       changedRecords(db),
+      changedLists(db),
       cveRecords.status(),
+      packageVersions.status(),
     ]);
-    return { ...chosen, osvOn: scanners.osv, packages, working: waiting || (changed !== null && chosen.cveRecords), cve };
+    return { ...chosen, osvOn: scanners.osv, packages, working: sweep.workingOutFixes || waiting || (changed !== null && chosen.cveRecords) || (lists.length > 0 && (chosen.publicVersions || chosen.ownVersions)), cve, versions };
   };
 
   fastify.get("/fix-sources", async (_request, reply) => reply.send(await fixSources()));
@@ -173,10 +177,12 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
         otherPackages: body.otherPackages ?? before.otherPackages,
         cveRecords: body.cveRecords ?? before.cveRecords,
         cveRecordsEvery: body.cveRecordsEvery ?? before.cveRecordsEvery,
+        publicVersions: body.publicVersions ?? before.publicVersions,
+        ownVersions: body.ownVersions ?? before.ownVersions,
       };
       await settings.setFixSources(after, tx);
       // Together, so that a restart right after the switch still works the findings out again.
-      if (before.otherPackages !== after.otherPackages || before.cveRecords !== after.cveRecords) await askForFixes(tx);
+      if ((["otherPackages", "cveRecords", "publicVersions", "ownVersions"] as const).some((k) => before[k] !== after[k])) await askForFixes(tx);
       return { before, after };
     });
     if (JSON.stringify(before) !== JSON.stringify(after)) {
@@ -187,7 +193,25 @@ export async function vulnAdminRoutes(fastify: FastifyInstance): Promise<void> {
       else cveRecords.switchedOff();
     }
     void sweep.workOutFixes().catch((err: unknown) => request.log.warn({ err }, "fixes not worked out again"));
+    // Another switch gives other versions to check.
+    if (after.publicVersions || after.ownVersions) packageVersions.soon();
     return reply.send(await fixSources());
+  });
+
+  /** The organization's package repository: an address and a token per kind of package. */
+  fastify.put("/package-repository", async (request, reply) => {
+    const body = parseOrThrow(updatePackageRepositorySchema, request.body);
+    const { before, after } = await packageVersions.updateRepository(body);
+    // Addresses only: a token is never written down here.
+    await audit.record({ actor: actorOf(request), action: "vuln.package_repository", targetType: "setting", targetId: "vuln", metadata: { before, after } });
+    void sweep.workOutFixes().catch((err: unknown) => request.log.warn({ err }, "fixes not worked out again"));
+    if ((await settings.fixSources()).ownVersions) packageVersions.soon();
+    return reply.send(await fixSources());
+  });
+
+  /** Reads one well-known package's list, with what was typed or what is stored. */
+  fastify.post("/package-versions/test", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request, reply) => {
+    return reply.send(await packageVersions.test(parseOrThrow(testPackageSourceSchema, request.body)));
   });
 
   /** Loads the vendors' CVE records now. The answer comes at once, the load goes on in the background. */

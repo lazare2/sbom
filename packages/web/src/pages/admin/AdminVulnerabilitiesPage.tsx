@@ -55,6 +55,7 @@ import {
 } from "../../lib/queries.ts";
 import { formatDateTime, formatNumber, formatRelative } from "../../lib/format.ts";
 import { CveRecordsPart } from "./CveRecordsPart.tsx";
+import { PackageVersionsPart } from "./PackageVersionsPart.tsx";
 import {
   Badge,
   Button,
@@ -156,6 +157,7 @@ function FixSourcesCard() {
         <FormError error={save.error} />
       </div>
       <CveRecordsPart status={s} />
+      <PackageVersionsPart status={s} />
     </Card>
   );
 }

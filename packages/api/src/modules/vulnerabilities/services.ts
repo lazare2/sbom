@@ -14,6 +14,7 @@ import { XrayScanner } from "../../services/scanner/xray.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { SettingsService } from "../settings/settings.service.js";
 import { advisoryStore } from "./fix-answers.js";
+import { storedLists } from "../package-versions/stored-lists.js";
 import { FixAdvisorService } from "./fix-advisor.js";
 import { PackageRowsService } from "./package-rows.service.js";
 import { checkAllRecommendations } from "./recommend.js";
@@ -194,6 +195,7 @@ export function buildVulnerabilityServices(deps: {
     dbUpdating: (): boolean => vulnDb.updating,
     logger,
     packageRows: () => packageRows,
+    lists: (purls) => storedLists(db, settings, purls),
   });
 
   return { scanner, vulnerabilities, packageRows, vulnDb, sweep, fixAdvisor, vulnWorker, xrayLane };

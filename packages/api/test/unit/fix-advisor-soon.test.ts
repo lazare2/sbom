@@ -41,6 +41,7 @@ function setup() {
     provider: async () => "grype",
     dbUpdating: () => false,
     logger: { warn: vi.fn() },
+    lists: async () => null,
   });
   return { advisor, asked, release: async () => { while (waiting.length === 0) await tick(1); waiting.shift()!(); } };
 }

@@ -53,6 +53,8 @@ import {
   xrayConnectionInputSchema,
   setXrayParallelSchema,
   updateFixSourcesSchema,
+  updatePackageRepositorySchema,
+  testPackageSourceSchema,
   setXrayRoundSchema,
 } from "@sbom/shared";
 import type { ZodTypeAny } from "zod";
@@ -1346,6 +1348,19 @@ export const ROUTE_CATALOG: Record<string, RouteMeta> = {
     auth: "admin",
     body: updateFixSourcesSchema,
     notes: "Only what is sent changes.",
+  },
+  "PUT /api/v1/admin/vuln/package-repository": {
+    summary: "The organization's package repository: an address and an optional token per kind of package.",
+    tag: "Admin: scanning",
+    auth: "admin",
+    body: updatePackageRepositorySchema,
+    notes: "Only what is sent changes. A token is never returned, and has to be sent again when the address moves to another server.",
+  },
+  "POST /api/v1/admin/vuln/package-versions/test": {
+    summary: "Read one well-known package's versions, from the public registries or from the package repository.",
+    tag: "Admin: scanning",
+    auth: "admin",
+    body: testPackageSourceSchema,
   },
   "POST /api/v1/admin/vuln/cve-records/load": {
     summary: "Load the vendors' CVE records now. Answers at once; the state is in GET /admin/vuln/fix-sources.",

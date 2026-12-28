@@ -848,8 +848,9 @@ recommendations about vulnerabilities, not about compatibility.
 
 ### Fixes from other sources
 
-**Admin → Vulnerability Scanning → Fixes From Other Sources** has two switches, both off after an upgrade: fixes the same
-advisory names for other packages, and the vendors' own CVE records.
+**Admin → Vulnerability Scanning → Fixes From Other Sources** has four switches, all off after an upgrade: fixes the same
+advisory names for other packages, the vendors' own CVE records, and two lists of [published versions](#published-versions): your own
+package repository's and the public registries'.
 
 ### Fixes named for other packages
 
@@ -861,12 +862,15 @@ local database has it all.
 |---|---|---|
 | Named by a scanner | A scanner names a newer version for this package. Always wins | Can be fixed now |
 | From the description | As before | Can be fixed now |
+| Confirmed from the advisory | A package of the same owner has the fix, it is the only version of its release line in the advisory, the vendor's CVE record names it for this package, and a list of [published versions](#published-versions) has it for this package. Only Maven, npm with a scope and NuGet | Can be fixed now |
 | Fixed in another package | The same Go module under another `/vN`, or a package of the same name from another owner, while this one only has "last affected" | Needs a decision |
 | Possible fix | A package of the same owner (Maven group, npm scope, first two parts of a NuGet name) has the fix, or the vendor's CVE record names a version (next section) | Needs a decision |
 | No answer | Any other package: only a line in the finding's details | As before |
 
-- **A possible fix is never an upgrade target.** It has no version in `fix_versions`. "Confirmed from the advisory" exists in
-  the code, but also needs to know which versions are published, which is not read yet. So nothing is confirmed today.
+- **A possible fix is never an upgrade target.** It has no version in `fix_versions`.
+- **How often it is right.** `scripts/measure-fixes.ts` takes public advisories whose fix is known, hides it, asks `decideFix` and compares. On
+  December 28, 2026: of 968 confirmed fixes none was too low, 91% were right and 9% higher than needed. Of 4,697 possible ones 4% were too low,
+  most of them `flow-server`, which numbers its versions apart from the `vaadin` of the same advisory.
 - One function decides, `decideFix` in `services/scanner/decide-fix.ts`: no database, no network. In doubt it gives the weaker answer.
   When every version of this package is affected, a fix for the same owner's other package is only a line in the details.
 - Operating system packages, "won't fix", pre-releases, withdrawn advisories and packages on the malicious list are left out.
@@ -918,7 +922,7 @@ the `.tar.gz` that the address in [Network access](../deploy/README.md#network-a
 - **An archive older than the records in use is refused**, also from a file or a copy behind `CVE_RECORDS_URL`. Its age is the date of its
   newest record (dates in the future are ignored). The page shows that date, in orange when it is more than 15 days ago.
 - After a daily load, only the findings about changed records are worked out. Switching goes through all of them: 200,000 findings
-  take about 20 seconds, in batches of half a second at most.
+  take about 20 seconds, in batches of half a second at most. With the lists of published versions on, 50,000 findings take about 15 seconds.
 - A load that a stopped server left behind is ended at the next start, and its rows are removed.
 - **Switching off** brings the earlier answers back at once. The stored records stay, but are neither used nor refreshed.
 - Raise `CVE_READER` when records are read differently: they are then loaded again.
@@ -930,6 +934,55 @@ copy; the page shows both (`CVE_LICENSE` in `packages/shared`):
 > reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Common Vulnerabilities and
 > Exposures (CVE™). Any copy you make for such purposes is authorized provided that you reproduce MITRE's copyright designation and this
 > license in any such copy.
+
+### Published versions
+
+A version named as fixed is sometimes not released yet, never was, or is only sold. Two switches, each with a list of what exists:
+
+- **Your own package repository** (Artifactory, Nexus and others): an address for each kind of package, a user and a token if needed, and the CA
+  certificate of your own authority. Nothing leaves your network. It also knows versions you have bought.
+- **The public registries**: `api.deps.dev` for Maven, npm, NuGet, RubyGems and Rust, and the registries themselves for Python (`pypi.org`), PHP
+  (`repo.packagist.org`) and Go (`proxy.golang.org`). `api.deps.dev` lacked versions of 228 of 709 Go modules, so it is not asked about them.
+  Of the others it had all 939 releases of the last 30 days of 90 well-known packages, also those of the same day.
+  **This tells the public source which packages you use.** Only names are sent, never versions, projects or environments.
+
+Only both together give the full answer: the first does not know what is public, the second not what you have bought.
+
+What happens to a finding whose named version is **known to be missing**, from the top; the first that fits counts:
+
+| | When | Answer | Group |
+|---|---|---|---|
+| 1 | The version is published in another spelling (1.0 and 1.0.0, 5.2 and 5.2.RELEASE) | That spelling | As before |
+| 2 | Later releases are published that are known to be outside **every** affected range | "32.1.1 is not published. 32.2.0 is the next version with the fix." The lowest one, and the lowest of each later release line with an affected range | As before |
+| 3 | It is newer than everything published, and was named less than 30 days ago (`RELEASE_PATIENCE_DAYS`) | Not released yet | Waiting |
+| 4 | It is newer than everything published, and was named earlier | No release with the fix | Needs a decision |
+| 5 | Anything else | Not publicly available | Needs a decision |
+
+- A KEV in rows 3 to 5 needs a decision: limit access. A possible fix stays a possible fix in row 2.
+- **"Missing" is said only** when the public list was read less than two weeks ago, for this version, and has the installed version too, and when your own
+  repository, if one is connected, answered and lacks it as well. Everything else is "Availability not checked" and changes nothing: an error, a package
+  that is not known there, no list yet. Withdrawn versions (PyPI, Rust) count as missing. Deprecated ones (npm) and unlisted ones (NuGet)
+  can be downloaded; unlisted ones are never suggested.
+- **Releases and their order have rules for each kind of package** (`ecosystem-versions.ts`): for npm, Go, NuGet and Rust everything with "-" after the number is
+  a pre-release, for Python only valid PEP 440 versions count, Composer's `-pl` and `-p3` are releases, Maven has its own order. They
+  are used for the lists only. Matching stays the scanners'.
+- A state of the source code (Go's `v0.0.0-2026...-abcdef123456`) can be downloaded and is never missing. A later release with the fix is named instead.
+- GitHub's advisories cut the versions of Jenkins plugins at the first underscore: `183.va` stands for `183.va_de8f1dd5a_2b_`. The full one is named when only
+  one published version begins like that.
+- With OSV off the ranges are not known, so row 2 names nothing.
+
+How it is asked (`modules/package-versions`):
+
+- **An in-house name never leaves.** The public registries are asked only about a package that Trivy or OSV names, Grype by more than a product's name (CPE), or
+  a public advisory. What only Xray names is not enough. Your own repository is asked about all of them.
+- Only packages with a finding that names a version are asked about. New ones are looked for every ten minutes; one request after the other, about two hours
+  for the first 5,000 packages. Then again after a week, or after a day while a version is missing.
+- **An answer with status 200 that is not a list is an error**, never an empty list: the content type, the form and the package's name are checked. (NuGet's own
+  format and Go's name no package; there only the form can be checked.) Redirects to another server are not followed. After three errors in a row
+  a server is left alone for 15 minutes, after "slow down" (429) at once, for as long as it asks.
+- The token is stored encrypted, is never shown or logged, and goes to its own server only. When the address moves to another server it has to be typed again.
+- An upload never waits for this: a new build uses the lists that are stored. When a list changes, only the findings of its package are worked out again.
+- `package_versions` has one row per package and source. Switching off brings the earlier answers back at once. The stored lists stay, but are neither used nor refreshed.
 
 ### Disabled means "not assessed", never "zero"
 
@@ -967,6 +1020,7 @@ statement that there are none"*. Nullable types are what enforce it: a consumer 
 | `GRYPE_REACHABILITY_TIMEOUT_MS` | `8000` | Listing probe. Short: it only answers "is there a route". |
 | `TRIVY_PATH` | unset | Explicit Trivy binary path; otherwise `var/bin`, then `PATH`. |
 | `TRIVY_CACHE_DIR` | `./var/trivy-db` | Trivy's ~1.7 GB database. **A volume in a container.** |
+| `PUBLIC_VERSIONS_URL`, `PUBLIC_VERSIONS_PYPI_URL`, `PUBLIC_VERSIONS_PACKAGIST_URL`, `PUBLIC_VERSIONS_GO_URL` | `api.deps.dev`, `pypi.org`, `repo.packagist.org`, `proxy.golang.org` | The public lists of versions, or mirrors of them in your network. Asked only while their switch is on. |
 | `CVE_RECORDS_URL` | the CVE List on `codeload.github.com` | The archive of the vendors' CVE records, or a copy of it in your network. |
 | `TRIVY_DB_REPOSITORY` | `mirror.gcr.io/aquasec/trivy-db:2` | Where Trivy pulls its database. Point at an internal registry mirror if needed. |
 | `OSV_SCANNER_PATH` | unset | Explicit osv-scanner binary path. |

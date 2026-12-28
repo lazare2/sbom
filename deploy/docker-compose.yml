@@ -181,6 +181,11 @@ services:
       OSV_DB_DIR: /data/osv-db
       # The vendors' CVE records, loaded while their switch is on (Admin > Vulnerability Scanning).
       CVE_RECORDS_URL: ${CVE_RECORDS_URL:-https://codeload.github.com/CVEProject/cvelistV5/tar.gz/refs/heads/main}
+      # The public lists of published versions, asked while their switch is on (same page).
+      PUBLIC_VERSIONS_URL: ${PUBLIC_VERSIONS_URL:-https://api.deps.dev}
+      PUBLIC_VERSIONS_PYPI_URL: ${PUBLIC_VERSIONS_PYPI_URL:-https://pypi.org}
+      PUBLIC_VERSIONS_PACKAGIST_URL: ${PUBLIC_VERSIONS_PACKAGIST_URL:-https://repo.packagist.org}
+      PUBLIC_VERSIONS_GO_URL: ${PUBLIC_VERSIONS_GO_URL:-https://proxy.golang.org}
     volumes:
       # Raw SBOM blobs. The single most important thing to back up after the
       # database - scan rows reference blobs by key and cannot regenerate them.

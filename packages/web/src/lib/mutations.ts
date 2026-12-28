@@ -59,6 +59,9 @@ import type {
   VulnScannerSettings,
   UpdateFixSources,
   FixSourcesStatus,
+  PackageSourceTest,
+  TestPackageSource,
+  UpdatePackageRepository,
   VulnProviderSettings,
   VulnScanStatus,
   OidcConnectionInput,
@@ -346,6 +349,19 @@ export function useSetFixSources() {
     mutationFn: (body: UpdateFixSources) => api.put<FixSourcesStatus>("/admin/vuln/fix-sources", body),
     onSuccess: () => invalidateVulnProvider(qc),
   });
+}
+
+/** The organization's package repository. A token that is left out stays as it is stored. */
+export function useSetPackageRepository() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdatePackageRepository) => api.put<FixSourcesStatus>("/admin/vuln/package-repository", body),
+    onSuccess: () => invalidateVulnProvider(qc),
+  });
+}
+
+export function useTestPackageSource() {
+  return useMutation({ mutationFn: (body: TestPackageSource) => api.post<PackageSourceTest>("/admin/vuln/package-versions/test", body) });
 }
 
 /** Loads the vendors' CVE records: from the internet, or from a file. Goes on in the background. */

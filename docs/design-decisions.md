@@ -180,6 +180,16 @@ versions that are not public. Grype's own use of NVD data stays as it is.
 - **A record alone is never a confirmed fix.** `lessThan` is the first version outside the range, not a promise that it was released.
 - **A minimum for the first load.** Half an archive looks like a whole one when there is nothing to compare it with.
 
+## Published versions
+
+- **"Missing" needs proof, "not checked" does not.** It takes a fix away, so both lists must have been read, and the public one must know the installed version.
+- **Every registry's own order**, beside the older one for all kinds. "The next version" must be a real release: of 123,000 releases the older rule named a
+  pre-release after 3,472.
+- **`api.deps.dev` for most, the registry itself for Python, PHP and Go.** One address for five kinds is easier to allow on a firewall. For Python it lists old files
+  that are no versions, for Go it lacks versions of one module in three.
+- **Both packages published in the same versions** was tried as one more condition for a confirmed fix, because of Vaadin. It would have taken away 36 of 968 and
+  none was wrong, so it was not built. The condition that the vendor's record names the version already keeps Vaadin out.
+
 ## Automatic emails
 
 **One message per recipient.** Each is built from what that recipient may see at the moment it is sent,

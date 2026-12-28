@@ -5,7 +5,7 @@ import {
   describeStep,
   findingShows,
   isMajorUpgrade,
-  isUndecidedFix,
+  hasFixWords,
   NO_COMMON_VERSION,
   NO_TARGET,
   osPackageEcosystems,
@@ -246,7 +246,7 @@ export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<
       const wholeRow = fixable && target.major && ownMajor.size === 0;
       const isMajor = (f: RowFinding) => wholeRow || ownMajor.has(f);
       const words = (list: readonly RowFinding[]) => {
-        const known = list.filter((f) => isUndecidedFix(f.fixAnswer));
+        const known = list.filter((f) => hasFixWords(f.fixAnswer));
         return { fixAnswer: known[0]?.fixAnswer ?? null, elsewhere: [...new Set(known.map((f) => describeFixDetails(f.fixAnswer, f.fixDetails).join(" ")))].filter((s) => s !== "") };
       };
       const context: StepContext = {
@@ -257,7 +257,7 @@ export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<
       };
       const step = describeStep(context);
       // The version to go to is the row's; what is known about another package is each finding's own.
-      const own = all.length > 1 && all.some((f) => isUndecidedFix(f.fixAnswer)) ? (f: RowFinding) => describeStep({ ...context, ...words([f]) }) : () => step;
+      const own = all.length > 1 && all.some((f) => hasFixWords(f.fixAnswer)) ? (f: RowFinding) => describeStep({ ...context, ...words([f]) }) : () => step;
       for (const f of all) steps.set(findingKey(f.componentId, f.vulnerabilityId), { ...own(f), majorUpgrade: isMajor(f) });
 
       const matching = all.filter((f) => f.matches);

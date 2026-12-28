@@ -16,13 +16,24 @@ export const fixAnswers = [
   "other-package",
   /** Named for a sister package or by the vendor's CVE record, not proven for this one. */
   "possible",
+  /** The version named for this package is newer than everything published, and was named lately. */
+  "not-released",
+  /** It is newer than everything published, and that is not new. */
+  "no-release",
+  /** Newer versions are published, but none is known to have the fix. */
+  "not-public",
 ] as const;
 export type FixAnswer = (typeof fixAnswers)[number];
 
-/** The answers that name something without being a fix: a person has to look. */
-export const undecidedFixAnswers = ["other-package", "possible"] as const satisfies readonly FixAnswer[];
+/** The answers that name something without being a fix: a person has to look. "not-released" is not one, it waits. */
+export const undecidedFixAnswers = ["other-package", "possible", "no-release", "not-public"] as const satisfies readonly FixAnswer[];
 export const isUndecidedFix = (a: FixAnswer | null | undefined): a is (typeof undecidedFixAnswers)[number] =>
   (undecidedFixAnswers as readonly string[]).includes(a ?? "");
+/** A fix is named, and what the lists of published versions say about it changes the answer. */
+export const isUnavailableFix = (a: FixAnswer | null | undefined): a is "not-released" | "no-release" | "not-public" =>
+  a === "not-released" || a === "no-release" || a === "not-public";
+/** The answers with words of their own in a row. */
+export const hasFixWords = (a: FixAnswer | null | undefined): boolean => isUndecidedFix(a) || a === "not-released";
 
 export const FIX_ANSWER_LABELS: Record<FixAnswer, string> = {
   scanner: "Named by a scanner",
@@ -30,6 +41,26 @@ export const FIX_ANSWER_LABELS: Record<FixAnswer, string> = {
   description: "From the description",
   "other-package": "Fixed in another package",
   possible: "Possible fix",
+  "not-released": "Not released yet",
+  "no-release": "No release has the fix",
+  "not-public": "Fix not public",
+};
+
+/** Whether a version can be downloaded, as far as the switched-on sources know. */
+export const availabilities = [
+  "own", "public", "public-not-own", "not-public", "withdrawn", "not-in-own", "not-concluded", "source-state", "not-checked",
+] as const;
+export type Availability = (typeof availabilities)[number];
+export const AVAILABILITY_LABELS: Record<Availability, string> = {
+  own: "Available in your repository",
+  public: "Public",
+  "public-not-own": "Public, not in your repository",
+  "not-public": "Not in the public repository",
+  withdrawn: "Withdrawn by its publisher",
+  "not-in-own": "Not in your repository. Public availability not checked",
+  "not-concluded": "The public list does not have the installed version either, so nothing is concluded",
+  "source-state": "This is not a release, but a state of the source code. It can be downloaded",
+  "not-checked": "Availability not checked",
 };
 
 /** How another package of the advisory relates to the installed one. */
@@ -52,6 +83,12 @@ export interface FixDetails {
   described?: { version: string; packages: string[] };
   /** What the vendor's own CVE record names for the installed release line. */
   record?: { cve: string; versions: string[]; at: string | null };
+  /** Of each version that is named, while a list of published versions is switched on. */
+  availability?: Array<{ version: string; state: Availability }>;
+  /** Versions somebody names that cannot be used, and the published ones after them known to have the fix. */
+  instead?: Array<{ version: string; why: "missing" | "withdrawn" | "source-state"; next: string[] }>;
+  /** Newer versions are published, but the affected ranges are not known. */
+  newerUnknown?: true;
 }
 
 /** One affected stretch: from (null: the first version) up to `fixed`, not included, or `last`, included. */
@@ -85,6 +122,13 @@ const listed = (items: readonly string[], word = "and") =>
 /** "spring-boot-security 4.0.10 and 4.1.3" */
 const withVersions = (p: FixedElsewhere) => `${p.name} ${listed(p.versions)}`;
 
+/** "4.0.10 and 4.1.3: Public". Empty while no list of published versions is switched on. */
+export function describeAvailability(d: FixDetails | null | undefined): string[] {
+  const by = new Map<Availability, string[]>();
+  for (const a of d?.availability ?? []) by.set(a.state, [...(by.get(a.state) ?? []), a.version]);
+  return [...by].map(([state, versions]) => `${listed(versions)}: ${AVAILABILITY_LABELS[state]}`);
+}
+
 const DAY = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 /** The answer in plain sentences. Empty when there is nothing to say beyond the version. */
@@ -112,6 +156,38 @@ export function describeFixDetails(answer: FixAnswer | null | undefined, d: FixD
     const at = d.record.at === null ? null : new Date(d.record.at);
     const alone = answer === "possible" && owner.length === 0 ? " Not confirmed for this package." : "";
     out.push(`The vendor's CVE record names ${listed(d.record.versions)}${at && !Number.isNaN(at.getTime()) ? ` (record of ${DAY.format(at)})` : ""}.${alone}`);
+  }
+  for (const text of new Set((d.instead ?? []).filter((i) => i.next.length > 0).map((i) => i.next.join("|")))) {
+    const those = d.instead!.filter((i) => i.next.join("|") === text);
+    const next = those[0]!.next;
+    const state = those.every((i) => i.why === "source-state");
+    const named = listed(those.map((i) => i.version));
+    const is = those.length === 1 ? "is" : "are";
+    out.push(
+      `${named} ${state ? `${is} not a release, but a state of the source code` : those.every((i) => i.why === "withdrawn") ? `${those.length === 1 ? "was" : "were"} withdrawn` : `${is} not published`}. ` +
+        `${listed(next)} ${next.length === 1 ? "is the next version" : "are the next versions"} with the fix.`,
+    );
+  }
+  if (isUnavailableFix(answer)) {
+    const gone = (d.instead ?? []).filter((i) => i.next.length === 0);
+    const missing = gone.filter((i) => i.why === "missing").map((i) => i.version);
+    const withdrawn = gone.filter((i) => i.why === "withdrawn").map((i) => i.version);
+    if (answer === "not-released") out.push(`Fixed in ${listed(missing, "or")}, which ${missing.length === 1 ? "does" : "do"} not seem to be released yet.`);
+    else {
+      if (answer === "no-release") {
+        const names = [...owner, ...renamed].map(withVersions);
+        out.push(`No release of this package has the fix.${withdrawn.length > 0 ? "" : names.length > 0 ? ` The advisory names ${listed(names)}.` : " It may have stopped or moved to another name."}`);
+      } else if (missing.length > 0) {
+        out.push(`${listed(missing)} ${missing.length === 1 ? "is" : "are"} not in the public repository. ${missing.length === 1 ? "It" : "They"} may not be released yet, or only for paying customers.`);
+      }
+      if (withdrawn.length > 0) out.push(`${listed(withdrawn)} ${withdrawn.length === 1 ? "was" : "were"} withdrawn by the publisher.`);
+      if (d.newerUnknown) out.push("Newer versions exist, but it is not known whether they have the fix.");
+    }
+  }
+  if (answer === "confirmed") {
+    for (const a of (d.availability ?? []).filter((x) => d.record?.versions.includes(x.version) && (x.state === "not-public" || x.state === "own"))) {
+      out.push(a.state === "own" ? `${a.version}: possible fix, available in your repository.` : `${a.version} also fixes it, but is not in the public repository.`);
+    }
   }
   if (d.described) out.push(`The description names ${d.described.version}. The advisory gives it to ${listed(d.described.packages)}.`);
   return out;

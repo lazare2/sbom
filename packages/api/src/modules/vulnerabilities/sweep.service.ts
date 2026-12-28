@@ -1,4 +1,4 @@
-import { changedRecords, decisionValues, fixColumns, FIXES_MARK, readFixSources, textArray, workOutPage } from "./fix-answers.js";
+import { changedLists, changedRecords, decisionValues, fixColumns, FIXES_MARK, forgetChangedLists, readFixSources, textArray, workOutPage } from "./fix-answers.js";
 import { sql } from "drizzle-orm";
 import { vulnScanners, type FindingSourceDetail } from "@sbom/shared";
 import type { Config } from "../../config.js";
@@ -714,7 +714,7 @@ export class SweepService {
     }
 
     // The switch is read here, in the turn that stores: answers for its old position cannot come after it.
-    const sources = await readFixSources(this.deps.db, this.deps.settings, findings.flatMap((f) => f.fixInput?.advisories ?? []));
+    const sources = await readFixSources(this.deps.db, this.deps.settings, findings.flatMap((f) => f.fixInput?.advisories ?? []), findings.map((f) => f.fixInput?.purl ?? null));
     for (const batch of chunk(collapsePairings(findings), FINDING_UPSERT_CHUNK)) {
       const values = batch.map((f) => {
         const fix = f.fixInput
@@ -1081,12 +1081,12 @@ export class SweepService {
     return true;
   }
 
-  private workingOut = false;
-
-  /** Findings are being worked out again after a change of the fix sources. */
+  /** Answers changed, and the stored counts do not follow yet. */
+  private recounting = 0;
   get workingOutFixes(): boolean {
-    return this.workingOut;
+    return this.workingOut || this.recounting > 0;
   }
+  private workingOut = false;
 
   /**
    * Works the stored fixes out again after a switch or the list of malicious packages changed, when
@@ -1102,7 +1102,8 @@ export class SweepService {
         const asked = rowsOf(await this.deps.db.execute<Row<{ value: string }>>(sql`SELECT value::text AS value FROM setting WHERE key = ${FIXES_MARK}`))[0];
         // Read first: a load that ends meanwhile gives its records a higher number, and they stay.
         const load = await changedRecords(this.deps.db);
-        if (!asked && load === null) break;
+        const lists = await changedLists(this.deps.db);
+        if (!asked && load === null && lists.length === 0) break;
         let after: Parameters<typeof workOutPage>[2] = null;
         do {
           const from = after;
@@ -1113,13 +1114,19 @@ export class SweepService {
         // Asked again meanwhile: another round.
         if (asked) await this.deps.db.execute(sql`DELETE FROM setting WHERE key = ${FIXES_MARK} AND value = ${asked.value}::jsonb`);
         if (load !== null) await this.deps.db.execute(sql`DELETE FROM cve_record_change WHERE load_id <= ${load}::bigint`);
+        await forgetChangedLists(this.deps.db, lists);
       }
     } finally {
       this.workingOut = false;
     }
     if (changed > 0) {
       this.deps.logger.info({ changed }, "fixes worked out again");
-      await this.refreshFigures();
+      this.recounting++;
+      try {
+        await this.refreshFigures();
+      } finally {
+        this.recounting--;
+      }
     }
     return changed;
   }

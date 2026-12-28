@@ -495,11 +495,13 @@ Do not edit this part by hand.
 | `POST /admin/vuln/cve-records/import` | Load the vendors' CVE records from an uploaded archive, for a server without internet. | administrators |
 | `POST /admin/vuln/cve-records/load` | Load the vendors' CVE records now. Answers at once; the state is in GET /admin/vuln/fix-sources. | administrators |
 | `POST /admin/vuln/import` | Install a vulnerability database from an uploaded archive, for an air-gapped host. | administrators |
+| `POST /admin/vuln/package-versions/test` | Read one well-known package's versions, from the public registries or from the package repository. | administrators |
 | `POST /admin/vuln/provider/xray/test` | Probe Xray, and measure which ecosystems it actually covers. | administrators |
 | `POST /admin/vuln/suppressions` | Accept a risk, estate-wide or for one project or package version. | administrators |
 | `POST /admin/vuln/sweep` | Re-match every current build against the database now. | administrators |
 | `POST /admin/vuln/update` | Fetch the vulnerability database now. | administrators |
 | `PUT /admin/vuln/fix-sources` | Switch the sources of fixes on or off. The stored findings are worked out again in the background. | administrators |
+| `PUT /admin/vuln/package-repository` | The organization's package repository: an address and an optional token per kind of package. | administrators |
 | `PUT /admin/vuln/provider` | Select the active scanner. | administrators |
 | `PUT /admin/vuln/provider/xray` | Save the JFrog Xray connection. | administrators |
 | `PUT /admin/vuln/provider/xray/parallel` | How many requests go to JFrog Xray at the same time (1 to 8, default 2). | administrators |

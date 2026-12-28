@@ -30,6 +30,8 @@ const say = (i: FixInput, s: FixSources = ON) => {
   return [d.answer, d.versions, describeFixDetails(d.answer, d.details)];
 };
 const NOTHING = [null, [], []];
+/** A public list with these versions, and no repository of one's own. */
+const listed = (...versions: string[]) => () => ({ public: { versions: versions.map((v) => ({ v })), askedFor: null }, own: null, ownConnected: false });
 
 const G = "org.springframework.boot";
 const SPRING = record(advisory("GHSA-qrf8-rpgm-gx6r", "Maven", [
@@ -60,10 +62,9 @@ describe("the example: spring-boot-autoconfigure", () => {
     expect(stepGroup(stepOf({ knownExploited: false, fixState: d.state, sources: [], fixAnswer: d.answer }, { distribution: null } as never))).toBe("decision");
   });
   it("is confirmed only when the vendor names it and this package is published in it", () => {
-    const published = (v: string) => ["4.0.0", "4.0.10", "4.1.3"].includes(v);
-    const all = { ...ON, records: records(SPRING_RECORD), published };
+    const all = { ...ON, records: records(SPRING_RECORD), lists: listed("3.5.14", "4.0.0", "4.0.10", "4.1.3") };
     expect(decideFix(input(auto("3.5.14"), [SPRING]), all)).toMatchObject({ answer: "confirmed", state: "fixed", versions: ["4.0.10", "4.1.3"] });
-    for (const less of [{ ...all, records: "not-checked" }, { ...all, published: "not-checked" }, { ...all, published: () => false }, { ...all, records: records(vendor("CVE-2026-59414", ["3.5.0..<3.5.18"])) }] as FixSources[]) {
+    for (const less of [{ ...all, records: "not-checked" }, { ...all, lists: "not-checked" }, { ...all, lists: listed() }, { ...all, records: records(vendor("CVE-2026-59414", ["3.5.0..<3.5.18"])) }] as FixSources[]) {
       expect(decideFix(input(auto("3.5.14"), [SPRING]), less).answer).toBe("possible");
     }
   });
@@ -167,7 +168,7 @@ describe("what kind of other package it is", () => {
 });
 
 /** Everything a later part can say: named by the vendor. Only the publication stops these. */
-const VENDOR_AGREES = (fixed: string[], versions: string[]): FixSources => ({ ...ON, records: records(vendor("CVE-2099-1", fixed.map((v) => `0..<${v}`))), published: (v) => versions.includes(v) });
+const VENDOR_AGREES = (fixed: string[], versions: string[]): FixSources => ({ ...ON, records: records(vendor("CVE-2099-1", fixed.map((v) => `0..<${v}`))), lists: listed(...versions) });
 
 describe("same owner, not the same numbering: never confirmed", () => {
   it.each([
@@ -178,7 +179,7 @@ describe("same owner, not the same numbering: never confirmed", () => {
   ])("%s and %s", (own, installed, other, version) => {
     const a = record(advisory("GHSA-n", "Maven", [[own, `0..${installed}`], [other, `0..<${version}`]]));
     const purl = `pkg:maven/${own.replace(":", "/")}@${installed}`;
-    expect(decideFix(input(purl, [a]), VENDOR_AGREES([version], [installed]))).toMatchObject({ answer: "possible", versions: [], state: "not-fixed" });
+    expect(decideFix(input(purl, [a]), VENDOR_AGREES([version], [installed]))).toMatchObject({ answer: "no-release", versions: [], state: "not-fixed" });
   });
   it("magento", () => {
     const a = record(advisory("GHSA-m", "Packagist", [["magento/project-community-edition", "0..2.0.2"], ["magento/community-edition", "0..<2.4.7"]]));
@@ -202,7 +203,7 @@ describe("same owner, not the same numbering: never confirmed", () => {
     const hidden = record(advisory("GHSA-574f-3g2m-x479", "Maven", [["org.bouncycastle:bcprov-jdk14", "1.59..1.80.1"], ...lines.slice(1)]));
     // jdk14 was published as 1.80, 1.81, 1.82, 1.83 and 1.84.
     const said = vendor("CVE-2099-1", ["1.59..<1.80.2", "1.81..<1.81.1", "1.82..<1.84"], { product: "BC-JAVA" });
-    const d = decideFix(input(purl, [hidden]), { ...ON, records: records(said), published: (v) => ["1.80", "1.81", "1.82", "1.83", "1.84"].includes(v) });
+    const d = decideFix(input(purl, [hidden]), { ...ON, records: records(said), lists: listed("1.80", "1.81", "1.82", "1.83", "1.84") });
     expect([d.answer, d.state, d.versions]).toEqual(["confirmed", "fixed", ["1.84"]]);
   });
 });

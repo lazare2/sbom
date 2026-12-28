@@ -161,6 +161,15 @@ const envSchema = z
     CVE_RECORDS_URL: z.string().url().default("https://codeload.github.com/CVEProject/cvelistV5/tar.gz/refs/heads/main"),
 
     /**
+     * Where the lists of published versions come from, while "A public source" is switched on. Or a
+     * mirror of them in the own network.
+     */
+    PUBLIC_VERSIONS_URL: z.string().url().default("https://api.deps.dev"),
+    PUBLIC_VERSIONS_PYPI_URL: z.string().url().default("https://pypi.org"),
+    PUBLIC_VERSIONS_PACKAGIST_URL: z.string().url().default("https://repo.packagist.org"),
+    PUBLIC_VERSIONS_GO_URL: z.string().url().default("https://proxy.golang.org"),
+
+    /**
      * CA certificate for a mirror behind a TLS-inspecting proxy or a private CA.
      *
      * Usually unnecessary: leave it unset and drop the certificate into GRYPE_DB_CA_DIR

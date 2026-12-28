@@ -191,6 +191,8 @@ export class Lab {
   /** The CVE List's archive, and limits that a small one passes. */
   cveUrl = "http://127.0.0.1:9/";
   cveLimits: object = { leastPublished: 1, leastKept: 1 };
+  /** Where the public lists of versions come from. Nobody, unless a test says so. */
+  registryUrl = "http://127.0.0.1:9";
   environmentId = "";
   cookies: Record<string, string> = {};
   private readonly name = `sbom_test_${randomBytes(6).toString("hex")}`;
@@ -234,9 +236,10 @@ export class Lab {
         DATABASE_URL: this.url, NODE_ENV: "test", LOG_LEVEL: process.env.TEST_LOG ?? "silent", SESSION_SECRET: randomBytes(32).toString("hex"),
         SECRETS_KEY: "test-secrets-key-0123456789abcdef0123456789", PUBLIC_URL: "https://sbom.example.com",
         BLOB_STORE_DRIVER: "fs", BLOB_STORE_FS_ROOT: this.blobs, INGEST_TOKENS: `ci:${this.uploadToken}`,
-        CVE_RECORDS_URL: this.cveUrl,
+        CVE_RECORDS_URL: this.cveUrl, PUBLIC_VERSIONS_URL: this.registryUrl, PUBLIC_VERSIONS_PYPI_URL: this.registryUrl, PUBLIC_VERSIONS_PACKAGIST_URL: this.registryUrl, PUBLIC_VERSIONS_GO_URL: this.registryUrl,
       }),
       cveLimits: this.cveLimits,
+      versionLimits: { pauseMs: 0, registry: { bytes: 2_000_000, ms: 1000 } },
       scanner: {
         name: "grype",
         availability: async () => ({ available: true, version: "test", path: null, resolvedBy: null, supportedDbSchema: null, attempts: [] }),
@@ -289,9 +292,9 @@ export class Lab {
     this.answers = null;
     resetGitlabPoliteness();
     await this.db.execute(sql`TRUNCATE project, project_instance, scan, component, vulnerability, vuln_finding_span, vuln_snapshot_day,
-      source_lock_file, source_project, source_choice, repository_link_suggestion, repository_list, repository_look, repository_round, repository_packages, malicious_package, build_package, build_list, advisory_affected, cve_record, cve_record_new, cve_record_change, cve_record_load CASCADE`);
+      source_lock_file, source_project, source_choice, repository_link_suggestion, repository_list, repository_look, repository_round, repository_packages, malicious_package, build_package, build_list, advisory_affected, cve_record, cve_record_new, cve_record_change, cve_record_load, package_versions CASCADE`);
     await this.db.execute(sql`UPDATE repository_server SET listed_at = NULL, last_test = NULL`);
-    await this.db.execute(sql`DELETE FROM setting WHERE key IN ('repositories.source', 'repositories.look', 'repositories.packages', 'repositories.build_packages', 'repositories.suggestions', 'repositories.check', 'vuln.fix_sources', 'vulnerabilities.fixes')`);
+    await this.db.execute(sql`DELETE FROM setting WHERE key IN ('repositories.source', 'repositories.look', 'repositories.packages', 'repositories.build_packages', 'repositories.suggestions', 'repositories.check', 'vuln.fix_sources', 'vuln.package_repository', 'vulnerabilities.fixes')`);
   }
 
   async one(query: ReturnType<typeof sql>): Promise<any> {

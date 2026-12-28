@@ -44,6 +44,7 @@ import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import type { Actor } from "../admin/audit.service.js";
 import { BadRequestError } from "../../lib/errors.js";
 import { openSecret, sealSecret } from "../../lib/secret-box.js";
+import type { StoredPackageRepository } from "../package-versions/package-versions.service.js";
 import type { OidcClientConfig } from "../../services/auth/oidc-client.js";
 import type { XrayCredentials } from "../../services/scanner/xray-client.js";
 
@@ -108,6 +109,7 @@ export const SETTING_KEYS = {
   vulnWatermark: "vuln.watermark",
   /** Which sources besides the scanners may name a fix. All off until an administrator switches them on. */
   fixSources: "vuln.fix_sources",
+  packageRepository: "vuln.package_repository",
   /**
    * Single sign-on: the provider connection and the last verdict on it.
    *
@@ -736,7 +738,24 @@ export class SettingsService {
   async fixSources(tx?: Pick<Database, "execute">): Promise<FixSourceSettings> {
     const rows = await (tx ?? this.deps.db).execute<Row<{ value: unknown }>>(sql`SELECT value FROM setting WHERE key = ${SETTING_KEYS.fixSources} ${tx ? sql`FOR UPDATE` : sql``}`);
     const value = rowsOf(rows)[0]?.value as Partial<FixSourceSettings> | undefined;
-    return { otherPackages: value?.otherPackages === true, cveRecords: value?.cveRecords === true, cveRecordsEvery: value?.cveRecordsEvery === "week" ? "week" : "day" };
+    return {
+      otherPackages: value?.otherPackages === true, cveRecords: value?.cveRecords === true, cveRecordsEvery: value?.cveRecordsEvery === "week" ? "week" : "day",
+      publicVersions: value?.publicVersions === true, ownVersions: value?.ownVersions === true,
+    };
+  }
+
+  /** The organization's package repository. The tokens stay sealed. */
+  async packageRepository(tx?: Pick<Database, "execute">): Promise<StoredPackageRepository> {
+    const rows = await (tx ?? this.deps.db).execute<Row<{ value: unknown }>>(sql`SELECT value FROM setting WHERE key = ${SETTING_KEYS.packageRepository} ${tx ? sql`FOR UPDATE` : sql``}`);
+    const value = rowsOf(rows)[0]?.value as Partial<StoredPackageRepository> | undefined;
+    return { caCertificate: value?.caCertificate ?? null, repositories: value?.repositories ?? {} };
+  }
+
+  async setPackageRepository(value: StoredPackageRepository, db: Pick<Database, "insert"> = this.deps.db): Promise<void> {
+    await db
+      .insert(setting)
+      .values({ key: SETTING_KEYS.packageRepository, value })
+      .onConflictDoUpdate({ target: setting.key, set: { value, updatedAt: new Date() } });
   }
 
   async setFixSources(value: FixSourceSettings, db: Pick<Database, "insert"> = this.deps.db): Promise<void> {

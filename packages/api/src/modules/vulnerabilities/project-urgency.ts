@@ -8,7 +8,7 @@ import { distributionNamed, findingKey } from "./package-rows.js";
 import type { BuildSteps } from "./package-rows.service.js";
 import { AV_PATTERN } from "./attack-vector.js";
 import { cameIntoViewSql } from "../source/compare.js";
-import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR } from "./scope.js";
+import { NOT_SUPPRESSED, SCOPE_GROUP_EXPR, undecidedFix } from "./scope.js";
 
 /**
  * The vulnerability data behind the developer view, read for many projects or for one.
@@ -129,7 +129,7 @@ export async function urgencyCountsFor(
  * counted per distribution here and sorted out in code.
  */
 async function addWithoutFix(db: Database, ids: readonly string[], counts: Map<string, ProjectUrgencyCounts>): Promise<void> {
-  const DECIDED = sql`(v.known_exploited OR cv.fix_state = 'wont-fix' OR coalesce(cv.fix_answer IN ('other-package', 'possible'), false))`;
+  const DECIDED = sql`(v.known_exploited OR cv.fix_state = 'wont-fix' OR ${undecidedFix(sql`cv`)})`;
   const SERIOUS = sql`cv.severity IN ('critical', 'high')`;
   const rows = await db.execute<
     Row<{ id: string; os_name: string | null; os_version: string | null; distro: string | null; os_package: boolean; kev: number; decided: number; open: number; open_serious: number }>

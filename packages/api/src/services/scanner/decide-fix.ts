@@ -1,12 +1,15 @@
 import type { AffectedRange, FixAnswer, FixDetails, FixedElsewhere, FixRanges, FixRelation, FixState } from "@sbom/shared";
 import { osvPackage, packageNameKey, type AdvisoryRecord, type PackageName } from "./advisories.js";
-import { rangesFor, type CveRecord } from "./cve-records.js";
+import { isAbout, rangesFor, type CveRecord } from "./cve-records.js";
+import { sameVersion } from "./ecosystem-versions.js";
+import { publishedVersions, RELEASE_PATIENCE_DAYS, type PackageLists } from "./published.js";
+import { aboutSame, isInside, isPreRelease, releaseLine } from "./ranges.js";
 import { compareVersions, upgradeFixes } from "./versions.js";
 
 /**
  * Which fix a finding gets, and where it comes from.
  *
- * Pure: what the scanners said, the advisory, the vendor's CVE record, and later the published
+ * Pure: what the scanners said, the advisory, the vendor's CVE record and the lists of published
  * versions go in; the answer comes out. A version that is too low is the worst mistake, because it
  * looks fixed and is not. In doubt this gives the weaker answer.
  *
@@ -33,11 +36,13 @@ export interface FixSources {
   malicious: ReadonlySet<string>;
   /** The vendors' CVE records by CVE, while their switch is on. One that is missing says nothing. */
   records: NotChecked | ReadonlyMap<string, CveRecord>;
-  /** Whether this package itself is published in a version. */
-  published: NotChecked | ((version: string) => boolean);
+  /** The published versions of a package, while a list is switched on. */
+  lists: NotChecked | ((own: PackageName) => PackageLists);
+  /** Only to tell a version named lately from one named long ago. */
+  today: Date;
 }
 
-export const NO_SOURCES: FixSources = { otherPackages: false, malicious: new Set(), records: "not-checked", published: "not-checked" };
+export const NO_SOURCES: FixSources = { otherPackages: false, malicious: new Set(), records: "not-checked", lists: "not-checked", today: new Date(0) };
 
 export interface FixDecision {
   answer: FixAnswer | null;
@@ -52,34 +57,7 @@ export interface FixDecision {
 /** Shown in the details; the rest is counted. */
 const MAX_PACKAGES = 5;
 const MAX_VERSIONS = 6;
-
-const PRE_RELEASE = /(?:^|[\d.\-_+])(?:alpha|beta|rc|cr|pre|preview|dev|snapshot|milestone|m|a|b)(?:[\d.\-_+]|$)/i;
-export const isPreRelease = (version: string): boolean => PRE_RELEASE.test(version);
-const same = (a: string, b: string): boolean => compareVersions(a, b) === 0;
-/** 13.0 and 13.0.0, 15.1.5 and 15.1.5.Final: only where taking them as one gives the weaker answer. */
-const plainVersion = (v: string) => v.trim().replace(/^v(?=\d)/i, "").replace(/\.(?:final|release|ga)$/i, "").replace(/(?:\.0)+$/, "");
-const aboutSame = (a: string, b: string) => same(plainVersion(a), plainVersion(b));
-
-/** 4.0 for 4.0.10. */
-export const releaseLine = (version: string): string => (version.replace(/^\d+:/, "").match(/\d+/g) ?? []).slice(0, 2).map(Number).concat(0).slice(0, 2).join(".");
-
-export function isInside(version: string, r: AffectedRange): boolean {
-  if (r.from !== null && compareVersions(version, r.from) < (r.above ? 1 : 0)) return false;
-  if (r.fixed !== undefined) return compareVersions(version, r.fixed) < 0;
-  return r.last === undefined || compareVersions(version, r.last) <= 0;
-}
-
-/**
- * Whether a version is known to be outside every range. After a "last affected" version nothing is
- * known on its release line, unless a version named as fixed there has been reached.
- */
-export function knownOutside(version: string, ranges: readonly AffectedRange[], named: readonly string[]): boolean {
-  return ranges.every((r) => {
-    if (isInside(version, r)) return false;
-    if (r.last === undefined || compareVersions(version, r.last) < 0 || releaseLine(version) !== releaseLine(r.last)) return true;
-    return named.some((f) => releaseLine(f) === releaseLine(version) && compareVersions(f, version) <= 0);
-  });
-}
+const MAX_AVAILABILITY = 12;
 
 const owners: Record<string, (name: string) => string | null> = {
   Maven: (n) => n.split(":")[0]!,
@@ -150,10 +128,67 @@ export function decideFix(input: FixInput, sources: FixSources): FixDecision {
   /** What a version has to be outside of. Kept for findings without a fix too: a new version may not hold one. */
   const allRanges = (): FixRanges => ({ own: ownRanges, owner: sisters.flatMap((o) => o.ranges), ...(recordRanges ? { record: recordRanges } : {}) });
 
+  const namedToo = ownFixed.length > 0 ? ownFixed : [...sisters.flatMap((o) => o.fixed), ...recordFixed];
+
+  // ---- which of the named versions are published
+  const lists = sources.lists === "not-checked" ? null : publishedVersions(own, sources.lists(own), installed);
+  /** What a later version has to be outside of. Nothing is offered when that is not known completely. */
+  const laterRanges = ownRanges.length === 0 || !about.every((a) => a.complete) ? [] : ownFixed.length > 0 ? ownRanges : [...ownRanges, ...sisters.flatMap((o) => o.ranges), ...(recordRanges ?? [])];
+  type Instead = NonNullable<FixDetails["instead"]>[number];
+  /** The named versions as they can be downloaded, and what is said about each. */
+  const published = (versions: readonly string[]) => {
+    const wanted = lists === null || installed === null ? [] : upgradeFixes(versions, installed);
+    const looked = wanted.map((version) => ({ version, ...lists!.look(version) }));
+    const instead = looked.filter((l) => l.missing || l.state === "source-state").map((l): Instead => ({
+      version: l.version,
+      why: l.state === "source-state" ? "source-state" : l.state === "withdrawn" ? "withdrawn" : "missing",
+      next: lists!.later(l.version, laterRanges, [...namedToo, ...versions]),
+    }));
+    const next = instead.flatMap((i) => i.next);
+    const usable = upgradeFixes([...looked.filter((l) => !l.missing && !(l.state === "source-state" && next.length > 0)).map((l) => l.spelling), ...next], installed)
+      .filter((v, i, all) => all.findIndex((w) => sameVersion(own.ecosystem, v, w)) === i);
+    const details: FixDetails = {
+      ...(looked.length > 0
+        ? { availability: [...looked.map((l) => ({ version: l.version, state: l.state })), ...[...new Set(next)].filter((v) => !wanted.includes(v)).map((v) => ({ version: v, state: lists!.look(v).state }))].slice(0, MAX_AVAILABILITY) }
+        : {}),
+      ...(instead.some((i) => i.why !== "source-state" || i.next.length > 0) ? { instead: instead.filter((i) => i.why !== "source-state" || i.next.length > 0).slice(0, MAX_VERSIONS) } : {}),
+    };
+    return { wanted, usable, details, gone: wanted.length > 0 && usable.length === 0 };
+  };
+  /** Every named version is missing, and no later one is known to have the fix. */
+  const unavailable = (named: readonly string[], details: FixDetails, namedAt: (version: string) => ReadonlyArray<string | null> | null): FixDecision => {
+    const missing = (details.instead ?? []).filter((i) => i.why === "missing").map((i) => i.version);
+    const since = sources.today.getTime() - RELEASE_PATIENCE_DAYS * 86_400_000;
+    const coming = missing.filter((v) => {
+      const dates = (namedAt(v) ?? []).map((at) => (at === null ? NaN : new Date(at).getTime()));
+      return lists!.newest(v) && dates.length > 0 && dates.every((at) => at > since);
+    });
+    const answer: FixAnswer = coming.length > 0 ? "not-released" : named.every((v) => lists!.newest(v)) ? "no-release" : "not-public";
+    const ranges = ownRanges.length > 0 && about.every((a) => a.complete) ? allRanges() : null;
+    return {
+      ...plain(answer, [], "not-fixed"),
+      ranges,
+      details: {
+        ...details,
+        ...(coming.length > 0 ? { instead: details.instead!.filter((i) => coming.includes(i.version)) } : {}),
+        ...(answer === "not-public" && laterRanges.length === 0 && named.some((v) => lists!.hasNewer(v)) ? { newerUnknown: true as const } : {}),
+      },
+    };
+  };
+  const recordNames = (v: string) => record !== undefined && recordRanges !== null && isAbout(record, own) && recordFixed.some((w) => aboutSame(v, w));
+  const recordAt = record?.publishedAt ?? null;
+  /** When the advisories were published: the earliest counts, and one without a date counts as long ago. */
+  const advisoryAt = about.length > 0 ? about.map((a) => a.publishedAt) : [null];
+
   /** The final answer is a version: with every other version that is named, and what it must be outside of. */
-  const fixed = (answer: FixAnswer, versions: readonly string[], details: FixDetails | null = null): FixDecision => {
+  const fixed = (answer: FixAnswer, named: readonly string[], more: FixDetails | null = null): FixDecision => {
+    const p = published(named);
+    const details = more !== null || Object.keys(p.details).length > 0 ? { ...more, ...p.details } : null;
+    if (p.gone) return unavailable(p.wanted, details!, (v) => [...advisoryAt, ...(recordNames(v) ? [recordAt] : [])]);
+    // Nothing to change: the versions as they came, also those older than the installed one.
+    const versions = p.wanted.length === 0 || (p.usable.length === p.wanted.length && p.usable.every((v, i) => v === p.wanted[i])) ? named : p.usable;
     const ranges = ownRanges.length > 0 && ownFixed.length === 0 ? allRanges() : null;
-    const all = upgradeFixes([...versions, ...ownFixed, ...(ranges ? [...sisters.flatMap((o) => o.fixed), ...recordFixed] : [])], installed);
+    const all = upgradeFixes([...versions, ...named, ...ownFixed, ...(ranges ? [...sisters.flatMap((o) => o.fixed), ...recordFixed] : [])], installed);
     return { answer, state: "fixed", versions: [...versions], boundaries: all.length > versions.length ? all : null, ranges, details };
   };
 
@@ -195,17 +230,21 @@ export function decideFix(input: FixInput, sources: FixSources): FixDecision {
   };
 
   // ---- proven for this package: the only version of its release line, published, and named by the vendor
-  const { published } = sources;
-  if (relation === "same-owner" && recordFixed.length > 0 && published !== "not-checked") {
+  if (relation === "same-owner" && recordFixed.length > 0 && lists !== null) {
     const named = [...ownFixed, ...[...others.values()].flatMap((o) => o.fixed)];
     const proven = [...new Set(closest.flatMap((o) => o.versions))].filter(
       (v) =>
-        !named.some((w) => !same(v, w) && releaseLine(v) === releaseLine(w)) &&
-        published(v) &&
-        recordFixed.some((w) => same(v, w)) &&
+        !named.some((w) => !sameVersion(own.ecosystem, v, w) && releaseLine(v) === releaseLine(w)) &&
+        lists.look(v).present &&
+        recordFixed.some((w) => sameVersion(own.ecosystem, v, w)) &&
         !inRecord(v),
     );
-    if (proven.length > 0) return fixed("confirmed", upgradeFixes(proven, installed), packages);
+    if (proven.length > 0) {
+      const d = fixed("confirmed", upgradeFixes(proven, installed), packages);
+      // The record's version for the installed line: worth knowing, also when nobody can download it.
+      const also = byRecord.filter((v) => !proven.some((w) => sameVersion(own.ecosystem, v, w))).map((version) => ({ version, state: lists.look(version).state }));
+      return also.length > 0 ? { ...d, details: { ...d.details, availability: [...(d.details?.availability ?? []), ...also].slice(0, MAX_AVAILABILITY) } } : d;
+    }
   }
 
   // ---- a version from the description, unless the advisory gives it to other packages only
@@ -221,5 +260,19 @@ export function decideFix(input: FixInput, sources: FixSources): FixDecision {
     return { ...plain(answer, []), ranges, details: Object.keys(details).length > 0 ? details : null };
   };
   if (relation === "module-path" || relation === "renamed") return none("other-package", packages);
-  return none(relation === "same-owner" || byRecord.length > 0 ? "possible" : null, packages);
+  if (relation !== "same-owner" && byRecord.length === 0) return none(null, packages);
+  const candidates = [...new Set([...(relation === "same-owner" ? closest.flatMap((o) => o.versions) : []), ...byRecord])];
+  const p = published(candidates);
+  const details: FixDetails = { ...packages, ...p.details, ...(described ? { described } : {}) };
+  // Named for another package only: never "not released yet".
+  if (p.gone) return unavailable(p.wanted, details, (v) => (recordNames(v) ? [recordAt] : null));
+  return none("possible", details);
+}
+
+/** The versions somebody would be sent to: what the lists of published versions are asked about. */
+export function versionsToCheck(input: FixInput, sources: FixSources): string[] {
+  const d = decideFix(input, { ...sources, lists: "not-checked" });
+  if (d.state === "fixed") return upgradeFixes(d.versions, input.installed);
+  if (d.answer !== "possible") return [];
+  return upgradeFixes([...(d.details?.packages ?? []).flatMap((p) => p.versions), ...(d.details?.record?.versions ?? [])], input.installed);
 }

@@ -262,7 +262,7 @@ describe.skipIf(!SERVER)("fixes named for other packages", () => {
 
   it("puts every combination in the same group in all three places", async () => {
     const states: FixState[] = ["fixed", "not-fixed", "unknown", "wont-fix"];
-    const combos = states.flatMap((state) => [false, true].flatMap((kev) => [null, "scanner", "possible", "other-package", "description"].map((a) => ({ state, kev, a }))));
+    const combos = states.flatMap((state) => [false, true].flatMap((kev) => [null, "scanner", "possible", "other-package", "description", "not-released", "no-release", "not-public"].map((a) => ({ state, kev, a }))));
     extra = Object.fromEntries(combos.map((c, i) => [`p${i}@1.0`, [{ id: `CVE-2099-${100 + i}`, state: c.state, versions: c.state === "fixed" ? ["1.1"] : [], kev: c.kev, severity: "critical" }]]));
     const b = await lab.buildPackages("example-shop", combos.map((_, i) => maven(`p${i}`, "1.0")));
     for (const [i, c] of combos.entries()) await lab.db.execute(sql`UPDATE component_vulnerability SET fix_answer = ${c.a} WHERE vulnerability_id = ${`CVE-2099-${100 + i}`}`);
@@ -277,7 +277,7 @@ describe.skipIf(!SERVER)("fixes named for other packages", () => {
 
   it("and for packages of a tool the image brings", async () => {
     const states: FixState[] = ["fixed", "not-fixed", "unknown", "wont-fix"];
-    const combos = states.flatMap((state) => [false, true].flatMap((kev) => [null, "possible", "other-package"].map((a) => ({ state, kev, a }))));
+    const combos = states.flatMap((state) => [false, true].flatMap((kev) => [null, "possible", "other-package", "not-released", "no-release", "not-public"].map((a) => ({ state, kev, a }))));
     extra = Object.fromEntries(combos.map((c, i) => [`t${i}@1.0.0`, [{ id: `CVE-2099-${200 + i}`, state: c.state, versions: c.state === "fixed" ? ["1.0.1"] : [], kev: c.kev, severity: "critical" }]]));
     const inTool = (n: string) => ({ type: "library", name: n, version: "1.0.0", purl: `pkg:npm/${n}@1.0.0`, properties: [{ name: "syft:location:0:path", value: `/usr/local/lib/node_modules/npm/node_modules/${n}/package.json` }] });
     const b = await lab.buildPackages("example-shop", combos.map((_, i) => inTool(`t${i}`)));

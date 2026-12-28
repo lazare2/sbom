@@ -393,6 +393,7 @@ everything else:
 | `osv-vulnerabilities.storage.googleapis.com` | OSV vulnerability database | the OSV scanner is on |
 | `github.com`, `codeload.github.com` | malicious-package list (OpenSSF) | malicious-package checks are on |
 | `codeload.github.com` | the vendors' CVE records, about 230 MB each time (`CVE_RECORDS_URL` can name a copy in your network instead) | "Use the vendors' CVE records" is on |
+| `api.deps.dev`, `pypi.org`, `repo.packagist.org`, `proxy.golang.org` | which versions of a package are published (Maven, npm, NuGet, RubyGems and Rust; Python; PHP; Go). The names of packages with a vulnerability are sent (`PUBLIC_VERSIONS_URL` and three more can name mirrors) | "Check versions in the public registries" is on |
 | `ghcr.io`, `pkg-containers.githubusercontent.com` | new versions of the platform | you [update from the registry](#updating-from-the-registry) instead of a bundle |
 
 A firewall that allows only certain paths must let `codeload.github.com/CVEProject/cvelistV5/` through for the CVE records.
@@ -401,7 +402,7 @@ Your own systems, if you connect them: single sign-on (for Microsoft Entra ID,
 `login.microsoftonline.com` and `graph.microsoft.com`), the mail relay, JFrog Xray, and your
 Active Directory domain controllers (**TCP 636** for LDAPS, or **TCP 389** for StartTLS and plain
 LDAP; Admin → Sign-in & Directory → Active Directory), and GitLab (its HTTPS port, usually 443; Admin →
-Integrations → GitLab). LDAP is not web traffic: it does not go through
+Integrations → GitLab), and your own package repository (its HTTPS port; Admin → Vulnerability Scanning → Fixes From Other Sources). LDAP is not web traffic: it does not go through
 `HTTPS_PROXY`, so the firewall must let the platform reach the domain controllers directly. On Windows Server that is the platform's virtual machine.
 
 Nothing else. No package registries, no Docker Hub, no telemetry. With none of these

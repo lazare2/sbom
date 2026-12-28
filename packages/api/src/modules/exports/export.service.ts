@@ -14,7 +14,7 @@ import { NotFoundError } from "../../lib/errors.js";
 import { rowsOf, type Row } from "../projects/project-instances.service.js";
 import { seenIn } from "../ingestion/location-row.js";
 import { SOURCE_COLUMNS, sourceStatusOf, type SourceRow } from "../source/status.js";
-import { describeFixDetails, FIX_ANSWER_LABELS, sourceKnown, sourceLine, type FixAnswer, type FixDetails } from "@sbom/shared";
+import { describeAvailability, describeFixDetails, FIX_ANSWER_LABELS, sourceKnown, sourceLine, type FixAnswer, type FixDetails } from "@sbom/shared";
 import { NOT_SUPPRESSED } from "../vulnerabilities/scope.js";
 import type {
   ExportComponent,
@@ -521,7 +521,7 @@ export class ExportService {
         fixVersions: r.fix_versions ?? [],
         // As before 0.18.0 for the answers that existed then.
         fixAnswer: r.fix_answer === null || r.fix_answer === "scanner" || r.fix_answer === "description" ? null : FIX_ANSWER_LABELS[r.fix_answer],
-        fixElsewhere: describeFixDetails(r.fix_answer, r.fix_details),
+        fixElsewhere: [...describeFixDetails(r.fix_answer, r.fix_details), ...describeAvailability(r.fix_details)],
         urls: r.urls ?? [],
         dataSource: r.data_source,
       });
