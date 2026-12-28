@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_TARGET_DATES, findingUrgency, PROJECT_STATUS_RANK, projectStatus, projectStatuses, targetFor, type ProjectInstanceSummary, type ProjectUrgencyCounts } from "@sbom/shared";
 import {
   buildActionPlan,
@@ -8,6 +8,9 @@ import {
   urgencyCounts,
   type PlanFinding,
 } from "../../src/modules/vulnerabilities/action-plan.js";
+
+// The first test pays for loading everything: slow on a busy computer.
+vi.setConfig({ testTimeout: 60_000 });
 
 /** Step 4: the developer view's rules - urgency, status, and one line per thing to do. */
 

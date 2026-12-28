@@ -25,7 +25,7 @@ import type { FixAdvisorService, WalkStart } from "./fix-advisor.js";
 import { rulesOf, raise } from "./fix-target.js";
 import { findingConditions } from "./finding-filters.js";
 import { buildRows, findingKey, groupPackages, openOf, type BuiltRows, type PackageGroup, type RowFinding } from "./package-rows.js";
-import { isMalwareFinding, notAccepted, SCOPE_GROUP_EXPR, undecidedFix } from "./scope.js";
+import { isMalwareFinding, notAccepted, SCOPE_GROUP_EXPR } from "./scope.js";
 
 type Filters = Pick<FindingsQuery, "show"> & Parameters<typeof findingConditions>[0] & { includeSuppressed: boolean };
 
@@ -142,7 +142,7 @@ export class PackageRowsService {
         SELECT c.id AS component_id, c.name, c.version, c.ecosystem, c.purl, ${SCOPE_GROUP_EXPR} AS side,
                sc.in_image, sc.source_paths, sc.paths, sc.path_count, sc.pulled_in_by,
                v.id AS vulnerability_id, cv.severity, v.known_exploited, cv.fix_state, cv.fix_versions, cv.fix_answer, cv.fix_boundaries, cv.fix_ranges,
-               CASE WHEN ${undecidedFix(sql`cv`)} OR cv.fix_answer = 'not-released' THEN cv.fix_details END AS fix_details,
+               cv.fix_details,
                CASE WHEN cv.fix_state = 'wont-fix' OR (cv.fix_state = 'fixed' AND (
                  cv.source_details->0->'fixVersions' <> cv.source_details->1->'fixVersions'
                  OR cv.source_details->1->'fixVersions' <> cv.source_details->2->'fixVersions'

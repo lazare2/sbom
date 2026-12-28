@@ -128,6 +128,20 @@ describe.skipIf(!SERVER)("published versions", () => {
     expect(await stored()).toEqual(before);
   });
 
+  it("the table says that a fix in the installed major version is not public", async () => {
+    const versions = ["1.0.9", "2.0.1"];
+    extra = { ended: [{ fixVersions: versions, withAdvisories: [advisory(3, "ended", ["0..<1.0.9", "2.0.0..<2.0.1"], LONG_AGO)] }] };
+    lists.ended = ["1.0.0", "2.0.0", "2.0.1"];
+    const b = await lab.buildPackages("example-shop", [npm("ended", "1.0.0")]);
+    await turn({ publicVersions: true });
+    const row = (await table(b))[0]!;
+    expect([row.target.version, row.step.text]).toEqual(["2.0.1", "No public fix exists in 1.x. Check for breaking changes and test."]);
+    expect((await list(b))[0]!.nextStep!.text).toBe(row.step.text);
+    await turn({ publicVersions: false });
+    expect((await list(b))[0]!.fixVersions).toEqual(versions);
+    expect((await table(b))[0]!.step.text).not.toContain("exists in 1.x");
+  });
+
   it("a KEV that cannot be installed yet needs a decision", async () => {
     extra = { coming: [{ knownExploited: true }] };
     const b = await lab.buildPackages("example-shop", [npm("coming", "1.0.0")]);

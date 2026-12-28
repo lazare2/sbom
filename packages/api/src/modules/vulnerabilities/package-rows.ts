@@ -247,13 +247,13 @@ export function buildRows(groups: readonly PackageGroup[], checked: ReadonlyMap<
       const isMajor = (f: RowFinding) => wholeRow || ownMajor.has(f);
       const words = (list: readonly RowFinding[]) => {
         const known = list.filter((f) => hasFixWords(f.fixAnswer));
-        return { fixAnswer: known[0]?.fixAnswer ?? null, elsewhere: [...new Set(known.map((f) => describeFixDetails(f.fixAnswer, f.fixDetails).join(" ")))].filter((s) => s !== "") };
+        return { fixAnswer: known[0]?.fixAnswer ?? null, elsewhere: [...new Set(known.map((f) => describeFixDetails(f.fixAnswer, f.fixDetails, g.ecosystem).join(" ")))].filter((s) => s !== "") };
       };
       const context: StepContext = {
         kind, place: g.place, distribution: g.distribution, target: fixable ? target : NO_TARGET,
         knownExploited: all.some((f) => f.knownExploited && !f.accepted) || all.every((f) => f.accepted && f.knownExploited),
         broughtInBy: [...new Set(all.flatMap((f) => f.pulledInBy))],
-        lockFileOnly: all.every((f) => !f.inImage), tool: g.tool, name: g.name, ...words(all),
+        lockFileOnly: all.every((f) => !f.inImage), tool: g.tool, name: g.name, ecosystem: g.ecosystem, ...words(all),
       };
       const step = describeStep(context);
       // The version to go to is the row's; what is known about another package is each finding's own.

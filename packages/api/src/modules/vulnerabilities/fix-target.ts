@@ -1,4 +1,4 @@
-import { isMajorUpgrade, NO_TARGET, type FixRanges, type FixTarget, type SmallerStep } from "@sbom/shared";
+import { isMajorUpgrade, NO_TARGET, type Availability, type FixDetails, type FixRanges, type FixTarget, type SmallerStep } from "@sbom/shared";
 import { knownOutside } from "../../services/scanner/ranges.js";
 import { compareVersions, normalizeVersion } from "./fix-advisor.js";
 
@@ -17,6 +17,8 @@ export interface TargetFinding {
   fixBoundaries?: readonly string[] | null;
   /** The affected ranges, where the advisory gives this package no fixed version, or the finding has no fix. */
   fixRanges?: FixRanges | null;
+  /** What is known about versions that are named and not offered. */
+  fixDetails?: FixDetails | null;
 }
 
 const numbers = (v: string): number[] => (normalizeVersion(v) ?? "").replace(/^\d+:/, "").match(/\d+/g)?.map(Number) ?? [];
@@ -112,6 +114,26 @@ export function nearestTarget(findings: readonly TargetFinding[], installed: str
 }
 
 /**
+ * What to say about the installed major version when nothing in it is offered. A version of it can be
+ * named all the same, by a scanner or the vendor's record: then "no fix exists" would not be true.
+ * Null: say nothing, the own repository has one and the details name it.
+ */
+function lineWithoutFix(findings: readonly TargetFinding[], installed: string | null, line: number | null): Pick<FixTarget, "noFixIn" | "noFixInWhy"> {
+  const states: Array<Availability | undefined> = [];
+  for (const { fixDetails: d } of findings) {
+    const known = d?.availability ?? [];
+    const versions = new Set([...known.map((a) => a.version), ...(d?.record?.versions ?? [])]);
+    for (const v of versions) {
+      if (majorOf(v) === line && (installed === null || compareVersions(v, installed) > 0)) states.push(known.find((a) => a.version === v)?.state);
+    }
+  }
+  if (states.includes("own")) return { noFixIn: null };
+  const noFixIn = `${line}.x`;
+  if (states.length === 0) return { noFixIn };
+  return { noFixIn, noFixInWhy: states.every((s) => s === "not-public" || s === "withdrawn") ? "not-public" : "not-checked" };
+}
+
+/**
  * The target and what to say about it. `version` is the nearest one, or where the scanner's check of
  * it ended (`FixAdvisorService`), which can be further.
  */
@@ -146,7 +168,7 @@ export function describeTarget(findings: readonly TargetFinding[], installed: st
   return {
     version,
     major,
-    noFixIn: major && named && !offered.some((v) => majorOf(v) === from) ? `${from}.x` : null,
+    ...(major && named && !offered.some((v) => majorOf(v) === from) ? lineWithoutFix(fixable, installed, from) : { noFixIn: null }),
     newestLine,
     partial,
     belowOne: from === 0 && installed !== null && stepSize(installed, version) >= 1,

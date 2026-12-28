@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { describeFixDetails, stepGroup, stepOf, type FixAnswer } from "@sbom/shared";
+import { describeFixDetails, describeStep, FIX_ANSWER_LABELS, OTHER_REPOSITORIES, stepGroup, stepOf, type FixAnswer, type FixDetails } from "@sbom/shared";
 import { advisoryRecord, type AdvisoryRecord } from "../../src/services/scanner/advisories.js";
 import { cveRecord, type CveRecord } from "../../src/services/scanner/cve-records.js";
 import { decideFix, NO_SOURCES, versionsToCheck, type FixInput, type FixSources } from "../../src/services/scanner/decide-fix.js";
 import { publishedVersions, type PackageLists, type VersionList } from "../../src/services/scanner/published.js";
-import { nearestTarget } from "../../src/modules/vulnerabilities/fix-target.js";
+import { describeTarget, nearestTarget } from "../../src/modules/vulnerabilities/fix-target.js";
 
 const TODAY = new Date("2026-12-10T12:00:00Z");
 const LATELY = "2026-12-01T00:00:00Z";
@@ -128,8 +128,8 @@ const CASES: Case[] = [
   },
   {
     name: "4: no release has it", list: ["1.9", "1.10", "20041012.002804"],
-    scanner: [input("pkg:maven/commons-configuration/commons-configuration@1.9", [{ ...one("commons-configuration:commons-configuration", "1.0..<2.0.0"), publishedAt: LONG_AGO }], ["2.0.0"]), "no-release", [], "No release of this package has the fix. It may have stopped or moved to another name."],
-    possible: [input("pkg:maven/org.apache.kafka/kafka_2.11@2.4.1", [advisory("Maven", [["org.apache.kafka:kafka_2.11", "0..2.4.1"], ["org.apache.kafka:kafka_2.13", "0..<3.7.2"]])]), "no-release", "No release of this package has the fix. The advisory names org.apache.kafka:kafka_2.13 3.7.2."],
+    scanner: [input("pkg:maven/commons-configuration/commons-configuration@1.9", [{ ...one("commons-configuration:commons-configuration", "1.0..<2.0.0"), publishedAt: LONG_AGO }], ["2.0.0"]), "no-release", [], "No public release with the fix was found. It may have stopped or moved to another name."],
+    possible: [input("pkg:maven/org.apache.kafka/kafka_2.11@2.4.1", [advisory("Maven", [["org.apache.kafka:kafka_2.11", "0..2.4.1"], ["org.apache.kafka:kafka_2.13", "0..<3.7.2"]])]), "no-release", "No public release with the fix was found. The advisory names org.apache.kafka:kafka_2.13 3.7.2."],
   },
   {
     name: "5: nobody knows", list: ["3.5.14", "3.5.16", "4.0.0"],
@@ -182,6 +182,57 @@ describe.each(CASES)("row $name", (c) => {
   });
 });
 
+describe("no fix in the installed major version", () => {
+  const text = (...details: Array<FixDetails | null>) => {
+    const findings = details.map((fixDetails) => ({ fixState: "fixed", fixVersions: ["4.0.10"], fixDetails }));
+    const target = describeTarget(findings, "3.5.14", "4.0.10");
+    return describeStep({ kind: "upgrade", place: "app", distribution: null, target, knownExploited: false, broughtInBy: [], lockFileOnly: false, tool: null, name: "x" }).text;
+  };
+  const named = (state: string, version = "3.5.18"): FixDetails => ({ availability: [{ version: "4.0.10", state: "public" }, { version, state: state as never }] });
+  const REST = "Check for breaking changes and test.";
+  it("a version of that line is named and known to be not public", () => {
+    expect(text(named("not-public"))).toBe(`No public fix exists in 3.x. ${REST}`);
+    expect(text(named("withdrawn"))).toBe(`No public fix exists in 3.x. ${REST}`);
+    const d = decideFix(boot(), { ...OFF, otherPackages: true, records: BOOT_RECORD, lists: lists(CENTRAL) });
+    expect(text(d.details)).toBe(`No public fix exists in 3.x. ${REST}`);
+  });
+  it("nothing is named in that line", () => {
+    expect(text(null)).toBe(`No fix exists in 3.x. ${REST}`);
+    // Of another line, or not newer than the installed one.
+    expect(text(named("not-public", "2.7.36"))).toBe(`No fix exists in 3.x. ${REST}`);
+    expect(text(named("not-public", "3.5.2"))).toBe(`No fix exists in 3.x. ${REST}`);
+  });
+  it("the own repository has it", () => {
+    expect(text(named("own"))).toBe(REST);
+    expect(text(named("not-public"), named("own"))).toBe(REST);
+    const d = decideFix(boot(), { ...OFF, otherPackages: true, records: BOOT_RECORD, lists: lists(CENTRAL, list("3.5.14", "3.5.18", "4.0.10")) });
+    expect(text(d.details)).toBe(REST);
+  });
+  it("not checked: never says public", () => {
+    for (const state of ["not-checked", "not-concluded", "not-in-own"]) expect(text(named(state))).toBe(`No fix is confirmed in 3.x. ${REST}`);
+    expect(text({ record: { cve: "CVE-2099-1", versions: ["3.5.18"], at: null } })).toBe(`No fix is confirmed in 3.x. ${REST}`);
+    expect(text(named("not-public"), named("not-checked"))).toBe(`No fix is confirmed in 3.x. ${REST}`);
+  });
+});
+
+describe("no public release found", () => {
+  const details: FixDetails = { instead: [{ version: "2.0.0", why: "missing", next: [] }] };
+  it("never says that none exists, and names other repositories for Maven only", () => {
+    expect(FIX_ANSWER_LABELS["no-release"]).toBe("No public release found");
+    expect(describeFixDetails("no-release", details, "maven").join(" ")).toBe(`No public release with the fix was found. It may have stopped or moved to another name. ${OTHER_REPOSITORIES}`);
+    for (const e of ["npm", "golang", undefined]) expect(describeFixDetails("no-release", details, e)).toHaveLength(1);
+  });
+  it("the step says the same", () => {
+    const say = (ecosystem: string, kind: "no-release" | "limit-access", elsewhere: string[]) => describeStep({
+      kind, place: "app", distribution: null, target: { version: null, major: false, noFixIn: null, newestLine: null, partial: null, belowOne: false },
+      knownExploited: kind === "limit-access", broughtInBy: [], lockFileOnly: false, tool: null, name: "x", ecosystem, elsewhere, fixAnswer: "no-release",
+    });
+    expect(say("maven", "no-release", ["a", "b"])).toMatchObject({ title: "Replace the package", group: "decision", fixedIn: "No public release found", text: `No public release with the fixes was found. ${OTHER_REPOSITORIES} Open a vulnerability to see what is named.` });
+    expect(say("npm", "no-release", []).text).toBe("No public release with the fixes was found. Open a vulnerability to see what is named.");
+    expect(say("npm", "limit-access", []).text).toContain("KEV, and no public fix was found.");
+  });
+});
+
 describe("the 30 days", () => {
   const pillow = (published: string | null) => input("pkg:pypi/pillow@12.0.0", [{ ...advisory("PyPI", [["pillow", "0..<13.1.0"]]), publishedAt: published }], ["13.1.0"]);
   const at = (published: string | null, today: string) => decideFix(pillow(published), { ...OFF, today: new Date(today), lists: lists(list("12.0.0", "13.0.0")) }).answer;
@@ -226,7 +277,7 @@ describe("what a list may say", () => {
   it("a withdrawn version is missing, and withdrawn or unlisted ones are never the next", () => {
     expect(state(lists(list("32.1.0", "-32.1.1", "-32.2.0", "~32.2.1", "32.3.0"))())).toEqual(["scanner", ["32.3.0"], "withdrawn"]);
     const only = decideFix(nova(), { ...OFF, lists: lists(list("32.1.0", "-32.1.1")) });
-    expect([only.answer, describeFixDetails(only.answer, only.details)]).toEqual(["no-release", ["No release of this package has the fix.", "32.1.1 was withdrawn by the publisher."]]);
+    expect([only.answer, describeFixDetails(only.answer, only.details)]).toEqual(["no-release", ["No public release with the fix was found.", "32.1.1 was withdrawn by the publisher."]]);
   });
   it("an unlisted version can still be downloaded", () => expect(state(lists(list("32.1.0", "~32.1.1"))())).toEqual(kept("public")));
   it("no pre-release, and no file name of an old list, is ever the next", () => {

@@ -18,7 +18,7 @@ export const fixAnswers = [
   "possible",
   /** The version named for this package is newer than everything published, and was named lately. */
   "not-released",
-  /** It is newer than everything published, and that is not new. */
+  /** It is newer than everything in the public list, and that is not new. It may exist in another repository. */
   "no-release",
   /** Newer versions are published, but none is known to have the fix. */
   "not-public",
@@ -42,7 +42,7 @@ export const FIX_ANSWER_LABELS: Record<FixAnswer, string> = {
   "other-package": "Fixed in another package",
   possible: "Possible fix",
   "not-released": "Not released yet",
-  "no-release": "No release has the fix",
+  "no-release": "No public release found",
   "not-public": "Fix not public",
 };
 
@@ -131,8 +131,12 @@ export function describeAvailability(d: FixDetails | null | undefined): string[]
 
 const DAY = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
-/** The answer in plain sentences. Empty when there is nothing to say beyond the version. */
-export function describeFixDetails(answer: FixAnswer | null | undefined, d: FixDetails | null | undefined): string[] {
+/** Maven has many public repositories, and the public list knows only the large ones. */
+export const OTHER_REPOSITORIES = "Some projects publish later versions in a repository of their own.";
+export const hasOtherRepositories = (ecosystem: string | null | undefined): boolean => ecosystem?.toLowerCase() === "maven";
+
+/** The answer in plain sentences. Empty when there is nothing to say beyond the version. `ecosystem`: of the package. */
+export function describeFixDetails(answer: FixAnswer | null | undefined, d: FixDetails | null | undefined, ecosystem?: string | null): string[] {
   if (!d) return [];
   const out: string[] = [];
   const of = (relation: FixRelation) => (d.packages ?? []).filter((p) => p.relation === relation);
@@ -176,7 +180,8 @@ export function describeFixDetails(answer: FixAnswer | null | undefined, d: FixD
     else {
       if (answer === "no-release") {
         const names = [...owner, ...renamed].map(withVersions);
-        out.push(`No release of this package has the fix.${withdrawn.length > 0 ? "" : names.length > 0 ? ` The advisory names ${listed(names)}.` : " It may have stopped or moved to another name."}`);
+        out.push(`No public release with the fix was found.${withdrawn.length > 0 ? "" : names.length > 0 ? ` The advisory names ${listed(names)}.` : " It may have stopped or moved to another name."}`);
+        if (hasOtherRepositories(ecosystem)) out.push(OTHER_REPOSITORIES);
       } else if (missing.length > 0) {
         out.push(`${listed(missing)} ${missing.length === 1 ? "is" : "are"} not in the public repository. ${missing.length === 1 ? "It" : "They"} may not be released yet, or only for paying customers.`);
       }

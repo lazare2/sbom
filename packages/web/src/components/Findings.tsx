@@ -570,7 +570,7 @@ function FindingDetailModal({
   const headline = advisoryHeadline(finding);
   const elsewhereLabel = finding.fixDetails?.packages || finding.fixDetails?.described || finding.fixDetails?.record ? "In the advisory" : "About the fix";
   // What the step does not already say.
-  const elsewhere = describeFixDetails(finding.fixAnswer, finding.fixDetails).filter((line) => !finding.nextStep?.text.includes(line));
+  const elsewhere = describeFixDetails(finding.fixAnswer, finding.fixDetails, finding.ecosystem).filter((line) => !finding.nextStep?.text.includes(line));
   const availability = describeAvailability(finding.fixDetails);
   const row = (label: string, value: React.ReactNode) => (
     <div className="grid grid-cols-[130px_minmax(0,1fr)] gap-3 py-1.5">
@@ -1066,7 +1066,7 @@ export const FINDING_EXPORT_COLUMNS: ExportColumn<VulnerabilityFinding>[] = [
   {
     header: "Fix From",
     value: (f) =>
-      [f.fixAnswer && f.fixAnswer !== "scanner" && f.fixAnswer !== "description" ? FIX_ANSWER_LABELS[f.fixAnswer] : null, ...describeFixDetails(f.fixAnswer, f.fixDetails), ...describeAvailability(f.fixDetails)]
+      [f.fixAnswer && f.fixAnswer !== "scanner" && f.fixAnswer !== "description" ? FIX_ANSWER_LABELS[f.fixAnswer] : null, ...describeFixDetails(f.fixAnswer, f.fixDetails, f.ecosystem), ...describeAvailability(f.fixDetails)]
         .filter(Boolean)
         .join(". ") || null,
     width: 60,

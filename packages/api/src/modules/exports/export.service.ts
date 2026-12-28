@@ -521,7 +521,7 @@ export class ExportService {
         fixVersions: r.fix_versions ?? [],
         // As before 0.18.0 for the answers that existed then.
         fixAnswer: r.fix_answer === null || r.fix_answer === "scanner" || r.fix_answer === "description" ? null : FIX_ANSWER_LABELS[r.fix_answer],
-        fixElsewhere: [...describeFixDetails(r.fix_answer, r.fix_details), ...describeAvailability(r.fix_details)],
+        fixElsewhere: [...describeFixDetails(r.fix_answer, r.fix_details, String(r.ecosystem)), ...describeAvailability(r.fix_details)],
         urls: r.urls ?? [],
         dataSource: r.data_source,
       });

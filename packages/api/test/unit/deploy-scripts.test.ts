@@ -2,7 +2,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Starts shells: slow on a busy computer.
+vi.setConfig({ testTimeout: 60_000 });
 
 const deploy = resolve(import.meta.dirname, "../../../../deploy");
 const read = (path: string) => readFileSync(join(deploy, path), "utf8");

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compareIn, isDateBeside, isGoState, isReleaseIn, isVersionIn, sameVersion } from "../../src/services/scanner/ecosystem-versions.js";
+import { advisoryRecord } from "../../src/services/scanner/advisories.js";
+import { decideFix, NO_SOURCES } from "../../src/services/scanner/decide-fix.js";
 
 /** Each list is in the registry's own order, oldest first. */
 const ORDER: Record<string, string[]> = {
@@ -44,6 +46,64 @@ describe("what is a release", () => {
     expect(isReleaseIn("Maven", "33.0.0-jre", "31.1-jre")).toBe(true);
     expect(isReleaseIn("Maven", "33.0.0-android", "31.1-jre")).toBe(false);
     expect(isReleaseIn("Maven", "33.0.0", "31.1-jre")).toBe(true);
+  });
+});
+
+describe("long made-up versions", () => {
+  // A version comes with an uploaded SBOM. The shortest text comes first: a slow pattern fails there, before it would take hours.
+  const STARTS = ["", "v", "1", "1.", "1-", "1.0-", "1.0-beta", "1.0-beta.", "1.0-p", "1.0+", "1.0.dev", "1.0a", "1.0.post", "1!1", "1.0-1", "1.0.0-0.", "1.0.x"];
+  const PARTS = ["1", "0", ".1", "-1", "_1", "a", ".a", "-a", "a1", "1a", ".-", "-", ".", "+", "+a", "rc1", ".dev1", "-beta", ".post1", "p1", " "];
+  const ENDS = ["", "x", "!", "-", ".", "+", " ", "-dev", "\n"];
+  const LENGTHS = [20, 26, 32, 60, 199, 255, 5_000];
+  const PURL: Record<string, string> = { npm: "npm/x", Go: "golang/example.com/x", NuGet: "nuget/x", "crates.io": "cargo/x", PyPI: "pypi/x", RubyGems: "gem/x", Packagist: "composer/a/x", Maven: "maven/a/x" };
+  const NAME: Record<string, string> = { Go: "example.com/x", Packagist: "a/x", Maven: "a:x" };
+  const SLOW_MS = 500;
+  /** The fastest of three: a busy computer is not a slow pattern. */
+  const ms = (run: () => void) => {
+    let best = Infinity;
+    for (let i = 0; i < 3 && best > SLOW_MS; i++) {
+      const start = performance.now();
+      run();
+      best = Math.min(best, performance.now() - start);
+    }
+    return best;
+  };
+
+  it.each(Object.keys(ORDER))("%s reads them at once", (ecosystem) => {
+    for (const length of LENGTHS) {
+      for (const start of STARTS) {
+        for (const part of PARTS) {
+          for (const end of ENDS) {
+            const version = start + part.repeat(Math.ceil(length / part.length)) + end;
+            let n = 0;
+            // Another text each time: a version is kept once it was read.
+            const took = ms(() => isVersionIn(ecosystem, `${version}${" ".repeat(n++)}`));
+            if (took > SLOW_MS) expect.fail(`${JSON.stringify(start)} + ${length} characters of ${JSON.stringify(part)} + ${JSON.stringify(end)} took ${Math.round(took)} ms`);
+          }
+        }
+      }
+    }
+  }, 60_000);
+
+  it.each(Object.keys(ORDER))("%s: also as the installed, the named and a published version", (ecosystem) => {
+    const range = (fixed: string) => ({ type: "ECOSYSTEM", events: [{ introduced: "0" }, { fixed }] });
+    for (const length of [29, 255]) {
+      for (const [start, end] of [["1.0-beta", "x"], ["1.0.", "x"], ["1.0-", "!"], ["1.", ""]] as const) {
+        const long = start + "1".repeat(length - start.length - end.length) + end;
+        for (const [installed, named, published] of [[long, "2.0.0", "2.0.1"], ["1.0.0", long, "2.0.1"], ["1.0.0", "2.0.0", long]] as const) {
+          const advisories = [advisoryRecord({ id: "GHSA-1", aliases: ["CVE-2099-1"], published: "2026-12-01T00:00:00Z", affected: [{ package: { ecosystem, name: NAME[ecosystem] ?? "x" }, ranges: [range(named)] }] })!];
+          const list = { askedFor: null, versions: [installed, published].map((v) => ({ v })) };
+          const took = ms(() => decideFix({ base: { state: "fixed", versions: [named] }, described: null, installed, purl: `pkg:${PURL[ecosystem]}@${encodeURIComponent(installed)}`, advisories }, { ...NO_SOURCES, otherPackages: true, today: new Date("2026-12-10T00:00:00Z"), lists: () => ({ public: list, own: null, ownConnected: false }) }));
+          if (took > SLOW_MS) expect.fail(`${long.slice(0, 20)}, ${length} characters, took ${Math.round(took)} ms`);
+        }
+      }
+    }
+  }, 60_000);
+
+  it("Composer's stages keep their numbers", () => {
+    for (const v of ["1.0-beta", "1.0-beta1", "1.0-beta.1", "1.0-beta-1.2-3", "1.0-p3", "1.0RC1.2", "1.0-beta1-dev", "1.0-beta1+x"]) expect([v, isVersionIn("Packagist", v)]).toEqual([v, true]);
+    for (const v of ["1.0-beta..1", "1.0-beta1.", "1.0-beta1x", "1.0-beta_1"]) expect([v, isVersionIn("Packagist", v)]).toEqual([v, false]);
+    expect(compareIn("Packagist", "1.0-beta1.2", "1.0-beta1.10")).toBeLessThan(0);
   });
 });
 

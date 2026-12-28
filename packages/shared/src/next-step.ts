@@ -1,6 +1,6 @@
 import { findCycle, SUPPORT_CYCLES } from "./support.js";
 import { normalizeLocationPath } from "./schemas/location.js";
-import { FIX_ANSWER_LABELS, hasFixWords, isUndecidedFix, isUnavailableFix, type FixAnswer } from "./fix-answer.js";
+import { FIX_ANSWER_LABELS, hasFixWords, hasOtherRepositories, isUndecidedFix, isUnavailableFix, OTHER_REPOSITORIES, type FixAnswer } from "./fix-answer.js";
 import type { FindingSourceDetail, FixState } from "./schemas/vulnerability.js";
 
 /**
@@ -220,6 +220,8 @@ export interface FixTarget {
   major: boolean;
   /** "6.x", only when every vulnerability has a named fix and none of them is in the installed major version. */
   noFixIn: string | null;
+  /** A version of that line is named all the same: none of them is public, or that is not known. Left out when none is named. */
+  noFixInWhy?: "not-public" | "not-checked";
   /** The newest major version that clears everything too, when it is another one than `version`. */
   newestLine: string | null;
   /** A smaller upgrade that already clears a part: "6.9.1 clears 3 of 5". */
@@ -267,6 +269,7 @@ export interface StepContext {
   knownExploited: boolean;
   /** Direct dependents, where the SBOM recorded them. */
   broughtInBy: readonly string[];
+  ecosystem?: string;
   /** Only the project's lock file lists it. */
   lockFileOnly: boolean;
   /** For `place: "tool"`: npm. */
@@ -316,7 +319,7 @@ export function describeStep(c: StepContext): NextStep {
       if (t.noCommon) return noCommon();
       if (!t.version) return say("Check the advisory", "A fix exists, but no version newer than the installed one is named.", "Version not named");
       const care = [
-        t.noFixIn ? `No fix exists in ${t.noFixIn}.` : null,
+        t.noFixIn ? (t.noFixInWhy === "not-public" ? `No public fix exists in ${t.noFixIn}.` : t.noFixInWhy ? `No fix is confirmed in ${t.noFixIn}.` : `No fix exists in ${t.noFixIn}.`) : null,
         t.partial ? `${t.partial.version} clears ${t.partial.clears} of ${t.partial.of}.` : null,
         t.major ? "Check for breaking changes and test." : null,
         t.belowOne ? "Versions below 1.0 can break things in any update. Test it." : null,
@@ -352,7 +355,7 @@ export function describeStep(c: StepContext): NextStep {
       if (isUnavailableFix(c.fixAnswer)) {
         return say(
           "Limit access or replace it",
-          `KEV, and no fix can be installed. ${elsewhere ?? "The named versions are not published: open the vulnerability."} Until that changes, limit access, replace it${removeTool ? `, ${removeTool}` : ""}, or accept the risk.`,
+          `KEV, and no public fix was found. ${elsewhere ?? "The named versions are not in the public repository: open the vulnerability."} Until that changes, limit access, replace it${removeTool ? `, ${removeTool}` : ""}, or accept the risk.`,
           FIX_ANSWER_LABELS[c.fixAnswer],
         );
       }
@@ -397,7 +400,7 @@ export function describeStep(c: StepContext): NextStep {
     case "not-released":
       return say("Wait for the release", elsewhere ?? "The fixed versions do not seem to be released yet. Open a vulnerability to see them.", FIX_ANSWER_LABELS["not-released"]);
     case "no-release":
-      return say("Replace the package", elsewhere ?? "No release of this package has the fixes. Open a vulnerability to see what is named.", FIX_ANSWER_LABELS["no-release"], "Or limit how it can be reached, or accept the risk.");
+      return say("Replace the package", elsewhere ?? `No public release with the fixes was found.${hasOtherRepositories(c.ecosystem) ? ` ${OTHER_REPOSITORIES}` : ""} Open a vulnerability to see what is named.`, FIX_ANSWER_LABELS["no-release"], "Or limit how it can be reached, or accept the risk.");
     case "not-public":
       return say("Check where the fix is published", elsewhere ?? "The fixed versions are not in the public repository. Open a vulnerability to see them.", FIX_ANSWER_LABELS["not-public"], "They may not be released yet, or only for paying customers.");
     case "wait":

@@ -955,14 +955,20 @@ What happens to a finding whose named version is **known to be missing**, from t
 | 1 | The version is published in another spelling (1.0 and 1.0.0, 5.2 and 5.2.RELEASE) | That spelling | As before |
 | 2 | Later releases are published that are known to be outside **every** affected range | "32.1.1 is not published. 32.2.0 is the next version with the fix." The lowest one, and the lowest of each later release line with an affected range | As before |
 | 3 | It is newer than everything published, and was named less than 30 days ago (`RELEASE_PATIENCE_DAYS`) | Not released yet | Waiting |
-| 4 | It is newer than everything published, and was named earlier | No release with the fix | Needs a decision |
-| 5 | Anything else | Not publicly available | Needs a decision |
+| 4 | It is newer than everything published, and was named earlier | No public release found | Needs a decision |
+| 5 | Anything else | Fix not public | Needs a decision |
 
 - A KEV in rows 3 to 5 needs a decision: limit access. A possible fix stays a possible fix in row 2.
 - **"Missing" is said only** when the public list was read less than two weeks ago, for this version, and has the installed version too, and when your own
   repository, if one is connected, answered and lacks it as well. Everything else is "Availability not checked" and changes nothing: an error, a package
   that is not known there, no list yet. Withdrawn versions (PyPI, Rust) count as missing. Deprecated ones (npm) and unlisted ones (NuGet)
   can be downloaded; unlisted ones are never suggested.
+  **Withdrawn (retracted) Go versions are not recognized**: Go's list does not mark them, so one could be named as the next version.
+- **"No public release found" does not say that none exists.** `api.deps.dev` does not know every public Maven repository: some projects publish
+  later versions in a repository of their own (Liferay, OpenSAML). The finding says so for Maven packages.
+- **No version of the installed major version is offered.** "No fix exists in 3.x" is said only when none is named there. When one is named and known
+  to be not public, it is "No public fix exists in 3.x"; when that could not be checked, "No fix is confirmed in 3.x". When your own repository
+  has it, the sentence is left out, as the details name it.
 - **Releases and their order have rules for each kind of package** (`ecosystem-versions.ts`): for npm, Go, NuGet and Rust everything with "-" after the number is
   a pre-release, for Python only valid PEP 440 versions count, Composer's `-pl` and `-p3` are releases, Maven has its own order. They
   are used for the lists only. Matching stays the scanners'.

@@ -72,8 +72,9 @@ function gem(raw: string): Parsed | null {
 }
 
 const COMPOSER_STAGES: Record<string, number> = { dev: 0, alpha: 1, a: 1, beta: 2, b: 2, rc: 3, stable: 4, patch: 5, pl: 5, p: 5 };
+// Between two numbers there is always a sign: were it optional there too, a long number could be split in countless ways.
 function composer(raw: string): Parsed | null {
-  const m = /^v?(\d+(?:\.\d+){0,3})(?:[._-]?(stable|beta|b|rc|alpha|a|patch|pl|p)((?:[.-]?\d+)*))?([.-]?dev)?(?:\+[^\s]+)?$/i.exec(raw);
+  const m = /^v?(\d+(?:\.\d+){0,3})(?:[._-]?(stable|beta|b|rc|alpha|a|patch|pl|p)((?:[.-]?\d+(?:[.-]\d+)*)?))?([.-]?dev)?(?:\+[^\s]+)?$/i.exec(raw);
   if (!m) return null;
   const stage = m[4] ? 0 : COMPOSER_STAGES[(m[2] ?? "stable").toLowerCase()]!;
   return { epoch: 0, numbers: trimZeros(numbersOf(m[1]!)), rest: [stage, ...((m[3] ?? "").match(/\d+/g) ?? []).map(Number)], release: stage >= 4 };
